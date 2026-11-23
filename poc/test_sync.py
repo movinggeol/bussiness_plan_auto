@@ -65,6 +65,43 @@ class TestSpecForDoc(unittest.TestCase):
         self.assertEqual(spec_for_doc(e, base=doc_spec), ["-게이트웨이: cMT-G02X", "제작공급사 : 주식회사 큐이노텍"])
 
 
+class TestAllowSplit(unittest.TestCase):
+    """표 쪽 나눔: 행 수가 줄어도 글 줄 수가 늘면 나눌 수 있게 바꾼다(2026-11-23 담꽃 초안의 4.3 이 쪽 끝에서 잘림)."""
+
+    def _tbl(self, rows):
+        t = _table([(r, 0, 1, 1, text) for r, text in enumerate(rows)])
+        etree.SubElement(t.tbl, HP + "pos", treatAsChar="1")
+        t.tbl.set("pageBreak", "NONE")
+        return t
+
+    def _paras(self, t, row, n):
+        sub = next(c for c in t.cells() if c.row == row).tc.find("hp:subList", NS)
+        for _ in range(n - 1):
+            etree.SubElement(etree.SubElement(sub, HP + "p"), HP + "run")
+
+    def test_fewer_rows_but_more_lines_allows_split(self):
+        from sync import Change, _allow_split, _table_size
+        t = self._tbl(["머리글", "예시1", "예시2", "예시3", "합계"])
+        old = _table_size(t)
+        for r in (2, 3):                                   # 예시 행 둘을 지운 셈(행 수 5 -> 3)
+            t.tbl.remove(t.tbl.findall("hp:tr", NS)[2])
+        t.tbl.set("rowCnt", "3")
+        self._paras(Table(t.tbl), 1, 12)                   # 남은 설비 행의 규격이 12줄
+        t = Table(t.tbl)
+        changes = []
+        _allow_split(t, "4.3 H/W 구입비", old, changes)
+        self.assertEqual((t.tbl.get("pageBreak"), t.tbl.find("hp:pos", NS).get("treatAsChar")), ("CELL", "0"))
+        self.assertEqual([c.field for c in changes], ["쪽 경계 나눔"])
+
+    def test_same_size_keeps_setting(self):
+        from sync import _allow_split, _table_size
+        t = self._tbl(["머리글", "설비", "합계"])
+        old = _table_size(t)
+        changes = []
+        _allow_split(t, "4.3 H/W 구입비", old, changes)
+        self.assertEqual((t.tbl.get("pageBreak"), changes), ("NONE", []))
+
+
 @unittest.skipUnless((SAMPLES / "plan_v5.hwpx").exists() and (SAMPLES / "project_fixture.json").exists(),
                      "풀잎라인 샘플이 없어 통합 테스트를 건너뜁니다")
 class TestSyncPulip(unittest.TestCase):
@@ -84,8 +121,32 @@ class TestSyncPulip(unittest.TestCase):
 
     def test_no_change_master_only_fixes_rules(self):
         changes, _, findings, _ = self._run(Project.load(SAMPLES / "project_fixture.json"))
-        self.assertEqual(sorted({c.field for c in changes}), ["규격"])
+        # 규격에 모델명·제조사 줄을 넣어 4.3 이 길어지므로 쪽 경계에서 나눌 수 있게 바꾼다(2026-11-23부터)
+        self.assertEqual(sorted({c.field for c in changes}), ["규격", "쪽 경계 나눔"])
         self.assertEqual(findings, [])
+
+    def test_rounded_amount_is_not_reported_after_sync(self):
+        # 1.6 은 백만원 소수 둘째 자리로 쓴다(135,000원 -> "0.14"). 대조가 반올림 전 값(0.135)과 비교해 반영 직후에도
+        # 거짓 차이가 났다(2026-11-23, 담꽃 반영 시험). 2.2 만원도 같은 방식으로 비교한다
+        from checker import check_16
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        tab = next(e for e in prj.equipment if e.name == "태블릿 PC")
+        tab.unit_price = 135_000
+        _, _, findings, d = self._run(prj)
+        self.assertEqual(findings, [])
+        self.assertEqual([f for f in check_16(d, prj) if f.item == "태블릿 PC"], [])
+
+    def test_empty_master_spec_keeps_document_spec(self):
+        # 화면에서 규격 없이 넣은 설비를 반영하면 4.3 의 문서 규격이 빈 칸으로 지워졌다(2026-11-23, 담꽃 반영 시험).
+        # 기준정보 규격이 비어 있으면 문서 규격을 두고, 대조도 규격을 비교하지 않는다
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        mon = next(e for e in prj.equipment if e.name == "관제모니터")
+        mon.spec = ""
+        changes, _, findings, d = self._run(prj)
+        self.assertEqual(findings, [])
+        self.assertFalse(any(c.item.replace(" ", "") == "관제모니터" and c.field == "규격" for c in changes))
+        t43 = d.table_after("H/W 구입비(B)")
+        self.assertIn("UHD", next(t43.cell(c.row, c.col + 1).text for c in t43.cells() if c.text.replace(" ", "") == "관제모니터"))
 
     def test_scenario_b(self):
         from p1_sync_demo import scenario
@@ -111,6 +172,38 @@ class TestSyncPulip(unittest.TestCase):
         self.assertEqual(t42.cell(25, 3).text.strip(), "249,980,570")   # 고치지 않은 열의 합계(양재혁 님 영역)는 그대로
         self.assertFalse(any("총사업비가" in n for n in notes))
         self.assertTrue(any("할인 금액을" in n for n in notes))
+
+    def test_existing_only_22_price_and_43(self):
+        """기존 수량만 있는 설비는 4.3 구입비에 넣지 않고 2.2 추정단가는 0으로 쓰므로(2026-11-23 결정), 반영 직후 점검이 0건이다."""
+        from checker import check_43
+        from hwpx_doc import HwpxDoc
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        e = prj.equipment[0]                                  # 콩 자동 투입기: 신규 1대 → 기존 1대
+        e.qty_existing, e.qty_new = e.qty_new, {}
+        _, _, findings, d = self._run(prj)
+        self.assertEqual(findings, [])
+        t22 = d.table_after("도입예정 장비 세부내역")
+        row = next(c.row for c in t22.cells() if c.col == 0 and c.text.strip() == e.name)
+        self.assertEqual(t22.cell(row, 1).text.strip(), "0")
+        # 반영 전 문서(4.3에 그 설비 행이 남아 있음)는 "기존 설비"라는 이유로 알린다
+        before = [f for f in check_43(HwpxDoc(str(SAMPLES / "plan_v5.hwpx")), prj) if f.item == e.name]
+        self.assertEqual([(f.kind, f.expected) for f in before], [("문서에만 있음", "기존 설비(신규 수량 없음)")])
+
+    def test_budget_summary_before_after(self):
+        """사업비 요약: 설비가 늘면 H/W·N/W·S/W·할인이 바뀌고 총사업비는 그대로다(시나리오 B)."""
+        from hwpx_doc import HwpxDoc
+        from p1_sync_demo import scenario
+        from sync import budget_summary
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        scenario(prj)
+        before = dict(budget_summary(HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))))
+        _, _, _, d = self._run(prj)
+        after = dict(budget_summary(d))
+        self.assertEqual(list(after), ["4.1 H/W 구입비(천원)", "4.1 N/W 구축비(천원)", "4.1 S/W 개발비(천원)",
+                                       "4.1 총사업비(천원)", "4.2 할인(원)"])
+        self.assertEqual((before["4.1 S/W 개발비(천원)"], after["4.1 S/W 개발비(천원)"]), ("254,610", "248,440"))
+        self.assertEqual(after["4.2 할인(원)"], "-64,035,712")
+        self.assertEqual(before["4.1 총사업비(천원)"], after["4.1 총사업비(천원)"])
 
     def test_discount_cannot_turn_positive(self):
         """설비 금액이 할인보다 많이 줄면 할인은 0에서 멈추고 총사업비가 바뀐다고 알린다."""

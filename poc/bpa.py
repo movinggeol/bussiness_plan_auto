@@ -22,8 +22,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from equipment import Project, zero_price_notes
-from hwpx_doc import HwpxDoc
+from equipment import Project
+from form_config import open_doc
 from sync_run import _without_layout_section  # noqa: F401  (이전 위치에서 가져다 쓰는 코드가 있다)
 
 
@@ -55,15 +55,18 @@ def cmd_master(a) -> int:
     return 0
 
 
+def cmd_standard_form(a) -> int:
+    from draft import make_standard_form
+    for msg in make_standard_form(a.form, a.out, a.project):
+        print(" ", msg)
+    print(f"표준 초안 양식을 만들었습니다: {a.out}")
+    return 0
+
+
 def cmd_check(a) -> int:
-    from checker import check_all
-    from collection import check_collection, check_collection_doc, load_collection
-    doc, prj = HwpxDoc(a.doc), _project(a.project)
-    findings = [str(f) for f in check_all(doc, prj)]
-    col = load_collection(a.project)               # 수집 구성이 있으면 구성 자체와 2.7.3·1.4·2.8 도 대조한다
-    findings += [f"[수집 구성] {m}" for m in check_collection(prj, col)]
-    findings += [f"[수집 구성] {m}" for m in check_collection_doc(doc, prj, col)]
-    findings += [f"[기준정보] {m}" for m in zero_price_notes(prj)]
+    from checker import doc_findings
+    doc, prj = open_doc(a.doc, a.project), _project(a.project)
+    findings = doc_findings(doc, prj, a.project)   # 화면의 '반영 전 점검'과 같은 점검
     for f in findings:
         print(" ", f)
     print(f"점검 결과: {len(findings)}건")
@@ -85,7 +88,7 @@ def cmd_hw(a) -> int:
 def cmd_mentions(a) -> int:
     from text_sync import mention_index
     prj = _project(a.project)
-    for name, where in mention_index(HwpxDoc(a.doc), [e.name for e in prj.hw_items]).items():
+    for name, where in mention_index(open_doc(a.doc, a.project), [e.name for e in prj.hw_items]).items():
         print(f"{name}: {sum(where.values())}곳")
         for head, n in where.items():
             print(f"    {head} ({n})")
@@ -141,6 +144,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("src"), s.add_argument("dst"), s.set_defaults(fn=cmd_convert)
     s = sub.add_parser("master", help="견적서로 설비 마스터 만들기")
     s.add_argument("project"), s.add_argument("catalog"), s.set_defaults(fn=cmd_master)
+    s = sub.add_parser("standard-form", help="공고 양식에 그림 자리와 표시를 넣어 표준 초안 양식을 만든다")
+    s.add_argument("form", help="공고 양식(.hwpx)")
+    s.add_argument("-o", "--out", required=True, help="표준 초안 양식(.hwpx)")
+    s.add_argument("--project", help="양식 설정(form.json)을 읽을 고객사 폴더(없으면 기본 양식 설정)")
+    s.set_defaults(fn=cmd_standard_form)
     s = sub.add_parser("check", help="마스터와 문서 대조")
     s.add_argument("project"), s.add_argument("doc"), s.set_defaults(fn=cmd_check)
     s = sub.add_parser("mentions", help="본문의 설비 언급 위치")

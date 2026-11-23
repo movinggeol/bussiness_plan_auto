@@ -8,8 +8,8 @@ from pathlib import Path
 
 from draft import DRAFT_KEY, is_blank_form
 from equipment import Project, project_colors
-from hwpx_doc import HwpxDoc
-from sync_plan import LABELS, LAYOUT_HEADING
+from form_config import heading, open_doc
+from sync_plan import LABELS
 
 
 def _without_layout_section(notes: list[str], keys: tuple[str, ...] = ("설치 위치도",)) -> list[str]:
@@ -51,7 +51,7 @@ def _apply_collection(doc, prj: Project, pdir: Path, color: str | None, notes: l
     col = load_collection(pdir)
     if not col["groups"]:
         return ()
-    h = headings(col)
+    h = headings(col, doc)
     redrawn = []
     for msg in check_collection(prj, col):
         notes.append(f"[확인 필요] 데이터 수집 구성: {msg}")
@@ -74,6 +74,29 @@ def _labels(keys: list[str], lays) -> list[str]:
     return [LABELS.get(k) or (f"2.3 설치 위치도: {names[k]}" if k in names else k) for k in keys]
 
 
+def _apply_collect_draft(doc, prj: Project, col: dict, pdir: Path, color, drawn_lays, hit, notes, applied, say) -> list[str]:
+    """양식 초안의 데이터 집계 포인트 그림을 그린다(docs/collect_point_plan.md 방안 A). 도면이 여럿이면 수집 장치가 가장 많이
+    놓인 도면을 쓰고, 그 도면에 수집 장치가 없는 그룹은 그림 위쪽에 모아 그린 뒤 알린다. 바뀐 알림 목록을 돌려준다."""
+    from collection import group_label
+    from diagrams import apply_collect, collect_points
+    if hit is None:
+        notes.append(f"[확인 필요] '{heading(doc, 'collect')}' 절에서 그림 자리를 찾지 못해 데이터 집계 포인트 그림을 그리지 않았습니다")
+        return notes
+    if not drawn_lays:
+        notes.append("[확인 필요] 설비를 놓은 도면이 없어 데이터 집계 포인트 그림을 그리지 않았습니다")
+        return notes
+    meta, lay = max(drawn_lays, key=lambda ml: len(collect_points(prj, col, ml[1])[0]))
+    say("데이터 집계 포인트 그림을 그리는 중")
+    notes.append(f"데이터 집계 포인트 그림을 그렸습니다(양식 초안, '{meta['name']}' 도면, "
+                 + apply_collect(doc, prj, col, lay, pdir, color, hit=hit) + ")")
+    placed, unplaced = collect_points(prj, col, lay)
+    for n, g in enumerate(unplaced, start=len(placed) + 1):
+        notes.append(f"[확인 필요] 데이터 집계 포인트: 집계 {n}의 수집 장치가 '{meta['name']}' 도면에 없어 그림 위쪽에 모아 두었습니다"
+                     f"({group_label(prj, g)})")
+    applied.append("collect")
+    return _without_layout_section(notes, (heading(doc, "collect"),))
+
+
 def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path, color: str | None = None,
              existing_color: str | None = None, no_layout: bool = False, change_table: str | Path | None = None,
              pdf: bool = False, pdf_required: bool = True, progress=None, no_collect: bool = False,
@@ -93,12 +116,15 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     pdf_convert(원본, 결과): PDF 를 만드는 함수(시험에서 바꿔 끼운다). 없으면 한글로 만든다.
 
     돌려주는 값: {"changes": [문장], "notes": [문장], "lines": 변경 내역 파일의 줄들, "applied": [반영한 항목],
-                 "files": {"hwpx", "pdf", "change_table", "report"} (만들지 않은 것은 None)}
+                 "files": {"hwpx", "pdf", "change_table", "report"} (만들지 않은 것은 None),
+                 "budget": [{"item", "before", "after"}] (사업비 요약 sync.budget_summary 의 반영 전후)}
+    "tables"를 반영하면 H/W 견적서(엑셀)에서 고칠 곳(equipment.quote_fixes)을 알림에 넣는다.
     색이 잘못됐거나 마스터가 없으면 ValueError.
     """
     from collection import load_collection
     from layout import apply_layout, check_layout
-    from sync import section_headings, sync_all
+    from equipment import quote_fixes
+    from sync import budget_summary, section_headings, sync_all
     from sync_plan import drawn, item_keys, picture_slots, record
     from workspace import layouts
 
@@ -113,8 +139,9 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     project_colors(prj, color)                       # 색을 먼저 확인한다(잘못되면 ValueError)
 
     say("문서를 읽는 중")
-    doc = HwpxDoc(str(doc_path))
-    lays = layouts(pdir)                             # 모든 도면(도면 순서). 수량은 합쳐서 비교하고 그림은 도면마다 하나씩 넣는다
+    doc = open_doc(doc_path, pdir)
+    budget_before = budget_summary(doc)
+    lays = layouts(pdir)                            # 모든 도면(도면 순서). 수량은 합쳐서 비교하고 그림은 도면마다 하나씩 넣는다
     col = load_collection(pdir)
     slots = picture_slots(doc, prj, pdir, lays, col)  # 그림 자리를 한꺼번에 정한다(고르지 않은 항목의 그림을 건너뛰도록)
     sel = set(item_keys(lays, col, doc)) if only is None else set(only)
@@ -140,10 +167,13 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
             applied.append("text")
     changes, notes = sync_all(doc, prj, color, parts, slots.get("legend"), _deletable_16(pdir), draft=draft)
     if draft and slots.get("legend") is None:        # 화면에서는 범례 항목을 고를 수 없게 나오므로 고르지 않았어도 알린다
-        notes.append(f"[확인 필요] 범례 그림 자리가 없어 범례를 넣지 못했습니다. 한글에서 '{LAYOUT_HEADING}' 절의 설치 위치도 "
+        notes.append(f"[확인 필요] 범례 그림 자리가 없어 범례를 넣지 못했습니다. 한글에서 '{heading(doc, "layout")}' 절의 설치 위치도 "
                      "아래에 그림을 하나 넣은 뒤 다시 반영하십시오")
     if draft:
-        notes.append("[확인 필요] 양식 초안: 2.7.1 데이터 집계 포인트 그림과 2.7.2·2.7.3 표의 예시 행은 바꾸지 않았습니다")
+        keep_pic = "" if col.get("groups") and "collect" in sel else f" '{heading(doc, 'collect')}' 그림도 바꾸지 않았습니다"
+        notes.append(f"[확인 필요] 양식 초안: 수집 표('{heading(doc, 'plan_table')}' 등)의 예시 행은 바꾸지 않았습니다.{keep_pic}")
+    if "tables" in parts:                           # 4.3 을 고쳤으면 H/W 견적서(엑셀)에서 고칠 곳도 알린다(엑셀은 고치지 않는다)
+        notes += [f"[확인 필요] HW 견적서(엑셀): {m}" for m in quote_fixes(pdir, prj)]
     applied += parts
     changes, notes = pre_changes + changes, pre_notes + notes
     drawn_lays = [(meta, lay) for meta, lay in lays if drawn(pdir, lay)]
@@ -159,7 +189,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
             if hit is None:
                 if k == 0 and only is None:
                     raise ValueError("설치 위치도 그림을 찾지 못했습니다")
-                notes.append(f"[확인 필요] '{meta['name']}' 도면의 설치 위치도를 넣지 못했습니다: '{LAYOUT_HEADING}' 절에 "
+                notes.append(f"[확인 필요] '{meta['name']}' 도면의 설치 위치도를 넣지 못했습니다: '{heading(doc, "layout")}' 절에 "
                              f"{k + 1}번째 도면을 넣을 그림이 없습니다. 도면마다 그림 하나씩 쓰므로, 한글에서 2.3 절에 그림을 하나 더 넣은 뒤 다시 반영하십시오")
                 continue
             notes.append(f"설치 위치도 그림을 다시 그렸습니다('{meta['name']}' 도면, " + apply_layout(doc, prj, lay, pdir, color, slot=k, hit=hit) + ")")
@@ -169,14 +199,19 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     if redrawn:
         applied.append("hw")
         notes = _without_layout_section(notes, redrawn)
+    if draft and "collect" in sel and col.get("groups"):   # 데이터 집계 포인트: 양식 초안에서만 그린다(2026-11-23 결정)
+        notes = _apply_collect_draft(doc, prj, col, pdir, color, drawn_lays, slots.get("collect"), notes, applied, say)
     say("결과 문서를 저장하는 중")
     out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(out))
     pictures = {k: slots[k][2] for k in applied if slots.get(k)}      # 바꾼 그림(같은 원본에서 다시 반영할 때 확인한 것으로 본다)
     record(pdir, state_key or f"file:{Path(doc_path).name}", pictures, Path(doc_path).name)
     files = {"hwpx": out, "pdf": None, "change_table": None, "report": None}
+    after = dict(budget_summary(doc))
+    budget = [{"item": k, "before": v, "after": after.get(k, "")} for k, v in budget_before]
     lines = [f"문서: {doc_path} -> {out}", "반영한 항목: " + (", ".join(_labels(applied, lays)) or "없음"),
-             f"변경 {len(changes)}건"] + [f"  {c}" for c in changes]
+             "사업비(반영 전 -> 후)"] + [f"  {b['item']}: {b['before'] or '-'} -> {b['after'] or '-'}" for b in budget] + \
+            [f"변경 {len(changes)}건"] + [f"  {c}" for c in changes]
     extra = []
     if pdf or change_table:
         from hwp_auto import hwp_convert
@@ -208,4 +243,5 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     report = out.with_name(out.stem + "_변경내역.txt")
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     files["report"] = report
-    return {"changes": [str(c) for c in changes], "notes": notes, "lines": lines, "files": files, "applied": applied}
+    return {"changes": [str(c) for c in changes], "notes": notes, "lines": lines, "files": files, "applied": applied,
+            "budget": budget}

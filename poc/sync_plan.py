@@ -20,15 +20,16 @@ from datetime import datetime
 from pathlib import Path
 
 from equipment import Project, atomic_write
+from form_config import heading, open_doc
 
 STATE_FILE = "sync_state.json"
-LAYOUT_HEADING = "주요 장비 설치 위치도"
 LABELS = {
     "draft": "양식 초안(2.2 공정 열, 1.6 기존 설비 행)",
     "tables": "2.2·4.1·4.3·4.4 표와 본문 문장",
     "t16": "1.6 SW·HW 보유현황 표",
     "legend": "범례 그림",
     "hw": "2.1 HW 구성도",
+    "collect": "데이터 집계 포인트 그림(양식 초안)",
     "text": "검토한 문장(설비 값)",
 }
 
@@ -40,10 +41,14 @@ def drawn(pdir: Path, lay: dict) -> bool:
 
 def item_keys(lays: list[tuple[dict, dict]], col: dict, doc=None) -> list[str]:
     """반영 항목 키(표시 순서): 표, 1.6 표, 범례, 도면별 2.3, 수집 구성이 있으면 2.1.
-    doc 이 작성 전 공고 양식(draft.is_blank_form)이면 맨 앞에 양식 초안(draft)을 둔다."""
+    doc 이 작성 전 공고 양식(draft.is_blank_form)이면 맨 앞에 양식 초안(draft)을 두고, 수집 구성이 있으면 맨 뒤에
+    데이터 집계 포인트 그림(collect, 양식 초안에서만 그린다, docs/collect_point_plan.md)을 둔다."""
     from draft import DRAFT_KEY, is_blank_form
-    head = [DRAFT_KEY] if doc is not None and is_blank_form(doc) else []
-    return head + ["tables", "t16", "legend", *[f"layout:{m['id']}" for m, _ in lays]] + (["hw"] if col.get("groups") else [])
+    blank = doc is not None and is_blank_form(doc)
+    head = [DRAFT_KEY] if blank else []
+    groups = bool(col.get("groups"))
+    return (head + ["tables", "t16", "legend", *[f"layout:{m['id']}" for m, _ in lays]] + (["hw"] if groups else [])
+            + (["collect"] if blank and groups else []))
 
 
 def picture_slots(doc, prj: Project, pdir: Path, lays: list[tuple[dict, dict]], col: dict) -> dict[str, tuple | None]:
@@ -59,12 +64,18 @@ def picture_slots(doc, prj: Project, pdir: Path, lays: list[tuple[dict, dict]], 
     out["legend"] = found
     used = {found[2]} if found else set()
     for k, (meta, lay) in enumerate([(m, ly) for m, ly in lays if drawn(pdir, ly)]):
-        hit = doc.slot_picture(LAYOUT_TAG, LAYOUT_HEADING, k, exclude=used)
+        hit = doc.slot_picture(LAYOUT_TAG, heading(doc, "layout"), k, exclude=used)
         out[f"layout:{meta['id']}"] = hit
         if hit:
             used.add(hit[2])
     if col.get("groups"):
-        out["hw"] = doc.slot_picture(HW_TAG, headings(col)["hw"], 0, exclude=used)
+        out["hw"] = doc.slot_picture(HW_TAG, headings(col, doc)["hw"], 0, exclude=used)
+        if out["hw"]:
+            used.add(out["hw"][2])
+        from diagrams import COLLECT_TAG
+        from draft import is_blank_form
+        if is_blank_form(doc):
+            out["collect"] = doc.slot_picture(COLLECT_TAG, headings(col, doc)["collect"], 0, exclude=used)
     return out
 
 
@@ -91,11 +102,11 @@ def record(pdir: Path, key: str, pictures: dict[str, str], doc_name: str) -> Non
 def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
     """사업계획서 반영 창에 보여 줄 항목 목록.
 
-    {"items": [{"key", "label", "available", "reason", "check", "picture": {"href", "how", "tagged", "confirmed"} 또는 None}]}
+    {"items": [{"key", "label", "available", "reason", "check", "picture": {"href", "how", "tagged", "confirmed"} 또는 None}],
+     "findings": 반영 전 점검 결과, "findings_note": 점검하지 않은 이유(precheck)}
     check(미리 고름) = 쓸 수 있고, 그림이면 표시가 있거나 이 원본에서 확인한 그림.
     """
     from collection import load_collection
-    from hwpx_doc import HwpxDoc
     from workspace import layouts
 
     pdir = Path(pdir)
@@ -103,7 +114,7 @@ def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
     lays = layouts(pdir)
     col = load_collection(pdir)
     src = (load_state(pdir).get("sources") or {}).get(key) or {}
-    doc = HwpxDoc(str(doc_path))
+    doc = open_doc(doc_path, pdir)
     slots = picture_slots(doc, prj, pdir, lays, col)
     names = {f"layout:{m['id']}": m["name"] for m, _ in lays}
     keys = item_keys(lays, col, doc)
@@ -113,9 +124,13 @@ def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
         it = {"key": k, "label": label, "available": True, "reason": "", "picture": None}
         if k == "hw" and k not in keys:
             it.update(available=False, reason="데이터 수집 구성이 없습니다")
+        elif k == "tables" and unreadable_22(doc):
+            it.update(available=False, reason=unreadable_22(doc))
+        elif k == "t16" and unreadable_16(doc):
+            it.update(available=False, reason=unreadable_16(doc))
         elif k.startswith("layout:") and k not in slots:
             it.update(available=False, reason="도면 그림이나 놓인 설비가 없습니다")
-        elif k in ("legend", "hw") or k.startswith("layout:"):
+        elif k in ("legend", "hw", "collect") or k.startswith("layout:"):
             hit = slots.get(k)
             if hit is None:
                 it.update(available=False, reason="문서에서 바꿀 그림 자리를 찾지 못했습니다")
@@ -126,4 +141,35 @@ def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
         pic = it["picture"]
         it["check"] = it["available"] and (pic is None or pic["tagged"] or pic["confirmed"])
         items.append(it)
-    return {"items": items}
+    return {"items": items, **precheck(doc, prj, pdir)}
+
+
+def unreadable_22(doc) -> str:
+    """2.2 표 구조를 읽지 못하는 양식이면 그 이유(반영 창에 보인다), 읽을 수 있거나 표가 없으면 "". docs/form_generalization.md"""
+    from form_config import find_table
+    from table_layout import read_22
+    t = find_table(doc, "t22")
+    if t is None:
+        return ""
+    lay = read_22(t)
+    return "" if lay.ok else f"이 양식의 2.2 표를 읽지 못해 반영할 수 없습니다({lay.reason})"
+
+
+def unreadable_16(doc) -> str:
+    """1.6 표를 반영할 수 없으면 그 이유(반영 창에 보인다). 표 반영을 지원하지 않는 양식(2.2 를 읽지 못함)이거나 1.6 머리글이 다르다."""
+    from sync import _t16_blocked
+    why = _t16_blocked(doc)
+    return f"이 양식의 1.6 표는 반영할 수 없습니다({why})" if why else ""
+
+
+def precheck(doc, prj: Project, pdir: Path) -> dict:
+    """반영 전 점검(명령줄 check 와 같은 점검): {"findings": [문장], "findings_note": 안내}.
+    작성 전 공고 양식은 설비 행이 아직 없어 모두 '문서에 없음'으로 나오므로 점검하지 않는다."""
+    from checker import doc_findings
+    from draft import is_blank_form
+    if is_blank_form(doc):
+        return {"findings": [], "findings_note": "작성 전 양식이므로 점검하지 않습니다. 반영하면 양식 초안으로 채웁니다."}
+    try:
+        return {"findings": doc_findings(doc, prj, pdir), "findings_note": ""}
+    except Exception as e:      # 점검을 못 해도 반영 창은 연다
+        return {"findings": [], "findings_note": f"점검하지 못했습니다: {type(e).__name__}: {e}"}

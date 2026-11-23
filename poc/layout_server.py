@@ -44,7 +44,7 @@ from master_edit import (MasterError, add_equipment, collect_images, delete_equi
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 11
+API_VERSION = 12
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -62,6 +62,7 @@ class App:
         self._sync_lock = threading.Lock()
         self._sync = {"state": "idle", "step": "", "result": None, "error": ""}
         self._review_lock = threading.Lock()
+        self._check: dict[str, tuple] = {}         # 버전별 도구 대조 결과(찾기 결과 시각, check_items)
         self._review = {"state": "idle", "step": "", "doc": "", "action": "", "error": ""}
         self.drawing_id: str | None = None   # 지금 보는 도면(없으면 첫 도면)
 
@@ -301,11 +302,11 @@ class App:
 
     def plan_legend(self, pid: str) -> dict:
         """사업계획서 버전의 범례 그림 위치와 그 그림에서 짐작한 모양(머리줄 색, 단 수)."""
-        from hwpx_doc import HwpxDoc
+        from form_config import open_doc
         src = plan_hwpx(self.dir, pid)
         if src is None:
             return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 고르십시오."]}
-        doc = HwpxDoc(str(src))
+        doc = open_doc(src, self.dir)
         found = find_legend_picture(doc)
         if found is None:
             return {"ok": False, "errors": ["이 문서에서 범례 그림을 찾지 못했습니다."]}
@@ -382,7 +383,7 @@ class App:
                 out = self.dir / OUT_DIR / f"{stem}_synced.hwpx"
                 r = run_sync(self.dir, src, out, change_table=template, pdf=pdf, pdf_required=False,
                              progress=lambda text: self._sync.update(step=text), only=only, state_key=doc)
-                result = {"changes": r["changes"], "notes": r["notes"], "applied": r["applied"],
+                result = {"changes": r["changes"], "notes": r["notes"], "applied": r["applied"], "budget": r["budget"],
                           "files": {k: (v.name if v else None) for k, v in r["files"].items()}}
                 self._sync.update(state="done", step="끝났습니다", result=result)
             except Exception as e:     # 화면에 원인을 보여 준다
@@ -399,10 +400,16 @@ class App:
         return p if Path(name).name == name and p.is_file() else None
 
     # ---- 설비 부분 찾기(Claude API, plan_review.py)
-    def review_get(self, doc: str) -> dict:
-        """저장한 찾기 결과와 진행 상태. 찾은 곳마다 고칠 수 있는지(fixable)와 캡처 주소를 붙인다."""
-        from plan_review import fixable, load_review
+    def review_get(self, doc: str, check: bool = False) -> dict:
+        """저장한 찾기 결과와 진행 상태. 찾은 곳마다 고칠 수 있는지(fixable)와 캡처 주소를 붙인다.
+        도구 대조(check, 몇 초)는 창을 열 때(check=True)와 찾기가 끝났을 때만 다시 하고, 진행 상태를 묻는 동안에는 보관한 것을 쓴다.
+        대조 항목마다 Claude 도 짚었는지(claude)를 붙인다."""
+        from plan_review import check_items, fixable, load_review, mark_claude
         rev = load_review(self.dir, doc)
+        stamp = rev.get("at") if rev else None
+        cached = self._check.get(doc)
+        if check or cached is None or cached[0] != stamp:
+            cached = self._check[doc] = (stamp, check_items(self.dir, doc))
         view = None
         if rev is not None:
             base = f"/review/{doc}/"
@@ -416,7 +423,9 @@ class App:
         if job.get("state") == "running" and job.get("t0"):
             job["elapsed"] = int(time.monotonic() - job["t0"])        # 화면에 경과 시간을 보인다
         job.pop("t0", None)
-        return {"ok": True, "review": view, "job": job}
+        chk = cached[1]
+        return {"ok": True, "review": view, "job": job,
+                "check": {"items": mark_claude(chk["items"], rev["findings"] if rev else []), "note": chk["note"]}}
 
     def review_start(self, doc: str, action: str, ids: list[str] | None = None) -> dict:
         """찾기(analyze) 또는 고친 결과 미리 보기(preview)를 따로 실행한다. 진행 상태는 review_get 의 job."""
@@ -667,7 +676,8 @@ def make_handler(studio: Studio):
                     else:
                         self._send(200, found[0].read_bytes(), "application/octet-stream", found[1])
                 elif path == "/api/review":                # 설비 부분 찾기 결과와 진행 상태
-                    self._json(app.review_get((parse_qs(url.query).get("doc") or [""])[0]))
+                    q = parse_qs(url.query)
+                    self._json(app.review_get((q.get("doc") or [""])[0], (q.get("check") or [""])[0] == "1"))
                 elif path.startswith("/review/"):           # 찾은 곳의 캡처(고치기 전 b_, 고친 뒤 a_)
                     doc, _, name = unquote(path)[len("/review/"):].partition("/")
                     png = app.review_image(doc, name)

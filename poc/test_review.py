@@ -159,6 +159,46 @@ class TestReview(unittest.TestCase):
         self.assertTrue((capture_dir(self.dir, self.pid) / "a_f2.png").exists())
         self.assertEqual(load_review(self.dir, self.pid)["preview"]["hwpx"], st["hwpx"])
 
+    def test_check_items_grouped_and_marked_against_claude(self):
+        # 도구 대조(check)를 설비 찾기 창에 합친다(2026-11-23 사용자 요청). 표 차이는 반영 항목 묶음으로 나누고,
+        # Claude 가 같은 절에서 그 설비를 짚었는지 표시한다
+        from plan_review import check_items, mark_claude
+        chk = check_items(self.dir, self.pid)
+        self.assertEqual(chk["note"], "")
+        by = {(i["section"], i["item"], i["kind"]): i["tool_item"] for i in chk["items"]}
+        self.assertEqual(by[("4.3 H/W 구입비", "태블릿 PC", "불일치")], "tables")
+        self.assertEqual(by[("문서 앞부분", "공급기업 표기", "규칙")], "none")              # 도구가 고치지 않는 곳
+        self.assertEqual(by[("4.3 H/W 구입비(B)", "공급기업 표기", "규칙")], "tables")
+        # 실제 결과(Sonnet, 2026-11-23)처럼 "식품 물성 측정기는 일치"라고만 적은 설명은 모델명 규칙을 짚은 것이 아니다
+        claude = [{"section": "4.3 H/W 구입비(B)", "relation": "tool_item", "topic": "H/W 구입비 표",
+                   "issue": "태블릿PC 규격에 케이스 문구 없음(식품 물성 측정기는 일치)", "before": ""},
+                  {"section": "4.3 H/W 구입비(B)", "relation": "reference_only", "topic": "", "issue": "식품 물성 측정기 일치",
+                   "before": ""},
+                  {"section": "2.2 도입예정 장비", "relation": "tool_item", "topic": "", "issue": "데이터 수집장치 수량", "before": ""}]
+        marked = {(i["section"], i["item"], i["kind"]): i["claude"] for i in mark_claude(chk["items"], claude)}
+        self.assertTrue(marked[("4.3 H/W 구입비", "태블릿 PC", "불일치")])                   # 띄어쓰기 무시
+        self.assertFalse(marked[("4.3 H/W 구입비", "식품 물성 측정기", "규칙")])               # 확인만은 짚은 것이 아니다
+        self.assertFalse(marked[("4.3 H/W 구입비", "데이터 수집장치", "규칙")])                # 다른 절에서 짚은 것
+        self.assertFalse(marked[("문서 앞부분", "공급기업 표기", "규칙")])
+
+    def test_preview_with_check_group_only(self):
+        # Claude 가 짚지 않은 표 차이도 도구 대조 묶음(chk:tables)을 골라 고칠 수 있다
+        from plan_review import preview
+        self.analyze()
+        st = preview(self.dir, self.pid, ["chk:tables", "chk:none", "chk:모름"], convert=self.convert)
+        self.assertEqual((st["only"], st["ids"], st["pairs"]), (["tables"], ["chk:tables"], []))
+
+    def test_server_review_includes_check(self):
+        from layout_server import App
+        app = App(self.dir)
+        r = app.review_get(self.pid, check=True)                             # 찾기 전에도 대조 결과를 보인다
+        self.assertIsNone(r["review"])
+        self.assertTrue(r["check"]["items"])
+        self.assertFalse(any(i["claude"] for i in r["check"]["items"]))
+        self.analyze()
+        items = app.review_get(self.pid)["check"]["items"]                    # 찾기 결과가 바뀌면 다시 대조한다
+        self.assertEqual(len(items), len(r["check"]["items"]))
+
     def test_text_fix_runs_before_tool_sentence_rules(self):
         # 표 항목과 함께 고르면 도구의 문장 규칙(설치 하드웨어 목록)이 뒤에 돈다. 검토 문장은 원문 기준으로 먼저 고친다
         from plan_review import preview
@@ -214,6 +254,20 @@ class TestReview(unittest.TestCase):
         self.assertEqual((page, how), (0, "글자"))
         self.assertTrue(320 < rect.y0 < 345 and rect.y1 > 355, rect)     # 여러 줄을 덮는다
 
+    def test_before_capture_stays_on_claude_page_for_pictures(self):
+        # 실제 결과(2026-11-23): 그림 속 글자 "2공장 (기존 구축지)"는 검색되지 않아, 같은 글자가 있는 3쪽 뒤 표를 캡처했다.
+        # 그림·표는 Claude 가 본 쪽에서만 찾고, 없으면 알려 준 범위를 쓴다. 고친 뒤 캡처(window=None)는 지금처럼 넓게 찾는다
+        from plan_review import locate, page_window
+        d = pymupdf.open()
+        for _ in range(4):
+            d.new_page(width=595, height=842)
+        d[3].insert_text((72, 100), "2공장 (기존 구축지) 데이터 집계표", fontname="korea", fontsize=10)
+        pic = {"page": 1, "kind": "picture", "region": [0.1, 0.1, 0.9, 0.6]}
+        self.assertEqual(page_window(pic), 0)
+        self.assertEqual(locate(d, pic, "2공장 (기존 구축지)", page_window(pic))[::2], (0, "위치"))
+        self.assertEqual(locate(d, pic, "2공장 (기존 구축지)")[::2], (3, "글자"))
+        self.assertEqual(page_window({"kind": "text"}), 1)
+
     def test_locate_ignores_spacing_difference(self):
         # 설비명은 띄어쓰기만 다를 수 있다(문서 "식품 물성 측정기", 인용 "식품물성측정기"). search_for 는 띄어쓰기를 맞춰야 찾는다
         from plan_review import locate
@@ -266,6 +320,9 @@ class TestReview(unittest.TestCase):
             self.assertEqual((plan_review.model_name(), plan_review.backend()), ("claude-haiku-4-5", "api"))
             self.analyze()
             self.assertEqual(self.client.sent["model"], "claude-haiku-4-5")
+        # 설정이 없으면 기본 모델(2026-11-23 사용자 결정: Sonnet 5.5)과 CLI 방식
+        with mock.patch.object(plan_review, "ENV_FILE", self.dir / "없음.env"), mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual((plan_review.model_name(), plan_review.backend()), ("claude-sonnet-5-5", "cli"))
 
     def test_missing_key_is_explained(self):
         import os

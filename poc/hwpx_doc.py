@@ -8,7 +8,9 @@ HWPX는 zip 안에 OWPML XML이 들어 있는 형식이다.
 from __future__ import annotations
 
 import copy
+import io
 import re
+import time
 import zipfile
 from dataclasses import dataclass, field
 
@@ -345,14 +347,19 @@ class FormulaError(ValueError):
     pass
 
 
-def eval_formula(expr: str, value_at, cur_row: int, cur_col: int) -> float:
+DIRECTIONS = ("ABOVE", "BELOW", "LEFT", "RIGHT")
+
+
+def eval_formula(expr: str, value_at, cur_row: int, cur_col: int, size: tuple[int, int] | None = None) -> float:
     """한글 표 계산식을 계산한다.
 
     지원: 셀 참조(A1, ?3 처럼 ?는 현재 열/행), 범위(A1:B3), 함수 SUM·AVG·AVERAGE·PRODUCT·MIN·MAX,
-    사칙연산과 괄호. value_at(row, col) 은 0부터 세는 위치의 숫자를 돌려준다.
+    함수 인자의 방향(ABOVE·BELOW·LEFT·RIGHT: 같은 열의 위·아래 또는 같은 행의 왼쪽·오른쪽 칸 전부, 정부일반형 양식이 쓴다),
+    사칙연산과 괄호. value_at(row, col) 은 0부터 세는 위치의 숫자를 돌려준다. size(행 수, 열 수)는 방향 인자에 필요하다.
     """
     src = expr.strip().lstrip("=")
-    toks = re.findall(r"[A-Z]+\(|[A-Z?]+[0-9?]+(?::[A-Z?]+[0-9?]+)?|\d+(?:\.\d+)?|[-+*/(),]", src.upper())
+    toks = re.findall(r"ABOVE|BELOW|LEFT|RIGHT|[A-Z]+\(|[A-Z?]+[0-9?]+(?::[A-Z?]+[0-9?]+)?|\d+(?:\.\d+)?|[-+*/(),]",
+                      src.upper())
     if "".join(toks) != src.upper().replace(" ", ""):
         raise FormulaError(f"해석할 수 없는 계산식: {expr}")
     pos = 0
@@ -369,6 +376,16 @@ def eval_formula(expr: str, value_at, cur_row: int, cur_col: int) -> float:
             return [value_at(r, c) for r in range(min(r1, r2), max(r1, r2) + 1)
                     for c in range(min(c1, c2), max(c1, c2) + 1)]
         return [value_at(*ref(tok))]
+
+    def direction(tok):
+        if size is None:
+            raise FormulaError(f"표 크기를 모르고 방향 인자를 계산할 수 없습니다: {expr}")
+        rows, cols = size
+        cells = {"ABOVE": [(r, cur_col) for r in range(cur_row)],
+                 "BELOW": [(r, cur_col) for r in range(cur_row + 1, rows)],
+                 "LEFT": [(cur_row, c) for c in range(cur_col)],
+                 "RIGHT": [(cur_row, c) for c in range(cur_col + 1, cols)]}[tok]
+        return [value_at(r, c) for r, c in cells]
 
     def peek():
         return toks[pos] if pos < len(toks) else None
@@ -402,7 +419,10 @@ def eval_formula(expr: str, value_at, cur_row: int, cur_col: int) -> float:
             fn, args = t[:-1], []
             while peek() != ")":
                 a = peek()
-                if re.fullmatch(r"[A-Z?]+[0-9?]+(:[A-Z?]+[0-9?]+)?", a or ""):
+                if a in DIRECTIONS:
+                    take()
+                    args += direction(a)
+                elif re.fullmatch(r"[A-Z?]+[0-9?]+(:[A-Z?]+[0-9?]+)?", a or ""):
                     take()
                     args += values(a)
                 else:
@@ -466,7 +486,8 @@ def recalc_table(table: "Table", apply: bool = True, cols: set[int] | None = Non
         changed = False
         for c in fcells:
             prm = formula_params(c.formula)
-            v = eval_formula(prm.get("Formula") or "", lambda r, k: vals.get((r, k), 0.0), c.row, c.col)
+            v = eval_formula(prm.get("Formula") or "", lambda r, k: vals.get((r, k), 0.0), c.row, c.col,
+                             (table.rows, table.cols))
             if results.get((c.row, c.col)) != v:
                 results[(c.row, c.col)] = v
                 vals[(c.row, c.col)] = v
@@ -807,6 +828,62 @@ class HwpxDoc:
         return None
 
     # ---------- 쓰기 ----------
+    def add_picture_after(self, pic, payload: bytes, size: tuple[int, int], tag: str, note: str = ""):
+        """pic 이 든 문단 바로 뒤에 새 문단을 만들어 그림(PNG payload)을 하나 더 넣는다. 새 hp:pic 을 돌려준다.
+
+        표준 초안 양식에 그림 자리(예: 범례)를 미리 만들 때 쓴다. 그림 틀 모양(글자처럼 취급, 여백 등)은 pic 을 따르고,
+        크기 size(HWPUNIT 가로, 세로)와 그림 파일만 바꾼다. 그림 설명문 첫 줄에 tag 를 남긴다.
+        """
+        from PIL import Image
+        with Image.open(io.BytesIO(payload)) as im:
+            px_w, px_h = im.size
+        dim_w, dim_h = px_w * 75, px_h * 75                    # 96 dpi 화소 -> HWPUNIT(1/7200 인치)
+        ids = {it.get("id") for it in self.manifest.iter("{%s}item" % NS["opf"])}
+        n = 1
+        while f"image{n}" in ids or f"BinData/image{n}.png" in self.data:
+            n += 1
+        ref, href = f"image{n}", f"BinData/image{n}.png"
+        old = next(it for it in self.manifest.iter("{%s}item" % NS["opf"])
+                   if it.get("id") == pic.find(".//hc:img", NS).get("binaryItemIDRef"))
+        item = copy.deepcopy(old)
+        item.set("id", ref), item.set("href", href), item.set("media-type", "image/png")
+        old.addnext(item)
+        self.data[href] = payload
+        info = zipfile.ZipInfo(href, date_time=time.localtime()[:6])
+        info.compress_type = zipfile.ZIP_DEFLATED
+        self.infos.append(info)
+        self.data["Contents/content.hpf"] = XML_DECL + etree.tostring(self.manifest, encoding="UTF-8")
+
+        p = next(pic.iterancestors(HP + "p"))
+        new_p = copy.deepcopy(p)
+        new_pic = new_p.find(".//hp:pic", NS)
+        run = new_pic.getparent()
+        for r in new_p.findall("hp:run", NS):                 # 그림만 남긴다(글자·다른 개체는 빼고)
+            if r is not run:
+                new_p.remove(r)
+        for child in list(run):
+            if child is not new_pic:
+                run.remove(child)
+        drop_lineseg(new_p)
+        uid = str(int(time.time() * 1000) % 2_000_000_000)
+        new_pic.set("id", uid), new_pic.set("instid", str(int(uid) // 2 + 1))
+        w, h = size
+        new_pic.find("hp:offset", NS).attrib.update(dict(x="0", y="0"))
+        for tag_name in ("hp:orgSz", "hp:curSz"):
+            new_pic.find(tag_name, NS).attrib.update(dict(width=str(w), height=str(h)))
+        new_pic.find("hp:sz", NS).attrib.update(dict(width=str(w), height=str(h)))
+        ri = new_pic.find("hp:renderingInfo", NS)
+        for m in ri:
+            m.attrib.update(dict(e1="1", e2="0", e3="0", e4="0", e5="1", e6="0"))
+        for k, (x, y) in enumerate(((0, 0), (w, 0), (w, h), (0, h))):
+            new_pic.find(f"hp:imgRect/hc:pt{k}", NS).attrib.update(dict(x=str(x), y=str(y)))
+        new_pic.find("hp:imgClip", NS).attrib.update(dict(left="0", top="0", right=str(dim_w), bottom=str(dim_h)))
+        new_pic.find("hp:imgDim", NS).attrib.update(dict(dimwidth=str(dim_w), dimheight=str(dim_h)))
+        new_pic.find(".//hc:img", NS).set("binaryItemIDRef", ref)
+        set_picture_tag(new_pic, tag, note)
+        p.addnext(new_p)
+        return new_pic
+
     def replace_bin(self, href: str, payload: bytes) -> None:
         if href not in self.data:
             raise KeyError(href)

@@ -884,6 +884,12 @@ async function main() {
     const items = await evaluate(`[...document.querySelectorAll("#syncItems li")].map((li) => [li.dataset.key, li.querySelector("input").checked, !!li.querySelector("img")])`);
     const lay = items.find((x) => x[0].startsWith("layout:"));
     if (!items.find((x) => x[0] === "tables")[1] || !lay || lay[1] || !lay[2]) throw new Error("처음 반영 항목: " + JSON.stringify(items));
+    // 반영 전 점검(명령줄 check 와 같은 점검)을 반영 항목 아래에 보인다
+    const head = await evaluate("document.getElementById('syncCheckHead').textContent");
+    const nCheck = await evaluate("document.querySelectorAll('#syncCheck li').length");
+    if (!/^반영 전 점검/.test(head) || !nCheck) throw new Error("반영 전 점검: " + head + " / " + nCheck);
+    await evaluate("document.getElementById('syncCheckHead').scrollIntoView(); 0");
+    await shot("_sync");
     await until(`document.querySelector('#syncItems li[data-key="${lay[0]}"] img').naturalWidth > 0`, "바꿀 그림 보기");
     await evaluate(`document.querySelector('#syncItems li[data-key="${lay[0]}"] input').click(); 0`);
     await evaluate("document.getElementById('syncPdf').checked = false; document.getElementById('syncCt').checked = false; document.getElementById('syncRun').click(); 0");
@@ -898,6 +904,8 @@ async function main() {
     if (!res.ok || !(res.headers.get("content-disposition") || "").startsWith("attachment") || body[0] !== 0x50 || body[1] !== 0x4b) throw new Error("결과 문서 내려받기: " + res.status);
     const count = await evaluate("document.getElementById('syncCount').textContent");
     if (!/^변경 \d+건$/.test(count)) throw new Error("변경 건수 표시: " + count);
+    const budget = await evaluate(`[...document.querySelectorAll("#syncBudget tbody tr")].map((tr) => [...tr.cells].map((td) => td.textContent))`);
+    if (!budget.some((r) => r[0] === "4.1 총사업비(천원)" && r[1] === r[2])) throw new Error("사업비 표: " + JSON.stringify(budget));
     const notes = await evaluate(`[...document.querySelectorAll("#syncNotes li")].map((li) => li.textContent)`);
     if (!notes.some((x) => x.includes("설치 위치도 그림을 다시 그렸습니다"))) throw new Error("알림: " + notes.join(" | "));
     // 같은 원본으로 다시 열면 반영할 수 있는 항목과 확인한 그림이 모두 미리 골라진다(지난 반영과 비교하지 않는다)
@@ -919,6 +927,14 @@ async function main() {
     const rows = await evaluate(`[...document.querySelectorAll("#rvList li")].map((li) => { const c = li.querySelector("input");
       return [c.value, c.checked, c.disabled, li.textContent.includes("PDF 23쪽")]; })`);
     if (JSON.stringify(rows[0]) !== '["f1",true,false,true]' || !rows[1][2]) throw new Error("찾은 곳: " + JSON.stringify(rows));
+    // 도구 대조(check): 시험 자료는 4.3 표 차이(고를 수 있음)와 공급기업 표기 참고(고칠 수 없음) 두 묶음이다
+    await until("document.querySelectorAll('#rvCheck > li').length === 2", "도구 대조");
+    const groups = await evaluate(`[...document.querySelectorAll("#rvCheck > li")].map((li) => { const c = li.querySelector("input");
+      return [c.value, c.checked, c.disabled, li.querySelectorAll(".only").length > 0]; })`);
+    if (JSON.stringify(groups) !== '[["chk:tables",true,false,true],["chk:none",false,true,false]]')
+      throw new Error("도구 대조: " + JSON.stringify(groups));
+    await evaluate("document.getElementById('rvCheck').scrollIntoView(); 0");
+    await shot("_review");
     await until("[...document.querySelectorAll('#rvList img, #rvPairs img')].every((i) => i.naturalWidth > 0)", "캡처 그림");
     if (await evaluate("document.getElementById('rvPreview').hidden || document.querySelectorAll('#rvPairs .pair img').length !== 2"))
       throw new Error("고치기 전후 그림이 없습니다");

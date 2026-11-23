@@ -1,0 +1,124 @@
+"""양식 설정(form_config) 테스트: 설정 읽기, 표 찾기, 다른 사업 문서(정부일반형)에서 설정만으로 표를 찾는지.
+
+실행: python -m unittest test_form_config   (poc 폴더에서)
+통합 테스트는 samples/dulpul/plan_v4.hwpx(정부일반형 2026 문서 사본)가 있을 때만 실행된다.
+"""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from equipment import Equipment, Project
+from form_config import DEFAULT_FORM, FormError, attach, find_table, form_of, heading, load_form, open_doc, preset_names
+from hwpx_doc import norm as norm_
+
+SAMPLES = Path(__file__).resolve().parent.parent / "samples"
+DULPUL = SAMPLES / "dulpul" / "plan_v4.hwpx"
+
+
+class TestLoadForm(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def write(self, data):
+        (self.dir / "form.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def test_default_without_file(self):
+        self.assertEqual(load_form(self.dir), DEFAULT_FORM)
+        self.assertEqual(load_form(None)["headings"]["t22"], "도입예정 장비 세부내역")
+
+    def test_base_preset_then_own_values(self):
+        self.assertIn("정부일반형_2026", preset_names())
+        self.write({"base": "정부일반형_2026", "headings": {"t44": "N/W 구축비(D)"}})
+        form = load_form(self.dir)
+        self.assertEqual(form["name"], "정부일반형 2026")
+        self.assertEqual(form["headings"]["plan_table"], "데이터 집계 포인트")      # 사업별 설정
+        self.assertEqual(form["headings"]["t44"], "N/W 구축비(D)")                 # 고객사 설정이 덮어씀
+        self.assertEqual(form["headings"]["t22"], DEFAULT_FORM["headings"]["t22"])  # 나머지는 기본값
+        self.assertEqual(form["plan_columns"], {"equipment": "", "device": "장비"})
+        self.assertEqual(DEFAULT_FORM["plan_columns"]["device"], "디바이스")         # 기본값은 바뀌지 않는다
+
+    def test_errors(self):
+        self.write({"base": "없는 양식"})
+        with self.assertRaises(FormError):
+            load_form(self.dir)
+        self.write({"headings": {"t99": "x"}})
+        with self.assertRaises(FormError):
+            load_form(self.dir)
+        (self.dir / "form.json").write_text("{", encoding="utf-8")
+        with self.assertRaises(FormError):
+            load_form(self.dir)
+
+    def test_form_of_and_heading(self):
+        class Doc:
+            def __init__(self):
+                self.asked = []
+
+            def table_after(self, h):
+                self.asked.append(h)
+                return "표" if h == "S/W 개발비" else None
+        d = Doc()
+        self.assertIs(form_of(d), DEFAULT_FORM)                    # 설정이 붙지 않으면 기본값
+        self.assertEqual(find_table(d, "t42"), "표")                # 제목 목록은 앞에서부터 찾는다
+        self.assertEqual(d.asked, ["S/W 구입·개발비", "S/W 개발비"])
+        attach(d, {**DEFAULT_FORM, "headings": {**DEFAULT_FORM["headings"], "layout": "설치 위치"}})
+        self.assertEqual(heading(d, "layout"), "설치 위치")
+
+
+@unittest.skipUnless(DULPUL.exists(), "samples/dulpul/plan_v4.hwpx(정부일반형 문서 사본)가 있어야 합니다")
+class TestGovernmentForm(unittest.TestCase):
+    """정부일반형 2026 문서: 설정 파일만으로 설비 표와 수집 표를 모두 찾는다."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory()
+        cls.dir = Path(cls._tmp.name)
+        (cls.dir / "form.json").write_text(json.dumps({"base": "정부일반형_2026"}), encoding="utf-8")
+        cls.doc = open_doc(DULPUL, cls.dir)
+        cls.plain = open_doc(DULPUL, None)                     # 설정 없음(제조AI특화 기본값)
+        cls.prj = Project("들풀", "정부일반형", ["보관", "세척"], [
+            Equipment("col", "데이터 수집장치", unit_price=2500000, qty_new={"세척": 7}),
+            Equipment("tab", "태블릿 PC", unit_price=600000, qty_new={"보관": 6})])
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def test_equipment_tables_found_and_read(self):
+        from checker import check_all
+        findings = check_all(self.doc, self.prj)                 # 표 계산식 =SUM(ABOVE) 도 읽는다
+        self.assertFalse([f for f in findings if f.field == "표"], "표를 찾지 못한 절이 있습니다")
+        for key in ("t16", "t22", "t43", "t44", "t41"):
+            self.assertIsNotNone(find_table(self.doc, key), key)
+        from sync import budget_summary
+        self.assertEqual([k for k, _ in budget_summary(self.doc)][-1], "4.2 할인(원)")
+
+    def test_two_level_process_header(self):
+        """2.2 공정 머리글이 두 단(2F 식용란 공정 > 입고·세척…)이면 아래 단의 공정을 읽는다. 한 단 표는 이전과 같다."""
+        from checker import _header_cols, process_cols
+        procs = process_cols(find_table(self.doc, "t22"))
+        self.assertEqual((procs["입고"], procs["세척"], procs["사무실"], procs["합계"]), (2, 6, 18, 20))
+        self.assertNotIn(norm_("2F 식용란 공정"), procs)
+        pulip = SAMPLES / "pulip" / "plan_v5.hwpx"
+        if pulip.exists():
+            t = find_table(open_doc(pulip, None), "t22")
+            self.assertEqual(process_cols(t), {k: v for k, v in _header_cols(t, 1).items() if k})
+
+    def test_plan_table_columns_follow_form(self):
+        from collection import check_collection_doc, group_label, normalize
+        col = normalize({"groups": [{"id": "g1", "collector": "col", "process": "세척", "targets": []},
+                                    {"id": "g2", "collector": "센서 허브", "process": "보관", "targets": []}]})
+        found = [m for m in check_collection_doc(self.doc, self.prj, col) if m.startswith("[2.7.3]")]
+        self.assertEqual(found, [
+            f"[2.7.3] 수집 그룹 '{group_label(self.prj, col['groups'][1])}'에 해당하는 행(디바이스 '센서 허브')이 없습니다",
+            "[2.7.3] 표에 있는 '태블릿 PC'이(가) 수집 구성에 없습니다"])   # '장비' 열(수집 장치)에서 찾은 데이터 수집장치는 알리지 않는다
+        plain = [m for m in check_collection_doc(self.plain, self.prj, col) if m.startswith("[2.7.3]")]
+        self.assertEqual(plain, ["[2.7.3] 'AI 제조데이터 수집' 다음의 표를 찾지 못했습니다"])   # 설정이 없으면 찾지 못한다
+
+
+if __name__ == "__main__":
+    unittest.main()

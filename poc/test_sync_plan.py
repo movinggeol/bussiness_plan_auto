@@ -50,6 +50,8 @@ class TestSyncPlan(unittest.TestCase):
         self.assertEqual((items["layout:d1"]["picture"]["how"], items["layout:d1"]["check"]), ("위치", False))
         self.assertNotEqual(items["layout:d1"]["picture"]["href"], items["legend"]["picture"]["href"])   # 범례 그림을 설치 위치도 자리로 잡지 않는다
         self.assertFalse(items["hw"]["available"])                                    # 수집 구성이 없다
+        self.assertEqual(r["findings_note"], "")                                     # 반영 전 점검(명령줄 check 와 같은 점검)
+        self.assertTrue(any("공급기업 표기" in f for f in r["findings"]))
 
     def test_only_selected_items_change_and_state_follows(self):
         src = HwpxDoc(str(self.src))

@@ -10,7 +10,8 @@ import difflib
 import re
 from dataclasses import dataclass
 
-from equipment import SUPPLIER, Project, spec_core
+from equipment import SUPPLIER, Project, money, spec_core
+from form_config import find_table
 from hwpx_doc import HP, HwpxDoc, Table, cell_number, norm, para_text, recalc_table
 
 MODEL_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9][A-Za-z0-9\-]*")
@@ -29,6 +30,12 @@ class Finding:
         return f"[{self.kind}] {self.section} | {self.item} | {self.field}: 문서={self.doc!r} 기준={self.expected!r}"
 
 
+def _written(won: float, unit: str) -> float:
+    """반영(sync)이 문서에 쓰는 값(소수 둘째 자리 반올림)을 숫자로. 대조는 이 값과 비교한다.
+    반올림 전 값과 비교하면 경계 값에서 거짓 차이가 났다(2026-11-23, 1.6 135,000원: 문서 '0.14', 기준 0.135)."""
+    return cell_number(money(int(round(won)), unit, 2))
+
+
 def _num_eq(a: float, b: float) -> bool:
     return abs(a - b) < 0.005
 
@@ -39,6 +46,24 @@ def _fmt(v: float) -> str:
 
 def _header_cols(table: Table, row: int) -> dict[str, int]:
     return {norm(c.text): c.col for c in table.cells() if c.row == row}
+
+
+def process_cols(table: Table) -> dict[str, int]:
+    """2.2 표의 공정 이름(띄어쓰기 무시) -> 그 공정의 '신규' 열. 공정 이름은 '신규·기존' 줄 바로 위 칸(병합 칸 포함)에서 읽는다.
+
+    풀잎라인(제조AI특화)은 공정 머리글이 한 단이고, 정부일반형은 '2F 식용란 공정 > 입고·세척…'처럼 두 단이다.
+    두 단이면 아래 단(실제 공정)을 읽는다. '신규' 머리글이 없는 표는 둘째 줄(1행)의 글자로 찾는다."""
+    cells = table.cells()
+    new_cells = [c for c in cells if norm(c.text) == "신규"]
+    if not new_cells:
+        return _header_cols(table, 1)
+    k = min(c.row for c in new_cells)
+    out = {}
+    for c in (c for c in new_cells if c.row == k):
+        above = [h for h in cells if h.row <= k - 1 < h.row + h.rowspan and h.col <= c.col < h.col + h.colspan]
+        if above:
+            out[norm(max(above, key=lambda h: h.row).text)] = c.col
+    return out
 
 
 def _row_by_name(table: Table, name_col: int, first_row: int) -> dict[str, int]:
@@ -80,11 +105,15 @@ def _formula_findings(section: str, table: Table) -> list[Finding]:
 
 def check_22(doc: HwpxDoc, prj: Project) -> list[Finding]:
     sec = "2.2 도입예정 장비 세부내역"
-    t = doc.table_after("도입예정 장비 세부내역")
+    t = find_table(doc, "t22")
     if t is None:
         return [Finding(sec, "-", "표", "없음", "있어야 함", "문서에 없음")]
+    from table_layout import read_22
+    lay = read_22(t)                     # 표 구조를 확실히 읽지 못하면 칸 단위 대조를 하지 않는다(거짓 차이 방지)
+    if not lay.ok:
+        return [Finding(sec, "-", "표 구조", "읽지 못함", lay.reason, "구조")]
     top = _header_cols(t, 0)
-    proc_row = _header_cols(t, 1)
+    proc_row = process_cols(t)
     price_col = next(c for k, c in top.items() if "단가" in k)
     amount_col = next(c for k, c in top.items() if "추정금액" in k)
     out = []
@@ -98,8 +127,9 @@ def check_22(doc: HwpxDoc, prj: Project) -> list[Finding]:
         if r is None:
             out.append(Finding(sec, e.name, "행", "없음", "있어야 함", "문서에 없음"))
             continue
-        checks = [("추정단가(만원)", price_col, e.unit_price / 10_000),
-                  ("추정금액(만원)", amount_col, e.amount / 10_000)]
+        price = e.unit_price if e.new_total else 0    # 기존 수량만 있는 설비는 단가 0(sync_22, 2026-11-23 결정)
+        checks = [("추정단가(만원)", price_col, _written(price, "만원")),
+                  ("추정금액(만원)", amount_col, _written(e.amount, "만원"))]
         for p in prj.processes + ["합계"]:
             c0 = proc_row.get(norm(p))
             if c0 is None:
@@ -118,14 +148,15 @@ def check_22(doc: HwpxDoc, prj: Project) -> list[Finding]:
 
 def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:
     sec = "4.3 H/W 구입비"
-    t = doc.table_after("H/W 구입비(B)")
+    t = find_table(doc, "t43")
     if t is None:
         return [Finding(sec, "-", "표", "없음", "있어야 함", "문서에 없음")]
     h = _header_cols(t, 0)
     col = {k: next(c for kk, c in h.items() if kk.startswith(k)) for k in ("품명", "규격", "단가", "수량", "소계")}
     rows = _row_by_name(t, col["품명"], 1)
     out = []
-    for e in prj.hw_items:
+    owned = {norm(e.name) for e in prj.hw_items if not e.new_total}     # 기존 수량만 있는 설비: 구입비가 아니므로 넣지 않는다(sync_43)
+    for e in (e for e in prj.hw_items if e.new_total):
         r = rows.pop(norm(e.name), None)
         if r is None:
             out.append(Finding(sec, e.name, "행", "없음", "있어야 함", "문서에 없음"))
@@ -141,7 +172,7 @@ def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:
         if doc_group != norm(e.group) or doc_sub != norm(e.subgroup):
             out.append(Finding(sec, e.name, "구분", f"{g0.text.strip()}/{doc_sub}", f"{e.group}/{e.subgroup}", "불일치"))
         spec = t.cell(r, col["규격"]).text
-        diff = _spec_diff(spec_core(spec), spec_core(e.spec))
+        diff = _spec_diff(spec_core(spec), spec_core(e.spec)) if e.spec.strip() else None   # 기준정보 규격이 비면 문서 규격을 둔다(sync_43)
         if diff:
             out.append(Finding(sec, e.name, "규격", diff, e.source, "불일치"))
         if e.model and norm(e.model) not in norm(spec):
@@ -152,7 +183,8 @@ def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:
     for k, r in rows.items():
         if k.startswith("합계"):
             continue
-        out.append(Finding(sec, t.cell(r, col["품명"]).text.strip(), "행", "있음", "마스터에 없음", "문서에만 있음"))
+        why = "기존 설비(신규 수량 없음)" if k in owned else "마스터에 없음"
+        out.append(Finding(sec, t.cell(r, col["품명"]).text.strip(), "행", "있음", why, "문서에만 있음"))
     total = next((c for c in t.cells() if norm(c.text).startswith("합계")), None)
     if total is not None:
         got = t.cell(total.row, col["소계"]).text.strip()
@@ -163,7 +195,7 @@ def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:
 
 def check_44(doc: HwpxDoc, prj: Project) -> list[Finding]:
     sec = "4.4 N/W 구축비"
-    t = doc.table_after("N/W 구축비")
+    t = find_table(doc, "t44")
     if t is None:
         return [] if not prj.nw_items else [Finding(sec, "-", "표", "없음", "있어야 함", "문서에 없음")]
     out = []
@@ -192,7 +224,7 @@ def check_44(doc: HwpxDoc, prj: Project) -> list[Finding]:
 
 def check_16(doc: HwpxDoc, prj: Project) -> list[Finding]:
     sec = "1.6 SW·HW 보유현황 (HW 칸)"
-    t = doc.table_after("SW, HW 보유현황")
+    t = find_table(doc, "t16")
     if t is None:
         return [Finding(sec, "-", "표", "없음", "있어야 함", "문서에 없음")]
     h = _header_cols(t, 1)
@@ -209,7 +241,7 @@ def check_16(doc: HwpxDoc, prj: Project) -> list[Finding]:
         if (e.new_total > 0) != (mark == "√"):
             out.append(Finding(sec, e.name, "신규 도입", mark, "√" if e.new_total else "", "불일치"))
         got = t.cell(r, amt_col).text.strip()
-        if not _num_eq(cell_number(got), e.amount / 1_000_000):
+        if not _num_eq(cell_number(got), _written(e.amount, "백만원")):
             out.append(Finding(sec, e.name, "추정금액(백만원)", got, _fmt(e.amount / 1_000_000), "불일치"))
     return out
 
@@ -245,3 +277,22 @@ def check_all(doc: HwpxDoc, prj: Project) -> list[Finding]:
     """띄어쓰기만 다른 설비명은 같은 설비로 보며 보고하지 않는다(사용자 결정)."""
     return (check_16(doc, prj) + check_22(doc, prj) + check_43(doc, prj) + check_44(doc, prj)
             + check_rules(doc))
+
+
+def doc_check(doc: HwpxDoc, prj: Project, project_dir) -> tuple[list[Finding], list[str]]:
+    """점검 결과를 (표·작성법 규칙의 Finding, 그 밖의 알림 문장)으로 나눠 돌려준다. 설비 찾기 창이 표 차이를 따로 다룬다.
+    알림: 수집 구성이 있으면 구성 자체와 2.7.3·1.4·2.8 대조, 단가 0원 설비, H/W 견적서(엑셀)와 다른 곳."""
+    from collection import check_collection, check_collection_doc, load_collection
+    from equipment import quote_fixes, zero_price_notes
+    col = load_collection(project_dir)
+    return (check_all(doc, prj),
+            [f"[수집 구성] {m}" for m in check_collection(prj, col)]
+            + [f"[수집 구성] {m}" for m in check_collection_doc(doc, prj, col)]
+            + [f"[기준정보] {m}" for m in zero_price_notes(prj)]
+            + [f"[견적서] {m}" for m in quote_fixes(project_dir, prj)])
+
+
+def doc_findings(doc: HwpxDoc, prj: Project, project_dir) -> list[str]:
+    """명령줄 check 와 화면의 '반영 전 점검'이 함께 쓰는 점검 결과(문장). 내용은 doc_check 와 같다."""
+    found, notes = doc_check(doc, prj, project_dir)
+    return [str(f) for f in found] + notes

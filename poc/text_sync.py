@@ -11,9 +11,10 @@ import re
 
 from checker import MODEL_TOKEN_RE, _heading_of
 from equipment import Project
+from form_config import find_table
 from hwpx_doc import HP, HwpxDoc, norm, para_text, replace_in_paragraph
 
-OWNED_TABLE_KEYS = ("SW, HW 보유현황", "도입예정 장비 세부내역", "H/W 구입비(B)", "N/W 구축비", "4.1 총괄")
+OWNED_TABLE_KEYS = ("t16", "t22", "t43", "t44", "t41")   # 설비 담당 표(양식 설정 form_config 의 이름)
 # 설비 구성이 바뀌면 고쳐야 하는 그림이 있는 절. 뒤의 셋은 다른 담당(양재혁 님) 절로 알리기만 한다
 # (2.5 AI 통합시스템 구성도·기존 시스템과의 통합 계획에 수집장치·Edge PC·PLC, 2.9 기능구성도에 "설비 데이터" 모듈이 나온다).
 PICTURE_SECTIONS = ("HW 구성도", "주요 장비 설치 위치도", "데이터 집계 포인트", "표준연계",
@@ -34,7 +35,7 @@ def scan_paragraphs(doc: HwpxDoc):
         if any("수정전후대비표" in norm(para_text(p)) for p in root.iter(HP + "p")):
             skip.update(root.iter(HP + "p"))
     for key in OWNED_TABLE_KEYS:
-        t = doc.table_after(key)
+        t = find_table(doc, key)
         if t is not None:
             skip.update(t.tbl.iter(HP + "p"))
     return [p for _, p in doc.iter_paragraphs() if p not in skip]

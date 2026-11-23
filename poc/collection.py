@@ -25,7 +25,7 @@ collection.json (프로젝트 폴더에 둔다)
      "data": ["가동 시간"], "data_type": "수치 계측값", "cycle": "1분"
   }],
   "pictures": {"침지조": "images/침지조.png"},      자유 글자 설비의 그림(선택). 마스터 설비는 마스터의 그림을 쓴다
-  "headings": {"plan_table": "AI 제조데이터 수집"}, 문서에서 장을 찾는 글자(선택). 다른 사업 양식에서 바꾼다(DEFAULT_HEADINGS)
+  "headings": {"plan_table": "AI 제조데이터 수집"}, 문서에서 장을 찾는 글자(선택). 양식 설정(form.json, form_config) 위에 덮어쓴다
   "renamed": {"침지기": "침지조"}                   표기 통일(선택): 문서의 이전 표기 -> 통일한 표기. 2.1 을 다시 그리면
                                                   변경 내역에 알리고, 본문에 이전 표기가 남아 있으면 알린다(고치지 않는다)
 }
@@ -37,6 +37,7 @@ import re
 from pathlib import Path
 
 from equipment import Equipment, Project, atomic_write
+from form_config import DEFAULT_FORM, form_of
 from hwpx_doc import HP, HwpxDoc, Table, norm, para_text
 
 COLLECTION_FILE = "collection.json"
@@ -52,14 +53,10 @@ ID_RE = re.compile(r"[A-Za-z0-9_\-]{1,20}")
 TEXT_MAX, LIST_MAX, GROUPS_MAX, UPPER_MAX = 60, 40, 30, 6
 COLLECT_VALUES = ("자동", "반자동", "수동")     # 1.4 표의 데이터 수집 값
 
-# 문서에서 장을 찾는 글자(띄어쓰기 무시). 다른 사업 양식은 collection.json 의 headings 로 바꾼다.
-DEFAULT_HEADINGS = {
-    "hw": "HW 구성도",                      # 2.1 HW 구성도(그림)
-    "collect": "데이터 집계 포인트",          # 2.7.1 데이터 집계 포인트(그림)
-    "plan_table": "AI 제조데이터 수집",       # 2.7.3 (계획) AI 제조데이터 수집·가공·처리·구축 방안(표)
-    "goal_table": "주요 공정별 스마트",        # 1.4 주요 공정별 스마트化 추진 목표(표)
-    "standard": "표준연계",                  # 2.8 표준연계
-}
+# 문서에서 장을 찾는 글자(띄어쓰기 무시). 기본값과 사업별 값은 양식 설정(form_config)에 있고,
+# 고객사의 collection.json 의 headings 가 있으면 그 위에 덮어쓴다(이전 방식 유지).
+HEADING_KEYS = ("hw", "collect", "plan_table", "goal_table", "standard")
+DEFAULT_HEADINGS = {k: DEFAULT_FORM["headings"][k] for k in HEADING_KEYS}
 
 
 class CollectionError(ValueError):
@@ -71,8 +68,10 @@ def empty_collection() -> dict:
             "office": [], "groups": []}
 
 
-def headings(col: dict) -> dict[str, str]:
-    return {**DEFAULT_HEADINGS, **(col.get("headings") or {})}
+def headings(col: dict, doc=None) -> dict[str, str]:
+    """수집 관련 절 제목: 문서의 양식 설정(doc 이 없으면 기본값) 위에 collection.json 의 headings."""
+    base = {k: form_of(doc)["headings"][k] for k in HEADING_KEYS}
+    return {**base, **(col.get("headings") or {})}
 
 
 def load_collection(project_dir: str | Path) -> dict:
@@ -371,21 +370,27 @@ def _filled_grid(t: Table) -> list[list[str]]:
 
 
 def _plan_table_findings(doc: HwpxDoc, prj: Project, col: dict, key: str) -> list[str]:
-    """2.7.3 표: 수집 그룹마다 '설비 = 대상, 디바이스 = 집계 장치' 행이 있어야 한다. 표에만 있는 마스터 설비도 알린다."""
+    """2.7.3 표: 수집 그룹마다 '설비 = 대상, 디바이스 = 집계 장치' 행이 있어야 한다. 표에만 있는 마스터 설비도 알린다.
+
+    열 머리글은 양식 설정의 plan_columns 를 따른다. 대상 설비 열이 없는 양식(정부일반형 2.5: '장비' 열이 수집 장치)은
+    집계 장치 행만 본다."""
     t = doc.table_after(key)
     if t is None:
         return [f"[2.7.3] '{key}' 다음의 표를 찾지 못했습니다"]
+    pc = form_of(doc)["plan_columns"]
+    eq_h, dev_h = norm(pc["equipment"]), norm(pc["device"])
+    need = {h for h in (eq_h, dev_h) if h}
     grid = _filled_grid(t)
-    head = next((i for i, row in enumerate(grid) if {"설비", "디바이스"} <= {norm(c) for c in row}), None)
+    head = next((i for i, row in enumerate(grid) if need <= {norm(c) for c in row}), None)
     if head is None:
-        return [f"[2.7.3] 표에서 '설비'·'디바이스' 머리글을 찾지 못했습니다"]
+        return [f"[2.7.3] 표에서 '" + "'·'".join(h for h in (pc["equipment"], pc["device"]) if h) + "' 머리글을 찾지 못했습니다"]
     cols = {norm(c): k for k, c in enumerate(grid[head])}
-    rows = [(norm(r[cols["설비"]]), norm(r[cols["디바이스"]])) for r in grid[head + 1:]]
+    rows = [(norm(r[cols[eq_h]]) if eq_h else "", norm(r[cols[dev_h]]) if dev_h else "") for r in grid[head + 1:]]
     out = []
     for g in col["groups"]:
         dev_name = display_name(prj, g["collector"])
         dev = norm(dev_name)
-        targets = [] if g["manual"] else [display_name(prj, t) for t in g["targets"]]
+        targets = [] if g["manual"] or not eq_h else [display_name(prj, t) for t in g["targets"]]
         if not targets and not any(d == dev for _, d in rows):
             out.append(f"[2.7.3] 수집 그룹 '{group_label(prj, g)}'에 해당하는 행(디바이스 '{dev_name}')이 없습니다")
         for name in targets:
@@ -460,7 +465,7 @@ def check_collection_doc(doc: HwpxDoc, prj: Project, col: dict) -> list[str]:
     """수집 구성과 문서(2.7.3 표, 1.4 표, 2.8 표준연계)의 어긋남. 문서는 바꾸지 않는다. 그룹이 없으면 빈 목록."""
     if not col["groups"]:
         return []
-    h = headings(col)
+    h = headings(col, doc)
     return (_plan_table_findings(doc, prj, col, h["plan_table"]) + _goal_table_findings(doc, prj, col, h["goal_table"])
             + _standard_findings(doc, prj, col, h["standard"]) + _renamed_findings(doc, col))
 

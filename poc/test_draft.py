@@ -177,7 +177,10 @@ class TestDraft(unittest.TestCase):
 
     def test_plan_offers_draft_only_for_blank_form(self):
         from sync_plan import plan
-        items = plan(self.dir, FORM, "p1")["items"]
+        r = plan(self.dir, FORM, "p1")
+        items = r["items"]
+        self.assertEqual(r["findings"], [])                   # 작성 전 양식은 점검하지 않고 이유를 보인다
+        self.assertIn("작성 전 양식", r["findings_note"])
         self.assertEqual((items[0]["key"], items[0]["check"]), ("draft", True))
         legend = next(it for it in items if it["key"] == "legend")
         self.assertFalse(legend["available"])                 # 양식 2.3 에는 범례 자리가 없다
@@ -210,6 +213,56 @@ class TestDraft(unittest.TestCase):
         self.assertNotIn("삭제된 설비", notes)                  # 양식 예시 설비를 지운 설비로 알리지 않는다
         self.assertIn("범례 그림 자리가 없어", notes)
         self.assertIn("반영한 항목: 양식 초안", r["lines"][1])
+
+    def test_standard_form_has_tagged_slots_and_draft_fills_legend(self):
+        """표준 초안 양식(2026-11-23 결정): 공고 양식 2.3 뒤에 범례 자리를 넣고 2.3·2.1 그림에 표시를 붙인다.
+        이 양식으로 초안을 만들면 범례가 그 자리에 그려지고, 처음 바꾸는 그림 확인 없이 모두 미리 골라진다."""
+        from diagrams import HW_TAG
+        from draft import make_standard_form
+        from layout import LAYOUT_TAG
+        from legend import LEGEND_TAG
+        from sync_plan import plan
+        from sync_run import run_sync
+        std = self.dir / "standard.hwpx"
+        done = make_standard_form(FORM, std)
+        self.assertEqual(len(done), 4)                                        # 2.3, 범례 자리, 2.7.1, 2.1
+        doc = HwpxDoc(str(std))
+        lay, legend, hw = (doc.find_picture(t) for t in (LAYOUT_TAG, LEGEND_TAG, HW_TAG))
+        self.assertTrue(lay and legend and hw)
+        self.assertIn(legend[2], doc.data)                                    # 새 그림 파일과 목록 항목
+        self.assertIn(legend[1], {it.get("id") for it in doc.manifest.iter("{%s}item" % NS["opf"])})
+        sec = doc.pictures_in_section("주요 장비 설치 위치도")
+        self.assertEqual([x[2] for x in sec][:2], [lay[2], legend[2]])          # 설치 위치도 바로 뒤
+        self.assertEqual(make_standard_form(std, self.dir / "again.hwpx"), [])  # 이미 표시가 있으면 그대로
+        items = {it["key"]: it for it in plan(self.dir, std, "p1")["items"]}
+        self.assertTrue(items["legend"]["check"] and items["layout:d1"]["check"])
+        r = run_sync(self.dir, std, self.dir / "out" / "std.hwpx", state_key="p1")
+        self.assertIn("legend", r["applied"])
+        self.assertFalse(any("범례 그림 자리가 없어" in n for n in r["notes"]))
+
+    def test_draft_draws_collect_points_only_for_blank_form(self):
+        """데이터 집계 포인트(2.7.1)는 양식 초안에서만 그린다(2026-11-23 결정, docs/collect_point_plan.md 방안 A)."""
+        from diagrams import COLLECT_TAG, collect_points, render_collect
+        from draft import make_standard_form
+        from sync_plan import plan
+        from sync_run import run_sync
+        shutil.copy2(PULIP / "collection_fixture.json", self.dir / "collection.json")
+        col = __import__("collection").load_collection(self.dir)
+        lay = json.loads((self.dir / "layout.json").read_text(encoding="utf-8"))
+        placed, unplaced = collect_points(self.prj(), col, lay)
+        self.assertEqual(([g["id"] for g, _, _ in placed], [g["id"] for g in unplaced]), (["g1", "g2", "g3"], ["g4"]))
+        im = render_collect(self.prj(), col, lay, self.dir)
+        self.assertGreater(im.height, 535 * 3)                                # 설치 위치도 위에 상위 시스템 띠
+        std = self.dir / "standard.hwpx"
+        make_standard_form(FORM, std)
+        items = {it["key"]: it for it in plan(self.dir, std, "p1")["items"]}
+        self.assertTrue(items["collect"]["check"])
+        r = run_sync(self.dir, std, self.dir / "out" / "c.hwpx", state_key="p1")
+        self.assertIn("collect", r["applied"])
+        self.assertTrue(any("집계 4의 수집 장치" in n for n in r["notes"]))    # 태블릿 PC 를 놓지 않은 그룹
+        self.assertIsNotNone(HwpxDoc(str(r["files"]["hwpx"])).find_picture(COLLECT_TAG))
+        written = {it["key"] for it in plan(self.dir, PULIP / "plan_v5.hwpx", "p1")["items"]}
+        self.assertNotIn("collect", written)                                  # 작성된 사업계획서에는 없다
 
     def test_draft_key_is_ignored_for_written_plan(self):
         from sync_run import run_sync

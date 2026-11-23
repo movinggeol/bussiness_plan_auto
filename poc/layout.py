@@ -546,15 +546,17 @@ def fit_into(im: Image.Image, size: tuple[int, int]) -> Image.Image:
 
 
 def apply_layout(doc, prj: Project, layout: dict, project_dir: str | Path, color: str | None = None,
-                 heading: str = "주요 장비 설치 위치도", slot: int = 0, hit=None) -> str:
+                 heading: str | None = None, slot: int = 0, hit=None) -> str:
     """문서의 설치 위치도 그림을 배치 자료로 다시 그려 교체하고 표시를 남긴다.
 
     slot: 몇 번째 도면인지(0부터). 도면마다 그림 하나씩 쓴다(HwpxDoc.slot_picture): 표시(bpa:layout, 두 번째부터 bpa:layout#2 …)
     -> heading 절의 자동 생성 표시가 없는 첫 그림. 자리가 없으면 ValueError. 기존 그림 틀의 가로세로 비율을 유지한다.
     hit: 미리 정한 자리(slot_picture 의 값, 문서 반영 계획 sync_plan.picture_slots). 없으면 여기서 찾는다.
     """
+    from form_config import heading as form_heading
     from hwpx_doc import set_picture_tag
 
+    heading = heading or form_heading(doc, "layout")      # 기본: 양식 설정의 2.3 제목
     hit = hit or doc.slot_picture(LAYOUT_TAG, heading, slot)
     if hit is None:
         raise ValueError("설치 위치도 그림을 찾지 못했습니다" if slot == 0 else f"'{heading}' 절에 {slot + 1}번째 도면을 넣을 그림이 없습니다")

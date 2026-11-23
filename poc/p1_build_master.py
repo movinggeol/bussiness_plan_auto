@@ -5,6 +5,9 @@
   (예: 협약변경 견적서가 원가계산 견적서를 덮어씀).
 - 공정별 수량·기존 수량·그림·식별자는 견적서에 없으므로 overrides.json 에서 받는다.
 - 배치 화면에서 삭제한 견적서 설비(overrides.json 의 removed)는 빼고, 화면에서 추가한 설비(added)는 넣는다.
+- 화면에서 추가한 설비가 나중에 견적서에도 들어가면(이름은 띄어쓰기 무시로 대조) 하나로 합친다. 모델·규격·단가는 견적서에서,
+  식별자(배치가 참조한다)·공정별 수량·그림 등은 화면 입력에서 가져온다. 합친 설비는 견적서 설비가 되므로, 다음에 화면에서
+  저장하면 added 에서 빠지고 equipment 에 적힌다(master_edit.save_master).
 """
 import json
 import sys
@@ -24,6 +27,10 @@ def build(project_dir: Path, catalog_xlsx: str) -> Project:
             merged[norm(it["name"])] = it
     extra = {norm(k): v for k, v in ov["equipment"].items()}
     removed = {norm(n) for n in ov.get("removed", [])}
+    added = {norm(m["name"]): m for m in ov.get("added", [])}
+    for key in added.keys() & merged.keys():          # 화면에서 추가한 뒤 견적서에도 넣은 설비: 화면 입력 값을 우선한다
+        print(f"[합침] {merged[key]['name']}: 화면에서 추가한 설비를 견적서 품목과 합쳤습니다(식별자 {added[key]['id']})")
+        extra[key] = added[key]
     equipment = []
     for key, it in merged.items():
         if key in removed:
@@ -41,6 +48,8 @@ def build(project_dir: Path, catalog_xlsx: str) -> Project:
             maker=x.get("maker", ""), quote_qty=it["qty"], in_legend=x.get("in_legend")))
     # 배치 화면에서 추가한 설비(견적서에 없음). 출처를 '화면 입력'으로 적어 화면에서 계속 고칠 수 있게 한다.
     for m in ov.get("added", []):
+        if norm(m["name"]) in merged:                 # 견적서 품목과 합쳤다
+            continue
         equipment.append(Equipment(
             id=m["id"], name=m["name"], group=m.get("group", "자동화 설비"), subgroup=m.get("subgroup", ""),
             model=m.get("model", ""), spec=m.get("spec", ""), unit_price=int(m.get("unit_price", 0)),

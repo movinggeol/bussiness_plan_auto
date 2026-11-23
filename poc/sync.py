@@ -19,8 +19,9 @@ from dataclasses import dataclass
 
 from lxml import etree
 
-from checker import _heading_of, _spec_diff
+from checker import _heading_of, _spec_diff, process_cols
 from equipment import Project, money, spec_core, spec_for_doc, zero_price_notes
+from form_config import find_table, form_of, heading
 from hwpx_doc import (HP, NS, HwpxDoc, Table, cell_number, delete_row, norm, para_text, recalc_table,
                       set_formula_expr, set_tc_lines)
 from legend import apply_legend
@@ -28,10 +29,9 @@ from text_sync import build_delta, sync_text
 
 GENERIC_16 = ("제어시스템", "센서류", "RFID", "머신비전", "로봇")
 
-# 변경 목록의 절 이름 -> 문서에서 그 절 제목을 찾는 글자
-SECTION_KEYS = {"1.6 SW·HW 보유현황": "SW, HW 보유현황", "2.2 도입예정 장비 세부내역": "도입예정 장비 세부내역",
-                "4.3 H/W 구입비": "H/W 구입비(B)", "4.4 N/W 구축비": "N/W 구축비", "4.1 총괄": "4.1 총괄",
-                "4.2 S/W 개발비": "S/W 구입·개발비"}
+# 변경 목록의 절 이름 -> 양식 설정(form_config)에서 그 절 제목을 찾는 이름
+SECTION_KEYS = {"1.6 SW·HW 보유현황": "t16", "2.2 도입예정 장비 세부내역": "t22", "4.3 H/W 구입비": "t43",
+                "4.4 N/W 구축비": "t44", "4.1 총괄": "t41", "4.2 S/W 개발비": "t42"}
 
 
 def section_headings(doc: HwpxDoc, changes: list | None = None) -> dict[str, str]:
@@ -41,7 +41,7 @@ def section_headings(doc: HwpxDoc, changes: list | None = None) -> dict[str, str
     """
     out = {}
     for label, key in SECTION_KEYS.items():
-        _, p = doc.find_paragraph(key)
+        _, p = doc.find_paragraph(heading(doc, key))
         if p is not None:
             out[label] = para_text(p).strip()
     for c in changes or []:
@@ -154,14 +154,26 @@ def _fill_sum_row(t: Table, first: int, n: int) -> None:
             _set_tc(c.tc, text)
 
 
-def _allow_split(t: Table, sec: str, old_rows: int, changes: list[Change]) -> None:
-    """행이 늘어난 표를 쪽 경계에서 나눌 수 있게 바꾼다.
+def _table_size(t: Table) -> tuple[int, int]:
+    """표 크기 (행 수, 글 줄 수). 글 줄 수는 행마다 가장 많은 문단 수를 더한 값(행 높이의 어림)."""
+    lines: dict[int, int] = {}
+    for c in t.cells():
+        lines[c.row] = max(lines.get(c.row, 1), len(c.tc.findall(".//hp:p", NS)))
+    return t.rows, sum(lines.values())
+
+
+def _allow_split(t: Table, sec: str, old: tuple[int, int], changes: list[Change]) -> None:
+    """행이나 글 줄이 늘어난 표를 쪽 경계에서 나눌 수 있게 바꾼다. old: 고치기 전 _table_size.
+
+    공고 양식처럼 예시 행이 많은 표는 행 수가 줄어도 규격 글이 길어 표가 더 높아질 수 있다(2026-11-23 담꽃 초안의 4.3 이
+    쪽 끝에서 잘렸다). 그래서 행 수와 글 줄 수 가운데 하나라도 늘면 바꾼다.
 
     '글자처럼 취급'(treatAsChar=1)인 표는 쪽 나눔 설정과 관계없이 나뉘지 않아, 커지면 통째로 다음 쪽으로
     넘어가고 제목만 남은 쪽이 생긴다(풀잎라인 4.3 시험에서 확인). 같은 문서에서 실제로 나뉘는 표의 설정
     (treatAsChar=0, pageBreak=CELL)으로 맞추고, 가로 위치는 가운데로 둔다. 머리글 반복은 문서 설정을 따른다.
     """
-    if t.rows <= old_rows:
+    rows, lines = _table_size(t)
+    if rows <= old[0] and lines <= old[1]:
         return
     pos = t.tbl.find("hp:pos", NS)
     before = f"글자처럼 취급={pos.get('treatAsChar')}, 쪽 나눔={t.tbl.get('pageBreak')}"
@@ -177,12 +189,12 @@ def _allow_split(t: Table, sec: str, old_rows: int, changes: list[Change]) -> No
 # ---------- 2.2 ----------
 def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change]):
     sec = "2.2 도입예정 장비 세부내역"
-    t = doc.table_after("도입예정 장비 세부내역")
-    old_rows = t.rows
+    t = find_table(doc, "t22")
+    old_size = _table_size(t)
     cells = t.cells()
     first = max(c.row + c.rowspan for c in cells if c.row == 0)          # 머리글 다음 행
     top = {norm(c.text): c.col for c in cells if c.row == 0}
-    proc = {norm(c.text): c.col for c in cells if c.row == 1}
+    proc = process_cols(t)                                              # 공정 이름 -> 신규 열(공정 머리글이 두 단이어도)
     price_col = next(c for k, c in top.items() if "단가" in k)
     amount_col = next(c for k, c in top.items() if "추정금액" in k)
     total_row = next(c.row for c in cells if c.col == 0 and norm(c.text) == "계")
@@ -234,15 +246,15 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change]):
     recalc_table(t)
     _fill_sum_row(t, first, n)
     _diff_rows(sec, old, new, labels, changes)
-    _allow_split(t, sec, old_rows, changes)
+    _allow_split(t, sec, old_size, changes)
     return old, new, proc.get(norm("합계"))
 
 
 # ---------- 4.3 ----------
 def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
     sec = "4.3 H/W 구입비"
-    t = doc.table_after("H/W 구입비(B)")
-    old_rows = t.rows
+    t = find_table(doc, "t43")
+    old_size = _table_size(t)
     cells = t.cells()
     hdr = {norm(c.text): c.col for c in cells if c.row == 0}
     col = {k: next(c for kk, c in hdr.items() if kk.startswith(k)) for k in ("품명", "규격", "단가", "수량", "소계")}
@@ -316,7 +328,8 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
                 _set_size(stc, height=row_h * run)
                 _set_tc(stc, sub_text.get(norm(e.subgroup), [e.subgroup]))
                 tr.append(stc)
-            # 핵심 규격이 마스터와 같으면 문서 문구를 살리고 규칙(모델명·제조사·공급기업 표기)만 고친다
+            # 핵심 규격이 마스터와 같으면 문서 문구를 살리고 규칙(모델명·제조사·공급기업 표기)만 고친다.
+            # 마스터 규격이 비어 있으면(화면에서 규격 없이 넣은 설비) 문서 규격을 지우지 않는다(2026-11-23 담꽃 반영 시험에서 지워짐)
             prev = old.get(norm(e.name))
             if prev is not None and _spec_diff(spec_core(prev["규격"]), spec_core(e.spec)) is None:
                 spec_lines = spec_for_doc(e, base=prev["규격"])
@@ -351,7 +364,7 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
             _set_tc(total_cell.tc, want)
     _diff_rows(sec, old, new, {"구분": "구분", "규격": "규격", "단가": "단가(천원)", "수량": "수량",
                                "소계": "소계(천원)"}, changes)
-    _allow_split(t, sec, old_rows, changes)
+    _allow_split(t, sec, old_size, changes)
     return old, new
 
 
@@ -368,11 +381,11 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
     """
     sec = "1.6 SW·HW 보유현황"
     notes = notes if notes is not None else []
-    t = doc.table_after("SW, HW 보유현황")
+    t = find_table(doc, "t16")
     if t is None:
         notes.append("[확인 필요] 이 양식에는 1.6 SW·HW 보유현황 표가 없어 고치지 않았습니다")
         return
-    old_rows = t.rows
+    old_size = _table_size(t)
     cells = t.cells()
     h = {norm(c.text): c.col for c in cells if c.row == 1}
     own_col = next(c for k, c in h.items() if k.startswith("보유"))
@@ -435,7 +448,7 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
             if c not in (0, 1, own_col, new_col, imp_col, no_col, amt_col):
                 _set_tc(cell.tc, "")
         changes.append(Change(sec, e.name, "행 추가", "없음", "있음"))
-    _allow_split(t, sec, old_rows, changes)
+    _allow_split(t, sec, old_size, changes)
 
 
 # ---------- 4.4 ----------
@@ -448,10 +461,10 @@ def sync_44(doc: HwpxDoc, prj: Project, changes: list[Change]) -> None:
     원형 행의 구분 칸이 여러 행에 걸친 병합이면(공고 양식의 'N/W 공사') 한 행 크기로 풀고, 같은 구분이 이어지는 행만 다시 합친다.
     """
     sec = "4.4 N/W 구축비"
-    t = doc.table_after("N/W 구축비")
+    t = find_table(doc, "t44")
     if t is None:
         return
-    old_rows = t.rows
+    old_size = _table_size(t)
     cells = t.cells()
     total_row = next(c.row for c in cells if norm(c.text).startswith("합계"))
     labels = {1: "규격", 3: "단가(천원)", 4: "수량", 5: "소계(천원)"}
@@ -507,21 +520,19 @@ def sync_44(doc: HwpxDoc, prj: Project, changes: list[Change]) -> None:
         if c.row == 1 + n and c.formula is not None:
             set_formula_expr(c, f"=SUM(?2:?{1 + n})")
     recalc_table(t)
-    _allow_split(t, sec, old_rows, changes)
+    _allow_split(t, sec, old_size, changes)
 
 
 # ---------- 4.2 할인 ----------
-SW_TABLE_HEADINGS = ("S/W 구입·개발비", "S/W 개발비")   # 4.2 표 앞 제목(양식마다 다르면 여기에 더한다)
-DISCOUNT_LABEL = "할인"                                  # 4.2 표에서 S/W 개발비를 조정하는 행의 첫 칸
-
-
 def _discount_row(doc: HwpxDoc):
-    """4.2 표와 할인 행 번호. 양식에 없으면 (None, None)."""
-    for h in SW_TABLE_HEADINGS:
+    """4.2 표와 할인 행 번호. 양식에 없으면 (None, None). 표 제목(t42)과 할인 행 이름은 양식 설정(form_config)에서 읽는다."""
+    form = form_of(doc)
+    heads = form["headings"]["t42"]
+    for h in heads if isinstance(heads, list) else [heads]:
         t = doc.table_after(h)
         if t is None:
             continue
-        row = next((c.row for c in t.cells() if c.col == 0 and norm(c.text) == DISCOUNT_LABEL), None)
+        row = next((c.row for c in t.cells() if c.col == 0 and norm(c.text) == norm(form["discount_label"])), None)
         if row is not None:
             return t, row
     return None, None
@@ -555,7 +566,7 @@ def _adjust_discount(doc: HwpxDoc, reduce_won: int, changes: list[Change], notes
     for c in cells:
         unit = "원" if c.text.strip().endswith("원") else ""
         v = money(new, "원") + unit
-        changes.append(Change(sec, DISCOUNT_LABEL, f"{c.col}열", c.text.strip(), v))
+        changes.append(Change(sec, form_of(doc)["discount_label"], f"{c.col}열", c.text.strip(), v))
         _set_tc(c.tc, v)
     for r in recalc_table(t, cols={c.col for c in cells}):   # 고친 열의 합계만(다른 칸은 양재혁 님 영역)
         changes.append(Change(sec, t.cell(r["row"], 0).text.strip(), f"{r['col']}열", r["shown"], r["new"]))
@@ -567,7 +578,7 @@ def _adjust_discount(doc: HwpxDoc, reduce_won: int, changes: list[Change], notes
 # ---------- 4.1 ----------
 def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str]) -> None:
     sec = "4.1 총괄"
-    t = doc.table_after("4.1 총괄")
+    t = find_table(doc, "t41")
     cells = t.cells()
     top = {norm(c.text): c.col for c in cells if c.row == 0}
     gov_col, sum_col = top["정부지원금"], top["합계"]
@@ -633,6 +644,29 @@ def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str])
         _notify_old_amount(doc, t, old_total, "총사업비", notes)
 
 
+BUDGET_ROWS = (("H/W구입비", "4.1 H/W 구입비(천원)"), ("N/W구축비", "4.1 N/W 구축비(천원)"), ("S/W개발비", "4.1 S/W 개발비(천원)"),
+               ("총사업비", "4.1 총사업비(천원)"))
+
+
+def budget_summary(doc: HwpxDoc) -> list[tuple[str, str]]:
+    """사업비 요약 [(항목, 문서 값)]: 4.1 표의 H/W·N/W·S/W·총사업비 합계 칸과 4.2 할인 금액. 반영 전후 비교에 쓴다.
+    표나 행이 없으면 그 항목을 뺀다(작성 전 양식은 빈 값으로 나온다)."""
+    out = []
+    t = find_table(doc, "t41")
+    if t is not None:
+        cells = t.cells()
+        sum_col = next((c.col for c in cells if c.row == 0 and norm(c.text) == "합계"), None)
+        for key, label in BUDGET_ROWS if sum_col is not None else ():
+            row = next((c.row for c in cells if c.col == 0 and norm(c.text).startswith(key)), None)
+            if row is not None:
+                out.append((label, t.cell(row, sum_col).text.strip()))
+    t, row = _discount_row(doc)
+    if t is not None:
+        cell = next((c for c in t.cells() if c.row == row and c.col > 0 and cell_number(c.text)), None)
+        out.append(("4.2 할인(원)", cell.text.strip() if cell else "0"))
+    return out
+
+
 def _notify_old_amount(doc: HwpxDoc, t41: Table, old: str, label: str, notes: list[str]) -> None:
     """4.1 표 밖에 이전 금액 글자가 남아 있으면 알린다(다른 담당자 영역이므로 고치지 않는다)."""
     old_num = old.replace("천원", "").strip()
@@ -663,6 +697,40 @@ def _merge_example_rows(changes: list[Change]) -> None:
 PARTS = ("t16", "tables", "legend")     # 문서 반영 항목 가운데 sync_all 이 하는 것(sync_plan.ITEMS 참고)
 
 
+def _t16_blocked(doc: HwpxDoc) -> str:
+    """1.6 표를 반영하지 못하는 이유(없으면 ""): 표 반영을 지원하지 않는 양식이거나, 1.6 머리글에 필요한 열이 없음."""
+    from table_layout import read_16, unsupported
+    why = unsupported(doc)
+    if why:
+        return why
+    t = find_table(doc, "t16")
+    return "; ".join(read_16(t)) if t is not None else ""
+
+
+def _sync_tables(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str], draft: bool) -> None:
+    """2.2·4.3·4.4·4.1 표와 본문 문장. 표를 찾지 못하면 멈추지 않고 그 표만 건너뛴다(2026-11-23, 다른 양식에서 오류로 멈춤)."""
+    if draft:
+        from draft import set_processes_22
+        set_processes_22(doc, prj, changes, notes)
+    missing = {k: s for k, s in (("t22", "2.2 도입예정 장비 세부내역"), ("t43", "4.3 H/W 구입비"), ("t44", "4.4 N/W 구축비"),
+                                 ("t41", "4.1 총괄")) if find_table(doc, k) is None}
+    for s in missing.values():
+        notes.append(f"[확인 필요] {s}: 문서에서 표를 찾지 못해 반영하지 않았습니다(양식 설정의 절 제목을 확인하십시오)")
+    old22, new22, total_col = sync_22(doc, prj, changes) if "t22" not in missing else ({}, {}, None)
+    old43, new43 = sync_43(doc, prj, changes) if "t43" not in missing else ({}, {})
+    if "t44" not in missing:
+        sync_44(doc, prj, changes)
+    if "t41" not in missing:
+        sync_41(doc, prj, changes, notes)
+    if draft:
+        from draft import plain_written
+        plain_written(doc)
+        _merge_example_rows(changes)
+        notes.append("[확인 필요] 양식 초안: 본문 문장은 양식 예시 그대로 두었습니다. 설비 서술은 작성 담당과 확인하십시오")
+    else:
+        sync_text(doc, prj, build_delta(old22, new22, total_col, old43, new43), changes, notes, Change)
+
+
 def sync_all(doc: HwpxDoc, prj: Project, color: str | None = None, parts=PARTS, legend_found=None,
              deletable_16: set[str] | None = None, draft: bool = False) -> tuple[list[Change], list[str]]:
     """마스터 기준으로 표·문장·범례를 고친다. parts: 할 항목(t16: 1.6 표, tables: 2.2·4.3·4.4·4.1 표와 본문 문장,
@@ -674,22 +742,22 @@ def sync_all(doc: HwpxDoc, prj: Project, color: str | None = None, parts=PARTS, 
     if "t16" in parts or "tables" in parts:
         notes += [f"[확인 필요] 기준정보: {m}" for m in zero_price_notes(prj)]
     if "t16" in parts:
-        sync_16(doc, prj, changes, notes, deletable_16, draft=draft)
-    if "tables" in parts:
-        if draft:
-            from draft import set_processes_22
-            set_processes_22(doc, prj, changes, notes)
-        old22, new22, total_col = sync_22(doc, prj, changes)
-        old43, new43 = sync_43(doc, prj, changes)
-        sync_44(doc, prj, changes)
-        sync_41(doc, prj, changes, notes)
-        if draft:
-            from draft import plain_written
-            plain_written(doc)
-            _merge_example_rows(changes)
-            notes.append("[확인 필요] 양식 초안: 본문 문장은 양식 예시 그대로 두었습니다. 설비 서술은 작성 담당과 확인하십시오")
+        why = "" if draft else _t16_blocked(doc)
+        if why:
+            notes.append(f"[확인 필요] 1.6 SW·HW 보유현황: {why}. 반영하지 않았습니다")
         else:
-            sync_text(doc, prj, build_delta(old22, new22, total_col, old43, new43), changes, notes, Change)
+            sync_16(doc, prj, changes, notes, deletable_16, draft=draft)
+    if "tables" in parts:
+        from table_layout import read_22
+        t22 = find_table(doc, "t22")
+        lay22 = read_22(t22) if t22 is not None and not draft else None
+        if lay22 is not None and not lay22.ok:
+            # 2.2 표 구조를 확실히 읽지 못하는 양식(공정마다 한 칸 + 괄호 표기 등)은 표·본문 문장을 쓰지 않는다. 4.x 표도 같은 양식이라
+            # 열 구성이 달라(충남 소기업형 4.1 에 "정부지원금" 열 없음) 쓰면 멈추거나 문서를 망가뜨린다(docs/form_generalization.md, 결정 4)
+            notes.append(f"[확인 필요] 2.2 도입예정 장비 세부내역: 표를 읽지 못해 2.2·4.x 표와 본문 문장을 반영하지 않았습니다"
+                         f"({lay22.reason})")
+        else:
+            _sync_tables(doc, prj, changes, notes, draft)
     if "legend" in parts:
         ref = apply_legend(doc, prj, color, legend_found)
         notes.append(f"범례 그림을 다시 그렸습니다({ref})")

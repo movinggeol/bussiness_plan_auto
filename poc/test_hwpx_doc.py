@@ -7,7 +7,7 @@ import unittest
 
 from lxml import etree
 
-from hwpx_doc import (HP, NS, Table, cell_number, clickhere_command, eval_formula, format_result,
+from hwpx_doc import (HP, NS, FormulaError, Table, cell_number, clickhere_command, eval_formula, format_result,
                       norm, recalc_table)
 
 
@@ -46,6 +46,16 @@ class TestEvalFormula(unittest.TestCase):
         self.assertEqual(eval_formula("=AVG(A1:A3)", grid_lookup(g), 0, 0), 6)
         self.assertEqual(eval_formula("=MAX(A1:A3)", grid_lookup(g), 0, 0), 8)
         self.assertEqual(eval_formula("=PRODUCT(A1,A2)", grid_lookup(g), 0, 0), 24)
+
+    def test_direction_arguments(self):
+        """한글의 방향 인자(정부일반형 양식의 =SUM(ABOVE)): 같은 열의 위·아래, 같은 행의 왼쪽·오른쪽 칸 전부."""
+        g = [["단가", "1"], ["2", "3"], ["4", "5"], ["", ""]]
+        self.assertEqual(eval_formula("=SUM(ABOVE)", grid_lookup(g), 3, 1, (4, 2)), 9)     # 머리글 글자는 0으로 본다
+        self.assertEqual(eval_formula("=SUM(BELOW)", grid_lookup(g), 0, 0, (4, 2)), 6)
+        self.assertEqual(eval_formula("=sum(left)+1", grid_lookup(g), 2, 1, (4, 2)), 5)
+        self.assertEqual(eval_formula("=SUM(RIGHT)", grid_lookup(g), 1, 0, (4, 2)), 3)
+        with self.assertRaises(FormulaError):                                           # 표 크기 없이 방향 인자는 계산하지 않는다
+            eval_formula("=SUM(ABOVE)", grid_lookup(g), 3, 1)
 
 
 class TestFormatResult(unittest.TestCase):

@@ -37,6 +37,8 @@ class TestEquipment(unittest.TestCase):
         self.assertEqual((m.group(1), m.group(2)), ("콩 자동 투입기", "Q-EC-IP-0002"))
         self.assertIsNone(NAME_MODEL_RE.match("관제모니터"))
         self.assertIsNone(NAME_MODEL_RE.match("태블릿 PC (갤럭시탭 A11 플러스)"))  # 괄호 안이 코드가 아님
+        m = NAME_MODEL_RE.match("스마트 충진기\n(Q-PK-OP-0010")                  # 견적서에서 닫는 괄호가 빠진 경우(담꽃 견적서)
+        self.assertEqual((m.group(1), m.group(2)), ("스마트 충진기", "Q-PK-OP-0010"))
 
     def test_no_red_in_palette(self):
         for hex_color in list(NEW_COLORS.values()) + [EXISTING_COLOR]:
@@ -60,6 +62,47 @@ class TestChecker(unittest.TestCase):
         for bad in ("(주)큐이노텍", "㈜큐이노텍", "(주) 큐이노텍", "큐이노텍(주)"):
             self.assertIsNotNone(SUPPLIER_WRONG_RE.search(bad), bad)
         self.assertIsNone(SUPPLIER_WRONG_RE.search("주식회사 큐이노텍"))
+
+
+class TestQuoteFixes(unittest.TestCase):
+    """H/W 견적서(엑셀)에서 기준정보와 다른 곳을 행 번호와 함께 알린다(견적서는 고치지 않는다)."""
+
+    def test_reports_rows_to_fix(self):
+        import json
+        import openpyxl
+        from equipment import quote_fixes
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "견적"
+            ws.append(["견적서"])
+            ws.append(["순번", "모델명(품명)", "내용(사양)", "단가", "수량", "단위", "금액"])
+            ws.append([1, "투입기\n(Q-EC-1)", "-", 1000, 2, "EA", 2000])        # 3행: 수량이 다르다(품명 끝 괄호는 모델 코드)
+            ws.append([2, "측정기", "-", 500, 1, "EA", 500])                     # 4행: 단가가 다르다
+            ws.append([3, "삭제기", "-", 10, 1, "EA", 10])                       # 5행: 기준정보에 없다
+            ws.append([4, "보유기", "-", 70, 1, "EA", 70])                       # 6행: 신규 수량이 없다
+            ws.append(["합계"])
+            wb.save(pdir / "q.xlsx")
+            (pdir / "overrides.json").write_text(json.dumps({"quotes": [{"file": "q.xlsx", "sheet": "견적"}]}), encoding="utf-8")
+            prj = Project("c", "b", ["가"], [
+                Equipment("a", "투입기", unit_price=1000, qty_new={"가": 3}),
+                Equipment("b", "측정 기", unit_price=600, qty_new={"가": 1}),        # 띄어쓰기만 달라도 같은 설비
+                Equipment("c", "신규기", unit_price=90, qty_new={"가": 1}),
+                Equipment("d", "보유기", unit_price=70, qty_existing={"가": 1}),
+                Equipment("e", "VPN", unit_price=5, qty_new={"가": 1}, cost_type="NW")])   # N/W 는 견적서와 대조하지 않는다
+            got = quote_fixes(pdir, prj)
+        self.assertEqual(got, [
+            "q.xlsx / 견적 3행 '투입기': 수량 2 -> 3",
+            "q.xlsx / 견적 4행 '측정기': 단가 500원 -> 600원",
+            "'신규기'이(가) 견적서에 없습니다. 견적서에 행을 넣어야 합니다(신규 1개, 단가 90원)",
+            "q.xlsx / 견적 6행 '보유기': 수량 1 -> 0. 신규 수량이 없으므로 행을 빼야 합니다",
+            "q.xlsx / 견적 5행 '삭제기': 기준정보에 없는 설비입니다(삭제한 설비). 견적서에서 행을 빼야 합니다"])
+
+    def test_no_quotes_no_notes(self):
+        from equipment import quote_fixes
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(quote_fixes(tmp, Project("c", "b", [], [])), [])
 
 
 class TestLegend(unittest.TestCase):

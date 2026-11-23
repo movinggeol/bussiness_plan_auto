@@ -85,12 +85,19 @@
   .rv .pair { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-left:22px; }
   .rv .pair img { margin:2px 0 0; max-height:260px; }
   .rv .pair small { color:var(--sub); }
+  .qbody .rv li ul.chk { margin:3px 0 0 22px; padding:0; list-style:none; border:0; max-height:none; overflow:visible; }
+  .rv li ul.chk li { padding:1px 0; border:0; font-size:12px; }
+  .rv li ul.chk .only { color:#a15c00; font-weight:bold; }
+  .rv li ul.chk .both { color:var(--sub); }
   #syncItems { list-style:none; margin:6px 0; padding:0; border:1px solid var(--line); border-radius:4px; max-height:300px; overflow:auto; }
   #syncItems li { padding:5px 8px; border-bottom:1px solid #eef0f3; font-size:13px; }
   #syncItems li:last-child { border-bottom:none; }
   #syncItems small { color:var(--sub); }
   #syncItems .picnote { color:#a15c00; font-size:12px; margin:3px 0 3px 22px; }
   #syncItems img { display:block; max-height:110px; max-width:60%; margin-left:22px; border:1px solid var(--line); }
+  #syncCheck { border:1px solid var(--line); border-radius:4px; max-height:180px; overflow:auto; }
+  #syncBudget { border-collapse:collapse; width:100%; font-size:13px; }
+  #syncBudget tr.chg td { font-weight:bold; }
   #listBox h2 { display:flex; align-items:center; justify-content:space-between; padding:5px 12px; position:sticky; top:0; z-index:1; }   /* 목록을 내려도 제목과 설비 추가 단추가 보인다 */
   #listBox h2 button { height:26px; padding:0 10px; font-size:13px; font-weight:normal; }
   /* 설비 목록: 설비마다 카드 하나(그림, 번호·명칭, [신규 n/n]·[기존 n/n] 표). 두 줄로 늘어배치하는다 */
@@ -226,9 +233,9 @@
   #colForm .foot { padding:8px 0 0; border-top:0; }
   #sel select { flex:1 1 100%; height:28px; }
   #eqQty { border-collapse:collapse; margin:0 16px 12px; width:calc(100% - 32px); font-size:13px; }
-  #eqQty th, #eqQty td { border:1px solid var(--line); padding:4px 8px; text-align:center; }
-  #eqQty th { background:#fafbfc; font-weight:normal; }
-  #eqQty td:first-child, #eqQty th:first-child { text-align:left; }
+  #eqQty th, #eqQty td, #syncBudget th, #syncBudget td { border:1px solid var(--line); padding:4px 8px; text-align:center; }
+  #eqQty th, #syncBudget th { background:#fafbfc; font-weight:normal; }
+  #eqQty td:first-child, #eqQty th:first-child, #syncBudget td:first-child, #syncBudget th:first-child { text-align:left; }
   #eqQty input { width:70px; height:24px; padding:0 4px; border:1px solid var(--line); font:inherit; text-align:right; }
 </style>
 </head>
@@ -407,11 +414,15 @@
     <div class="row"><label for="syncDoc">문서</label><select id="syncDoc"></select></div>
     <p id="syncLast" class="sub"></p>
     <ul id="syncItems"></ul>
+    <h3 id="syncCheckHead"></h3>
+    <ul id="syncCheck" class="msg"></ul>
     <label class="chk"><input type="checkbox" id="syncPdf"> PDF 로도 저장합니다(한글 필요, 1~2분)</label>
     <label class="chk"><input type="checkbox" id="syncCt"> 수정전후 대비표 초안을 만듭니다(쪽 번호를 읽기 위해 PDF 도 만듭니다)</label>
     <p id="syncStep"></p>
     <div id="syncResult" hidden>
       <div id="syncFiles"></div>
+      <h3>사업비</h3>
+      <table id="syncBudget"><thead><tr><th>항목</th><th>반영 전</th><th>반영 후</th></tr></thead><tbody></tbody></table>
       <h3 id="syncCount"></h3>
       <ul id="syncChanges" class="msg"></ul>
       <h3>알림</h3>
@@ -428,6 +439,10 @@
     <p id="rvDoc" class="sub"></p>
     <p id="rvStep"></p>
     <ul id="rvList" class="rv"></ul>
+    <h3>도구 대조</h3>
+    <p class="sub">기준정보와 표(1.6·2.2·4.3·4.4)를 규칙으로 대조한 결과입니다(몇 초, 비용 없음). Claude가 짚지 않은 차이는 "도구 대조만"으로 표시합니다.</p>
+    <p id="rvCheckNote" class="sub"></p>
+    <ul id="rvCheck" class="rv"></ul>
     <div id="rvPreview" hidden>
       <h3>고치기 전과 후</h3>
       <ul id="rvPairs" class="rv"></ul>
@@ -525,7 +540,7 @@
 "use strict";
 // 설치 위치도 배치 화면. 설계와 동작 규칙은 docs/layout_tool.md 에 적는다.
 const NS = "http://www.w3.org/2000/svg";
-const API_VERSION = 11;    // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
+const API_VERSION = 12;    // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
 const BASE = 46;           // 표시 크기의 기본값(layout.py 의 CARD). 도면 위 요소의 크기는 모두 (표시 크기 / BASE) 배율로 그린다
 const DOT_R = 13;          // 번호 점의 반지름(BASE 기준). layout.py 의 DOT_R 과 같다
 const ZOOM_MIN = 0.5, ZOOM_MAX = 8, ZOOM_STEP = 1.25;
@@ -2063,6 +2078,14 @@ function showSync(st) {
   if (r.files.pdf) files.append(fileLink("PDF 열기", r.files.pdf, false));
   if (r.files.change_table) files.append(fileLink("대비표 초안 내려받기", r.files.change_table, true));
   files.append(fileLink("변경 내역 내려받기", r.files.report, true));
+  const body = $("syncBudget").tBodies[0];
+  body.innerHTML = "";
+  for (const b of r.budget || []) {
+    const tr = body.insertRow();
+    tr.className = b.before === b.after ? "" : "chg";      // 바뀐 항목은 굵게
+    for (const v of [b.item, b.before || "-", b.after || "-"]) tr.insertCell().textContent = v;
+  }
+  if (!body.rows.length) body.insertRow().insertCell().textContent = "문서에서 4.1 표를 찾지 못했습니다.";
   $("syncCount").textContent = "변경 " + r.changes.length + "건";
   fillList($("syncChanges"), r.changes, "바뀐 곳이 없습니다.");
   fillList($("syncNotes"), r.notes, "알림이 없습니다.");
@@ -2079,10 +2102,18 @@ async function loadSyncPlan() {
   const ul = $("syncItems");
   ul.innerHTML = "";
   $("syncLast").textContent = "";
+  $("syncCheckHead").textContent = "";
+  $("syncCheck").innerHTML = "";
+  $("syncCheck").hidden = true;
   const pid = $("syncDoc").value;
   if (!pid) return;
   const r = await api("/api/sync/plan?doc=" + encodeURIComponent(pid), undefined, true);
   if (!r.ok) { $("syncMsg").textContent = errorText(r); return; }
+  // 반영 전 점검(명령줄 check 와 같은 점검): 문서와 기준정보·견적서가 다른 곳
+  const fs = r.findings || [];
+  $("syncCheckHead").textContent = "반영 전 점검" + (r.findings_note ? "" : " " + fs.length + "건");
+  $("syncCheck").hidden = false;
+  fillList($("syncCheck"), fs, r.findings_note || "기준정보와 다른 곳이 없습니다.");
   const ask = r.items.some((it) => it.available && !it.check);
   $("syncLast").textContent = ask ? "반영할 수 있는 항목을 골랐습니다. 처음 바꾸는 그림은 확인한 뒤 고르십시오." : "반영할 수 있는 항목을 모두 골랐습니다.";
   for (const it of r.items) {
@@ -2160,6 +2191,7 @@ function rvShow(r) {
   const ul = $("rvList");
   const keep = new Set([...ul.querySelectorAll("input:checked")].map((c) => c.value));
   ul.innerHTML = "";
+  rvShowCheck(r.check);
   if (!rv) {
     $("rvDoc").textContent = "아직 찾지 않았습니다. '찾기 실행'을 누르십시오.";
     $("rvPreview").hidden = true;
@@ -2217,10 +2249,45 @@ function rvShow(r) {
     $("rvVersion").value = (plan ? plan.version : "") + " 설비 검토";
   }
 }
-async function rvPoll() {
+// 도구 대조(check): 반영 항목 묶음(1.6 설비 행, 2.2·4.3·4.4 표, 참고)마다 차이를 보이고, 고칠 수 있는 묶음은 고를 수 있다
+const RV_CHECK_GROUPS = [["t16", "1.6 SW·HW 보유현황 설비 행"], ["tables", "2.2·4.3·4.4 표"], ["none", "참고(도구가 고치지 않음)"]];
+function rvShowCheck(chk) {
+  const ul = $("rvCheck");
+  const keep = new Set([...ul.querySelectorAll("input:checked")].map((c) => c.value));
+  const first = !ul.dataset.shown;
+  ul.innerHTML = "";
+  const items = (chk && chk.items) || [];
+  $("rvCheckNote").textContent = chk && chk.note ? chk.note : (items.length ? "" : "기준정보와 다른 곳이 없습니다.");
+  for (const [key, label] of RV_CHECK_GROUPS) {
+    const rows = items.filter((it) => it.tool_item === key);
+    if (!rows.length) continue;
+    const li = document.createElement("li");
+    const lab = document.createElement("label");
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.value = "chk:" + key; cb.disabled = key === "none";
+    cb.checked = key !== "none" && (first ? true : keep.has(cb.value));
+    const only = rows.filter((it) => !it.claude).length;
+    lab.append(cb, " " + label + " · " + rows.length + "건" + (key === "none" ? "" : ", 도구 대조만 " + only + "건"));
+    const sub = document.createElement("ul"); sub.className = "chk";
+    for (const it of rows) {
+      const row = document.createElement("li");
+      if (key !== "none") {
+        const tag = document.createElement("span");
+        tag.className = it.claude ? "both" : "only"; tag.textContent = it.claude ? "[Claude도 찾음] " : "[도구 대조만] ";
+        row.append(tag);
+      }
+      row.append(it.text);
+      sub.append(row);
+    }
+    li.append(lab, sub);
+    ul.append(li);
+  }
+  ul.dataset.shown = "1";
+}
+async function rvPoll(withCheck) {
   clearTimeout(rvTimer);
   if (!rvDoc || !$("reviewDlg").open) return;
-  const r = await api("/api/review?doc=" + encodeURIComponent(rvDoc), undefined, true);
+  const r = await api("/api/review?doc=" + encodeURIComponent(rvDoc) + (withCheck ? "&check=1" : ""), undefined, true);
   if (!r.ok) { $("rvMsg").textContent = r.offline ? OFFLINE : errorText(r); return; }
   rvShow(r);
   if (r.job && r.job.state === "running") rvTimer = setTimeout(rvPoll, 1500);
@@ -2228,11 +2295,12 @@ async function rvPoll() {
 function openReview(id) {
   rvDoc = id;
   $("rvList").innerHTML = ""; $("rvVersion").value = ""; $("rvMsg").textContent = ""; $("rvStep").textContent = "";
+  $("rvCheck").innerHTML = ""; delete $("rvCheck").dataset.shown; $("rvCheckNote").textContent = "기준정보와 대조하는 중…";
   $("reviewDlg").showModal();
-  rvPoll();
+  rvPoll(true);
 }
 async function rvStart(action) {
-  const ids = [...$("rvList").querySelectorAll("input:checked")].map((c) => c.value);
+  const ids = [...$("rvList").querySelectorAll("input:checked"), ...$("rvCheck").querySelectorAll("input:checked")].map((c) => c.value);
   if (action === "preview" && !ids.length) { $("rvMsg").textContent = "고칠 곳을 하나 이상 고르십시오."; return; }
   if (action === "preview" && !(await flushSave())) { $("rvMsg").textContent = OFFLINE; return; }
   const r = await postJson("/api/review", { doc: rvDoc, action, ids });

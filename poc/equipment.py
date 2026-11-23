@@ -217,7 +217,7 @@ def money(won: int, unit: str, decimals: int = 0) -> str:
 
 
 # ---------- 견적서 가져오기 ----------
-NAME_MODEL_RE = re.compile(r"^(.*?)\s*\(([A-Za-z0-9][A-Za-z0-9_\-]*)\)\s*$")
+NAME_MODEL_RE = re.compile(r"^(.*?)\s*\(([A-Za-z0-9][A-Za-z0-9_\-]*)\)?\s*$")   # 닫는 괄호가 빠진 견적서도 받는다
 
 
 def _cell_str(v) -> str:
@@ -251,7 +251,7 @@ def import_quote(xlsx: str | Path, sheet: str | None = None) -> list[dict]:
     if hdr_i is None:
         raise ValueError(f"견적 머리글을 찾지 못했습니다: {xlsx} / {ws.title}")
     items = []
-    for r in rows[hdr_i + 1:]:
+    for i, r in enumerate(rows[hdr_i + 1:], start=hdr_i + 1):
         name_cell = r[cols["name"]] if cols["name"] < len(r) else ""
         if not name_cell:
             if any(norm(c).startswith("ⓐ") or norm(c).startswith("합계") for c in r):
@@ -267,9 +267,46 @@ def import_quote(xlsx: str | Path, sheet: str | None = None) -> list[dict]:
             "name": name.strip(), "model": model, "spec": r[cols["spec"]],
             "unit_price": int(float(price)) if price else 0,
             "qty": int(float(qty)) if qty else 0,
-            "source": f"{Path(xlsx).name} / {ws.title}",
+            "source": f"{Path(xlsx).name} / {ws.title}", "row": ws.min_row + i,
         })
     return items
+
+
+def quote_fixes(project_dir: str | Path, prj: "Project") -> list[str]:
+    """H/W 견적서(엑셀)에서 기준정보와 다른 곳을 찾아 고칠 위치를 알린다. 견적서는 고치지 않는다.
+
+    견적서 목록은 overrides.json 의 quotes 이고, 같은 설비가 뒤 견적서에 또 나오면 뒤 것을 본다(마스터를 만들 때와 같다).
+    견적 수량은 신규 수량과 비교한다(기존 수량은 구입하지 않는다). N/W 항목은 견적서에서 오지 않으므로 보지 않는다.
+    """
+    pdir = Path(project_dir)
+    try:
+        quotes = json.loads((pdir / "overrides.json").read_text(encoding="utf-8")).get("quotes", [])
+    except (OSError, ValueError):
+        return []
+    found: dict[str, dict] = {}
+    for q in quotes:
+        try:
+            for it in import_quote(pdir / q["file"], q.get("sheet")):
+                found[norm(it["name"])] = it
+        except Exception as e:      # 견적서를 읽지 못해도 반영은 계속한다
+            return [f"견적서를 읽지 못해 견적서와 대조하지 못했습니다({q.get('file')}): {type(e).__name__}: {e}"]
+    out = []
+    for e in prj.hw_items:
+        it = found.pop(norm(e.name), None)
+        if it is None:
+            if e.new_total:
+                out.append(f"'{e.name}'이(가) 견적서에 없습니다. 견적서에 행을 넣어야 합니다"
+                           f"(신규 {e.new_total}개, 단가 {e.unit_price:,}원)")
+            continue
+        where = f"{it['source']} {it['row']}행 '{it['name']}'"
+        if it["qty"] != e.new_total:
+            tail = ". 신규 수량이 없으므로 행을 빼야 합니다" if not e.new_total else ""
+            out.append(f"{where}: 수량 {it['qty']} -> {e.new_total}{tail}")
+        if e.new_total and it["unit_price"] != e.unit_price:
+            out.append(f"{where}: 단가 {it['unit_price']:,}원 -> {e.unit_price:,}원")
+    for it in found.values():
+        out.append(f"{it['source']} {it['row']}행 '{it['name']}': 기준정보에 없는 설비입니다(삭제한 설비). 견적서에서 행을 빼야 합니다")
+    return out
 
 
 # ---------- 설비 규격 카탈로그(기획팀 라이브러리 설비규격.xlsx) ----------

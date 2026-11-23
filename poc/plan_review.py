@@ -13,7 +13,7 @@
 
 자료를 보내는 범위: 사용자 결정(2026-11-20)으로 PDF의 글자와 쪽 그림을 함께 보낸다(저장소 CLAUDE.md 의 예외).
 실행 방식(REVIEW_BACKEND): cli(기본)는 이 PC에 로그인된 Claude Code 를 claude -p 로 불러 구독으로 처리한다(추가 비용 없음).
-api 는 API 키로 보내며 크레딧이 차감된다. 모델은 ANTHROPIC_MODEL, 없으면 claude-opus-5-5. 설계: docs/plan_review.md
+api 는 API 키로 보내며 크레딧이 차감된다. 모델은 ANTHROPIC_MODEL, 없으면 claude-sonnet-5-5. 설계: docs/plan_review.md
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ from equipment import Project, atomic_write
 
 REVIEW_DIR = "review"
 PROMPT_FILE = Path(__file__).with_name("review_prompt.md")
-MODEL = "claude-opus-5-5"                     # 기본 모델. .env 나 환경변수 ANTHROPIC_MODEL 로 바꾼다
+MODEL = "claude-sonnet-5-5"                   # 기본 모델(2026-11-23 사용자 결정, 정답표 채점 1위). .env 나 환경변수 ANTHROPIC_MODEL 로 바꾼다
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"   # 저장소 맨 위의 .env (키 값은 코드·기록에 옮기지 않는다)
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 EFFORT = "high"
@@ -364,7 +364,7 @@ def load_review(pdir: Path, pid: str) -> dict | None:
 
 def call_claude(pdf: Path, summary: dict, client=None, model: str | None = None) -> tuple[dict, dict, str]:
     """PDF 와 기준정보 요약을 보내 (결과, 사용량, 실제 답한 모델)을 돌려준다. 거절·잘림·형식 오류는 ReviewError.
-    model: 없으면 model_name()(ANTHROPIC_MODEL, 없으면 claude-opus-5-5)."""
+    model: 없으면 model_name()(ANTHROPIC_MODEL, 없으면 claude-sonnet-5-5)."""
     model = model or model_name()
     data = pdf.read_bytes()
     if len(data) > MAX_PDF:
@@ -497,12 +497,20 @@ def _hits(page, text: str) -> list:
     return page.search_for(text) or _word_hits(page, text)
 
 
-def locate(d, f: dict, text: str):
-    """PDF(fitz 문서)에서 찾은 곳의 (쪽 번호 0부터, 범위 또는 None, 찾은 방법). 쪽은 Claude 가 알려 준 쪽 근처부터 찾는다."""
+def page_window(f: dict) -> int:
+    """고치기 전 캡처에서 Claude 가 알려 준 쪽에서 몇 쪽까지 글자를 찾을지. 그림·표는 Claude 가 그 쪽을 직접 보았고, 그 안의 글자는
+    그림이라 검색되지 않는 일이 많다. 넓게 찾으면 같은 글자가 있는 다른 쪽(제목이 있는 앞쪽, 같은 금액이 있는 사업비 표)을 잡는다
+    (2026-11-23 실제 결과 4개 문서에서 10건, 모두 그림·표). 그래서 그림·표는 그 쪽만, 문장은 앞뒤 1쪽까지 찾는다."""
+    return 0 if f.get("kind") in ("picture", "table") else 1
+
+
+def locate(d, f: dict, text: str, window: int | None = None):
+    """PDF(fitz 문서)에서 찾은 곳의 (쪽 번호 0부터, 범위 또는 None, 찾은 방법). 쪽은 Claude 가 알려 준 쪽 근처부터 찾는다.
+    window: 알려 준 쪽에서 몇 쪽까지 찾을지(None 이면 문서 전체, 고친 뒤 캡처처럼 쪽이 밀릴 수 있을 때)."""
     import pymupdf
     n = d.page_count
     want = min(max(int(f.get("page") or 1) - 1, 0), n - 1)
-    order = sorted(range(n), key=lambda i: abs(i - want))
+    order = sorted((i for i in range(n) if window is None or abs(i - want) <= window), key=lambda i: abs(i - want))
     variants = _variants(text)
     for v in variants:
         # 인용 전체가 길게 맞으면 우연히 겹칠 가능성이 낮아 Claude 의 어림 범위보다 글자를 믿는다
@@ -592,7 +600,7 @@ def make_captures(pdir: Path, pid: str, pdf: Path, findings: list[dict], prefix:
     with fitz.open(pdf) as d:
         for f in findings:
             text = (texts or {}).get(f["id"], f.get("quote", ""))
-            page, rect, how = locate(d, f, text)
+            page, rect, how = locate(d, f, text, page_window(f) if prefix == "b" else None)
             region = _region_rect(d[page].rect, f) if page + 1 == int(f.get("page") or 0) else None   # Claude 가 본 쪽일 때만
             if how == "위치":                             # 글자를 못 찾아 범위로 정한 경우
                 rect, region = None, rect
@@ -650,7 +658,7 @@ def apply_text_fixes(doc, fixes: list[dict], change_cls) -> tuple[list, list[str
 
 def preview(pdir: Path, pid: str, ids: list[str], convert=None, progress=None) -> dict:
     """고른 곳(ids)을 고친 결과 문서와 PDF 를 만들고, 고치기 전후 캡처를 돌려준다."""
-    from hwpx_doc import HwpxDoc
+    from form_config import open_doc
     from sync_run import run_sync
     from workspace import find_plan, layouts, plan_hwpx
     say = progress or (lambda text: None)
@@ -659,11 +667,13 @@ def preview(pdir: Path, pid: str, ids: list[str], convert=None, progress=None) -
     if rev is None:
         raise ReviewError("먼저 설비 부분 찾기를 실행하십시오.")
     picked = [f for f in rev["findings"] if f["id"] in set(ids) and fixable(f)]
-    if not picked:
+    # 도구 대조 묶음(chk:t16, chk:tables)도 고를 수 있다. 전후 캡처는 Claude 가 찾은 곳만 만든다
+    checked = [i[len(CHECK_PREFIX):] for i in ids if i.startswith(CHECK_PREFIX) and i[len(CHECK_PREFIX):] in ("t16", "tables")]
+    if not picked and not checked:
         raise ReviewError("고칠 곳을 하나 이상 고르십시오(도구가 고칠 수 있는 곳만 고를 수 있습니다).")
     src = plan_hwpx(pdir, pid)
     lays = [(m, ly) for m, ly in layouts(pdir) if ly.get("items")]
-    only = only_keys(picked, lays, HwpxDoc(str(src)))
+    only = only_keys(picked + [{"tool_item": k} for k in checked], lays, open_doc(src, pdir))
     fixes = [{"section": f["section"], "topic": f["topic"], "before": f["before"], "after": f["after"]}
              for f in picked if f.get("relation") == "equipment_value" and f.get("tool_item") == "none"]
     plan = find_plan(pdir, pid)
@@ -676,12 +686,81 @@ def preview(pdir: Path, pid: str, ids: list[str], convert=None, progress=None) -
     after = make_captures(pdir, pid, r["files"]["pdf"], picked, "a", texts)
     pairs = [{"id": f["id"], "topic": f["topic"], "section": f["section"], "before_page": f.get("pdf_page"),
               "after_page": after[f["id"]][0], "after_found": after[f["id"]][1]} for f in picked]
-    state = {"at": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "ids": [f["id"] for f in picked], "only": only,
+    state = {"at": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "ids": [f["id"] for f in picked] + [CHECK_PREFIX + k for k in checked],
+             "only": only,
              "hwpx": out.name, "pdf": Path(r["files"]["pdf"]).name, "report": Path(r["files"]["report"]).name,
              "changes": r["changes"], "notes": r["notes"], "pairs": pairs}
     rev["preview"] = state
     atomic_write(review_path(pdir, pid), json.dumps(rev, ensure_ascii=False, indent=1))
     return state
+
+
+# ---------- 도구 대조(check) ----------
+CHECK_PREFIX = "chk:"                         # 화면에서 도구 대조 묶음을 고를 때의 값(chk:t16, chk:tables)
+CHECK_GROUPS = {"t16": "1.6 SW·HW 보유현황 설비 행", "tables": "2.2·4.3·4.4 표", "none": "참고(도구가 고치지 않음)"}
+
+
+def _sec_no(text: str) -> str:
+    m = re.match(r"\s*(\d+(?:\.\d+)+)", text or "")
+    return m.group(1) if m else ""
+
+
+def check_tool(f) -> str:
+    """도구 대조 한 건을 고치는 반영 항목. 1.6 설비 행은 t16, 2.2·4.3·4.4 표는 tables, 그 밖(앞부분·1.6 SW 행의 공급기업 표기 등)은 none."""
+    no = _sec_no(f.section)
+    if f.kind == "구조":                  # 표를 읽지 못함: 고칠 수 없다(docs/form_generalization.md)
+        return "none"
+    if f.item == "공급기업 표기" and no != "4.3":
+        return "none"
+    return {"1.6": "t16", "2.2": "tables", "4.3": "tables", "4.4": "tables"}.get(no, "none")
+
+
+def check_items(pdir: Path, pid: str) -> dict:
+    """버전 pid 를 기준정보와 규칙으로 대조한다(명령줄 check, 반영 창의 점검과 같다. 몇 초, 비용 없음).
+    {"items": [{"text", "section", "item", "field", "kind", "tool_item"}], "note"}. 작성 전 양식이면 대조하지 않는다."""
+    from checker import doc_check
+    from draft import is_blank_form
+    from form_config import open_doc
+    from workspace import plan_hwpx
+    src = plan_hwpx(pdir, pid)
+    if src is None:
+        return {"items": [], "note": "한글 변환을 마친 버전이 아니어서 대조하지 않았습니다."}
+    try:
+        doc = open_doc(src, pdir)
+        if is_blank_form(doc):
+            return {"items": [], "note": "작성 전 양식이므로 대조하지 않습니다."}
+        found, notes = doc_check(doc, Project.load(Path(pdir) / "project.json"), pdir)
+    except Exception as e:                       # 대조를 못 해도 찾기 창은 연다
+        return {"items": [], "note": f"대조하지 못했습니다: {type(e).__name__}: {e}"}
+    items = [{"text": str(f), "section": f.section, "item": f.item, "field": f.field, "kind": f.kind,
+              "tool_item": check_tool(f)} for f in found]
+    items += [{"text": n, "section": "", "item": "", "field": "", "kind": "알림", "tool_item": "none"} for n in notes]
+    return {"items": items, "note": ""}
+
+
+# 도구 대조 항목의 종류(field)마다 Claude 설명에 있어야 하는 낱말. 위에서부터 처음 맞는 것을 쓴다.
+# 설비명만 보면 "식품 물성 측정기는 일치"처럼 차이 없다고 한 설명도 짚은 것으로 잘못 본다(2026-11-23 실제 결과로 확인)
+FIELD_WORDS = [("모델명", ("모델명",)), ("제조사", ("제조사",)), ("합계(", ("합계",)), ("단가", ("단가", "만원", "천원")),
+               ("금액", ("금액", "만원", "천원", "백만원")), ("규격", ("규격",)), ("신규 도입", ("신규", "도입")),
+               ("행", ("없", "누락", "빠", "제외", "기존")), ("", ("신규", "기존", "수량", "공정"))]
+
+
+def _field_words(field: str) -> tuple:
+    return next(words for key, words in FIELD_WORDS if key in field)
+
+
+def mark_claude(items: list[dict], findings: list[dict]) -> list[dict]:
+    """도구 대조 항목마다 Claude 도 같은 곳을 짚었는지(claude: True) 붙인다. 같은 절 번호의 찾은 곳(확인만은 뺀다)의
+    설명·주제·원문에 그 설비명(띄어쓰기 무시)과 항목 종류의 낱말(FIELD_WORDS)이 함께 있으면 짚은 것으로 본다."""
+    texts = [(_sec_no(f.get("section", "")), "".join(" ".join(str(f.get(k, "")) for k in ("issue", "topic", "before")).split()))
+             for f in findings if f.get("relation") != "reference_only"]
+    out = []
+    for it in items:
+        no, name = _sec_no(it["section"]), "".join(it["item"].split())
+        words = _field_words(it.get("field", ""))
+        hit = bool(no and name) and any(s == no and name in t and any(w in t for w in words) for s, t in texts)
+        out.append({**it, "claude": hit})
+    return out
 
 
 # ---------- 3. 적용 ----------

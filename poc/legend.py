@@ -225,7 +225,7 @@ def detect_legend_style(png: bytes) -> dict:
 LEGEND_TAG = "bpa:legend"      # 그림 설명문 첫 줄에 남기는 표시(bpa = business plan auto)
 
 
-def find_legend_picture(doc, heading: str = "주요 장비 설치 위치도", index: int = 1):
+def find_legend_picture(doc, heading: str | None = None, index: int = 1):
     """범례 그림을 찾는다. 돌려주는 값: (hp:pic, id, BinData 경로, 찾은 방법).
 
     1) 표시: 설명문 첫 줄이 LEGEND_TAG 인 그림(이 도구가 한 번이라도 교체한 그림)
@@ -241,7 +241,8 @@ def find_legend_picture(doc, heading: str = "주요 장비 설치 위치도", in
         m = re.search(r"원본 그림의 이름\s*:\s*(.+)", unicodedata.normalize("NFC", comment))
         if m and "범례" in m.group(1):
             return pic, ref, href, "원본 이름"
-    pics = doc.pictures_in_section(heading)
+    from form_config import heading as form_heading
+    pics = doc.pictures_in_section(heading or form_heading(doc, "layout"))   # 기본: 양식 설정의 2.3 제목
     if len(pics) > index:
         return (*pics[index][:3], "위치")
     return None

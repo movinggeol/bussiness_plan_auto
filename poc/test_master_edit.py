@@ -393,6 +393,35 @@ class TestRebuildKeepsScreenEdits(unittest.TestCase):
         self.assertEqual((e.source, e.amount, e.cost_type, e.quote_qty), (MANUAL_SOURCE, 600000, "HW", None))
         self.assertEqual(prj.find("데이터 수집장치").quote_qty, 2)             # 견적서 수량을 마스터에 적어 둔다
 
+    def test_added_equipment_later_in_quote_is_merged(self):
+        """화면에서 추가한 설비를 견적서에도 넣은 뒤 다시 만들면 하나로 합친다(2026-11-23 발견한 중복).
+        모델·규격·단가는 견적서에서, 식별자(배치가 참조)·공정별 수량·그림은 화면 입력에서 온다."""
+        import openpyxl
+        from p1_build_master import build
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            wb = openpyxl.Workbook()
+            ws = wb.active
+            ws.title = "견적"
+            ws.append(["순번", "모델명(품명)", "내용(사양)", "단가", "수량", "단위", "금액"])
+            ws.append([1, "투입기", "-", 1000, 1, "ea", 1000])
+            ws.append([2, "청 소기\n(Q-CL-1)", "-", 5000, 2, "ea", 10000])      # 띄어쓰기가 달라도 같은 설비
+            ws.append(["합계"])
+            wb.save(pdir / "q.xlsx")
+            ov = {"company": "c", "business": "b", "processes": ["입고", "세척"], "quotes": [{"file": "q.xlsx", "sheet": "견적"}],
+                  "equipment": {"투입기": {"id": "feeder", "qty_new": {"입고": 1}}},
+                  "added": [{"id": "eq_1", "name": "청소기", "unit_price": 0, "qty_new": {"입고": 1, "세척": 1},
+                             "image": "images/eq_1.png"}]}
+            (pdir / "overrides.json").write_text(json.dumps(ov, ensure_ascii=False), encoding="utf-8")
+            prj = build(pdir, str(SAMPLES / "catalog_equipment_spec.xlsx"))
+        found = [e for e in prj.equipment if "청소기" in e.name.replace(" ", "")]
+        self.assertEqual(len(found), 1)
+        e = found[0]
+        self.assertEqual((e.id, e.qty_new, e.image, e.unit_price, e.model, e.quote_qty),
+                         ("eq_1", {"입고": 1, "세척": 1}, "images/eq_1.png", 5000, "Q-CL-1", 2))
+        self.assertNotEqual(e.source, MANUAL_SOURCE)                        # 이제 견적서 설비(화면에서는 수량만 고친다)
+        self.assertEqual([x.id for x in prj.equipment], ["feeder", "eq_1"])
+
 
 @unittest.skipUnless((SAMPLES / "pulip" / "plan_v5.hwpx").exists() and (SAMPLES / "pulip" / "project_fixture.json").exists(),
                      "samples/pulip 에 문서와 고정 마스터가 있어야 합니다")
@@ -417,6 +446,27 @@ class TestRunSync(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run_sync(pdir / "없는 폴더", src, pdir / "out" / "x.hwpx")
         self.assertEqual(src.stat().st_mtime_ns, stamp)
+
+    def test_run_sync_reports_budget_and_quote_rows(self):
+        """반영 결과에 사업비 전후 요약을 넣고, 4.3 을 고치면 H/W 견적서(엑셀)에서 고칠 행을 알린다."""
+        from sync_run import run_sync
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            prj = Project.load(SAMPLES / "pulip" / "project_fixture.json")
+            prj.find("콩 자동 투입기").qty_new = {"침지": 2}                         # 견적서는 1대
+            prj.save(pdir / "project.json")
+            quotes = [{"file": "quote_hw_cost.xlsx", "sheet": "HW본견적_큐"}]
+            shutil.copy2(SAMPLES / "pulip" / "quote_hw_cost.xlsx", pdir / "quote_hw_cost.xlsx")
+            (pdir / "overrides.json").write_text(json.dumps({"quotes": quotes}), encoding="utf-8")
+            r = run_sync(pdir, SAMPLES / "pulip" / "plan_v5.hwpx", pdir / "out" / "결과.hwpx")
+            report = r["files"]["report"].read_text(encoding="utf-8")
+            r16 = run_sync(pdir, SAMPLES / "pulip" / "plan_v5.hwpx", pdir / "out" / "x.hwpx", only=["t16"])
+        budget = {b["item"]: (b["before"], b["after"]) for b in r["budget"]}
+        self.assertEqual(budget["4.1 H/W 구입비(천원)"], ("81,330", "101,170"))      # 19,840천원 늘어남
+        self.assertEqual(budget["4.1 총사업비(천원)"][0], budget["4.1 총사업비(천원)"][1])   # 총사업비 고정
+        self.assertIn("사업비(반영 전 -> 후)", report)
+        self.assertIn("[확인 필요] HW 견적서(엑셀): quote_hw_cost.xlsx / HW본견적_큐 21행 '콩 자동 투입기': 수량 1 -> 2", r["notes"])
+        self.assertFalse(any("HW 견적서" in n for n in r16["notes"]))                 # 표(4.3)를 고르지 않으면 알리지 않는다
 
 
 if __name__ == "__main__":
