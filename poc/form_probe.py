@@ -55,7 +55,7 @@ def _probe_table(doc, key: str, form: dict) -> dict:
     if key == "t22":
         lay = read_22(t)
         out["ok"] = lay.ok
-        out["writable"] = lay.ok and lay.qty_style == PAIR
+        out["writable"] = lay.ok             # 5단계부터 한 칸 + 괄호 표기도 반영한다(table_layout.unsupported 와 같은 기준)
         style = "신규·기존 두 칸" if lay.qty_style == PAIR else "한 칸 + 괄호"
         out["detail"] = (f"{style} 표기, 공정 {len([k for k in lay.process_cols if k != norm('합계')])}개"
                          if lay.ok else f"읽지 못함: {lay.reason}")
@@ -166,8 +166,8 @@ def summary(result: dict) -> dict:
     label = dict(TABLES)
     t22 = next(t for t in tabs if t["key"] == "t22")
     text = f"양식: {cur['name']} · 설비 표 {len(tabs)}개 중 {read}개 읽음"
-    if t22["found"] and not t22["writable"]:     # 표 반영을 지원하지 않는 양식(table_layout.unsupported): 표는 대조만
-        text += " · 이 양식은 표를 반영하지 않고 대조만 합니다(2.2 " + ("한 칸 + 괄호 표기" if t22["ok"] else "구조를 읽지 못함") + ")"
+    if t22["found"] and not t22["writable"]:     # 2.2 를 읽지 못하는 양식(table_layout.unsupported): 표를 반영하지 않는다
+        text += " · 2.2 표를 읽지 못해 표를 반영하지 않습니다"
     else:
         blocked = [label[t["key"]] for t in tabs if t["ok"] and not t["writable"]]
         if blocked:

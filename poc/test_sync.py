@@ -102,6 +102,18 @@ class TestAllowSplit(unittest.TestCase):
         self.assertEqual((t.tbl.get("pageBreak"), changes), ("NONE", []))
 
 
+class TestDiffRows(unittest.TestCase):
+    def test_item_name_is_one_line(self):
+        # 문서 칸에서 줄을 바꾼 설비명("바코드\n스캐너")은 변경 내역·대비표의 이름에서 한 줄로 쓴다(2026-11-23 메딕 화면 반영 확인)
+        from sync import _diff_rows
+        old = {"바코드스캐너": {"_name": "바코드\n스캐너", "구분": "식별시스템(RFID,바코드"}}
+        new = {"바코드스캐너": {"_name": "바코드\n스캐너", "구분": "식별시스템(RFID,바코드)"},
+               "라벨프린터": {"_name": "라벨\n프린터", "구분": "식별시스템"}}
+        out = []
+        _diff_rows("4.3 H/W 구입비", old, new, {"구분": "구분"}, out)
+        self.assertEqual([(c.item, c.field) for c in out], [("라벨 프린터", "행 추가"), ("바코드 스캐너", "구분")])
+
+
 @unittest.skipUnless((SAMPLES / "plan_v5.hwpx").exists() and (SAMPLES / "project_fixture.json").exists(),
                      "풀잎라인 샘플이 없어 통합 테스트를 건너뜁니다")
 class TestSyncPulip(unittest.TestCase):

@@ -386,7 +386,10 @@ class TestFormProbe(unittest.TestCase):
             (d / "form.json").write_text(json.dumps({"aliases": {"테블릿 PC": "tablet_pc"}}, ensure_ascii=False), encoding="utf-8")
             s = summary(probe(MEDIC / "plan_v2.hwpx", d))
             self.assertIn("양식: 제조AI특화 2026", s["text"])                   # 지금 설정(base 없음 = 기본값)
-            self.assertIn("대조만 합니다", s["text"])                            # 2.2 한 칸 + 괄호 표기: 표 반영 안 함
+            # 2.2 한 칸 + 괄호 표기도 5단계부터 반영하므로 "반영하지 않음"을 알리지 않는다(화면 확인에서 발견, 2026-11-23)
+            self.assertNotIn("반영하지 않", s["text"])
+            self.assertTrue(next(t for t in probe(MEDIC / "plan_v2.hwpx", d)["forms"]["충남소기업형_2026"]["tables"]
+                                 if t["key"] == "t22")["writable"])
             self.assertIn('{"base": "충남소기업형_2026"}', s["advice"])
             write_base(d, "충남소기업형_2026")
             own = json.loads((d / "form.json").read_text(encoding="utf-8"))

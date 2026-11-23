@@ -122,21 +122,24 @@ def _row_summary(row: dict, labels: dict) -> str:
 
 
 def _diff_rows(section: str, old: dict, new: dict, labels: dict, out: list[Change]) -> None:
+    # 변경의 설비 이름은 한 줄로 쓴다. 문서 칸의 줄바꿈("바코드\n스캐너")이 남으면 변경 내역·대비표에서 이름이 두 줄로 갈렸다
+    # (화면 반영 확인에서 발견, 2026-11-23). 문서에 쓰는 이름(_name)은 그대로 둔다
+    label_of = lambda row: " ".join(row["_name"].split())     # noqa: E731
     for k in old:                                # 문서 순서대로: 삭제 -> 추가 -> 값 변경
         if k not in new:
-            out.append(Change(section, old[k]["_name"], "행 삭제", _row_summary(old[k], labels), "없음"))
+            out.append(Change(section, label_of(old[k]), "행 삭제", _row_summary(old[k], labels), "없음"))
     for k in new:
         if k not in old:
-            out.append(Change(section, new[k]["_name"], "행 추가", "없음", _row_summary(new[k], labels)))
+            out.append(Change(section, label_of(new[k]), "행 추가", "없음", _row_summary(new[k], labels)))
     for k in new:
         if k not in old:
             continue
         if norm(old[k]["_name"]) != norm(new[k]["_name"]):    # 별칭으로 맞춘 행을 기준정보 이름으로 고침(name_match)
-            out.append(Change(section, new[k]["_name"], "명칭", old[k]["_name"], new[k]["_name"]))
+            out.append(Change(section, label_of(new[k]), "명칭", old[k]["_name"], new[k]["_name"]))
         for col, label in labels.items():
             a, b = old[k].get(col, ""), new[k].get(col, "")
             if norm(a) != norm(b):
-                out.append(Change(section, new[k]["_name"], label, a, b))
+                out.append(Change(section, label_of(new[k]), label, a, b))
 
 
 def _count(n: int) -> str:

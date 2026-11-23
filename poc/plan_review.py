@@ -737,7 +737,7 @@ def check_items(pdir: Path, pid: str) -> dict:
     items = [{"text": str(f), "section": f.section, "item": f.item, "field": f.field, "kind": f.kind,
               "tool_item": "none" if blocked else check_tool(f)} for f in found]
     items += [{"text": n, "section": "", "item": "", "field": "", "kind": "알림", "tool_item": "none"} for n in notes]
-    note = f"이 양식은 아직 표를 반영하지 않아 도구 대조는 참고로만 보입니다({blocked})." if blocked else ""
+    note = f"표를 반영할 수 없어 도구 대조는 참고로만 보입니다({blocked})." if blocked else ""
     from sync_plan import form_line
     return {"items": items, "note": note, "form": form_line(doc, pdir)}
 
