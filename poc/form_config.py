@@ -114,6 +114,28 @@ def load_form(project_dir: str | Path | None) -> dict:
     return _merge(form, own)
 
 
+def preset_form(name: str) -> dict:
+    """저장소의 사업별 설정 하나(기본값 위에 덮어쓴 것). name 이 ""이면 기본값. 양식 판별(form_probe)이 하나씩 대어 본다."""
+    form = copy.deepcopy(DEFAULT_FORM)
+    if not name:
+        return form
+    bp = FORMS_DIR / f"{name}.json"
+    if not bp.exists():
+        raise FormError(f"양식 설정 '{name}'이(가) 없습니다. 고를 수 있는 것: {preset_names()}")
+    return _merge(form, json.loads(bp.read_text(encoding="utf-8")))
+
+
+def own_settings(project_dir: str | Path | None) -> dict:
+    """고객사 form.json 에 적은 값 그대로(없으면 {})."""
+    p = Path(project_dir) / FORM_FILE if project_dir is not None else None
+    if p is None or not p.exists():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise FormError(f"양식 설정 파일을 읽지 못했습니다({p}): {e}") from None
+
+
 def attach(doc: HwpxDoc, form: dict) -> HwpxDoc:
     setattr(doc, _KEY, form)
     return doc

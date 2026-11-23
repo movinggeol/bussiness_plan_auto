@@ -43,6 +43,11 @@ class TestLoadForm(unittest.TestCase):
                                                 "data_type": "데이터 종류", "cycle": "데이터 전송 주기"})
         self.assertEqual(DEFAULT_FORM["plan_columns"]["device"], "디바이스")         # 기본값은 바뀌지 않는다
 
+    def test_jeonbuk_has_no_existing_rows_in_t16(self):
+        """전북지역특화형 1.6 에는 기존 장비(PC·모바일) 행이 없다(2026-11-23 사용자 결정). 점검이 그 행을 기대하지 않는다."""
+        self.write({"base": "전북지역특화형_2026"})
+        self.assertIs(load_form(self.dir)["t16_existing_rows"], False)
+
     def test_errors(self):
         self.write({"base": "없는 양식"})
         with self.assertRaises(FormError):

@@ -738,7 +738,8 @@ def check_items(pdir: Path, pid: str) -> dict:
               "tool_item": "none" if blocked else check_tool(f)} for f in found]
     items += [{"text": n, "section": "", "item": "", "field": "", "kind": "알림", "tool_item": "none"} for n in notes]
     note = f"이 양식은 아직 표를 반영하지 않아 도구 대조는 참고로만 보입니다({blocked})." if blocked else ""
-    return {"items": items, "note": note}
+    from sync_plan import form_line
+    return {"items": items, "note": note, "form": form_line(doc, pdir)}
 
 
 # 도구 대조 항목의 종류(field)마다 Claude 설명에 있어야 하는 낱말. 위에서부터 처음 맞는 것을 쓴다.

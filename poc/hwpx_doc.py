@@ -748,7 +748,18 @@ class HwpxDoc:
                 yield name, p
 
     def find_paragraph(self, heading: str, outside_table: bool = True):
-        """heading 글자(띄어쓰기 무시)가 든 첫 문단. 기본값은 표 밖 문단만 본다(제목 검색용)."""
+        """heading 글자(띄어쓰기 무시)가 든 첫 문단. 기본값은 표 밖 문단만 본다(제목 검색용).
+        _find_cache(dict)가 붙어 있으면 결과를 기억한다(양식 판별이 여러 설정으로 같은 제목을 거듭 찾을 때, 문서를 고치지 않는 동안만)."""
+        cache = getattr(self, "_find_cache", None)
+        if cache is not None:
+            ck = (norm(heading), outside_table)
+            if ck not in cache:
+                self._find_cache = None
+                try:
+                    cache[ck] = self.find_paragraph(heading, outside_table)
+                finally:
+                    self._find_cache = cache
+            return cache[ck]
         key = norm(heading)
         for name, p in self.iter_paragraphs():
             if outside_table and next(p.iterancestors(HP + "tc"), None) is not None:
@@ -758,7 +769,17 @@ class HwpxDoc:
         return None, None
 
     def table_after(self, heading: str) -> Table | None:
-        """heading 글자가 든 제목 문단 다음에 처음 나오는 표."""
+        """heading 글자가 든 제목 문단 다음에 처음 나오는 표. _find_cache 가 있으면 결과를 기억한다(find_paragraph 참고)."""
+        cache = getattr(self, "_find_cache", None)
+        if cache is not None:
+            ck = ("table_after", norm(heading))
+            if ck not in cache:
+                self._find_cache = None
+                try:
+                    cache[ck] = self.table_after(heading)
+                finally:
+                    self._find_cache = cache
+            return cache[ck]
         name, p = self.find_paragraph(heading)
         if p is None:
             return None

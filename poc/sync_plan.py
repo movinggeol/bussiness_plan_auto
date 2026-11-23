@@ -141,7 +141,16 @@ def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
         pic = it["picture"]
         it["check"] = it["available"] and (pic is None or pic["tagged"] or pic["confirmed"])
         items.append(it)
-    return {"items": items, **precheck(doc, prj, pdir)}
+    return {"items": items, **precheck(doc, prj, pdir), "form": form_line(doc, pdir)}
+
+
+def form_line(doc, pdir) -> dict | None:
+    """반영 창·찾기 창 위쪽의 양식 한 줄(form_probe.summary). 판별하지 못해도 창은 연다."""
+    from form_probe import probe, summary
+    try:
+        return summary(probe(doc, pdir))
+    except Exception:          # 판별은 안내일 뿐이다
+        return None
 
 
 def unreadable_22(doc) -> str:

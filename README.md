@@ -81,6 +81,9 @@ python bpa.py hw ../samples/pulip -o ../out/hw.png
 # 본문에서 설비가 언급된 절 보기
 python bpa.py mentions ../samples/pulip ../samples/pulip/plan_v5.hwpx
 
+# 다른 사업 양식의 문서: 맞는 사업별 설정을 고르고 표마다 읽은 결과를 본다(--write 면 고객사 form.json 에 base 를 적는다)
+python bpa.py form ../samples/gdr ../samples/gdr/plan_v5.hwpx
+
 # 프로젝트 폴더 밖(NAS 등)의 설비 그림을 프로젝트 폴더의 images/ 로 모은다(마스터에는 상대 경로로 적는다)
 python bpa.py images ../samples/pulip
 
@@ -175,6 +178,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `form_config.py`, `forms/*.json` | 사업계획서 양식 설정: 표·그림을 찾는 절 제목과 수집 표의 열 이름. 고객사 폴더의 `form.json`(예: `{"base": "정부일반형_2026"}`)으로 고른다. 없으면 제조AI특화 2026 기본값 |
 | `table_layout.py` | 2.2 표 구조 판정(공정마다 신규·기존 두 칸 / 한 칸 + 괄호 표기)과 문서 합계로 하는 자기 검증. 읽지 못하거나 아직 반영을 지원하지 않는 양식이면 표 반영을 막는다([docs/form_generalization.md](docs/form_generalization.md)) |
 | `name_match.py` | 설비명 대조: 고객사 `form.json`의 별칭(`aliases`)·묶은 행(`grouped_rows`), 이름이 다른 같은 설비 후보(오타 수준, 분류 행, 같은 금액). 대조와 1.6 반영이 함께 쓴다 |
+| `form_probe.py` | 양식 판별: 사업별 설정을 하나씩 대어 설비 표를 찾고 읽어 본 뒤 맞는 설정을 고른다(표지의 사업 이름, 표 구조, 금액 단위, 수집 표 열). `bpa.py form`, 반영 창·찾기 창의 "양식:" 한 줄 |
 | `sync.py`, `text_sync.py` | 표 동기화, 본문 문장 감지·수정 |
 | `change_table.py` | 수정전후 대비표 초안 |
 | `legend.py` | 범례 번호 순서·범례 포함·모양, 범례 그림, 문서 범례 분석 |

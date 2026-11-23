@@ -437,7 +437,8 @@ class App:
         job.pop("t0", None)
         chk = cached[1]
         return {"ok": True, "review": view, "job": job,
-                "check": {"items": mark_claude(chk["items"], rev["findings"] if rev else []), "note": chk["note"]}}
+                "check": {"items": mark_claude(chk["items"], rev["findings"] if rev else []), "note": chk["note"],
+                          "form": chk.get("form")}}
 
     def review_start(self, doc: str, action: str, ids: list[str] | None = None) -> dict:
         """찾기(analyze) 또는 고친 결과 미리 보기(preview)를 따로 실행한다. 진행 상태는 review_get 의 job."""

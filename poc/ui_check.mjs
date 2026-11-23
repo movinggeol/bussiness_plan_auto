@@ -888,6 +888,9 @@ async function main() {
     const head = await evaluate("document.getElementById('syncCheckHead').textContent");
     const nCheck = await evaluate("document.querySelectorAll('#syncCheck li').length");
     if (!/^반영 전 점검/.test(head) || !nCheck) throw new Error("반영 전 점검: " + head + " / " + nCheck);
+    // 양식 판별 한 줄(form_probe): 시험 문서(풀잎라인 v5.0)는 기본값(제조AI특화) 설정으로 설비 표 5개를 모두 읽는다
+    const formLine = await evaluate("document.getElementById('syncForm').textContent");
+    if (!formLine.includes("양식: 제조AI특화 2026 · 설비 표 5개 중 5개 읽음")) throw new Error("양식 판별: " + formLine);
     await evaluate("document.getElementById('syncCheckHead').scrollIntoView(); 0");
     await shot("_sync");
     await until(`document.querySelector('#syncItems li[data-key="${lay[0]}"] img').naturalWidth > 0`, "바꿀 그림 보기");
@@ -933,6 +936,7 @@ async function main() {
       return [c.value, c.checked, c.disabled, li.querySelectorAll(".only").length > 0]; })`);
     if (JSON.stringify(groups) !== '[["chk:tables",true,false,true],["chk:none",false,true,false]]')
       throw new Error("도구 대조: " + JSON.stringify(groups));
+    if (!(await evaluate("document.getElementById('rvForm').textContent")).includes("양식: 제조AI특화 2026")) throw new Error("양식 판별 줄");
     await evaluate("document.getElementById('rvCheck').scrollIntoView(); 0");
     await shot("_review");
     await until("[...document.querySelectorAll('#rvList img, #rvPairs img')].every((i) => i.naturalWidth > 0)", "캡처 그림");

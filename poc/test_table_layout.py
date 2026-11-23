@@ -326,6 +326,41 @@ class TestNameMatchRules(unittest.TestCase):
         self.assertEqual(remap({"a": 1, "b": 2}, {"a": "x", "b": "a"}), {"x": 1, "b": 2})   # 이미 있는 이름은 덮지 않는다
 
 
+class TestFormProbe(unittest.TestCase):
+    """양식 판별(4단계, form_probe.py): 시험 문서마다 맞는 사업별 설정을 고른다. 표지의 사업 이름이 가장 강한 근거다
+    (표 구조만으로는 정부일반형·전북 지역특화형처럼 같은 점수가 나는 설정이 있다)."""
+    DOCS = [(PULIP, ""), (SAMPLES / "담꽃" / "plans" / "p2.hwpx", "전북지역특화형_2026"),
+            (SAMPLES / "dulpul" / "plan_v4.hwpx", "정부일반형_2026"), (MEDIC / "plan_v2.hwpx", "충남소기업형_2026"),
+            (GDR / "plan_v5.hwpx", "경기도형_2026")]
+
+    def test_picks_matching_preset(self):
+        from form_probe import probe
+        for path, want in self.DOCS:
+            if not path.exists():
+                continue
+            with self.subTest(path.parent.name):
+                self.assertEqual(probe(path)["best"], want)
+
+    def test_summary_and_write_base(self):
+        from form_probe import probe, summary, write_base
+        if not (MEDIC / "plan_v2.hwpx").exists():
+            self.skipTest("samples/medic 이 없습니다")
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "form.json").write_text(json.dumps({"aliases": {"테블릿 PC": "tablet_pc"}}, ensure_ascii=False), encoding="utf-8")
+            s = summary(probe(MEDIC / "plan_v2.hwpx", d))
+            self.assertIn("양식: 제조AI특화 2026", s["text"])                   # 지금 설정(base 없음 = 기본값)
+            self.assertIn("대조만 합니다", s["text"])                            # 2.2 한 칸 + 괄호 표기: 표 반영 안 함
+            self.assertIn('{"base": "충남소기업형_2026"}', s["advice"])
+            write_base(d, "충남소기업형_2026")
+            own = json.loads((d / "form.json").read_text(encoding="utf-8"))
+            self.assertEqual(own, {"aliases": {"테블릿 PC": "tablet_pc"}, "base": "충남소기업형_2026"})   # 다른 값은 둔다
+            s = summary(probe(MEDIC / "plan_v2.hwpx", d))
+            self.assertEqual(s["advice"], "")
+            self.assertIn("양식: 충남 소기업형 2026 · 설비 표 5개 중 4개 읽음", s["text"])
+            self.assertTrue(any(x.startswith("4.3 H/W 구입비: 읽음, 금액 단위 천원") for x in s["details"]), s["details"])
+
+
 class TestParseQty(unittest.TestCase):
     def test_single_style_notation(self):
         from table_layout import parse_qty

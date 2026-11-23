@@ -8,6 +8,8 @@
                          수집 구성(collection.json)이 있으면 구성과 2.7.3·1.4·2.8 도 대조한다
   python bpa.py hw       <프로젝트 폴더> -o <그림.png>    수집 구성으로 2.1 HW 구성도 그림을 만든다
   python bpa.py mentions <프로젝트 폴더> <문서.hwpx>      본문에서 설비가 언급된 절을 보여 준다
+  python bpa.py form     <프로젝트 폴더> <문서.hwpx> [--write]
+                         문서에 맞는 양식 설정(사업별 설정)을 고르고 표마다 읽은 결과를 보여 준다. --write 면 form.json 의 base 를 적는다
   python bpa.py sync     <프로젝트 폴더> <문서.hwpx> -o <결과.hwpx> [--color 보라|주황|노랑|#RRGGBB]
                          [--existing-color 파랑|#RRGGBB] [--no-layout] [--no-collect] [--change-table <대비표 양식.hwpx>] [--pdf]
                          마스터 기준으로 문서를 고치고 변경 내역(<결과>_변경내역.txt)을 남긴다
@@ -95,6 +97,28 @@ def cmd_mentions(a) -> int:
     return 0
 
 
+def cmd_form(a) -> int:
+    from form_probe import TABLES, probe, write_base
+    r = probe(a.doc, a.project)
+    label = dict(TABLES)
+    print(f"양식 판별: {a.doc}")
+    print(f"  지금 설정: {r['current'] or '기본값'} / 맞는 설정: {r['best'] or '기본값'}")
+    for name, f in sorted(r["forms"].items(), key=lambda x: -x[1]["score"]):
+        print(f"  {f['score']:>3}점  {name or '기본값'} ({f['name']}){' · 표지에 사업 이름 있음' if f['cover'] else ''}")
+    best = r["forms"][r["best"]]
+    print(f"  '{best['name']}' 설정으로 읽은 결과:")
+    for t in best["tables"]:
+        print(f"    {label[t['key']]}: {t['detail']}" + (f" (제목: {t['heading']})" if t["heading"] else ""))
+    print(f"    {best['plan']}")
+    for k, cands in r["missing"].items():
+        print(f"  찾지 못한 표 {label[k]}: 제목 후보 {', '.join(cands) if cands else '없음'}")
+    if a.write:
+        print(f"  {write_base(a.project, r['best'])} 에 base 를 적었습니다")
+    elif r["best"] != r["current"]:
+        print(f'  form.json 초안: {{"base": "{r["best"]}"}} (--write 로 적습니다)')
+    return 0
+
+
 def cmd_sync(a) -> int:
     from sync_run import run_sync
     _project(a.project)
@@ -153,6 +177,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("project"), s.add_argument("doc"), s.set_defaults(fn=cmd_check)
     s = sub.add_parser("mentions", help="본문의 설비 언급 위치")
     s.add_argument("project"), s.add_argument("doc"), s.set_defaults(fn=cmd_mentions)
+    s = sub.add_parser("form", help="문서에 맞는 양식 설정 고르기")
+    s.add_argument("project"), s.add_argument("doc")
+    s.add_argument("--write", action="store_true", help="고객사 form.json 에 고른 설정(base)을 적는다")
+    s.set_defaults(fn=cmd_form)
     s = sub.add_parser("sync", help="마스터 기준으로 문서 고치기")
     s.add_argument("project"), s.add_argument("doc")
     s.add_argument("-o", "--out", required=True)

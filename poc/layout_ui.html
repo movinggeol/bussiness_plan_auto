@@ -96,6 +96,10 @@
   #syncItems .picnote { color:#a15c00; font-size:12px; margin:3px 0 3px 22px; }
   #syncItems img { display:block; max-height:110px; max-width:60%; margin-left:22px; border:1px solid var(--line); }
   #syncCheck { border:1px solid var(--line); border-radius:4px; max-height:180px; overflow:auto; }
+  .formLine { margin:4px 0 8px; font-size:13px; }
+  .formLine .advice { color:#a15c00; }
+  .formLine details { font-size:12px; color:var(--sub); }
+  .qbody .formLine ul { border:0; max-height:none; overflow:visible; margin:2px 0 0 16px; padding:0; }
   #syncBudget { border-collapse:collapse; width:100%; font-size:13px; }
   #syncBudget tr.chg td { font-weight:bold; }
   #listBox h2 { display:flex; align-items:center; justify-content:space-between; padding:5px 12px; position:sticky; top:0; z-index:1; }   /* 목록을 내려도 제목과 설비 추가 단추가 보인다 */
@@ -412,6 +416,7 @@
   <div class="qbody">
     <p>고른 항목을 최신 기준정보로 맞춰 새 파일로 저장합니다. 원본 문서는 바꾸지 않습니다.</p>
     <div class="row"><label for="syncDoc">문서</label><select id="syncDoc"></select></div>
+    <div id="syncForm" class="formLine"></div>
     <p id="syncLast" class="sub"></p>
     <ul id="syncItems"></ul>
     <h3 id="syncCheckHead"></h3>
@@ -441,6 +446,7 @@
     <ul id="rvList" class="rv"></ul>
     <h3>도구 대조</h3>
     <p class="sub">기준정보와 표(1.6·2.2·4.3·4.4)를 규칙으로 대조한 결과입니다(몇 초, 비용 없음). Claude가 짚지 않은 차이는 "도구 대조만"으로 표시합니다.</p>
+    <div id="rvForm" class="formLine"></div>
     <p id="rvCheckNote" class="sub"></p>
     <ul id="rvCheck" class="rv"></ul>
     <div id="rvPreview" hidden>
@@ -2105,10 +2111,12 @@ async function loadSyncPlan() {
   $("syncCheckHead").textContent = "";
   $("syncCheck").innerHTML = "";
   $("syncCheck").hidden = true;
+  $("syncForm").innerHTML = "";
   const pid = $("syncDoc").value;
   if (!pid) return;
   const r = await api("/api/sync/plan?doc=" + encodeURIComponent(pid), undefined, true);
   if (!r.ok) { $("syncMsg").textContent = errorText(r); return; }
+  showForm($("syncForm"), r.form);
   // 반영 전 점검(명령줄 check 와 같은 점검): 문서와 기준정보·견적서가 다른 곳
   const fs = r.findings || [];
   $("syncCheckHead").textContent = "반영 전 점검" + (r.findings_note ? "" : " " + fs.length + "건");
@@ -2251,7 +2259,32 @@ function rvShow(r) {
 }
 // 도구 대조(check): 반영 항목 묶음(1.6 설비 행, 2.2·4.3·4.4 표, 참고)마다 차이를 보이고, 고칠 수 있는 묶음은 고를 수 있다
 const RV_CHECK_GROUPS = [["t16", "1.6 SW·HW 보유현황 설비 행"], ["tables", "2.2·4.3·4.4 표"], ["none", "참고(도구가 고치지 않음)"]];
+// 양식 판별 한 줄(form_probe.summary): 지금 설정과 읽은 표 수, 더 맞는 설정 추천, 표마다 판정(펼쳐 보기)
+function showForm(el, f) {
+  el.innerHTML = "";
+  if (!f) return;
+  const line = document.createElement("div");
+  line.textContent = f.text;
+  el.append(line);
+  if (f.advice) {
+    const a = document.createElement("div");
+    a.className = "advice"; a.textContent = f.advice;
+    el.append(a);
+  }
+  const d = document.createElement("details");
+  const s = document.createElement("summary");
+  s.textContent = "표마다 보기";
+  const ul = document.createElement("ul");
+  for (const x of f.details || []) {
+    const li = document.createElement("li");
+    li.textContent = x;
+    ul.append(li);
+  }
+  d.append(s, ul);
+  el.append(d);
+}
 function rvShowCheck(chk) {
+  showForm($("rvForm"), chk && chk.form);
   const ul = $("rvCheck");
   const keep = new Set([...ul.querySelectorAll("input:checked")].map((c) => c.value));
   const first = !ul.dataset.shown;
@@ -2296,6 +2329,7 @@ function openReview(id) {
   rvDoc = id;
   $("rvList").innerHTML = ""; $("rvVersion").value = ""; $("rvMsg").textContent = ""; $("rvStep").textContent = "";
   $("rvCheck").innerHTML = ""; delete $("rvCheck").dataset.shown; $("rvCheckNote").textContent = "기준정보와 대조하는 중…";
+  $("rvForm").innerHTML = "";
   $("reviewDlg").showModal();
   rvPoll(true);
 }

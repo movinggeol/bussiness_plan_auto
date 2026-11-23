@@ -10,5 +10,6 @@
     "data": "데이터 종류",
     "data_type": "데이터 유형",
     "cycle": "데이터 전송 주기"
-  }
+  },
+  "t16_existing_rows": false
 }
