@@ -475,6 +475,8 @@ def recalc_table(table: "Table", apply: bool = True, cols: set[int] | None = Non
     계산식끼리 서로 참조할 수 있으므로 값이 더 바뀌지 않을 때까지 반복한다.
     apply=False 이면 문서는 그대로 두고 결과만 돌려준다(감지용).
     cols 를 주면 그 열의 계산식 칸만 고치고 돌려준다(다른 담당자 표에서 고친 열만 다시 계산할 때).
+    자기 칸을 참조하는 계산식(순환 참조)은 계산하지 않고 저장된 값을 둔다. apply=False 일 때만 {"self_ref": True}로 알린다.
+    반복 계산이 자기 값을 계속 더해 엉뚱한 값이 되었다(2026-11-23, 경기도형 2.2 "=SUM(D?:K?)"가 자기 합계 열을 포함).
     """
     cells = table.cells()
     vals: dict[tuple[int, int], float] = {}
@@ -482,12 +484,25 @@ def recalc_table(table: "Table", apply: bool = True, cols: set[int] | None = Non
         vals[(c.row, c.col)] = cell_number(c.text)
     fcells = [c for c in cells if c.formula is not None]
     results: dict[tuple[int, int], float] = {}
+    self_ref: set[tuple[int, int]] = set()
     for _ in range(10):
         changed = False
         for c in fcells:
+            key = (c.row, c.col)
+            if key in self_ref:
+                continue
             prm = formula_params(c.formula)
-            v = eval_formula(prm.get("Formula") or "", lambda r, k: vals.get((r, k), 0.0), c.row, c.col,
-                             (table.rows, table.cols))
+            hit = []
+
+            def at(r, k, key=key, hit=hit):
+                if (r, k) == key:
+                    hit.append(True)
+                return vals.get((r, k), 0.0)
+            v = eval_formula(prm.get("Formula") or "", at, c.row, c.col, (table.rows, table.cols))
+            if hit:                                  # 자기 칸을 참조: 저장된 값을 그대로 둔다
+                self_ref.add(key)
+                results[key] = vals[key]
+                continue
             if results.get((c.row, c.col)) != v:
                 results[(c.row, c.col)] = v
                 vals[(c.row, c.col)] = v
@@ -499,6 +514,12 @@ def recalc_table(table: "Table", apply: bool = True, cols: set[int] | None = Non
         if cols is not None and c.col not in cols:
             continue
         prm = formula_params(c.formula)
+        if (c.row, c.col) in self_ref:
+            if not apply:
+                shown = _formula_display(c)
+                report.append({"row": c.row, "col": c.col, "formula": prm.get("Formula"), "shown": shown,
+                               "last": prm.get("LastResult"), "new": shown, "self_ref": True})
+            continue
         new = format_result(results[(c.row, c.col)], prm.get("ResultFormat"))
         shown = _formula_display(c)
         if new != shown or new != (prm.get("LastResult") or ""):

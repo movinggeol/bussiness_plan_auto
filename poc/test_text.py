@@ -56,6 +56,29 @@ class TestReplaceInParagraph(unittest.TestCase):
         self.assertEqual(para_text(p), "A 5대, A 5대")
 
 
+class TestQtyPattern(unittest.TestCase):
+    """문장 속 수량(M6): '설비명 2대' 꼴 밖의 괄호·'총'·콜론·곱셈 표기도 고친다. 다른 숫자는 건드리지 않는다."""
+
+    def fix(self, text, name="데이터 수집장치", old="2", new="3"):
+        from text_sync import qty_pattern
+        p = _para([text])
+        replace_in_paragraph(p, qty_pattern(name, old), lambda m: f"{m.group(1)}{new}{m.group(2)}")
+        return para_text(p)
+
+    def test_forms(self):
+        self.assertEqual(self.fix("데이터 수집장치 2대를 설치"), "데이터 수집장치 3대를 설치")
+        self.assertEqual(self.fix("데이터 수집장치(2대)를 설치"), "데이터 수집장치(3대)를 설치")
+        self.assertEqual(self.fix("데이터 수집장치 총 2대"), "데이터 수집장치 총 3대")
+        self.assertEqual(self.fix("데이터 수집장치: 2식"), "데이터 수집장치: 3식")
+        self.assertEqual(self.fix("데이터 수집장치 x 2EA"), "데이터 수집장치 x 3EA")
+        self.assertEqual(self.fix("데이터수집장치 2 대"), "데이터수집장치 3 대")
+
+    def test_leaves_other_numbers(self):
+        self.assertEqual(self.fix("데이터 수집장치 12대"), "데이터 수집장치 12대")          # 앞 숫자가 붙은 다른 수
+        self.assertEqual(self.fix("데이터 수집장치 2.5초 주기"), "데이터 수집장치 2.5초 주기")
+        self.assertEqual(self.fix("데이터 수집장치로 2개 공정"), "데이터 수집장치로 2개 공정")  # 조사가 끼면 다른 문장
+
+
 class TestDelta(unittest.TestCase):
     def test_removed_added_qty_and_model_token(self):
         old22 = {"a": {"_name": "관제모니터", 16: "1"}, "b": {"_name": "데이터 수집장치", 16: "2"}}

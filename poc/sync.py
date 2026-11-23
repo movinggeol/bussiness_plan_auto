@@ -27,7 +27,7 @@ from hwpx_doc import (HP, NS, HwpxDoc, Table, cell_number, delete_row, norm, par
 from legend import apply_legend
 from text_sync import build_delta, sync_text
 
-GENERIC_16 = ("제어시스템", "센서류", "RFID", "머신비전", "로봇")
+from name_match import GENERIC_16, alias_map, candidate_for, group_map, is_category, one_edit_apart  # noqa: E402,F401
 
 # 변경 목록의 절 이름 -> 양식 설정(form_config)에서 그 절 제목을 찾는 이름
 SECTION_KEYS = {"1.6 SW·HW 보유현황": "t16", "2.2 도입예정 장비 세부내역": "t22", "4.3 H/W 구입비": "t43",
@@ -130,6 +130,8 @@ def _diff_rows(section: str, old: dict, new: dict, labels: dict, out: list[Chang
     for k in new:
         if k not in old:
             continue
+        if norm(old[k]["_name"]) != norm(new[k]["_name"]):    # 별칭으로 맞춘 행을 기준정보 이름으로 고침(name_match)
+            out.append(Change(section, new[k]["_name"], "명칭", old[k]["_name"], new[k]["_name"]))
         for col, label in labels.items():
             a, b = old[k].get(col, ""), new[k].get(col, "")
             if norm(a) != norm(b):
@@ -206,11 +208,14 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change]):
 
     trs = _tr_map(t)
     old, spelled = {}, {}
+    amap = alias_map(form_of(doc), prj)
     for r in range(first, total_row):
         row = {c.col: c.text.strip() for c in cells if c.row == r}
         row["_name"] = row.get(0, "")
-        old[norm(row["_name"])] = row
-        spelled[norm(row["_name"])] = row["_name"]
+        k = norm(row["_name"])
+        old[amap.get(k, k)] = row
+        if k not in amap:                     # 별칭 행은 기준정보 이름으로 고친다(띄어쓰기만 다르면 문서 표기를 둔다)
+            spelled[k] = row["_name"]
 
     proto = copy.deepcopy(trs[first])
     for r in range(first, total_row):
@@ -284,12 +289,14 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
     group_text = {norm(c.text): [ln for ln in c.text.split("\n")] for c in body if c.col == 0}
     sub_text = {norm(c.text): [c.text] for c in body if c.col == 1}
     old, spelled = {}, {}
+    amap = alias_map(form_of(doc), prj)
     for r in range(first, total_row):
         name = t.cell(r, col["품명"]).text.strip()
         g0, g1c = t.cell(r, 0), t.cell(r, 1)
-        old[norm(name)] = {"_name": name, "구분": norm(g0.text) + ("" if g1c.tc is g0.tc else "/" + norm(g1c.text)),
+        old[amap.get(norm(name), norm(name))] = {"_name": name, "구분": norm(g0.text) + ("" if g1c.tc is g0.tc else "/" + norm(g1c.text)),
                            **{k: t.cell(r, c).text for k, c in col.items()}}
-        spelled[norm(name)] = name
+        if norm(name) not in amap:
+            spelled[norm(name)] = name
 
     trs = _tr_map(t)
     for r in range(first, total_row):
@@ -402,17 +409,39 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
             changes.append(Change(sec, item, label, cell.text.strip(), v))
             _set_tc(cell.tc, v)
 
-    want = {norm(e.name): e for e in prj.hw_items if e.new_total > 0}
+    form = form_of(doc)
+    amap = alias_map(form, prj)                # 별칭: 문서 표기 -> 기준정보 설비(행을 기준정보 이름으로 고친다)
+    groups = group_map(form, prj)              # 묶은 행: 한 행에 여러 설비(금액 합만 고친다)
+    grouped = {e.id for es in groups.values() for e in es}
+    want = {norm(e.name): e for e in prj.hw_items if e.new_total > 0 and e.id not in grouped}
     owned = {norm(e.name) for e in prj.hw_items if not e.new_total and e.existing_total}   # 기존 수량만 있는 설비
     seen = set()
+    loose = {}                                 # 기준정보에 없지만 남는 행 중 신규 도입·금액이 있는 행: 이름 -> 금액
+    present = {amap.get(norm(t.cell(r, 1).text), norm(t.cell(r, 1).text)) for r in range(b0, b1 + 1)}
+    unmatched = [e for k, e in want.items() if k not in present]       # 문서에 이름이 같은 행이 없는 설비
     for r in range(b1, b0 - 1, -1):            # 아래부터 지워야 행 번호가 흔들리지 않는다
         name = t.cell(r, 1).text.strip()
         k = norm(name)
+        if k in groups:
+            es = groups[k]
+            new = any(e.new_total for e in es)
+            setv(r, new_col, "√" if new else "", name, "신규 도입")
+            setv(r, amt_col, money(sum(e.amount for e in es), "백만원", 2) if new else "", name, "추정금액(백만원)")
+            continue
         if any(k.startswith(norm(g)) for g in GENERIC_16):
+            if t.cell(r, new_col).text.strip() == "√" or cell_number(t.cell(r, amt_col).text):
+                loose[name] = cell_number(t.cell(r, amt_col).text)
+            continue
+        k = amap.get(k, k)
+        if k not in want and k not in owned and any(one_edit_apart(name, e.name) for e in unmatched):
+            loose[name] = cell_number(t.cell(r, amt_col).text)   # 오타 수준으로 같은 이름: 고치지 않고 후보로 둔다
             continue
         if k in want:
             e = want[k]
             seen.add(k)
+            if norm(name) != k:                # 별칭으로 맞춘 행
+                setv(r, 1, e.name, e.name, "명칭")
+                name = e.name
             setv(r, new_col, "√", name, "신규 도입")
             setv(r, imp_col, "", name, "기능 개선")
             setv(r, no_col, "", name, "미도입")
@@ -426,12 +455,25 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
                 setv(r, amt_col, "", name, "추정금액(백만원)")
             elif deletable is not None and k not in deletable:
                 notes.append(f"[확인 필요] 1.6 표의 '{name}' 행은 마스터에 없지만 이 도구가 넣은 행인지 알 수 없어 지우지 않았습니다")
+                loose[name] = cell_number(t.cell(r, amt_col).text)
             else:
                 delete_row(t, r)
                 b1 -= 1
                 changes.append(Change(sec, name, "행 삭제", "있음", "없음"))
-    add = [(e, ("O" if e.existing_total else "X", "√", "", money(e.amount, "백만원", 2)))
-           for k, e in want.items() if k not in seen]
+    add = []
+    for k, e in want.items():
+        if k in seen:
+            continue
+        # 남은 행이 같은 설비일 수 있으면(오타 수준의 이름, 분류 행과 낱말 공유, 같은 금액) 행을 넣지 않는다. 넣으면 같은 설비가
+        # 두 번 계산된다(2026-11-23 담꽃: "테블릿 PC", "RFID(바코드, QR코드)" 행이 있는데 "태블릿 PC", "무선 바코드 스캐너" 행을 넣음)
+        cand = candidate_for(e.name, [n for n in loose if not is_category(n)], [n for n in loose if is_category(n)])
+        if cand is None and e.amount:
+            cand = next((n for n, v in loose.items() if not is_category(n) and abs(v - e.amount / 1_000_000) < 0.005), None)
+        if cand is not None:
+            notes.append(f"[확인 필요] 1.6 표의 '{cand}' 행이 '{e.name}'과(와) 같은 설비일 수 있어 행을 넣지 않았습니다. 같은 설비라면 "
+                         f"양식 설정(form.json)의 aliases 에, 여러 설비를 묶은 행이면 grouped_rows 에 적고 다시 반영하십시오")
+            continue
+        add.append((e, ("O" if e.existing_total else "X", "√", "", money(e.amount, "백만원", 2))))
     if draft:
         present = {norm(t.cell(r, 1).text) for r in range(b0, b1 + 1)}
         add += [(e, ("O", "", "√", "")) for e in prj.hw_items
@@ -748,14 +790,12 @@ def sync_all(doc: HwpxDoc, prj: Project, color: str | None = None, parts=PARTS, 
         else:
             sync_16(doc, prj, changes, notes, deletable_16, draft=draft)
     if "tables" in parts:
-        from table_layout import read_22
-        t22 = find_table(doc, "t22")
-        lay22 = read_22(t22) if t22 is not None and not draft else None
-        if lay22 is not None and not lay22.ok:
-            # 2.2 표 구조를 확실히 읽지 못하는 양식(공정마다 한 칸 + 괄호 표기 등)은 표·본문 문장을 쓰지 않는다. 4.x 표도 같은 양식이라
-            # 열 구성이 달라(충남 소기업형 4.1 에 "정부지원금" 열 없음) 쓰면 멈추거나 문서를 망가뜨린다(docs/form_generalization.md, 결정 4)
-            notes.append(f"[확인 필요] 2.2 도입예정 장비 세부내역: 표를 읽지 못해 2.2·4.x 표와 본문 문장을 반영하지 않았습니다"
-                         f"({lay22.reason})")
+        from table_layout import unsupported
+        why = "" if draft else unsupported(doc)
+        if why:
+            # 표 반영을 지원하지 않는 양식(2.2 를 읽지 못하거나, 공정마다 한 칸 + 괄호 표기)은 표·본문 문장을 쓰지 않는다. 4.x 표도 같은
+            # 양식이라 열 구성이 달라(충남 소기업형 4.1 에 "정부지원금" 열 없음) 쓰면 멈추거나 문서를 망가뜨린다(docs/form_generalization.md, 결정 4)
+            notes.append(f"[확인 필요] 2.2 도입예정 장비 세부내역: {why}. 2.2·4.x 표와 본문 문장을 반영하지 않았습니다")
         else:
             _sync_tables(doc, prj, changes, notes, draft)
     if "legend" in parts:

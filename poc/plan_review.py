@@ -732,10 +732,13 @@ def check_items(pdir: Path, pid: str) -> dict:
         found, notes = doc_check(doc, Project.load(Path(pdir) / "project.json"), pdir)
     except Exception as e:                       # 대조를 못 해도 찾기 창은 연다
         return {"items": [], "note": f"대조하지 못했습니다: {type(e).__name__}: {e}"}
+    from table_layout import unsupported
+    blocked = unsupported(doc)                   # 반영을 지원하지 않는 양식이면 고를 수 있는 묶음이 없다(결정 4)
     items = [{"text": str(f), "section": f.section, "item": f.item, "field": f.field, "kind": f.kind,
-              "tool_item": check_tool(f)} for f in found]
+              "tool_item": "none" if blocked else check_tool(f)} for f in found]
     items += [{"text": n, "section": "", "item": "", "field": "", "kind": "알림", "tool_item": "none"} for n in notes]
-    return {"items": items, "note": ""}
+    note = f"이 양식은 아직 표를 반영하지 않아 도구 대조는 참고로만 보입니다({blocked})." if blocked else ""
+    return {"items": items, "note": note}
 
 
 # 도구 대조 항목의 종류(field)마다 Claude 설명에 있어야 하는 낱말. 위에서부터 처음 맞는 것을 쓴다.

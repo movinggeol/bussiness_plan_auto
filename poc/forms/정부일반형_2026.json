@@ -3,5 +3,12 @@
   "headings": {
     "plan_table": "데이터 집계 포인트"
   },
-  "plan_columns": {"equipment": "", "device": "장비"}
+  "plan_columns": {
+    "equipment": "",
+    "device": "장비",
+    "process": "공정",
+    "data": "데이터 유형",
+    "data_type": "데이터 종류",
+    "cycle": "데이터 전송 주기"
+  }
 }

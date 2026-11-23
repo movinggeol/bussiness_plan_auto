@@ -145,14 +145,11 @@ def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
 
 
 def unreadable_22(doc) -> str:
-    """2.2 표 구조를 읽지 못하는 양식이면 그 이유(반영 창에 보인다), 읽을 수 있거나 표가 없으면 "". docs/form_generalization.md"""
-    from form_config import find_table
-    from table_layout import read_22
-    t = find_table(doc, "t22")
-    if t is None:
-        return ""
-    lay = read_22(t)
-    return "" if lay.ok else f"이 양식의 2.2 표를 읽지 못해 반영할 수 없습니다({lay.reason})"
+    """표 반영을 지원하지 않는 양식이면 그 이유(반영 창에 보인다), 지원하거나 표가 없으면 "". 2.2 를 읽지 못하거나, 읽어도
+    공정마다 한 칸 + 괄호 표기 양식(대조만 지원)이면 막는다. docs/form_generalization.md 결정 4"""
+    from table_layout import unsupported
+    why = unsupported(doc)
+    return f"반영할 수 없습니다: {why}" if why else ""
 
 
 def unreadable_16(doc) -> str:

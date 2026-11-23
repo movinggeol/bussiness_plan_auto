@@ -40,8 +40,19 @@ DEFAULT_FORM = {
         "standard": "표준연계",                    # 2.8 표준연계
     },
     "discount_label": "할인",                     # 4.2 표에서 S/W 개발비를 조정하는 행의 첫 칸
-    # 수집 표(plan_table)의 열 머리글: 대상 설비 열, 수집 장치 열. 양식에 없는 열은 ""로 둔다
-    "plan_columns": {"equipment": "설비", "device": "디바이스"},
+    # 수집 표(plan_table)의 열 머리글: 대상 설비, 수집 장치, 공정, 데이터 항목, 데이터 유형, 수집 주기. 양식에 없는 열은 ""로 둔다.
+    # 대조(check_collection_doc)는 equipment·device 만 쓰고, 가져오기(import_from_doc)는 모두 쓴다.
+    # 제조AI특화 2.7.3 의 "수집기간"은 주기가 아니라 기간("사업기간 내 상시 수집")이므로 주기 열은 비운다.
+    "plan_columns": {"equipment": "설비", "device": "디바이스", "process": "공정", "data": "데이터 개요",
+                     "data_type": "데이터 유형", "cycle": ""},
+    # 1.6 보유현황에 기존 장비(기존 수량만 있는 설비) 행을 기대하는지. 충남 소기업형·경기도형 양식은 그 행이 없다(2026-11-23)
+    "t16_existing_rows": True,
+    # 표별 금액 단위(원·천원·만원·백만원). 경기도형 H/W 구입비(7.1)·N/W 구축비(7.3)는 "원"이다(2026-11-23). 대조가 쓴다
+    "units": {"t16": "백만원", "t22": "만원", "t43": "천원", "t44": "천원"},
+    # 고객사 form.json 에 적는 설비명 대조(name_match.py, 3단계). aliases: {"문서 표기": "설비 식별자 또는 기준정보 이름"},
+    # grouped_rows: {"1.6 문서 행 이름": ["설비 식별자 또는 이름", ...]}(한 행에 여러 설비를 적은 경우)
+    "aliases": {},
+    "grouped_rows": {},
 }
 _KEY = "_bpa_form"          # 문서 객체에 붙이는 속성 이름
 
@@ -53,7 +64,7 @@ class FormError(ValueError):
 def _merge(base: dict, over: dict) -> dict:
     out = copy.deepcopy(base)
     for k, v in (over or {}).items():
-        if k in ("headings", "plan_columns"):
+        if k in ("headings", "plan_columns", "units"):
             if not isinstance(v, dict):
                 raise FormError(f"양식 설정의 '{k}'는 {{이름: 값}} 꼴이어야 합니다")
             unknown = set(v) - set(DEFAULT_FORM[k])
@@ -61,6 +72,18 @@ def _merge(base: dict, over: dict) -> dict:
                 raise FormError(f"양식 설정의 '{k}'에 모르는 이름이 있습니다: {sorted(unknown)}")
             out[k].update(v)
         elif k in ("name", "discount_label"):
+            out[k] = v
+        elif k in ("aliases", "grouped_rows"):
+            ok = isinstance(v, dict) and all(isinstance(x, str) for x in v) and all(
+                isinstance(y, str) if k == "aliases" else (isinstance(y, list) and all(isinstance(z, str) for z in y))
+                for y in v.values())
+            if not ok:
+                raise FormError(f"양식 설정의 '{k}'는 " + ('{"문서 표기": "설비"}' if k == "aliases" else '{"문서 행": ["설비", ...]}')
+                                + " 꼴이어야 합니다")
+            out[k] = {**out.get(k, {}), **v}
+        elif k == "t16_existing_rows":
+            if not isinstance(v, bool):
+                raise FormError("양식 설정의 't16_existing_rows'는 true 또는 false 여야 합니다")
             out[k] = v
     return out
 

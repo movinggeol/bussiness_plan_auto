@@ -28,6 +28,14 @@ def name_pattern(name: str) -> str:
     return r"\s*".join(re.escape(ch) for ch in norm(name))
 
 
+QTY_SEP = r"(?:\(|:|：|총|x|X|×)?"     # 설비명과 수량 사이 표기: "설비(2대)", "설비 총 2대", "설비: 2식", "설비 x 2EA"
+
+
+def qty_pattern(name: str, old_q: str) -> re.Pattern:
+    """문장 속 수량: 설비명 뒤에 (띄어쓰기, 괄호·'총'·콜론·곱셈 표기 하나) 이전 수량과 단위가 붙은 곳. 그룹 1은 수량 앞, 2는 단위."""
+    return re.compile(f"({name_pattern(name)}\\s*{QTY_SEP}\\s*){re.escape(old_q)}(\\s*{QTY_UNITS})")
+
+
 def scan_paragraphs(doc: HwpxDoc):
     """감지·수정 대상 문단: 대비표 구역과 설비 담당 표 안의 문단을 뺀 나머지."""
     skip = set()
@@ -89,9 +97,9 @@ def sync_text(doc: HwpxDoc, prj: Project, delta: dict, changes: list, notes: lis
             for before, after in replace_in_paragraph(p, pat, new_tok):
                 changes.append(Change(where(p), item, "모델 표기(본문)", before, after))
 
-    # 2) 문장 속 수량: '설비명 2대' 처럼 이전 수량이 붙어 있으면 새 수량으로 바꾼다
+    # 2) 문장 속 수량: '설비명 2대', '설비명(2대)', '설비명 총 2대' 처럼 이전 수량이 붙어 있으면 새 수량으로 바꾼다
     for name, (old_q, new_q) in delta["qty"].items():
-        pat = re.compile(f"({name_pattern(name)}\\s*){re.escape(old_q)}(\\s*{QTY_UNITS})")
+        pat = qty_pattern(name, old_q)
         for p in paras:
             for before, after in replace_in_paragraph(p, pat, lambda m: f"{m.group(1)}{new_q}{m.group(2)}"):
                 changes.append(Change(where(p), name, "수량(본문)", before, after))

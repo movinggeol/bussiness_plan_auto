@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass
 
 from equipment import SUPPLIER, Project, money, spec_core
-from form_config import find_table
+from form_config import find_table, form_of
 from hwpx_doc import HP, HwpxDoc, Table, cell_number, norm, para_text, recalc_table
 
 MODEL_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9][A-Za-z0-9\-]*")
@@ -66,6 +66,33 @@ def process_cols(table: Table) -> dict[str, int]:
     return out
 
 
+def _match_rows(doc, prj: Project, t: Table, rows: dict[str, int], items, name_col: int, sec: str, same=None):
+    """기준정보 설비(items)와 문서 행을 맞춘다(name_match.py). 반환: ({설비 식별자: 행}, 차이 목록, 남은 문서 행).
+    별칭으로 맞춘 행은 문서 표기가 다르면 "명칭" 차이(반영하면 기준정보 이름으로 고친다). 맞는 행이 없는 설비는
+    남은 문서 행 중 오타 수준이거나 same(설비, 행)이 참인 행이 있으면 "명칭 후보" 한 건으로, 없으면 "행 없음"."""
+    from name_match import alias_map, one_edit_apart, remap
+    rows = remap(rows, alias_map(form_of(doc), prj))
+    out, matched, missing = [], {}, []
+    for e in items:
+        r = rows.pop(norm(e.name), None)
+        if r is None:
+            missing.append(e)
+            continue
+        text = t.cell(r, name_col).text.strip()
+        if norm(text) != norm(e.name):
+            out.append(Finding(sec, e.name, "명칭", text, e.name, "불일치"))
+        matched[e.id] = r
+    for e in missing:
+        k = next((k for k, r in rows.items()
+                  if one_edit_apart(e.name, t.cell(r, name_col).text) or (same is not None and same(e, r))), None)
+        if k is None:
+            out.append(Finding(sec, e.name, "행", "없음", "있어야 함", "문서에 없음"))
+            continue
+        text = t.cell(rows.pop(k), name_col).text.strip()
+        out.append(Finding(sec, e.name, "명칭", text, f"{e.name}(같은 설비라면 양식 설정 aliases 에 적으십시오)", "명칭 후보"))
+    return matched, out, rows
+
+
 def _row_by_name(table: Table, name_col: int, first_row: int) -> dict[str, int]:
     out = {}
     for c in table.cells():
@@ -75,8 +102,9 @@ def _row_by_name(table: Table, name_col: int, first_row: int) -> dict[str, int]:
 
 
 def _spec_norm(s: str) -> str:
-    """규격 문구 비교용: 띄어쓰기와 줄머리 기호(-)를 무시한다. 모델 코드는 따로 비교한다."""
-    return norm(s).replace("-", "")
+    """규격 문구 비교용: 띄어쓰기, 줄머리 기호(-), 줄 구분 기호(/)를 무시한다. 모델 코드는 따로 비교한다.
+    견적서는 줄바꿈으로, 문서는 " / "로 줄을 나눈다(반영도 " / "로 잇는다, 2026-11-23 경기도형 태블릿 PC)."""
+    return norm(s).replace("-", "").replace("/", "")
 
 
 def _spec_diff(doc_spec: str, master_spec: str) -> str | None:
@@ -98,8 +126,9 @@ def _formula_findings(section: str, table: Table) -> list[Finding]:
     out = []
     for r in recalc_table(table, apply=False):
         name = table.cell(r["row"], 0).text.strip()
+        want = "자기 칸을 포함한 계산식(순환 참조)" if r.get("self_ref") else r["new"]
         out.append(Finding(section, name, f"계산식 {r['formula']} (r{r['row']}c{r['col']})",
-                           r["shown"], r["new"], "계산식"))
+                           r["shown"], want, "계산식"))
     return out
 
 
@@ -108,10 +137,12 @@ def check_22(doc: HwpxDoc, prj: Project) -> list[Finding]:
     t = find_table(doc, "t22")
     if t is None:
         return [Finding(sec, "-", "표", "없음", "있어야 함", "문서에 없음")]
-    from table_layout import read_22
+    from table_layout import PAIR, read_22
     lay = read_22(t)                     # 표 구조를 확실히 읽지 못하면 칸 단위 대조를 하지 않는다(거짓 차이 방지)
     if not lay.ok:
         return [Finding(sec, "-", "표 구조", "읽지 못함", lay.reason, "구조")]
+    if lay.qty_style != PAIR:
+        return _check_22_single(t, lay, prj, doc) + _formula_findings(sec, t)
     top = _header_cols(t, 0)
     proc_row = process_cols(t)
     price_col = next(c for k, c in top.items() if "단가" in k)
@@ -122,10 +153,15 @@ def check_22(doc: HwpxDoc, prj: Project) -> list[Finding]:
             out.append(Finding(sec, "머리글", "공정 열", "없음", p, "불일치"))
     rows = _row_by_name(t, 0, 3)
     rows.pop(norm("계"), None)
+
+    def same(e, r):                       # 단가와 금액이 같으면 이름이 달라도 같은 설비일 수 있다
+        price = e.unit_price if e.new_total else 0
+        return _num_eq(cell_number(t.cell(r, price_col).text), _written(price, "만원")) and             _num_eq(cell_number(t.cell(r, amount_col).text), _written(e.amount, "만원")) and bool(e.amount)
+    matched, found, rows = _match_rows(doc, prj, t, rows, prj.hw_items, 0, sec, same)
+    out += found
     for e in prj.hw_items:
-        r = rows.pop(norm(e.name), None)
+        r = matched.get(e.id)
         if r is None:
-            out.append(Finding(sec, e.name, "행", "없음", "있어야 함", "문서에 없음"))
             continue
         price = e.unit_price if e.new_total else 0    # 기존 수량만 있는 설비는 단가 0(sync_22, 2026-11-23 결정)
         checks = [("추정단가(만원)", price_col, _written(price, "만원")),
@@ -146,6 +182,60 @@ def check_22(doc: HwpxDoc, prj: Project) -> list[Finding]:
     return out + _formula_findings(sec, t)
 
 
+def _check_22_single(t, lay, prj: Project, doc=None) -> list[Finding]:
+    """한 칸 + 괄호 표기 2.2 표(충남 소기업형, 경기도형) 대조. 공정 칸 "1"은 신규, "(1)"은 기존, "1(2)"는 둘 다.
+    공정은 가장 아래 머리글 이름으로, 없으면 머리글 경로 전체로 기준정보 공정과 맞춘다. docs/form_generalization.md 4.1"""
+    from table_layout import parse_qty
+    sec = "2.2 도입예정 장비 세부내역"
+    out = []
+    by_path = {norm(v): k for k, v in lay.process_paths.items()}
+    cols = {}
+    for p in prj.processes:
+        k = norm(p) if norm(p) in lay.process_cols else by_path.get(norm(p))
+        if k is None:
+            out.append(Finding(sec, "머리글", "공정 열", "없음", p, "불일치"))
+        else:
+            cols[p] = lay.process_cols[k]
+    rows = {norm(t.cell(r, lay.name_col).text): r for r in lay.data_rows}
+
+    def same(e, r):
+        price = e.unit_price if e.new_total else 0
+        return _num_eq(cell_number(t.cell(r, lay.price_col).text), _written(price, "만원")) and             _num_eq(cell_number(t.cell(r, lay.amount_col).text), _written(e.amount, "만원")) and bool(e.amount)
+    matched, found, rows = _match_rows(doc, prj, t, rows, prj.hw_items, lay.name_col, sec, same)
+    out += found
+    for e in prj.hw_items:
+        r = matched.get(e.id)
+        if r is None:
+            continue
+        price = e.unit_price if e.new_total else 0
+        for label, col, want in (("추정단가(만원)", lay.price_col, _written(price, "만원")),
+                                 ("추정금액(만원)", lay.amount_col, _written(e.amount, "만원"))):
+            got = t.cell(r, col).text.strip()
+            if not _num_eq(cell_number(got), want):
+                out.append(Finding(sec, e.name, label, got, _fmt(want), "불일치"))
+        for p, col in cols.items():
+            got = t.cell(r, col).text.strip()
+            want = (e.qty_new.get(p, 0), e.qty_existing.get(p, 0))
+            if parse_qty(got) != want:
+                out.append(Finding(sec, e.name, f"{p} 수량", got, _qty_label(*want), "불일치"))
+        totals = {"sum": ("합계", e.new_total + e.existing_total), "new": ("신규", e.new_total),
+                  "old": ("기존", e.existing_total)}
+        for k, col in lay.total_cols.items():
+            label, want = totals[k]
+            got = t.cell(r, col).text.strip()
+            q = parse_qty(got)
+            if (q[0] + q[1] if q else None) != want:
+                out.append(Finding(sec, e.name, f"{label} 수량", got, str(want) if want else "", "불일치"))
+    for k, r in rows.items():
+        out.append(Finding(sec, t.cell(r, lay.name_col).text.strip(), "행", "있음", "마스터에 없음", "문서에만 있음"))
+    return out
+
+
+def _qty_label(new: int, old: int) -> str:
+    """한 칸 표기: 신규 2 -> "2", 기존 1 -> "(1)", 둘 다 -> "2(1)", 없으면 ""."""
+    return (str(new) if new else "") + (f"({old})" if old else "")
+
+
 def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:
     sec = "4.3 H/W 구입비"
     t = find_table(doc, "t43")
@@ -153,23 +243,33 @@ def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:
         return [Finding(sec, "-", "표", "없음", "있어야 함", "문서에 없음")]
     h = _header_cols(t, 0)
     col = {k: next(c for kk, c in h.items() if kk.startswith(k)) for k in ("품명", "규격", "단가", "수량", "소계")}
+    group_cols = col["품명"]                         # 구분 열 수(품명 앞의 열)
+    unit = form_of(doc).get("units", {}).get("t43", "천원")
     rows = _row_by_name(t, col["품명"], 1)
     out = []
     owned = {norm(e.name) for e in prj.hw_items if not e.new_total}     # 기존 수량만 있는 설비: 구입비가 아니므로 넣지 않는다(sync_43)
-    for e in (e for e in prj.hw_items if e.new_total):
-        r = rows.pop(norm(e.name), None)
+    buy = [e for e in prj.hw_items if e.new_total]
+
+    def same(e, r):
+        return _num_eq(cell_number(t.cell(r, col["단가"]).text), _written(e.unit_price, unit)) and             _num_eq(cell_number(t.cell(r, col["소계"]).text), _written(e.amount, unit)) and bool(e.amount)
+    matched, found, rows = _match_rows(doc, prj, t, rows, buy, col["품명"], sec, same)
+    out += found
+    for e in buy:
+        r = matched.get(e.id)
         if r is None:
-            out.append(Finding(sec, e.name, "행", "없음", "있어야 함", "문서에 없음"))
             continue
-        for label, key, want in (("단가(천원)", "단가", e.unit_price / 1_000), ("수량", "수량", e.new_total),
-                                 ("소계(천원)", "소계", e.amount / 1_000)):
+        for label, key, want in ((f"단가({unit})", "단가", _written(e.unit_price, unit)), ("수량", "수량", e.new_total),
+                                 (f"소계({unit})", "소계", _written(e.amount, unit))):
             got = t.cell(r, col[key]).text.strip()
             if not _num_eq(cell_number(got), want):
                 out.append(Finding(sec, e.name, label, got, _fmt(want), "불일치"))
         g0, g1 = t.cell(r, 0), t.cell(r, 1)
         doc_group = norm(g0.text)
-        doc_sub = "" if g1.tc is g0.tc else norm(g1.text)
-        if doc_group != norm(e.group) or doc_sub != norm(e.subgroup):
+        # 구분이 두 칸(제조AI특화: "IT 시스템 > 디스플레이")이면 둘째 칸이 하위 구분, 한 칸(충남·경기도형)이면 하위 구분이 없다
+        doc_sub = "" if g1.tc is g0.tc or group_cols == 1 else norm(g1.text)
+        want_sub = norm(e.subgroup) if group_cols > 1 else ""
+        want_group = norm(e.group) if group_cols > 1 or not e.subgroup else norm(e.subgroup)
+        if doc_group != want_group or doc_sub != want_sub:
             out.append(Finding(sec, e.name, "구분", f"{g0.text.strip()}/{doc_sub}", f"{e.group}/{e.subgroup}", "불일치"))
         spec = t.cell(r, col["규격"]).text
         diff = _spec_diff(spec_core(spec), spec_core(e.spec)) if e.spec.strip() else None   # 기준정보 규격이 비면 문서 규격을 둔다(sync_43)
@@ -188,8 +288,8 @@ def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:
     total = next((c for c in t.cells() if norm(c.text).startswith("합계")), None)
     if total is not None:
         got = t.cell(total.row, col["소계"]).text.strip()
-        if not _num_eq(cell_number(got), prj.hw_total / 1_000):
-            out.append(Finding(sec, "합계", "합계(천원)", got, _fmt(prj.hw_total / 1_000), "불일치"))
+        if not _num_eq(cell_number(got), _written(prj.hw_total, unit)):
+            out.append(Finding(sec, "합계", f"합계({unit})", got, _fmt(_written(prj.hw_total, unit)), "불일치"))
     return out + _formula_findings(sec, t)
 
 
@@ -199,30 +299,34 @@ def check_44(doc: HwpxDoc, prj: Project) -> list[Finding]:
     if t is None:
         return [] if not prj.nw_items else [Finding(sec, "-", "표", "없음", "있어야 함", "문서에 없음")]
     out = []
+    unit = form_of(doc).get("units", {}).get("t44", "천원")
     rows = _row_by_name(t, 1, 1)
     for e in prj.nw_items:
         r = rows.pop(norm(e.name), None)
         if r is None:
             out.append(Finding(sec, e.name, "행", "없음", "있어야 함", "문서에 없음"))
             continue
-        for label, col, want in (("단가(천원)", 3, e.unit_price / 1_000), ("수량", 4, e.new_total),
-                                 ("소계(천원)", 5, e.amount / 1_000)):
+        for label, col, want in ((f"단가({unit})", 3, _written(e.unit_price, unit)), ("수량", 4, e.new_total),
+                                 (f"소계({unit})", 5, _written(e.amount, unit))):
             got = t.cell(r, col).text.strip()
             if not _num_eq(cell_number(got), want):
                 out.append(Finding(sec, e.name, label, got, _fmt(want), "불일치"))
     for k, r in rows.items():
-        if norm(t.cell(r, 0).text) in ("해당없음", "") or k == "-":
+        if norm(t.cell(r, 0).text) in ("해당없음", "") or k in ("-", "해당없음"):   # 충남: 구분 "N/W 공사", 품명 "해당 없음"
             continue
         out.append(Finding(sec, t.cell(r, 1).text.strip(), "행", "있음", "마스터에 없음", "문서에만 있음"))
     total = next((c for c in t.cells() if norm(c.text).startswith("합계")), None)
     if total is not None:
         got = t.cell(total.row, t.cols - 1).text.strip()
-        if not _num_eq(cell_number(got), prj.nw_total / 1_000):
-            out.append(Finding(sec, "합계", "합계(천원)", got, _fmt(prj.nw_total / 1_000), "불일치"))
+        if not _num_eq(cell_number(got), _written(prj.nw_total, unit)):
+            out.append(Finding(sec, "합계", f"합계({unit})", got, _fmt(_written(prj.nw_total, unit)), "불일치"))
     return out
 
 
 def check_16(doc: HwpxDoc, prj: Project) -> list[Finding]:
+    """1.6 HW 칸 대조. 별칭·묶은 행(양식 설정)과 이름 후보는 name_match.py. H/W 칸에서 기준정보에 없는데 신규 도입이나 금액이 있는
+    행도 알린다(그대로 두면 같은 설비가 두 번 계산될 수 있다, 2026-11-23 담꽃 반영 시험)."""
+    from name_match import alias_map, candidate_for, group_map, is_category, remap
     sec = "1.6 SW·HW 보유현황 (HW 칸)"
     t = find_table(doc, "t16")
     if t is None:
@@ -230,19 +334,70 @@ def check_16(doc: HwpxDoc, prj: Project) -> list[Finding]:
     h = _header_cols(t, 1)
     new_col = next(c for k, c in h.items() if k.startswith("신규"))
     amt_col = next(c for k, c in h.items() if k.startswith("추정금액"))
+    form = form_of(doc)
     rows = _row_by_name(t, 1, 2)
+    blk = next((c for c in t.cells() if c.col == 0 and norm(c.text).startswith("설비(H/W)")), None)
+    hw_rows = {k: r for k, r in rows.items() if blk is None or blk.row <= r < blk.row + blk.rowspan}
+    amap = alias_map(form, prj)
+    groups = group_map(form, prj)
     out = []
+    in_group = set()
+    for g, es in groups.items():                     # 한 행에 여러 설비: 신규 도입 여부와 금액 합으로 대조
+        r = hw_rows.get(g)
+        if r is None:
+            continue
+        in_group |= {e.id for e in es}
+        name = t.cell(r, 1).text.strip()
+        new = any(e.new_total for e in es)
+        mark = t.cell(r, new_col).text.strip()
+        if new != (mark == "√"):
+            out.append(Finding(sec, name, "신규 도입", mark, "√" if new else "", "불일치"))
+        amount = sum(e.amount for e in es)
+        got = t.cell(r, amt_col).text.strip()
+        if not _num_eq(cell_number(got), _written(amount, "백만원")):
+            out.append(Finding(sec, name, "추정금액(백만원)", got, _fmt(amount / 1_000_000), "불일치"))
+    masters = {norm(e.name) for e in prj.hw_items}
+    loose = {k: r for k, r in hw_rows.items() if k not in masters and k not in amap and k not in groups
+             and (t.cell(r, new_col).text.strip() == "√" or cell_number(t.cell(r, amt_col).text))}
+    rows = remap(rows, amap)
+    used_category = set()
+    existing_rows = form.get("t16_existing_rows", True)
     for e in prj.hw_items:
+        if e.id in in_group:
+            continue
         r = rows.get(norm(e.name))
         if r is None:
+            if not e.new_total and not existing_rows:      # 이 양식은 기존 장비 행을 두지 않는다(양식 설정)
+                continue
+            names = {t.cell(rr, 1).text.strip(): kk for kk, rr in loose.items()}
+            cand = candidate_for(e.name, [n for n in names if not is_category(n)], [n for n in names if is_category(n)])
+            if cand is None and e.amount:                # 금액이 같은 행(이름이 다른 같은 설비일 수 있다)
+                cand = next((n for n, kk in names.items() if not is_category(n)
+                             and _num_eq(cell_number(t.cell(loose[kk], amt_col).text), _written(e.amount, "백만원"))), None)
+            if cand is not None:
+                if is_category(cand):                    # 분류 행은 여러 설비의 후보가 될 수 있다(RFID: 스캐너·프린터)
+                    used_category.add(names[cand])
+                else:
+                    loose.pop(names[cand])
+                out.append(Finding(sec, e.name, "명칭", cand,
+                                   f"{e.name}(같은 설비라면 양식 설정 aliases, 여러 설비를 묶은 행이면 grouped_rows 에 적으십시오)", "명칭 후보"))
+                continue
             out.append(Finding(sec, e.name, "행", "없음", "있어야 함", "문서에 없음"))
             continue
+        text = t.cell(r, 1).text.strip()
+        if norm(text) != norm(e.name):
+            out.append(Finding(sec, e.name, "명칭", text, e.name, "불일치"))
         mark = t.cell(r, new_col).text.strip()
         if (e.new_total > 0) != (mark == "√"):
             out.append(Finding(sec, e.name, "신규 도입", mark, "√" if e.new_total else "", "불일치"))
         got = t.cell(r, amt_col).text.strip()
         if not _num_eq(cell_number(got), _written(e.amount, "백만원")):
             out.append(Finding(sec, e.name, "추정금액(백만원)", got, _fmt(e.amount / 1_000_000), "불일치"))
+    for k, r in loose.items():
+        if k in used_category:
+            continue
+        got = t.cell(r, amt_col).text.strip()
+        out.append(Finding(sec, t.cell(r, 1).text.strip(), "행", f"신규 도입·추정금액 {got or '-'}", "마스터에 없음", "문서에만 있음"))
     return out
 
 
@@ -281,15 +436,18 @@ def check_all(doc: HwpxDoc, prj: Project) -> list[Finding]:
 
 def doc_check(doc: HwpxDoc, prj: Project, project_dir) -> tuple[list[Finding], list[str]]:
     """점검 결과를 (표·작성법 규칙의 Finding, 그 밖의 알림 문장)으로 나눠 돌려준다. 설비 찾기 창이 표 차이를 따로 다룬다.
-    알림: 수집 구성이 있으면 구성 자체와 2.7.3·1.4·2.8 대조, 단가 0원 설비, H/W 견적서(엑셀)와 다른 곳."""
+    알림: 수집 구성이 있으면 구성 자체와 2.7.3·1.4·2.8 대조, 단가 0원 설비, H/W 견적서(엑셀)와 다른 곳,
+    도구가 그리지 않은 2.1·범례 그림에 보이지 않는 설비(picture_text, 글자 인식)."""
     from collection import check_collection, check_collection_doc, load_collection
     from equipment import quote_fixes, zero_price_notes
+    from picture_text import picture_findings
     col = load_collection(project_dir)
     return (check_all(doc, prj),
             [f"[수집 구성] {m}" for m in check_collection(prj, col)]
             + [f"[수집 구성] {m}" for m in check_collection_doc(doc, prj, col)]
             + [f"[기준정보] {m}" for m in zero_price_notes(prj)]
-            + [f"[견적서] {m}" for m in quote_fixes(project_dir, prj)])
+            + [f"[견적서] {m}" for m in quote_fixes(project_dir, prj)]
+            + picture_findings(doc, prj, project_dir))
 
 
 def doc_findings(doc: HwpxDoc, prj: Project, project_dir) -> list[str]:

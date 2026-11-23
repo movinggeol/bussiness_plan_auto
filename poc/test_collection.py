@@ -311,6 +311,51 @@ class TestDocument(unittest.TestCase):
             "[확인 필요] 표기 통일 '세척기' -> '자동 세척기': 수집 구성에 '자동 세척기'이(가) 없습니다"])
 
 
+class TestImportFromDoc(unittest.TestCase):
+    """사업계획서의 수집 표에서 수집 그룹 초안 가져오기(roadmap 5.3 방안 B, milestones M4)."""
+
+    def test_data_items(self):
+        from collection import data_items
+        self.assertEqual(data_items("급수 시간, 배수 시간, 침지 시간 등 기존 침지 공정 운전 데이터를 LOT 기준으로 수집하고, 정제한 후 활용"),
+                         ["급수 시간", "배수 시간", "침지 시간"])
+        self.assertEqual(data_items("가동 시간, 비가동 시간, 운전 횟수 데이터를 신규 수집하고, 생산 효율 분석"),
+                         ["가동 시간", "비가동 시간", "운전 횟수"])
+        self.assertEqual(data_items("세척수 압력"), ["세척수 압력"])
+        self.assertEqual(data_items("등급, 중량"), ["등급", "중량"])                # 낱말 안의 '등'은 끝 표지가 아니다
+
+    @unittest.skipUnless((PULIP / "plan_v5.hwpx").exists(), "samples/pulip 문서가 있어야 합니다")
+    def test_pulip_table_matches_fixture(self):
+        """풀잎라인 v5.0 의 2.7.3 표에서 가져온 그룹이 시험용 구성(collection_fixture.json)의 대상 설비·집계 장치·데이터와 맞는다."""
+        from collection import import_from_doc, validate
+        from form_config import open_doc
+        prj = Project.load(PULIP / "project_fixture.json")
+        fx = normalize(json.loads((PULIP / "collection_fixture.json").read_text(encoding="utf-8")))
+        groups, notes = import_from_doc(open_doc(PULIP / "plan_v5.hwpx", None), prj, fx)
+        auto = {(g["collector"], tuple(g["targets"])): g for g in groups if not g["manual"]}
+        for g in (g for g in fx["groups"] if not g["manual"]):
+            got = auto[(g["collector"], tuple(g["targets"]))]
+            self.assertEqual(got["process"], g["process"])
+            self.assertGreaterEqual(len(set(got["data"]) & set(g["data"])), len(g["data"]) // 2, g["id"])
+        tablet = [g for g in groups if g["manual"]]
+        self.assertEqual([(g["collector"], g["link"]) for g in tablet], [("tablet_pc", "무선")])
+        self.assertIn("'온도 센서'의 데이터 항목을 g1(데이터 수집장치)에 합쳤습니다", notes)   # 기준정보에 없는 장치
+        self.assertEqual(validate({**fx, "groups": groups, "lines": []}, prj), [])   # 그대로 저장할 수 있다
+
+    @unittest.skipUnless((PULIP / "plan_v5.hwpx").exists(), "samples/pulip 문서가 있어야 합니다")
+    def test_server_import_does_not_save(self):
+        from layout_server import App
+        from workspace import add_plan
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            Project.load(PULIP / "project_fixture.json").save(pdir / "project.json")
+            pid = add_plan(pdir, "v5", "plan_v5.hwpx", (PULIP / "plan_v5.hwpx").read_bytes())["id"]
+            r = App(pdir).collection_import(pid)
+            self.assertTrue(r["ok"])
+            self.assertEqual(len(r["groups"]), 4)
+            self.assertFalse((pdir / "collection.json").exists())            # 화면이 확인 뒤 저장한다
+            self.assertFalse(App(pdir).collection_import("없음")["ok"])
+
+
 class TestServer(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()

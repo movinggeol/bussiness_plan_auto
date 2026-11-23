@@ -527,3 +527,93 @@ def _renamed_findings(doc: HwpxDoc, col: dict) -> list[str]:
                 where = heads.get(p) or "문서 앞부분"
                 out.append(f"이전 표기 '{old}'이(가) 남아 있습니다('{new}'(으)로 통일): {where} / {text.strip()[:40]!r}")
     return out
+
+
+# ---------- 문서의 수집 표에서 가져오기(roadmap 5.3 방안 B, milestones M4) ----------
+MANUAL_HINTS = ("태블릿", "PC", "모바일", "키오스크", "스캐너", "POP")   # 사람이 입력하는 장치로 볼 이름(띄어쓰기 무시)
+DATA_SPLIT_RE = re.compile(r"[,、]")
+DATA_END_RE = re.compile(r"(?<=\S)\s*등(?=\s|$|[,.])|\s+데이터[를은는가](?=\s|$)")   # 항목 나열의 끝: "… 등", "… 데이터를"
+DATA_ITEM_MAX = 25                                          # 이보다 긴 조각은 설명 문장으로 보고 버린다
+
+
+def data_items(text: str) -> list[str]:
+    """데이터 칸의 글에서 항목 이름을 뽑는다. 제조AI특화 2.7.3 '데이터 개요'는 "급수 시간, 배수 시간 등 기존 … 수집하고, … 활용"처럼
+    항목을 나열한 뒤 설명이 이어지므로 첫 "등" 또는 "데이터를" 앞까지만 보고, 쉼표로 나눈 뒤 긴 조각(설명 문장)은 버린다."""
+    m = DATA_END_RE.search(text)
+    head = text[:m.start()] if m else text
+    return [s.strip() for s in DATA_SPLIT_RE.split(head) if s.strip() and len(s.strip()) <= DATA_ITEM_MAX]
+
+
+def import_from_doc(doc: HwpxDoc, prj: Project, col: dict) -> tuple[list[dict], list[str]]:
+    """사업계획서의 수집 표(양식 설정 headings.plan_table, 열 이름 plan_columns)에서 수집 그룹 초안을 만든다.
+
+    돌려주는 값: (그룹 목록, 알림). 저장하지 않는다(화면의 데이터 수집 구성 창이 확인 뒤 저장한다).
+    - 행을 (공정, 대상 설비, 수집 장치)로 묶는다. 대상 설비 열이 없는 양식(정부일반형 2.5)은 (공정, 수집 장치)로 묶는다.
+    - 수집 장치는 기준정보 H/W 설비여야 집계 장치가 된다. 기준정보에 없는 장치(예: 온도 센서)의 행은 같은 공정·대상 설비 그룹에
+      데이터 항목만 합치고, 합칠 그룹이 없으면 알린다.
+    - 대상 설비는 기준정보와 띄어쓰기 무시로 맞추고, 없으면 적힌 이름(자유 글자)으로 둔다. 공정이 공정 목록에 없으면 비우고 알린다.
+    - 신규·기존은 집계 장치의 기준정보 수량에서, 사람이 입력하는 장치(태블릿 등) 여부는 이름으로 짐작한다. 연결은 그에 따라 무선·유선.
+    - 데이터 항목은 데이터 칸의 글에서 뽑는다(data_items: 첫 '등'·'데이터를' 앞까지, 쉼표로 나누고 설명 문장은 버린다).
+      칸 안의 줄바꿈은 띄어쓰기로 읽는다.
+    """
+    pc = form_of(doc)["plan_columns"]
+    key = headings(col, doc)["plan_table"]
+    t = doc.table_after(key)
+    if t is None:
+        return [], [f"'{key}' 다음의 표를 찾지 못해 가져오지 못했습니다"]
+    grid = _filled_grid(t)
+    names = {k: norm(pc.get(k, "")) for k in ("equipment", "device", "process", "data", "data_type", "cycle")}
+    head = next((i for i, row in enumerate(grid) if names["device"] and names["device"] in {norm(c) for c in row}), None)
+    if head is None:
+        return [], [f"표에서 '{pc['device']}' 머리글을 찾지 못해 가져오지 못했습니다"]
+    cols = {norm(c): k for k, c in enumerate(grid[head])}
+    at = {k: cols.get(v) for k, v in names.items() if v}
+
+    def cell(row, k):               # 칸 안의 줄바꿈은 좁은 칸에서 글자가 접힌 것이므로 띄어쓰기로 읽는다("세척수\n압력")
+        return " ".join(row[at[k]].split()) if at.get(k) is not None and at[k] < len(row) else ""
+
+    procs = {norm(p): p for p in prj.processes}
+    groups: dict[tuple, dict] = {}
+    pending, notes = [], []
+    for row in grid[head + 1:]:
+        dev_text = cell(row, "device")
+        if not dev_text or norm(dev_text) == names["device"]:
+            continue
+        p_text = cell(row, "process")
+        proc = procs.get(norm(p_text), "")
+        if p_text and not proc:
+            notes.append(f"공정 '{p_text}'이(가) 공정 목록에 없어 비워 두었습니다")
+        tgt_text = cell(row, "equipment")
+        tgt = resolve(prj, tgt_text)
+        target = (tgt.id if tgt else tgt_text) if tgt_text else ""
+        data = data_items(cell(row, "data"))
+        dev = resolve(prj, dev_text)
+        if dev is None:
+            pending.append((proc, target, dev_text, data))
+            continue
+        k = (proc, target, dev.id)
+        g = groups.get(k)
+        if g is None:
+            manual = any(norm(h) in norm(dev.name) for h in MANUAL_HINTS) or "keyin" in norm(cell(row, "cycle")).lower()
+            g = groups[k] = {"id": f"g{len(groups) + 1}", "collector": dev.id, "kind": kind_of(prj, dev.id),
+                             "link": "무선" if manual else "유선", "process": proc, "targets": [target] if target else [],
+                             "plc": False, "port": "", "port_down": "", "inputs": [], "standard": "", "manual": manual,
+                             "data": [], "data_type": cell(row, "data_type"), "cycle": cell(row, "cycle")}
+        g["data"] += [x for x in data if x not in g["data"]]
+    for proc, target, dev_text, data in pending:    # 기준정보에 없는 장치(센서 등): 같은 공정·대상 설비 그룹에 데이터만 합친다
+        g = next((g for (p, tg, _), g in groups.items() if p == proc and tg == target and not g["manual"]), None)
+        if g is None:
+            notes.append(f"'{dev_text}'은(는) 기준정보 H/W 설비가 아니고 합칠 그룹도 없어 가져오지 못했습니다"
+                         f"({proc or '공정 없음'} · {display_name(prj, target) if target else '대상 없음'})")
+            continue
+        g["data"] += [x for x in data if x not in g["data"]]
+        notes.append(f"'{dev_text}'의 데이터 항목을 {g['id']}({display_name(prj, g['collector'])})에 합쳤습니다")
+    out = list(groups.values())
+    for g in out:
+        if len(g["data"]) > LIST_MAX:
+            notes.append(f"{g['id']}: 데이터 항목이 {len(g['data'])}개라 앞의 {LIST_MAX}개만 가져왔습니다")
+            g["data"] = g["data"][:LIST_MAX]
+    if len(out) > GROUPS_MAX:
+        notes.append(f"수집 그룹이 {len(out)}개라 앞의 {GROUPS_MAX}개만 가져왔습니다")
+        out = out[:GROUPS_MAX]
+    return out, list(dict.fromkeys(notes))

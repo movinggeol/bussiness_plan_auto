@@ -502,7 +502,7 @@
       </div>
       <div class="foot"><span id="cgMsg"></span><button id="cgApply" class="primary">그룹 반영</button><button id="cgCancel">취소</button></div>
     </div>
-    <button id="colAdd">그룹 추가</button>
+    <div class="row"><button id="colAdd">그룹 추가</button><select id="colImportDoc" title="수집 표를 읽을 사업계획서 버전"></select><button id="colImport" title="수집 표에서 그룹 초안을 만듭니다">사업계획서에서 가져오기</button></div>
     <h3>기준정보에 없는 설비의 그림</h3>
     <ul id="colPics" class="msg rows"></ul>
     <input id="colPicFile" type="file" accept=".png,.jpg,.jpeg" hidden>
@@ -540,7 +540,7 @@
 "use strict";
 // 설치 위치도 배치 화면. 설계와 동작 규칙은 docs/layout_tool.md 에 적는다.
 const NS = "http://www.w3.org/2000/svg";
-const API_VERSION = 12;    // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
+const API_VERSION = 13;    // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
 const BASE = 46;           // 표시 크기의 기본값(layout.py 의 CARD). 도면 위 요소의 크기는 모두 (표시 크기 / BASE) 배율로 그린다
 const DOT_R = 13;          // 번호 점의 반지름(BASE 기준). layout.py 의 DOT_R 과 같다
 const ZOOM_MIN = 0.5, ZOOM_MAX = 8, ZOOM_STEP = 1.25;
@@ -2482,9 +2482,29 @@ function openCollection() {
   $("colMsg").textContent = "";
   drawColGroups();
   drawColPics();
+  const docSel = $("colImportDoc");                   // 가져올 사업계획서 버전(최근 것부터)
+  docSel.innerHTML = "";
+  for (const p of readyPlans().slice().reverse()) docSel.add(new Option(p.version, p.id));
+  $("colImport").disabled = !docSel.options.length;
   if (!$("colDlg").open) $("colDlg").showModal();
 }
 $("colBtn").addEventListener("click", openCollection);
+// 사업계획서의 수집 표에서 그룹 초안을 가져온다(collection.import_from_doc). 창의 편집 내용만 바꾸고, 저장은 "저장"으로 한다.
+$("colImport").addEventListener("click", async () => {
+  if (!$("colForm").hidden) { $("colMsg").textContent = "고치는 중인 그룹을 먼저 \"그룹 반영\" 또는 \"취소\"하십시오."; return; }
+  const pid = $("colImportDoc").value;
+  if (!pid) { $("colMsg").textContent = "등록한 사업계획서가 없습니다."; return; }
+  const r = await api("/api/collection/import?doc=" + encodeURIComponent(pid), undefined, true);
+  if (!r.ok) { $("colMsg").textContent = errorText(r); return; }
+  if (colEdit.groups.length && !confirm("지금 수집 그룹 " + colEdit.groups.length + "개를 가져온 " + r.groups.length +
+      "개로 바꾸고 라인 묶음을 비웁니다. 저장하기 전에는 파일이 바뀌지 않습니다. 계속하시겠습니까?")) return;
+  colEdit.groups = r.groups;
+  colEdit.lines = [];
+  $("colLines").value = "";
+  drawColGroups();
+  $("colMsg").textContent = "수집 그룹 " + r.groups.length + "개를 가져왔습니다. 확인한 뒤 저장하십시오." +
+    (r.notes.length ? " 알림 " + r.notes.length + "건: " + r.notes.join(" / ") : "");
+});
 $("colClose").addEventListener("click", () => $("colDlg").close());
 $("colSave").addEventListener("click", async () => {
   if (!$("colForm").hidden) { $("colMsg").textContent = "고치는 중인 그룹을 먼저 \"그룹 반영\" 또는 \"취소\"하십시오."; return; }

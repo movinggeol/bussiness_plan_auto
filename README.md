@@ -85,7 +85,7 @@ python bpa.py mentions ../samples/pulip ../samples/pulip/plan_v5.hwpx
 python bpa.py images ../samples/pulip
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_ui test_draft test_review test_ppt test_table_layout
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text
 ```
 
 ## 규칙
@@ -170,8 +170,11 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `equipment.py`, `p1_build_master.py` | 설비 마스터, 견적서 가져오기, 규격 분류, 색 확인(빨간색 거부) |
 | `master_edit.py` | 배치 화면에서 하는 마스터 편집(설비 추가·수정·삭제·되살리기, 그림 올리기·모으기), 마스터 사본, `overrides.json` 기록 |
 | `sync_run.py` | 문서 반영 실행(명령줄 `sync`와 배치 화면의 "문서 반영"이 함께 쓴다) |
+| `picture_text.py`, `ocr_win.ps1` | 그림 속 설비명 대조: 도구가 그리지 않은 2.1·범례 그림을 Windows 내장 OCR(한국어)로 읽어 빠진 설비를 알린다([docs/picture_check.md](docs/picture_check.md)) |
 | `checker.py` | 마스터와 문서 대조(1.6, 2.2, 4.3, 4.4, 계산식, 작성법 규칙) |
 | `form_config.py`, `forms/*.json` | 사업계획서 양식 설정: 표·그림을 찾는 절 제목과 수집 표의 열 이름. 고객사 폴더의 `form.json`(예: `{"base": "정부일반형_2026"}`)으로 고른다. 없으면 제조AI특화 2026 기본값 |
+| `table_layout.py` | 2.2 표 구조 판정(공정마다 신규·기존 두 칸 / 한 칸 + 괄호 표기)과 문서 합계로 하는 자기 검증. 읽지 못하거나 아직 반영을 지원하지 않는 양식이면 표 반영을 막는다([docs/form_generalization.md](docs/form_generalization.md)) |
+| `name_match.py` | 설비명 대조: 고객사 `form.json`의 별칭(`aliases`)·묶은 행(`grouped_rows`), 이름이 다른 같은 설비 후보(오타 수준, 분류 행, 같은 금액). 대조와 1.6 반영이 함께 쓴다 |
 | `sync.py`, `text_sync.py` | 표 동기화, 본문 문장 감지·수정 |
 | `change_table.py` | 수정전후 대비표 초안 |
 | `legend.py` | 범례 번호 순서·범례 포함·모양, 범례 그림, 문서 범례 분석 |

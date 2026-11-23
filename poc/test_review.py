@@ -498,7 +498,9 @@ class TestReviewCli(unittest.TestCase):
         app._review = {"state": "running", "step": "Claude Code가 문서를 읽는 중 3/9(원본 21~30쪽)", "doc": self.pid,
                        "action": "analyze", "error": "", "t0": time.monotonic() - 125}
         job = app.review_get(self.pid)["job"]
-        self.assertEqual((job["step"], job["elapsed"]), ("Claude Code가 문서를 읽는 중 3/9(원본 21~30쪽)", 125))
+        self.assertEqual(job["step"], "Claude Code가 문서를 읽는 중 3/9(원본 21~30쪽)")
+        # 서버는 도구 대조(몇 초)를 한 뒤 경과 시간을 계산하므로 부하에 따라 125초보다 조금 클 수 있다
+        self.assertTrue(125 <= job["elapsed"] < 140, job["elapsed"])
         self.assertNotIn("t0", job)
         self.assertIn("t0", app._review)                                    # 서버의 상태는 그대로 둔다
 

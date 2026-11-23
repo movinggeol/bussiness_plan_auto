@@ -44,7 +44,7 @@ from master_edit import (MasterError, add_equipment, collect_images, delete_equi
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 12
+API_VERSION = 13
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -193,6 +193,18 @@ class App:
         save_layout(self.dir, new, meta["layout"])
         st = self.state()
         return {"ok": True, "checks": st["checks"], "element_boxes": st["element_boxes"], "bounds": st["bounds"]}
+
+    def collection_import(self, doc: str) -> dict:
+        """사업계획서 버전(doc)의 수집 표에서 수집 그룹 초안을 만든다(collection.import_from_doc). 저장은 화면이 확인 뒤 한다."""
+        from collection import import_from_doc
+        from form_config import open_doc
+        src = plan_hwpx(self.dir, doc)
+        if src is None:
+            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 고르십시오."]}
+        groups, notes = import_from_doc(open_doc(src, self.dir), self.project(), load_collection(self.dir))
+        if not groups:
+            return {"ok": False, "errors": notes or ["수집 표에서 가져올 행이 없습니다."]}
+        return {"ok": True, "groups": groups, "notes": notes}
 
     def save_collection(self, data: dict) -> dict:
         """수집 구성을 확인해 collection.json 에 저장한다(바꾸기 전 사본을 남긴다)."""
@@ -695,6 +707,8 @@ def make_handler(studio: Studio):
                     self._json(app.sync_status())
                 elif path == "/api/sync/plan":           # 반영할 항목(바뀐 항목 미리 고름, 처음 바꾸는 그림)
                     self._json(app.sync_plan((parse_qs(url.query).get("doc") or [""])[0]))
+                elif path == "/api/collection/import":   # 사업계획서의 수집 표에서 수집 그룹 초안(저장하지 않는다)
+                    self._json(app.collection_import((parse_qs(url.query).get("doc") or [""])[0]))
                 elif path.startswith("/out/"):
                     f = app.out_file(unquote(path)[len("/out/"):])
                     if f is None:
