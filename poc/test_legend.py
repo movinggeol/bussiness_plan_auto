@@ -1,0 +1,163 @@
+"""업체 단위 설비 번호(범례 순서), 범례 포함 여부, 범례 모양 테스트.
+
+실행: python -m unittest test_legend   (poc 폴더에서)
+설계: docs/hw_diagram_legend_plan.md 4장
+"""
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from equipment import Equipment, Project, is_red
+from layout import check_layout, validate_layout
+from legend import LEGEND_DEFAULTS, detect_legend_style, legend_items, legend_style, render_legend
+from master_edit import MasterError, list_backups, set_legend
+
+SAMPLES = Path(__file__).resolve().parent.parent / "samples"
+
+
+def _project() -> Project:
+    return Project("테스트", "사업", ["침지"], [
+        Equipment("col", "데이터 수집장치", qty_new={"침지": 2}, qty_existing={"침지": 1}),
+        Equipment("pc", "PC", qty_existing={"침지": 3}),                       # 기존만
+        Equipment("tab", "태블릿 PC", qty_new={"침지": 1}),
+        Equipment("zero", "수량 없는 설비"),
+        Equipment("vpn", "VPN 라우터", qty_new={"-": 1}, cost_type="NW"),
+        Equipment("lan", "LAN 배선 공사", qty_new={"-": 1}, cost_type="NW"),
+    ])
+
+
+def _ids(prj: Project) -> list[str]:
+    return [e.id for e in legend_items(prj)]
+
+
+class TestNumbering(unittest.TestCase):
+    def test_default_order_is_master_order_without_new_first(self):
+        # 신규·기존을 나누지 않고 기준정보 순서다(2026-11-20 사용자 결정). 기존만 있는 pc 가 신규 tab 보다 앞이다.
+        self.assertEqual(_ids(_project()), ["col", "pc", "tab"])          # N/W 항목과 수량 없는 설비는 넣지 않는다
+
+    def test_numbering_order_comes_first_and_rest_follow(self):
+        prj = _project()
+        prj.numbering = ["pc", "tab"]
+        self.assertEqual(_ids(prj), ["pc", "tab", "col"])
+
+    def test_in_legend_adds_network_item_and_drops_hw_item(self):
+        prj = _project()
+        prj.find("VPN 라우터").in_legend = True
+        prj.find("태블릿 PC").in_legend = False
+        self.assertEqual(_ids(prj), ["col", "pc", "vpn"])
+
+    def test_layout_follows_legend(self):
+        prj = _project()
+        item = {"eq": "vpn", "kind": "new", "x": 1, "y": 1}
+        self.assertTrue(validate_layout({"items": [item]}, prj))          # 범례에 없는 N/W 항목은 놓을 수 없다
+        prj.find("VPN 라우터").in_legend = True
+        self.assertEqual(validate_layout({"items": [item]}, prj), [])
+        self.assertIn("VPN 라우터 신규: 배치 0대 / 기준정보 1대", check_layout(prj, {"items": []}))
+        self.assertFalse(any("LAN" in m for m in check_layout(prj, {"items": []})))
+
+
+class TestLegendPicture(unittest.TestCase):
+    def render(self, prj: Project) -> Image.Image:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "l.png"
+            render_legend(prj, str(out))
+            with Image.open(out) as im:
+                return im.convert("RGB")
+
+    def test_qty_space_and_labels(self):
+        e = _project().find("데이터 수집장치")
+        self.assertEqual((e.qty_label(), e.qty_label(True)), ("2(1)", "2 (1)"))
+        self.assertEqual(_project().find("PC").qty_label(True), "(3)")
+
+    def test_detect_reads_back_header_color_and_columns(self):
+        """기본 모양과 2단·하늘색 모양을 그린 뒤 그림에서 머리줄 색과 단 수를 다시 읽는다(업체 양식을 따르는 제안값)."""
+        prj = _project()
+        buf = io.BytesIO()
+        self.render(prj).save(buf, "PNG")
+        self.assertEqual(detect_legend_style(buf.getvalue())["columns"], 1)
+        prj.legend = {"columns": 2, "header": "#5B9BD5", "badge": "single"}
+        im = self.render(prj)
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        got = detect_legend_style(buf.getvalue())
+        self.assertEqual(got["columns"], 2)
+        self.assertTrue(all(abs(int(got["header"][i:i + 2], 16) - int("5B9BD5"[i - 1:i + 1], 16)) <= 12 for i in (1, 3, 5)), got)
+        self.assertFalse(any(is_red("#%02X%02X%02X" % c) for c in set(im.resize((150, 130)).getdata())))
+
+    def test_style_defaults_and_bad_saved_value(self):
+        prj = _project()
+        prj.legend = {"columns": 3, "header": "#FF0000", "qty_space": True}
+        st = legend_style(prj)                                             # 잘못된 값은 기본값을 쓴다
+        self.assertEqual((st["columns"], st["header"], st["qty_space"]), (1, LEGEND_DEFAULTS["header"], True))
+
+
+class TestSetLegend(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        _project().save(self.dir / "project.json")
+        (self.dir / "overrides.json").write_text(json.dumps({
+            "company": "테스트", "business": "사업", "processes": ["침지"], "quotes": [],
+            "equipment": {}, "network": [{"id": "vpn", "name": "VPN 라우터", "unit_price": 1},
+                                         {"id": "lan", "name": "LAN 배선 공사", "unit_price": 1}]}, ensure_ascii=False), encoding="utf-8")
+        (self.dir / "layout.json").write_text(json.dumps({"drawing": "drawing.png", "zones": [],
+                                                          "items": [{"eq": "tab", "kind": "new", "x": 1, "y": 1}]}), encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_saved_to_master_and_overrides_with_backup(self):
+        set_legend(self.dir, {"numbering": ["vpn", "pc"], "in_legend": {"vpn": True, "col": True},
+                              "legend": {"columns": 2, "header": "#5B9BD5", "qty_space": False}})
+        prj = Project.load(self.dir / "project.json")
+        self.assertEqual(_ids(prj), ["vpn", "pc", "col", "tab"])
+        self.assertEqual((prj.find("VPN 라우터").in_legend, prj.find("데이터 수집장치").in_legend), (True, None))   # 기본값은 적지 않는다
+        self.assertEqual(prj.legend, {"columns": 2, "header": "#5B9BD5"})
+        ov = json.loads((self.dir / "overrides.json").read_text(encoding="utf-8"))
+        self.assertEqual((ov["numbering"], ov["legend"], ov["network"][0]["in_legend"]), (["vpn", "pc"], prj.legend, True))
+        self.assertNotIn("in_legend", ov["network"][1])
+        self.assertEqual(list_backups(self.dir)[0]["reason"], "범례 설정")
+
+    def test_rejects_bad_input_and_placed_item(self):
+        for bad in ({"numbering": ["없음"]}, {"numbering": ["pc", "pc"]}, {"in_legend": {"pc": "예"}},
+                    {"legend": {"header": "#FF0000"}}, {"legend": {"columns": 3}}):
+            with self.assertRaises(MasterError):
+                set_legend(self.dir, bad)
+        with self.assertRaisesRegex(MasterError, "도면에 배치된 설비는 범례에서 뺄 수 없습니다"):
+            set_legend(self.dir, {"in_legend": {"tab": False}})
+
+    @unittest.skipUnless((SAMPLES / "catalog_equipment_spec.xlsx").exists(), "설비규격 파일이 없으면 건너뛴다")
+    def test_master_rebuild_keeps_legend_settings(self):
+        from p1_build_master import build
+        ov = json.loads((self.dir / "overrides.json").read_text(encoding="utf-8"))
+        ov["added"] = [{"id": "eq_1", "name": "바코드 스캐너", "qty_new": {"침지": 1}, "in_legend": False}]
+        ov["network"][0]["in_legend"] = True
+        ov["numbering"], ov["legend"] = ["vpn"], {"qty_space": True}
+        (self.dir / "overrides.json").write_text(json.dumps(ov, ensure_ascii=False), encoding="utf-8")
+        prj = build(self.dir, str(SAMPLES / "catalog_equipment_spec.xlsx"))
+        self.assertEqual(_ids(prj), ["vpn"])                               # 바코드 스캐너는 범례에서 뺐다
+        self.assertEqual(prj.legend, {"qty_space": True})
+
+
+class TestServer(TestSetLegend):
+    def test_state_order_preview_and_errors(self):
+        from layout_server import App
+        app = App(self.dir)
+        self.assertTrue(app.save_legend({"numbering": ["pc"]})["ok"])
+        st = app.state()
+        self.assertEqual([e["id"] for e in st["equipment"]][:3], ["pc", "col", "tab"])   # 목록은 번호 순서다
+        self.assertEqual([e["number"] for e in st["equipment"]][:3], [1, 2, 3])
+        self.assertIn({"id": "vpn", "name": "VPN 라우터", "nw": True, "in_legend": False, "qty": "1", "number": None}, st["legend_all"])
+        with Image.open(io.BytesIO(app.legend_png({"legend": {"columns": 2}}))) as im:
+            self.assertEqual(im.format, "PNG")
+        bad = app.save_legend({"in_legend": {"tab": False}})
+        self.assertFalse(bad["ok"])
+        self.assertIn("도면에 배치된 설비", bad["errors"][0])
+
+
+if __name__ == "__main__":
+    unittest.main()

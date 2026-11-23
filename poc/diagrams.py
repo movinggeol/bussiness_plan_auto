@@ -1,0 +1,178 @@
+"""수집 구성(collection.json)으로 그리는 그림.
+
+- 2.7.1 데이터 집계 포인트 그림은 그리지 않는다(2026-11-18 사용자 결정: 문서의 2.7.1 그림은 그대로 둔다).
+- 2.1 HW 구성도(render_hw → hw_diagram.py): 라인 묶음 양식. 수집 그룹마다 한 열(집계 장치 → PLC → 대상 설비), 열 아래 입력 장치,
+  사무실 기기는 오른쪽. 작성법 규칙: 데이터 수집장치가 위, 그 아래 PLC. 같은 기계 여러 대는 "x8" 표기. 사무실 기기는 오른쪽.
+  수집 데이터 글자는 2.7.3 표와 같은 자료(collection.json 의 data)에서 나온다.
+색: 신규·기존 장비 색(equipment.project_colors). 빨간색은 쓰지 않는다. 설계는 docs/collection.md 를 본다.
+"""
+from __future__ import annotations
+
+import io
+
+from PIL import Image, ImageDraw, ImageFont
+
+from collection import display_name, kind_of, resolve
+from equipment import Project, project_colors
+from hwpx_doc import norm
+
+FONT_B = "C:/Windows/Fonts/malgunbd.ttf"
+FONT_R = "C:/Windows/Fonts/malgun.ttf"
+INK, SUB, FRAME = "#1F1F1F", "#595959", "#404040"
+OFFICE_LINE = "#1F4E79"          # 사무실 기기 연결선(짙은 남색)
+HW_TAG = "bpa:hw"
+
+
+def _font(path: str, size: float) -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(path, max(1, int(round(size))))
+
+
+def _center_text(d: ImageDraw.ImageDraw, box, text: str, font, fill: str) -> None:
+    x0, y0, x1, y1 = box
+    l, t, r, b = d.textbbox((0, 0), text, font=font)
+    d.text((x0 + (x1 - x0 - (r - l)) / 2 - l, y0 + (y1 - y0 - (b - t)) / 2 - t), text, font=font, fill=fill)
+
+
+def _dashed_line(d, p0, p1, fill, width: int, dash: int) -> None:
+    (x0, y0), (x1, y1) = p0, p1
+    length = max(((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5, 1)
+    n = int(length // dash)
+    for i in range(0, n + 1, 2):
+        a, b = i * dash / length, min((i + 1) * dash / length, 1)
+        d.line([(x0 + (x1 - x0) * a, y0 + (y1 - y0) * a), (x0 + (x1 - x0) * b, y0 + (y1 - y0) * b)], fill=fill, width=width)
+
+
+def _polyline(d, pts, fill, width: int, dashed: bool, dash: int) -> None:
+    for p0, p1 in zip(pts, pts[1:]):
+        if dashed:
+            _dashed_line(d, p0, p1, fill, width, dash)
+        else:
+            d.line([p0, p1], fill=fill, width=width)
+
+
+def _dashed_rect(d, box, fill, width: int, dash: int) -> None:
+    x0, y0, x1, y1 = box
+    for a, b in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))):
+        _dashed_line(d, a, b, fill, width, dash)
+
+
+def _paste_fit(im: Image.Image, path, box) -> bool:
+    """box 안에 그림을 비율을 지켜 가운데 넣는다. 그림이 없거나 열지 못하면 False."""
+    if path is None:
+        return False
+    try:
+        with Image.open(path) as src:
+            pic = src.convert("RGBA")
+    except OSError:
+        return False
+    x0, y0, x1, y1 = (int(v) for v in box)
+    k = min((x1 - x0) / pic.width, (y1 - y0) / pic.height)
+    if k <= 0:
+        return False
+    pic = pic.resize((max(1, int(pic.width * k)), max(1, int(pic.height * k))), Image.LANCZOS)
+    im.alpha_composite(pic, (x0 + (x1 - x0 - pic.width) // 2, y0 + (y1 - y0 - pic.height) // 2))
+    return True
+
+
+def picture_of(prj: Project, col: dict, ref: str):
+    """그림 경로: 마스터 설비는 마스터의 그림, 자유 글자(침지조 등)는 collection.json 의 pictures. 없으면 None."""
+    from pathlib import Path
+
+    e = resolve(prj, ref)
+    if e is not None:
+        return prj.image_path(e)
+    rel = (col.get("pictures") or {}).get(ref)
+    if not rel:
+        return None
+    p = Path(rel)
+    return p if p.is_absolute() or prj.base_dir is None else prj.base_dir / p
+
+
+def _wrap(d, text: str, font, width: float) -> list[str]:
+    """글자를 width 안에 들어가게 줄을 나눈다(띄어쓰기 단위, 넘치면 글자 단위)."""
+    lines, cur = [], ""
+    for word in text.split(" "):
+        cand = f"{cur} {word}".strip()
+        if d.textlength(cand, font=font) <= width or not cur:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = word
+        while d.textlength(cur, font=font) > width and len(cur) > 1:      # 한 단어가 너비보다 길 때
+            k = len(cur)
+            while k > 1 and d.textlength(cur[:k], font=font) > width:
+                k -= 1
+            lines.append(cur[:k])
+            cur = cur[k:]
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+# ---------- 2.1 HW 구성도 ----------
+def _qty_suffix(e) -> str:
+    n = e.new_total + e.existing_total if e is not None else 0
+    return f" x{n}" if n > 1 else ""
+
+
+def render_hw(prj: Project, col: dict, color: str | None = None, width: int = 2400, stretch: float = 1.0,
+              offsets: dict | None = None) -> Image.Image:
+    """2.1 HW 구성도를 그린다(흰 바탕 RGB, 라인 묶음 양식, hw_diagram.py). 높이는 내용에 맞춘다.
+
+    stretch: 세로 간격의 배율(1 이상). 문서의 세로로 긴 그림 틀을 채울 때 쓴다(render_hw_fit).
+    offsets: 상자 위치 조정(hw_layout.json). 없으면 업체 폴더의 파일을 쓴다.
+    """
+    from hw_diagram import render
+    return render(prj, col, color, width, stretch, offsets)
+
+
+STRETCH_MAX = 3.0
+
+
+def render_hw_fit(prj: Project, col: dict, ratio: float | None, color: str | None = None) -> Image.Image:
+    """그림 틀의 세로/가로 비율(ratio)에 가깝게 HW 구성도를 그린다.
+
+    틀이 내용보다 세로로 길면 세로 간격과 대상 설비 상자를 늘려(stretch, 최대 STRETCH_MAX 배) 위아래 빈 공간을 줄인다.
+    높이는 stretch 에 거의 비례해 늘므로, 1배와 2배로 그려 본 높이 차이로 필요한 배율을 정한다.
+    """
+    base = render_hw(prj, col, color)
+    if not ratio or base.height / base.width >= ratio:
+        return base
+    grow = render_hw(prj, col, color, stretch=2.0).height - base.height
+    if grow <= 0:
+        return base
+    stretch = min(STRETCH_MAX, 1 + (ratio * base.width - base.height) / grow)
+    return render_hw(prj, col, color, stretch=stretch)
+
+
+# ---------- 문서의 그림 교체 ----------
+def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0, hit=None) -> str:
+    """표시(tag)가 있는 그림, 없으면 heading 절의 자동 생성 표시가 없는 첫 그림을 바꾼다. 기존 그림의 픽셀 크기(비율)를 유지한다.
+
+    make(size): 기존 그림의 (너비, 높이)를 받아 새 그림을 돌려준다(틀 비율에 맞춰 그릴 수 있게).
+    slot: 도면이 여러 개일 때 몇 번째 도면의 그림인지(0부터, HwpxDoc.slot_picture).
+    """
+    from hwpx_doc import set_picture_tag
+    from layout import fit_into
+
+    hit = hit or doc.slot_picture(tag, heading, slot)
+    if hit is None:
+        raise ValueError(f"'{heading}' 다음의 그림을 찾지 못했습니다" if slot == 0 else f"'{heading}' 절에 {slot + 1}번째 도면을 넣을 그림이 없습니다")
+    pic, ref, href, tag, how = hit
+    with Image.open(io.BytesIO(doc.data[href])) as old:
+        size, fmt = old.size, (old.format or "PNG")
+    buf = io.BytesIO()
+    fit_into(make(size), size).save(buf, format=fmt)
+    doc.replace_bin(href, buf.getvalue())
+    set_picture_tag(pic, tag, note)
+    return f"{ref} {href} {size[0]}x{size[1]}, 찾은 방법: {how}"
+
+
+def apply_hw(doc, prj: Project, col: dict, color: str | None = None, heading: str = "HW 구성도", hit=None) -> str:
+    """문서의 2.1 HW 구성도 그림을 수집 구성으로 다시 그려 바꾼다(그림 틀 비율에 맞춰 세로 간격을 늘린다).
+
+    hit: 미리 정한 자리(문서 반영 계획에서 정한 그림). 없으면 여기서 찾는다.
+    """
+    return _replace_picture(doc, HW_TAG, heading, lambda size: render_hw_fit(prj, col, size[1] / size[0], color),
+                            "수집 구성(collection.json)으로 자동 생성한 HW 구성도입니다. 이 줄을 지우지 마십시오.", hit=hit)
+

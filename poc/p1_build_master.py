@@ -1,0 +1,67 @@
+"""견적서 + 보충 입력(overrides.json)으로 설비 마스터(project.json)를 만든다.
+
+사용: python p1_build_master.py <프로젝트 폴더> <설비규격.xlsx>
+- overrides.json 의 quotes 를 순서대로 읽고, 같은 설비가 뒤 견적서에 또 나오면 뒤 값으로 덮어쓴다
+  (예: 협약변경 견적서가 원가계산 견적서를 덮어씀).
+- 공정별 수량·기존 수량·그림·식별자는 견적서에 없으므로 overrides.json 에서 받는다.
+- 배치 화면에서 삭제한 견적서 설비(overrides.json 의 removed)는 빼고, 화면에서 추가한 설비(added)는 넣는다.
+"""
+import json
+import sys
+from pathlib import Path
+
+from equipment import (DEFAULT_NEW_COLOR, EXISTING_COLOR, MANUAL_SOURCE, Equipment, Project, classify, import_quote,
+                       load_catalog)
+from hwpx_doc import norm
+
+
+def build(project_dir: Path, catalog_xlsx: str) -> Project:
+    ov = json.loads((project_dir / "overrides.json").read_text(encoding="utf-8"))
+    catalog = load_catalog(catalog_xlsx)
+    merged: dict[str, dict] = {}
+    for q in ov["quotes"]:
+        for it in import_quote(project_dir / q["file"], q.get("sheet")):
+            merged[norm(it["name"])] = it
+    extra = {norm(k): v for k, v in ov["equipment"].items()}
+    removed = {norm(n) for n in ov.get("removed", [])}
+    equipment = []
+    for key, it in merged.items():
+        if key in removed:
+            print(f"[제외] {it['name']}: 배치 화면에서 삭제한 설비입니다(overrides.json 의 removed)")
+            continue
+        x = extra.get(key, {})
+        group, sub = classify(it["name"], catalog)
+        qty_new = x.get("qty_new") or {}
+        if sum(qty_new.values()) != it["qty"]:
+            print(f"[주의] {it['name']}: 견적 수량 {it['qty']} 과 공정별 신규 수량 합 {sum(qty_new.values())} 이 다릅니다")
+        equipment.append(Equipment(
+            id=x.get("id", key), name=it["name"], group=x.get("group", group), subgroup=x.get("subgroup", sub),
+            model=it["model"], spec=it["spec"], unit_price=it["unit_price"], qty_new=qty_new,
+            qty_existing=x.get("qty_existing") or {}, image=x.get("image", ""), source=it["source"],
+            maker=x.get("maker", ""), quote_qty=it["qty"], in_legend=x.get("in_legend")))
+    # 배치 화면에서 추가한 설비(견적서에 없음). 출처를 '화면 입력'으로 적어 화면에서 계속 고칠 수 있게 한다.
+    for m in ov.get("added", []):
+        equipment.append(Equipment(
+            id=m["id"], name=m["name"], group=m.get("group", "자동화 설비"), subgroup=m.get("subgroup", ""),
+            model=m.get("model", ""), spec=m.get("spec", ""), unit_price=int(m.get("unit_price", 0)),
+            qty_new=m.get("qty_new") or {}, qty_existing=m.get("qty_existing") or {}, image=m.get("image", ""),
+            source=MANUAL_SOURCE, maker=m.get("maker", ""), in_legend=m.get("in_legend")))
+    # N/W 구축비 항목은 정해진 견적 양식이 없어 overrides.json 의 network 목록으로 받는다
+    for i, nw in enumerate(ov.get("network", [])):
+        equipment.append(Equipment(
+            id=nw.get("id", f"nw{i + 1}"), name=nw["name"], group=nw.get("group", "네트워크"), spec=nw.get("spec", ""),
+            unit_price=int(nw["unit_price"]), qty_new={"-": int(nw.get("qty", 1))}, maker=nw.get("maker", ""),
+            source=nw.get("source", "overrides.json"), cost_type="NW", image=nw.get("image", ""), in_legend=nw.get("in_legend")))
+    return Project(company=ov["company"], business=ov["business"], processes=ov["processes"],
+                   equipment=equipment, new_color=ov.get("new_color", DEFAULT_NEW_COLOR),
+                   existing_color=ov.get("existing_color", EXISTING_COLOR),
+                   numbering=list(ov.get("numbering") or []), legend=dict(ov.get("legend") or {}))
+
+
+if __name__ == "__main__":
+    pdir = Path(sys.argv[1])
+    prj = build(pdir, sys.argv[2])
+    prj.save(pdir / "project.json")
+    for e in prj.equipment:
+        print(f"{e.name:10} {e.group}/{e.subgroup or '-':6} 단가 {e.unit_price:>11,}원 신규 {e.qty_new} 기존 {e.qty_existing} 금액 {e.amount:,}원")
+    print(f"H/W 합계 {prj.hw_total:,}원 -> project.json 저장")

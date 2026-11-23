@@ -1,0 +1,336 @@
+"""작업 폴더(여러 업체), 업체별 사업계획서 버전, 여러 도면의 테스트.
+
+실행: python -m unittest test_workspace   (poc 폴더에서)
+"""
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from equipment import Equipment, Project
+from layout import check_layout, load_layout, save_layout
+from layout_server import App, make_studio
+from master_edit import backup_master, delete_equipment, list_backups, restore_backup
+from workspace import (WorkspaceError, add_drawing, add_plan, companies, convert_plan, create_company, delete_drawing,
+                       delete_plan, folder_name, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
+                       rename_drawing, update_company, update_plan)
+
+SAMPLES = Path(__file__).resolve().parent.parent / "samples"
+
+
+def _png(size=(200, 100)) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, "white").save(buf, "PNG")
+    return buf.getvalue()
+
+
+class _Root(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def legacy_company(self, name="기존업체") -> Path:
+        """이전 판 업체 폴더: drawings.json·plans.json 없이 layout.json, drawing.png, 문서 두 개가 있다."""
+        pdir = self.root / name
+        pdir.mkdir()
+        Project("㈜기존", "사업", ["침지", "포장"], [Equipment("col", "데이터 수집장치", qty_new={"침지": 2})]).save(pdir / "project.json")
+        (pdir / "overrides.json").write_text(json.dumps({"company": "㈜기존", "business": "사업", "processes": ["침지", "포장"],
+                                                         "quotes": [], "equipment": {}}), encoding="utf-8")
+        (pdir / "drawing.png").write_bytes(_png())
+        save_layout(pdir, {"drawing": "drawing.png", "zones": [{"process": "침지", "x": 0, "y": 0, "w": 100, "h": 100}],
+                           "items": [{"eq": "col", "kind": "new", "x": 10, "y": 10}]})
+        (pdir / "plan_v4.hwpx").write_bytes(b"PK v4")
+        (pdir / "plan_v5.hwpx").write_bytes(b"PK v5")
+        return pdir
+
+
+class TestCompanies(_Root):
+    def test_create_lists_and_rejects_duplicates(self):
+        cid = create_company(self.root, {"name": "㈜풀잎라인", "business": "2026 사업", "processes": "입고, 포장,입고"})
+        self.assertEqual(cid, "㈜풀잎라인")
+        prj = Project.load(self.root / cid / "project.json")
+        self.assertEqual((prj.company, prj.business, prj.processes, prj.equipment), ("㈜풀잎라인", "2026 사업", ["입고", "포장"], []))
+        self.assertEqual(list_drawings(self.root / cid), [])                    # 새 업체는 도면 없이 시작한다
+        self.assertEqual(companies(self.root), [{"id": cid, "name": "㈜풀잎라인", "business": "2026 사업"}])
+        for bad in ({"name": "㈜풀잎 라인", "processes": "입고"}, {"name": " ", "processes": "입고"}, {"name": "새 업체", "processes": " , "}):
+            with self.subTest(bad), self.assertRaises(WorkspaceError):
+                create_company(self.root, bad)
+
+    def test_folder_name_is_safe_and_unique(self):
+        self.assertEqual(folder_name(self.root, '가/나:다*'), "가_나_다_")
+        (self.root / "업체").mkdir()
+        self.assertEqual(folder_name(self.root, "업체"), "업체_2")
+        self.assertEqual(folder_name(self.root, "..."), "업체_2")
+
+    def test_folders_without_master_are_not_companies(self):
+        (self.root / "templates").mkdir()
+        self.legacy_company()
+        self.assertEqual([c["id"] for c in companies(self.root)], ["기존업체"])
+
+    def test_update_company_keeps_processes_in_use(self):
+        pdir = self.legacy_company()
+        update_company(pdir, {"name": "㈜기존(변경)", "business": "새 사업", "processes": "침지, 포장, 출하"})
+        prj = Project.load(pdir / "project.json")
+        self.assertEqual((prj.company, prj.processes), ("㈜기존(변경)", ["침지", "포장", "출하"]))
+        ov = json.loads((pdir / "overrides.json").read_text(encoding="utf-8"))
+        self.assertEqual((ov["company"], ov["business"]), ("㈜기존(변경)", "새 사업"))
+        with self.assertRaises(WorkspaceError):                                  # 침지는 설비 수량에 쓰인다
+            update_company(pdir, {"processes": "포장"})
+        update_company(pdir, {"processes": "침지, 포장"})                         # 쓰이지 않는 출하는 뺄 수 있다
+        self.assertEqual(list_backups(pdir)[0]["reason"], "업체 정보 수정")
+
+    def test_process_only_in_old_zone_can_be_removed(self):
+        """공정 구역 기능을 없앴으므로, 화면에 보이지 않는 이전 판 구역의 공정 때문에 공정을 못 빼는 일이 없어야 한다."""
+        pdir = self.legacy_company()
+        save_layout(pdir, {"drawing": "drawing.png", "zones": [{"process": "포장", "x": 0, "y": 0, "w": 50, "h": 50}],
+                           "items": [{"eq": "col", "kind": "new", "x": 10, "y": 10}]})
+        update_company(pdir, {"processes": "침지"})
+        self.assertEqual(Project.load(pdir / "project.json").processes, ["침지"])
+        app = App(pdir)                                                         # 구역이 남은 배치도 그대로 저장된다
+        self.assertTrue(app.save_layout(load_layout(pdir))["ok"])
+        self.assertEqual(load_layout(pdir)["zones"][0]["process"], "포장")
+
+
+class TestDrawings(_Root):
+    def test_legacy_layout_is_drawing_one(self):
+        pdir = self.legacy_company()
+        self.assertEqual(list_drawings(pdir), [{"id": "d1", "name": "도면 1", "layout": "layout.json"}])
+        self.assertFalse((pdir / "drawings.json").exists())                      # 읽기만 해서는 파일을 만들지 않는다
+
+    def test_add_rename_move_delete(self):
+        pdir = self.legacy_company()
+        d2 = add_drawing(pdir, "2층", "평면.PNG", _png((300, 150)))
+        self.assertEqual(d2, "d2")
+        self.assertEqual([d["layout"] for d in list_drawings(pdir)], ["layout.json", "layouts/d2.json"])
+        self.assertEqual(load_layout(pdir, "layouts/d2.json"), {"drawing": "drawings/d2.png", "zones": [], "items": []})
+        self.assertTrue((pdir / "drawings" / "d2.png").exists())
+        rename_drawing(pdir, d2, "2층 사무실")
+        move_drawing(pdir, d2, -1)
+        self.assertEqual([d["name"] for d in list_drawings(pdir)], ["2층 사무실", "도면 1"])
+        move_drawing(pdir, d2, 5)                                                # 끝을 넘으면 맨 뒤
+        self.assertEqual(list_drawings(pdir)[-1]["id"], d2)
+        trash = delete_drawing(pdir, "d1")                                       # 첫 도면(layout.json)도 지울 수 있다
+        self.assertEqual(sorted(p.name for p in trash.iterdir()), ["drawing.png", "layout.json"])
+        self.assertFalse((pdir / "layout.json").exists())
+        self.assertEqual([d["id"] for d in list_drawings(pdir)], [d2])
+        for bad in (lambda: rename_drawing(pdir, "없음", "가"), lambda: rename_drawing(pdir, d2, ""),
+                    lambda: add_drawing(pdir, "3층", "a.gif", _png()), lambda: add_drawing(pdir, "3층", "a.png", b"x")):
+            with self.assertRaises(WorkspaceError):
+                bad()
+
+    def test_new_company_first_drawing_uses_layout_json(self):
+        cid = create_company(self.root, {"name": "새업체", "processes": "입고"})
+        did = add_drawing(self.root / cid, "1층", "a.png", _png())
+        self.assertEqual(list_drawings(self.root / cid), [{"id": did, "name": "1층", "layout": "layout.json"}])
+        self.assertEqual(load_layout(self.root / cid)["drawing"], "drawing.png")
+
+    def test_quantities_are_summed_over_drawings(self):
+        pdir = self.legacy_company()
+        d2 = add_drawing(pdir, "2층", "a.png", _png())
+        save_layout(pdir, {"drawing": "drawings/d2.png", "zones": [{"process": "침지", "x": 0, "y": 0, "w": 50, "h": 50}],
+                           "items": [{"eq": "col", "kind": "new", "x": 5, "y": 5}]}, f"layouts/{d2}.json")
+        prj = Project.load(pdir / "project.json")
+        self.assertEqual(check_layout(prj, [ly for _, ly in layouts(pdir)]), [])      # 1층 1대 + 2층 1대 = 마스터 2대
+        self.assertTrue(check_layout(prj, load_layout(pdir)))                    # 한 도면만 보면 1대가 모자란다
+
+    def test_equipment_delete_and_backup_cover_all_drawings(self):
+        pdir = self.legacy_company()
+        d2 = add_drawing(pdir, "2층", "a.png", _png())
+        f2 = f"layouts/{d2}.json"
+        save_layout(pdir, {"drawing": "drawings/d2.png", "zones": [], "items": [{"eq": "col", "kind": "new", "x": 5, "y": 5}]}, f2)
+        folder = backup_master(pdir, "시험")
+        self.assertTrue((folder / f2).exists() and (folder / "drawings.json").exists())
+        self.assertEqual(delete_equipment(pdir, "col"), 2)                      # 두 도면의 표시를 모두 지운다
+        self.assertEqual([load_layout(pdir)["items"], load_layout(pdir, f2)["items"]], [[], []])
+        done = restore_backup(pdir, list_backups(pdir)[0]["name"])              # 삭제 직전 사본
+        self.assertIn(f2, done)
+        self.assertEqual(len(load_layout(pdir, f2)["items"]), 1)
+
+
+class TestPlans(_Root):
+    def test_legacy_hwpx_files_are_versions(self):
+        pdir = self.legacy_company()
+        self.assertEqual([(p["id"], p["version"], p["file"]) for p in list_plans(pdir)],
+                         [("p1", "plan_v4", "plan_v4.hwpx"), ("p2", "plan_v5", "plan_v5.hwpx")])
+        self.assertEqual(plan_hwpx(pdir, "p2"), pdir / "plan_v5.hwpx")
+
+    def test_add_update_delete_hwpx(self):
+        pdir = self.legacy_company()
+        plan = add_plan(pdir, "v6.0 협약변경", "사업계획서.hwpx", b"PK new", "메모")
+        self.assertEqual((plan["id"], plan["status"], plan["file"], plan["source"]), ("p3", "ready", "plans/p3.hwpx", "사업계획서.hwpx"))
+        self.assertEqual(len(list_plans(pdir)), 3)                               # 기존 문서도 목록에 남는다
+        update_plan(pdir, "p3", {"version": "v6.1", "note": ""})
+        self.assertEqual((list_plans(pdir)[-1]["version"], list_plans(pdir)[-1]["note"]), ("v6.1", ""))
+        trash = delete_plan(pdir, "p3")
+        self.assertEqual([p.name for p in trash.iterdir()], ["p3.hwpx"])
+        self.assertEqual([p["id"] for p in list_plans(pdir)], ["p1", "p2"])
+        for bad in (("v7", "a.docx", b"PK"), ("v7", "a.hwpx", b"no zip"), ("v7", "a.hwp", b"PK"), ("", "a.hwpx", b"PK")):
+            with self.subTest(bad), self.assertRaises(WorkspaceError):
+                add_plan(pdir, *bad)
+
+    def test_hwp_is_converted_and_failure_is_kept(self):
+        pdir = self.legacy_company()
+        hwp = b"\xd0\xcf\x11\xe0 hwp"
+        plan = add_plan(pdir, "v7", "원본.hwp", hwp)
+        self.assertEqual(plan["status"], "converting")
+        self.assertIsNone(plan_hwpx(pdir, plan["id"]))                          # 바꾸기 전에는 반영에 쓸 수 없다
+        done = convert_plan(pdir, plan["id"], convert=lambda src, dst: dst.write_bytes(b"PK converted"))
+        self.assertEqual((done["status"], done["file"]), ("ready", f"plans/{plan['id']}.hwpx"))
+        self.assertEqual(plan_hwpx(pdir, plan["id"]).read_bytes(), b"PK converted")
+        trash = delete_plan(pdir, plan["id"])                                    # 바꾼 .hwpx 와 원본 .hwp 를 함께 옮긴다
+        self.assertEqual(sorted(p.suffix for p in trash.iterdir()), [".hwp", ".hwpx"])
+        bad = add_plan(pdir, "v8", "b.hwp", hwp)
+
+        def fail(src, dst):
+            raise RuntimeError("한글 없음")
+        done = convert_plan(pdir, bad["id"], convert=fail)
+        self.assertEqual(done["status"], "error")
+        self.assertIn("한글 없음", done["error"])
+
+
+class TestStudio(_Root):
+    def test_company_folder_opens_its_workspace(self):
+        pdir = self.legacy_company("가업체")
+        self.legacy_company("나업체")
+        st = make_studio(pdir)
+        self.assertEqual((st.root, st.current), (self.root.resolve(), "가업체"))
+        self.assertEqual(make_studio(self.root).current, "가업체")               # 작업 폴더면 첫 업체
+        self.assertFalse(st.select("없음", None)["ok"])
+        st.select("나업체", None)
+        self.assertEqual(st.app().dir.name, "나업체")
+
+    def test_upload_limit_fits_real_plan_and_is_sent_to_screen(self):
+        # 회귀(2026-11-20): 실제 수정사업계획서 .hwp 가 210,684,416바이트(약 201MB)로 한도 200MB 를 넘어 서버가 받지 않았고,
+        # 화면은 끊긴 연결을 "서버에 연결하지 못했습니다"로 보였다. 한도를 늘리고 화면이 보내기 전에 크기를 확인하도록 한도를 알린다.
+        from layout_server import MAX_UPLOAD
+        self.assertGreater(MAX_UPLOAD, 210_684_416 * 2)                          # 실제 문서의 두 배 넘게 둔다
+        st = make_studio(self.legacy_company())
+        self.assertEqual(st.app().state()["max_upload"], MAX_UPLOAD)
+
+    def test_layout_command_accepts_workspace_folder(self):
+        # bpa.py layout <작업 폴더> 가 project.json 이 없다고 끝나지 않고 모든 업체를 담은 서버를 연다
+        import bpa
+        import layout_server
+        from unittest import mock
+        self.legacy_company("가업체")
+        self.legacy_company("나업체")
+        opened = []
+
+        class FakeServer:
+            def serve_forever(self):
+                pass
+
+        def fake_serve(folder, port):
+            opened.append(make_studio(folder))
+            return FakeServer()
+        with mock.patch.object(layout_server, "serve", fake_serve), mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(bpa.main(["layout", str(self.root)]), 0)
+            with self.assertRaises(SystemExit):
+                bpa.main(["layout", str(self.root / "없는 폴더")])
+        self.assertEqual(opened[0].root, self.root.resolve())
+        self.assertEqual([c["id"] for c in opened[0].workspace()["companies"]], ["가업체", "나업체"])
+
+    def test_state_and_layout_follow_the_selected_drawing(self):
+        pdir = self.legacy_company()
+        st = make_studio(self.root)
+        app = st.app()
+        r = st.drawing_action(app, None, "add", {"name": "2층"}, "a.png", _png((300, 150)))
+        self.assertEqual(app.drawing_id, r["id"])
+        s = app.state()
+        self.assertEqual((s["drawing_name"], s["drawing"], s["layout"]["items"]), ("2층", {"w": 300, "h": 150}, []))
+        self.assertEqual(s["placed_elsewhere"], {"col": {"new": 1, "existing": 0}})
+        self.assertEqual([d["name"] for d in s["drawings"]], ["도면 1", "2층"])
+        self.assertEqual([p["version"] for p in s["plans"]], ["plan_v4", "plan_v5"])
+        self.assertTrue(app.save_layout({"zones": [], "items": [{"eq": "col", "kind": "new", "x": 1, "y": 1}]})["ok"])
+        self.assertEqual(len(load_layout(pdir, f"layouts/{r['id']}.json")["items"]), 1)
+        self.assertEqual(len(load_layout(pdir)["items"]), 1)                    # 첫 도면은 그대로
+        self.assertEqual(app.out_name(), f"layout_{r['id']}.png")
+        self.assertTrue(app.render()["ok"])
+        self.assertTrue((pdir / f"layout_{r['id']}.png").exists())
+        st.select(None, "d1")
+        self.assertEqual((app.state()["drawing_name"], app.out_name()), ("도면 1", "layout.png"))
+        st.drawing_action(app, "d1", "delete", {})
+        self.assertEqual(app.state()["drawing_name"], "2층")                    # 지운 도면을 보고 있었으면 첫 도면으로
+
+    def test_company_without_drawing(self):
+        st = make_studio(self.root)
+        self.assertIsNone(st.app())
+        cid = st.create_company({"name": "새업체", "processes": "입고"})["id"]
+        app = st.app()
+        self.assertEqual((st.current, app.state()["drawing"], app.state()["drawings"]), (cid, None, []))
+        self.assertFalse(app.save_layout({"zones": [], "items": []})["ok"])
+        r = app.upload_drawing("a.png", _png())                                  # 도면이 없으면 "도면 1"을 만든다
+        self.assertTrue(r["ok"])
+        self.assertEqual([d["name"] for d in app.state()["drawings"]], ["도면 1"])
+        self.assertFalse(app.start_sync("p1", False, False)["ok"])               # 등록한 사업계획서가 없다
+
+    def test_hwp_upload_starts_conversion(self):
+        import threading
+        import workspace
+        self.legacy_company()
+        st = make_studio(self.root)
+        done = threading.Event()
+        real = workspace.convert_plan
+
+        def fake(pdir, pid, convert=None, lock=None):
+            real(pdir, pid, convert=lambda s, d: d.write_bytes(b"PK"), lock=lock)
+            done.set()
+        import layout_server
+        layout_server.convert_plan = fake
+        try:
+            r = st.add_plan(st.app(), "v9", "", "c.hwp", b"\xd0\xcf\x11\xe0 hwp")
+            self.assertEqual(r["status"], "converting")
+            self.assertTrue(done.wait(10))
+        finally:
+            layout_server.convert_plan = real
+        self.assertEqual(next(p for p in list_plans(st.app().dir) if p["id"] == r["id"])["status"], "ready")
+
+
+@unittest.skipUnless((SAMPLES / "pulip" / "plan_v5.hwpx").exists() and (SAMPLES / "pulip" / "project_fixture.json").exists(),
+                     "samples/pulip 에 문서와 고정 마스터가 있어야 합니다")
+class TestMultiDrawingSync(unittest.TestCase):
+    """도면이 둘이면 2.3 의 그림을 도면 순서대로 하나씩 쓴다. 풀잎라인 2.3 에는 그림 자리가 하나(나머지는 범례)뿐이다."""
+
+    def test_second_drawing_without_a_picture_slot_is_reported_and_legend_is_kept(self):
+        from hwpx_doc import HwpxDoc
+        from sync_run import run_sync
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            shutil.copy2(SAMPLES / "pulip" / "project_fixture.json", pdir / "project.json")
+            (pdir / "drawing.png").write_bytes(_png((400, 300)))
+            items = [{"eq": "data_collector", "kind": "new", "x": 50, "y": 50}]
+            save_layout(pdir, {"drawing": "drawing.png", "zones": [], "items": items})
+            d2 = add_drawing(pdir, "2층", "b.png", _png((400, 300)))
+            save_layout(pdir, {"drawing": "drawings/d2.png", "zones": [], "items": items}, f"layouts/{d2}.json")
+            r = run_sync(pdir, SAMPLES / "pulip" / "plan_v5.hwpx", pdir / "out" / "결과.hwpx", no_collect=True)
+            doc = HwpxDoc(str(r["files"]["hwpx"]))
+            src = HwpxDoc(str(SAMPLES / "pulip" / "plan_v5.hwpx"))
+        notes = " ".join(r["notes"])
+        self.assertIn("'도면 1' 도면", notes)
+        self.assertIn("'2층' 도면의 설치 위치도를 넣지 못했습니다", notes)
+        self.assertIsNotNone(doc.find_picture("bpa:layout"))
+        self.assertIsNone(doc.find_picture("bpa:layout#2"))
+        legend = doc.find_picture("bpa:legend")
+        self.assertIsNotNone(legend)
+        self.assertNotEqual(doc.data[legend[2]], src.data[doc.find_picture("bpa:layout")[2]])   # 범례 자리에 위치도를 넣지 않았다
+
+    def test_section_pictures_stop_at_next_heading_and_skip_tagged(self):
+        from hwpx_doc import HwpxDoc, set_picture_tag
+        doc = HwpxDoc(str(SAMPLES / "pulip" / "plan_v5.hwpx"))
+        sec = doc.pictures_in_section("주요 장비 설치 위치도")
+        self.assertEqual(len(sec), 2)                                            # 설치 위치도와 범례(다음 절의 그림은 넣지 않는다)
+        self.assertEqual(doc.slot_picture("bpa:layout", "주요 장비 설치 위치도", 0)[1], sec[0][1])
+        set_picture_tag(sec[1][0], "bpa:legend")
+        set_picture_tag(sec[0][0], "bpa:layout")
+        self.assertIsNone(doc.slot_picture("bpa:layout", "주요 장비 설치 위치도", 1))   # 범례는 두 번째 자리로 쓰지 않는다
+
+
+if __name__ == "__main__":
+    unittest.main()

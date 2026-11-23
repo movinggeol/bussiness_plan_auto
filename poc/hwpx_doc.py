@@ -1,0 +1,869 @@
+"""HWPX 문서를 읽고 고치는 최소 모듈 (P0 기술 검증용).
+
+HWPX는 zip 안에 OWPML XML이 들어 있는 형식이다.
+- 본문: Contents/section*.xml (문단 hp:p > 글자 묶음 hp:run > 글자 hp:t)
+- 표: hp:tbl > hp:tr > hp:tc (셀 위치 hp:cellAddr, 병합 hp:cellSpan)
+- 그림: hp:pic 의 binaryItemIDRef 가 Contents/content.hpf 목록의 id 를 가리키고, 실제 파일은 BinData/ 아래에 있다.
+"""
+from __future__ import annotations
+
+import copy
+import re
+import zipfile
+from dataclasses import dataclass, field
+
+from lxml import etree
+
+NS = {
+    "hp": "http://www.hancom.co.kr/hwpml/2011/paragraph",
+    "hc": "http://www.hancom.co.kr/hwpml/2011/core",
+    "opf": "http://www.idpf.org/2007/opf/",
+    "hh": "http://www.hancom.co.kr/hwpml/2011/head",
+}
+HEADER = "Contents/header.xml"
+HP = "{%s}" % NS["hp"]
+HC = "{%s}" % NS["hc"]
+XML_DECL = b'<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>'
+SECTION_RE = re.compile(r"Contents/section\d+\.xml")
+
+
+def norm(s: str | None) -> str:
+    """띄어쓰기(공백 전체)를 없앤 비교용 문자열. 설비 명칭 대조 규칙과 같다."""
+    return re.sub(r"\s+", "", s or "")
+
+
+_NUMBERED = re.compile(r"^\s*\d+\.\d+(\.\d+)*\.?\s+\S")      # 번호 제목: "2.4 …", "2.7.1 …"
+
+
+def para_text(p) -> str:
+    """문단의 글자만 이어 붙인다. 문단 안에 든 표·그림의 글자는 넣지 않는다."""
+    out = []
+    for run in p.findall("hp:run", NS):
+        for el in run:
+            if el.tag == HP + "t":
+                out.append("".join(el.itertext()))
+    return "".join(out)
+
+
+@dataclass
+class Cell:
+    row: int
+    col: int
+    rowspan: int
+    colspan: int
+    tc: etree._Element = field(repr=False)
+
+    @property
+    def paragraphs(self):
+        return self.tc.find("hp:subList", NS).findall("hp:p", NS)
+
+    @property
+    def text(self) -> str:
+        return "\n".join(para_text(p) for p in self.paragraphs)
+
+    @property
+    def formula(self):
+        """셀 안의 계산식 필드(hp:fieldBegin type=FORMULA). 없으면 None."""
+        return self.tc.find(".//hp:fieldBegin[@type='FORMULA']", NS)
+
+
+class Table:
+    def __init__(self, tbl):
+        self.tbl = tbl
+
+    @property
+    def rows(self) -> int:
+        return int(self.tbl.get("rowCnt"))
+
+    @property
+    def cols(self) -> int:
+        return int(self.tbl.get("colCnt"))
+
+    def cells(self) -> list[Cell]:
+        out = []
+        for tr in self.tbl.findall("hp:tr", NS):
+            for tc in tr.findall("hp:tc", NS):
+                a = tc.find("hp:cellAddr", NS)
+                s = tc.find("hp:cellSpan", NS)
+                out.append(Cell(int(a.get("rowAddr")), int(a.get("colAddr")),
+                                int(s.get("rowSpan")), int(s.get("colSpan")), tc))
+        return out
+
+    def cell(self, row: int, col: int) -> Cell | None:
+        """(row, col) 을 덮는 셀. 병합 셀이면 병합의 시작 셀을 돌려준다."""
+        for c in self.cells():
+            if c.row <= row < c.row + c.rowspan and c.col <= col < c.col + c.colspan:
+                return c
+        return None
+
+    def grid_text(self) -> list[list[str]]:
+        g = [["" for _ in range(self.cols)] for _ in range(self.rows)]
+        for c in self.cells():
+            if c.row < self.rows and c.col < self.cols:
+                g[c.row][c.col] = c.text
+        return g
+
+    def insert_row_after(self, row: int) -> list[Cell]:
+        """row 행을 복제해 바로 아래에 넣는다.
+
+        - 복제한 행 아래의 셀은 rowAddr 을 1씩 내린다.
+        - 위쪽에서 내려와 row 행을 덮는 병합 셀은 rowSpan 을 1 늘린다(새 행도 같은 병합에 포함).
+        - row 행에서 시작하는 병합 셀(rowSpan>1)은 아직 지원하지 않는다.
+        """
+        trs = self.tbl.findall("hp:tr", NS)
+        src_tr = None
+        for tr in trs:
+            tcs = tr.findall("hp:tc", NS)
+            if tcs and int(tcs[0].find("hp:cellAddr", NS).get("rowAddr")) == row:
+                src_tr = tr
+                break
+        if src_tr is None:
+            raise ValueError(f"{row} 행에서 시작하는 셀이 없습니다")
+        for c in self.cells():
+            if c.row == row and c.rowspan > 1:
+                raise NotImplementedError("복제할 행에서 시작하는 세로 병합 셀은 지원하지 않습니다")
+        for c in self.cells():
+            if c.row > row:
+                c.tc.find("hp:cellAddr", NS).set("rowAddr", str(c.row + 1))
+            elif c.row < row < c.row + c.rowspan:
+                c.tc.find("hp:cellSpan", NS).set("rowSpan", str(c.rowspan + 1))
+        new_tr = copy.deepcopy(src_tr)
+        for tc in new_tr.findall("hp:tc", NS):
+            tc.find("hp:cellAddr", NS).set("rowAddr", str(row + 1))
+        src_tr.addnext(new_tr)
+        self.tbl.set("rowCnt", str(self.rows + 1))
+        return [c for c in self.cells() if c.row == row + 1]
+
+
+def delete_row(table: "Table", row: int) -> None:
+    """row 행을 지운다.
+
+    - 지울 행에서 시작하는 세로 병합 셀은 다음 행으로 옮기고 rowSpan 을 1 줄인다.
+    - 위에서 내려와 row 행을 덮는 병합 셀은 rowSpan 을 1 줄인다.
+    - 아래 행들의 rowAddr 을 1씩 올린다.
+    """
+    trs = {int(tr.findall("hp:tc", NS)[0].find("hp:cellAddr", NS).get("rowAddr")): tr
+           for tr in table.tbl.findall("hp:tr", NS) if tr.findall("hp:tc", NS)}
+    tr_del, tr_next = trs[row], trs.get(row + 1)
+    for c in table.cells():
+        if c.row == row and c.rowspan > 1:
+            if tr_next is None:
+                raise ValueError("다음 행이 없어 병합 셀을 옮길 수 없습니다")
+            after = [tc for tc in tr_next.findall("hp:tc", NS)
+                     if int(tc.find("hp:cellAddr", NS).get("colAddr")) > c.col]
+            if after:
+                after[0].addprevious(c.tc)
+            else:
+                tr_next.append(c.tc)
+            c.tc.find("hp:cellAddr", NS).set("rowAddr", str(row + 1))
+            c.tc.find("hp:cellSpan", NS).set("rowSpan", str(c.rowspan - 1))
+        elif c.row < row < c.row + c.rowspan:
+            c.tc.find("hp:cellSpan", NS).set("rowSpan", str(c.rowspan - 1))
+    table.tbl.remove(tr_del)
+    for c in table.cells():
+        if c.row > row:
+            c.tc.find("hp:cellAddr", NS).set("rowAddr", str(c.row - 1))
+    table.tbl.set("rowCnt", str(table.rows - 1))
+
+
+def col_widths(table: "Table") -> list[int]:
+    """열마다 너비(HWPUNIT). 가로 병합이 없는 셀에서 읽고, 단독 셀이 없는 열은 병합 셀 너비를 나눠 정한다."""
+    w: list[int | None] = [None] * table.cols
+    cells = table.cells()
+    for c in cells:
+        if c.colspan == 1 and c.col < table.cols and w[c.col] is None:
+            w[c.col] = int(c.tc.find("hp:cellSz", NS).get("width"))
+    for c in cells:
+        span = range(c.col, min(c.col + c.colspan, table.cols))
+        missing = [k for k in span if w[k] is None]
+        if missing:
+            known = sum(w[k] for k in span if w[k] is not None)
+            share = (int(c.tc.find("hp:cellSz", NS).get("width")) - known) // len(missing)
+            for k in missing:
+                w[k] = share
+    return [x or 0 for x in w]
+
+
+def set_col_widths(table: "Table", widths: list[int]) -> None:
+    """열 너비를 바꾼다. 셀 너비는 덮는 열 너비의 합, 표 너비는 전체 합이 된다. 너비가 바뀐 셀의 줄 배치 정보는 지운다."""
+    for c in table.cells():
+        z = c.tc.find("hp:cellSz", NS)
+        new = sum(widths[c.col:c.col + c.colspan])
+        if int(z.get("width")) != new:
+            z.set("width", str(new))
+            for p in c.tc.iter(HP + "p"):
+                drop_lineseg(p)
+    sz = table.tbl.find("hp:sz", NS)
+    if sz is not None:
+        sz.set("width", str(sum(widths)))
+
+
+def _col_overlap(table: "Table", col: int, end: int, extend_ok: bool) -> None:
+    """[col, end) 열과 일부만 겹치는 병합 셀이 있으면 ValueError. extend_ok: 범위 왼쪽 끝에서 시작해 오른쪽으로 넘는 셀도 허용."""
+    for c in table.cells():
+        s, e = c.col, c.col + c.colspan
+        inside = col <= s and e <= end
+        covers = s < col and e >= end or (extend_ok and s == col and e > end)
+        if e > col and s < end and not inside and not covers:
+            raise ValueError(f"{col}~{end - 1} 열과 일부만 겹치는 병합 셀이 있어 열을 바꿀 수 없습니다({c.row}행 {c.col}열)")
+
+
+def delete_cols(table: "Table", col: int, n: int = 1) -> None:
+    """col 부터 n 개 열을 지운다.
+
+    - 지울 열 안에만 있는 셀은 지우고, 지울 열을 모두 덮는 가로 병합 셀은 colSpan 을 n 줄인다.
+    - 지울 열과 일부만 겹치는 병합 셀이 있으면 ValueError(그대로 두면 표 모양이 깨진다).
+    - 오른쪽 셀의 colAddr 을 n 당긴다. 표는 지운 열 너비만큼 좁아진다(set_col_widths 로 다시 나눌 수 있다).
+    계산식 안의 칸 주소는 고치지 않는다.
+    """
+    end = col + n
+    widths = col_widths(table)
+    _col_overlap(table, col, end, extend_ok=False)
+    for c in table.cells():
+        s, e = c.col, c.col + c.colspan
+        if col <= s and e <= end:
+            c.tc.getparent().remove(c.tc)
+        elif s < col and e >= end:
+            c.tc.find("hp:cellSpan", NS).set("colSpan", str(c.colspan - n))
+        elif s >= end:
+            c.tc.find("hp:cellAddr", NS).set("colAddr", str(s - n))
+    table.tbl.set("colCnt", str(table.cols - n))
+    set_col_widths(table, widths[:col] + widths[end:])
+
+
+def duplicate_cols(table: "Table", col: int, n: int = 1) -> None:
+    """col 부터 n 개 열을 복제해 바로 오른쪽에 넣는다(예: 공정 열 한 쌍을 늘린다).
+
+    - 그 열 안에만 있는 셀은 복제해 같은 행의 원래 셀 뒤에 넣는다. 그 열을 모두 덮는 병합 셀은 colSpan 을 n 늘린다.
+    - 일부만 겹치는 병합 셀이 있으면 ValueError. 오른쪽 셀의 colAddr 을 n 밀고, 새 열은 원래 열과 너비가 같다(표가 넓어진다).
+    계산식 안의 칸 주소는 고치지 않는다.
+    """
+    end = col + n
+    widths = col_widths(table)
+    _col_overlap(table, col, end, extend_ok=True)
+    for tr in table.tbl.findall("hp:tr", NS):
+        last = None
+        copies = []
+        for tc in tr.findall("hp:tc", NS):
+            s = int(tc.find("hp:cellAddr", NS).get("colAddr"))
+            e = s + int(tc.find("hp:cellSpan", NS).get("colSpan"))
+            if col <= s and e <= end:
+                new = copy.deepcopy(tc)
+                new.find("hp:cellAddr", NS).set("colAddr", str(s + n))
+                copies.append(new)
+                last = tc
+            elif s < col and e >= end or s == col and e > end:
+                tc.find("hp:cellSpan", NS).set("colSpan", str(e - s + n))
+            elif s >= end:
+                tc.find("hp:cellAddr", NS).set("colAddr", str(s + n))
+        for new in reversed(copies):
+            last.addnext(new)
+    table.tbl.set("colCnt", str(table.cols + n))
+    set_col_widths(table, widths[:end] + widths[col:end] + widths[end:])
+
+
+def set_tc_lines(tc, lines: list[str]) -> None:
+    """셀(hp:tc)의 글자를 여러 줄로 바꾼다. 첫 문단의 서식을 복제해 줄마다 문단 하나씩 만든다."""
+    sub = tc.find("hp:subList", NS)
+    ps = sub.findall("hp:p", NS)
+    proto = ps[0]
+    for p in ps:
+        sub.remove(p)
+    for line in (lines or [""]):
+        p = copy.deepcopy(proto)
+        for ctrl in p.findall(".//hp:ctrl", NS):
+            ctrl.getparent().remove(ctrl)
+        set_para_text(p, line)
+        sub.append(p)
+
+
+def set_picture_tag(pic, tag: str, note: str = "") -> None:
+    """그림 설명문(개체 속성의 설명) 첫 줄에 표시를 남긴다. 한글에서 다시 저장해도 유지된다."""
+    com = pic.find("hp:shapeComment", NS)
+    if com is None:
+        com = etree.SubElement(pic, HP + "shapeComment")
+    com.text = tag + ("\n" + note if note else "")
+
+
+def drop_lineseg(p) -> None:
+    """한글이 계산해 둔 줄 배치 정보를 지워, 열 때 다시 계산하게 한다."""
+    for ls in p.findall("hp:linesegarray", NS):
+        p.remove(ls)
+
+
+def set_para_text(p, text: str) -> None:
+    """문단 글자를 바꾼다. 첫 글자 묶음(run)의 서식을 유지하고 나머지 글자는 지운다.
+
+    계산식·누름틀 같은 필드가 든 문단은 다루지 않는다(set_formula_result, set_field_text 를 쓴다).
+    구역·단 설정 같은 다른 컨트롤은 그대로 두고 글자만 바꾼다.
+    """
+    if p.find(".//hp:fieldBegin", NS) is not None:
+        raise ValueError("필드가 든 문단은 set_para_text 로 바꾸지 않습니다")
+    runs = p.findall("hp:run", NS)
+    first_t = None
+    for run in runs:
+        for t in run.findall("hp:t", NS):
+            if first_t is None:
+                first_t = t
+            else:
+                run.remove(t)
+    if first_t is None:
+        run = runs[0] if runs else etree.SubElement(p, HP + "run")
+        first_t = etree.SubElement(run, HP + "t")
+    for child in list(first_t):
+        first_t.remove(child)
+    first_t.text = text
+    drop_lineseg(p)
+
+
+def set_cell_text(cell: Cell, text: str) -> None:
+    """셀 글자를 바꾼다. 첫 문단만 남기고 나머지 문단은 지운다."""
+    ps = cell.paragraphs
+    set_para_text(ps[0], text)
+    sub = cell.tc.find("hp:subList", NS)
+    for p in ps[1:]:
+        sub.remove(p)
+
+
+NUM_RE = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+
+
+def cell_number(text: str) -> float:
+    """셀 글자에서 첫 숫자를 읽는다(쉼표·단위 무시). 숫자가 없으면 0. 한글 계산식과 같은 방식."""
+    m = NUM_RE.search(text.replace(" ", ""))
+    return float(m.group().replace(",", "")) if m else 0.0
+
+
+def col_index(letters: str) -> int:
+    n = 0
+    for ch in letters:
+        n = n * 26 + (ord(ch) - 64)
+    return n - 1
+
+
+class FormulaError(ValueError):
+    pass
+
+
+def eval_formula(expr: str, value_at, cur_row: int, cur_col: int) -> float:
+    """한글 표 계산식을 계산한다.
+
+    지원: 셀 참조(A1, ?3 처럼 ?는 현재 열/행), 범위(A1:B3), 함수 SUM·AVG·AVERAGE·PRODUCT·MIN·MAX,
+    사칙연산과 괄호. value_at(row, col) 은 0부터 세는 위치의 숫자를 돌려준다.
+    """
+    src = expr.strip().lstrip("=")
+    toks = re.findall(r"[A-Z]+\(|[A-Z?]+[0-9?]+(?::[A-Z?]+[0-9?]+)?|\d+(?:\.\d+)?|[-+*/(),]", src.upper())
+    if "".join(toks) != src.upper().replace(" ", ""):
+        raise FormulaError(f"해석할 수 없는 계산식: {expr}")
+    pos = 0
+
+    def ref(tok):
+        m = re.fullmatch(r"([A-Z]+|\?)([0-9]+|\?)", tok)
+        c = cur_col if m.group(1) == "?" else col_index(m.group(1))
+        r = cur_row if m.group(2) == "?" else int(m.group(2)) - 1
+        return r, c
+
+    def values(tok):
+        if ":" in tok:
+            (r1, c1), (r2, c2) = (ref(x) for x in tok.split(":"))
+            return [value_at(r, c) for r in range(min(r1, r2), max(r1, r2) + 1)
+                    for c in range(min(c1, c2), max(c1, c2) + 1)]
+        return [value_at(*ref(tok))]
+
+    def peek():
+        return toks[pos] if pos < len(toks) else None
+
+    def take():
+        nonlocal pos
+        pos += 1
+        return toks[pos - 1]
+
+    def expr_():
+        v = term()
+        while peek() in ("+", "-"):
+            v = v + term() if take() == "+" else v - term()
+        return v
+
+    def term():
+        v = factor()
+        while peek() in ("*", "/"):
+            v = v * factor() if take() == "*" else v / factor()
+        return v
+
+    def factor():
+        t = take()
+        if t == "-":
+            return -factor()
+        if t == "(":
+            v = expr_()
+            take()
+            return v
+        if t.endswith("("):
+            fn, args = t[:-1], []
+            while peek() != ")":
+                a = peek()
+                if re.fullmatch(r"[A-Z?]+[0-9?]+(:[A-Z?]+[0-9?]+)?", a or ""):
+                    take()
+                    args += values(a)
+                else:
+                    args.append(expr_())
+                if peek() == ",":
+                    take()
+            take()
+            if fn == "SUM":
+                return sum(args)
+            if fn in ("AVG", "AVERAGE"):
+                return sum(args) / len(args) if args else 0.0
+            if fn == "PRODUCT":
+                out = 1.0
+                for a in args:
+                    out *= a
+                return out
+            if fn == "MIN":
+                return min(args)
+            if fn == "MAX":
+                return max(args)
+            raise FormulaError(f"지원하지 않는 함수: {fn}")
+        if re.fullmatch(r"\d+(\.\d+)?", t):
+            return float(t)
+        return values(t)[0]
+
+    return expr_()
+
+
+def format_result(value: float, fmt: str | None) -> str:
+    """ResultFormat(예: '%g,')에 맞춰 결과를 글자로 만든다. ','는 천 단위 쉼표."""
+    fmt = fmt or "%g"
+    m = re.search(r"\.(\d+)f", fmt)
+    if m:
+        s = f"{value:.{int(m.group(1))}f}"
+    elif abs(value - round(value)) < 1e-9:
+        s = str(int(round(value)))
+    else:
+        s = f"{value:.6f}".rstrip("0").rstrip(".")
+    if "," in fmt:
+        whole, _, frac = s.partition(".")
+        sign = "-" if whole.startswith("-") else ""
+        whole = f"{int(whole.lstrip('-')):,}"
+        s = sign + whole + ("." + frac if frac else "")
+    return s
+
+
+def recalc_table(table: "Table", apply: bool = True, cols: set[int] | None = None) -> list[dict]:
+    """표의 계산식을 모두 다시 계산한다. 값이 바뀐(또는 표시값과 다른) 셀 목록을 돌려준다.
+
+    계산식끼리 서로 참조할 수 있으므로 값이 더 바뀌지 않을 때까지 반복한다.
+    apply=False 이면 문서는 그대로 두고 결과만 돌려준다(감지용).
+    cols 를 주면 그 열의 계산식 칸만 고치고 돌려준다(다른 담당자 표에서 고친 열만 다시 계산할 때).
+    """
+    cells = table.cells()
+    vals: dict[tuple[int, int], float] = {}
+    for c in cells:
+        vals[(c.row, c.col)] = cell_number(c.text)
+    fcells = [c for c in cells if c.formula is not None]
+    results: dict[tuple[int, int], float] = {}
+    for _ in range(10):
+        changed = False
+        for c in fcells:
+            prm = formula_params(c.formula)
+            v = eval_formula(prm.get("Formula") or "", lambda r, k: vals.get((r, k), 0.0), c.row, c.col)
+            if results.get((c.row, c.col)) != v:
+                results[(c.row, c.col)] = v
+                vals[(c.row, c.col)] = v
+                changed = True
+        if not changed:
+            break
+    report = []
+    for c in fcells:
+        if cols is not None and c.col not in cols:
+            continue
+        prm = formula_params(c.formula)
+        new = format_result(results[(c.row, c.col)], prm.get("ResultFormat"))
+        shown = _formula_display(c)
+        if new != shown or new != (prm.get("LastResult") or ""):
+            report.append({"row": c.row, "col": c.col, "formula": prm.get("Formula"),
+                           "shown": shown, "last": prm.get("LastResult"), "new": new})
+            if apply:
+                set_formula_result(c, new, mark_dirty=False)
+                c.formula.set("dirty", "0")
+    return report
+
+
+def _formula_display(cell: Cell) -> str:
+    ctrl = cell.formula.getparent()
+    nxt = ctrl.getnext()
+    return "".join(nxt.itertext()) if nxt is not None and nxt.tag == HP + "t" else ""
+
+
+def formula_params(fb) -> dict:
+    return {sp.get("name"): sp.text for sp in fb.iter(HP + "stringParam")}
+
+
+def mark_formulas_dirty(table: Table) -> int:
+    """표 안 계산식 필드를 모두 '다시 계산 필요'(dirty=1)로 표시한다. 표시한 개수를 돌려준다."""
+    n = 0
+    for fb in table.tbl.iter(HP + "fieldBegin"):
+        if fb.get("type") == "FORMULA":
+            fb.set("dirty", "1")
+            n += 1
+    return n
+
+
+def set_formula_expr(cell: Cell, formula: str) -> None:
+    """계산식 셀의 식(예: =SUM(?2:?7))을 바꾼다. Command 문자열(식??형식;;결과)도 맞춘다."""
+    fb = cell.formula
+    if fb is None:
+        raise ValueError("계산식 셀이 아닙니다")
+    for sp in fb.iter(HP + "stringParam"):
+        if sp.get("name") == "Formula":
+            sp.text = formula
+        elif sp.get("name") == "Command" and sp.text and "??" in sp.text:
+            sp.text = formula + "??" + sp.text.split("??", 1)[1]
+    fb.set("dirty", "1")
+
+
+def set_formula_result(cell: Cell, text: str, mark_dirty: bool = True) -> None:
+    """계산식 셀의 표시값과 저장된 마지막 결과를 함께 바꾼다."""
+    fb = cell.formula
+    if fb is None:
+        raise ValueError("계산식 셀이 아닙니다")
+    for sp in fb.iter(HP + "stringParam"):
+        if sp.get("name") == "LastResult":
+            sp.text = text
+        elif sp.get("name") == "Command" and sp.text and ";;" in sp.text:
+            sp.text = sp.text.rsplit(";;", 1)[0] + ";;" + text
+    if mark_dirty:
+        fb.set("dirty", "1")
+    # fieldBegin 이 든 ctrl 바로 뒤의 hp:t 가 표시값이다.
+    ctrl = fb.getparent()
+    nxt = ctrl.getnext()
+    if nxt is None or nxt.tag != HP + "t":
+        raise ValueError("계산식 표시값 위치를 찾지 못했습니다")
+    nxt.text = text
+    p = ctrl.getparent().getparent()
+    drop_lineseg(p)
+
+
+# ---------- 문단 안 글자 바꾸기(글자 묶음 경계를 넘는 경우 포함) ----------
+_SENTINEL = "￼"   # 글자가 아닌 요소(줄바꿈·탭·컨트롤) 자리 표시. 이 자리를 넘는 일치는 만들지 않는다.
+
+
+def _text_slots(p):
+    """문단의 글자 조각을 순서대로 [(요소, 'text'|'tail'|None)] 로 돌려준다. None 은 글자가 아닌 요소."""
+    slots = []
+    for run in p.findall("hp:run", NS):
+        for el in run:
+            if el.tag == HP + "t":
+                slots.append((el, "text"))
+                for ch in el:
+                    slots.append((None, None))
+                    slots.append((ch, "tail"))
+            else:
+                slots.append((None, None))
+    return slots
+
+
+def replace_in_paragraph(p, pattern, repl) -> list[tuple[str, str]]:
+    """문단에서 pattern(정규식)에 맞는 글자를 바꾼다. 한 단어가 여러 글자 묶음으로 나뉘어 있어도 찾는다.
+
+    repl 은 글자 또는 match 를 받는 함수. 바뀐 (이전, 이후) 목록을 돌려준다. 서식은 일치 시작 위치의 것을 따른다.
+    """
+    slots = _text_slots(p)
+    parts = [_SENTINEL if el is None else (getattr(el, attr) or "") for el, attr in slots]
+    text = "".join(parts)
+    starts, pos = [], 0
+    for part in parts:
+        starts.append(pos)
+        pos += len(part)
+    done = []
+    for m in reversed(list(pattern.finditer(text))):
+        if _SENTINEL in m.group() or m.start() == m.end():
+            continue
+        new = repl(m) if callable(repl) else repl
+        if new == m.group():
+            continue
+        first = True
+        for i in range(len(slots) - 1, -1, -1):          # 뒤 조각부터 잘라 내야 위치가 흔들리지 않는다
+            s0, s1 = starts[i], starts[i] + len(parts[i])
+            if slots[i][0] is None or s1 <= m.start() or s0 >= m.end():
+                continue
+            a, b = max(m.start(), s0) - s0, min(m.end(), s1) - s0
+            parts[i] = parts[i][:a] + parts[i][b:]
+        for i in range(len(slots)):                      # 일치가 시작된 조각에 새 글자를 넣는다
+            s0 = starts[i]
+            if slots[i][0] is not None and s0 <= m.start() <= s0 + len(parts[i]) and first:
+                a = m.start() - s0
+                parts[i] = parts[i][:a] + new + parts[i][a:]
+                first = False
+        done.append((m.group(), new))
+        starts, pos = [], 0
+        for part in parts:
+            starts.append(pos)
+            pos += len(part)
+    if done:
+        for (el, attr), part in zip(slots, parts):
+            if el is not None:
+                setattr(el, attr, part)
+        drop_lineseg(p)
+    return list(reversed(done))
+
+
+# ---------- 누름틀(CLICK_HERE) 필드 ----------
+def _field_span(fb):
+    """fieldBegin 부터 짝이 되는 fieldEnd 사이의 hp:t 목록(같은 문단 안)."""
+    fid = fb.get("id")
+    p = next(fb.iterancestors(HP + "p"))
+    ts, inside = [], False
+    for el in p.iter(HP + "fieldBegin", HP + "fieldEnd", HP + "t"):
+        if el is fb:
+            inside = True
+        elif inside and el.tag == HP + "fieldEnd" and el.get("beginIDRef") == fid:
+            return ts
+        elif inside and el.tag == HP + "t":
+            ts.append(el)
+    raise ValueError("fieldEnd 를 찾지 못했습니다")
+
+
+def field_text(fb) -> str:
+    return "".join("".join(t.itertext()) for t in _field_span(fb))
+
+
+def set_field_text(fb, text: str) -> None:
+    ts = _field_span(fb)
+    if not ts:
+        raise ValueError("필드 안에 글자 자리가 없습니다")
+    for child in list(ts[0]):
+        ts[0].remove(child)
+    ts[0].text = text
+    for t in ts[1:]:
+        t.text = ""
+        for child in list(t):
+            t.remove(child)
+    drop_lineseg(next(fb.iterancestors(HP + "p")))
+
+
+def _new_id() -> str:
+    import random
+    return str(random.randint(1_000_000_000, 2_147_483_647))
+
+
+def clickhere_command(direction: str, help_text: str) -> str:
+    inner = f"Direction:wstring:{len(direction)}:{direction} HelpState:wstring:{len(help_text)}:{help_text} "
+    return f"Clickhere:set:{len(inner)}:{inner} "  # 한글은 길이에 넣지 않는 공백을 하나 더 붙인다
+
+
+def wrap_in_field(p, target: str, name: str, direction: str = "", help_text: str = "") -> bool:
+    """문단 안 target 글자를 누름틀 필드(name)로 감싼다. target 이 한 hp:t 안에 통째로 있어야 한다."""
+    for run in p.findall("hp:run", NS):
+        for t in run.findall("hp:t", NS):
+            if len(t) or not t.text or target not in t.text:
+                continue
+            before, _, after = t.text.partition(target)
+            fid, fieldid = _new_id(), _new_id()
+            idx = list(run).index(t)
+            t.text = before
+            begin_ctrl = etree.Element(HP + "ctrl")
+            fb = etree.SubElement(begin_ctrl, HP + "fieldBegin", id=fid, type="CLICK_HERE", name=name,
+                                  editable="1", dirty="0", zorder="-1", fieldid=fieldid)
+            prm = etree.SubElement(fb, HP + "parameters", cnt="4", name="")
+            etree.SubElement(prm, HP + "integerParam", name="Prop").text = "9"
+            cmd = etree.SubElement(prm, HP + "stringParam", name="Command")
+            cmd.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+            cmd.text = clickhere_command(direction, help_text)
+            etree.SubElement(prm, HP + "stringParam", name="Direction").text = direction
+            etree.SubElement(prm, HP + "stringParam", name="HelpState").text = help_text
+            val = etree.Element(HP + "t")
+            val.text = target
+            end_ctrl = etree.Element(HP + "ctrl")
+            etree.SubElement(end_ctrl, HP + "fieldEnd", beginIDRef=fid, fieldid=fieldid)
+            tail = etree.Element(HP + "t")
+            tail.text = after
+            for k, el in enumerate((begin_ctrl, val, end_ctrl, tail), start=1):
+                run.insert(idx + k, el)
+            drop_lineseg(p)
+            return True
+    return False
+
+
+class HwpxDoc:
+    def __init__(self, path: str):
+        self.path = path
+        with zipfile.ZipFile(path) as z:
+            self.infos = z.infolist()
+            self.data = {i.filename: z.read(i.filename) for i in self.infos}
+        parser = etree.XMLParser(huge_tree=True, remove_blank_text=False)
+        self.sections = {n: etree.fromstring(self.data[n], parser)
+                         for n in self.data if SECTION_RE.fullmatch(n)}
+        self.manifest = etree.fromstring(self.data["Contents/content.hpf"], parser)
+        self._header = None          # Contents/header.xml(글자 모양 등). 필요할 때 읽는다
+        self._plain: dict[str, str] = {}
+
+    # ---------- 읽기 ----------
+    def iter_paragraphs(self):
+        """문서 순서대로 (구역 파일명, 문단) 을 돌려준다. 표 셀 안 문단도 포함한다."""
+        for name in sorted(self.sections, key=lambda n: int(re.findall(r"\d+", n)[0])):
+            for p in self.sections[name].iter(HP + "p"):
+                yield name, p
+
+    def find_paragraph(self, heading: str, outside_table: bool = True):
+        """heading 글자(띄어쓰기 무시)가 든 첫 문단. 기본값은 표 밖 문단만 본다(제목 검색용)."""
+        key = norm(heading)
+        for name, p in self.iter_paragraphs():
+            if outside_table and next(p.iterancestors(HP + "tc"), None) is not None:
+                continue
+            if key in norm(para_text(p)):
+                return name, p
+        return None, None
+
+    def table_after(self, heading: str) -> Table | None:
+        """heading 글자가 든 제목 문단 다음에 처음 나오는 표."""
+        name, p = self.find_paragraph(heading)
+        if p is None:
+            return None
+        found = False
+        for el in self.sections[name].iter(HP + "p", HP + "tbl"):
+            if el is p:
+                found = True
+            elif found and el.tag == HP + "tbl":
+                return Table(el)
+        return None
+
+    def pictures_after(self, heading: str, limit: int = 3):
+        """heading 다음에 나오는 그림(hp:pic)과 BinData 경로."""
+        name, p = self.find_paragraph(heading)
+        if p is None:
+            return []
+        items = {it.get("id"): it.get("href") for it in self.manifest.iter("{%s}item" % NS["opf"])}
+        out, found = [], False
+        for el in self.sections[name].iter(HP + "p", HP + "pic"):
+            if el is p:
+                found = True
+            elif found and el.tag == HP + "pic":
+                img = el.find(".//hc:img", NS)
+                ref = img.get("binaryItemIDRef") if img is not None else None
+                out.append((el, ref, items.get(ref)))
+                if len(out) >= limit:
+                    break
+        return out
+
+    def pictures_in_section(self, heading: str):
+        """heading 제목의 절에 든 그림(hp:pic, binaryItemIDRef, BinData 경로, 설명문). 다음 번호 제목(예: 2.4) 앞에서 멈춘다.
+
+        번호 제목은 표 밖 문단 가운데 "숫자.숫자 글자"로 시작하는 것이다.
+        """
+        name, p = self.find_paragraph(heading)
+        if p is None:
+            return []
+        items = {it.get("id"): it.get("href") for it in self.manifest.iter("{%s}item" % NS["opf"])}
+        out, found = [], False
+        for el in self.sections[name].iter(HP + "p", HP + "pic"):
+            if el is p:
+                found = True
+            elif (found and el.tag == HP + "p" and _NUMBERED.match(para_text(el))
+                  and next(el.iterancestors(HP + "tc"), None) is None and el.find(".//hp:pic", NS) is None):
+                break
+            elif found and el.tag == HP + "pic":
+                img = el.find(".//hc:img", NS)
+                ref = img.get("binaryItemIDRef") if img is not None else None
+                com = el.find("hp:shapeComment", NS)
+                out.append((el, ref, items.get(ref), (com.text or "") if com is not None else ""))
+        return out
+
+    def slot_picture(self, base_tag: str, heading: str, k: int, exclude: set | None = None):
+        """k 번째(0부터) 자동 생성 그림의 자리. 도면이 여러 개일 때 도면마다 그림 하나씩 쓴다.
+
+        표시 base_tag(k=0) 또는 "base_tag#k+1"인 그림이 있으면 그것을, 없으면 heading 절의 그림 가운데 자동 생성 표시(bpa:)가
+        없는 첫 그림을 쓴다(범례처럼 다른 표시가 있는 그림은 건드리지 않는다). (그림, ref, 경로, 표시, 찾은 방법)을 돌려주고,
+        자리가 없으면 None. exclude: 이미 다른 자리로 정한 그림 파일(BinData 경로). 표시가 없는 그림을 고를 때 건너뛴다.
+        """
+        tag = base_tag if k == 0 else f"{base_tag}#{k + 1}"
+        hit = self.find_picture(tag)
+        if hit is not None:
+            return (*hit, tag, "표시")
+        # 다른 자동 생성 그림(범례 등)과 그림 파일을 함께 쓰는 그림도 건드리지 않는다(문서가 같은 그림을 두 곳에 넣은 경우).
+        tagged = {href for _, _, href, comment in self.pictures() if comment.split(chr(10), 1)[0].strip().startswith("bpa:")}
+        for pic, ref, href, comment in self.pictures_in_section(heading):
+            if not comment.split(chr(10), 1)[0].strip().startswith("bpa:") and href not in tagged and href not in (exclude or ()):
+                return pic, ref, href, tag, "위치"
+        return None
+
+    def pictures(self):
+        """문서의 모든 그림: (hp:pic, binaryItemIDRef, BinData 경로, 설명문) 목록."""
+        items = {it.get("id"): it.get("href") for it in self.manifest.iter("{%s}item" % NS["opf"])}
+        out = []
+        for name in sorted(self.sections, key=lambda n: int(re.findall(r"\d+", n)[0])):
+            for pic in self.sections[name].iter(HP + "pic"):
+                img = pic.find(".//hc:img", NS)
+                ref = img.get("binaryItemIDRef") if img is not None else None
+                com = pic.find("hp:shapeComment", NS)
+                out.append((pic, ref, items.get(ref), (com.text or "") if com is not None else ""))
+        return out
+
+    def find_picture(self, tag: str):
+        """설명문 첫 줄이 tag 인 그림(자동 생성 그림 표시). 없으면 None."""
+        for pic, ref, href, comment in self.pictures():
+            if comment.split("\n", 1)[0].strip() == tag:
+                return pic, ref, href
+        return None
+
+    # ---------- 쓰기 ----------
+    def replace_bin(self, href: str, payload: bytes) -> None:
+        if href not in self.data:
+            raise KeyError(href)
+        self.data[href] = payload
+
+    @property
+    def header(self):
+        if self._header is None:
+            parser = etree.XMLParser(huge_tree=True, remove_blank_text=False)
+            self._header = etree.fromstring(self.data[HEADER], parser)
+        return self._header
+
+    def plain_char_pr(self, cid: str) -> str:
+        """글자 모양 cid 에서 기울임을 빼고 글자색을 검정으로 한 글자 모양의 id.
+
+        공고 양식은 예시 행·빈 칸을 기울임(회색·파랑)으로 둔다. 도구가 그 칸에 값을 쓰면 본문 글자로 보이게 바꿀 때 쓴다.
+        이미 그런 모양이면 cid 를, 같은 정의가 있으면 그 id 를, 없으면 header.xml 에 새로 더한 id 를 돌려준다.
+        """
+        if cid in self._plain:
+            return self._plain[cid]
+        props = self.header.find(".//hh:charProperties", NS)
+        by_id = {c.get("id"): c for c in props.findall("hh:charPr", NS)} if props is not None else {}
+        src = by_id.get(cid)
+        if src is None or (src.find("hh:italic", NS) is None and src.get("textColor") in (None, "#000000")):
+            self._plain[cid] = cid
+            return cid
+        want = copy.deepcopy(src)
+        for el in want.findall("hh:italic", NS):
+            want.remove(el)
+        want.set("textColor", "#000000")
+
+        def shape(el) -> bytes:
+            el = copy.deepcopy(el)
+            el.attrib.pop("id", None)
+            return etree.tostring(el)
+        key = shape(want)
+        hit = next((i for i, c in by_id.items() if shape(c) == key), None)
+        if hit is None:
+            hit = str(max(int(i) for i in by_id) + 1)
+            want.set("id", hit)
+            props.append(want)
+            props.set("itemCnt", str(len(props.findall("hh:charPr", NS))))
+        self._plain[cid] = hit
+        return hit
+
+    def plain_text_in(self, tc) -> None:
+        """셀(또는 문단) 안 글자 묶음의 글자 모양을 plain_char_pr 로 바꾼다(양식의 예시 글자 모양을 본문 글자로)."""
+        for run in tc.iter(HP + "run"):
+            cid = run.get("charPrIDRef")
+            if cid is not None:
+                run.set("charPrIDRef", self.plain_char_pr(cid))
+
+    def save(self, out_path: str) -> None:
+        if self._header is not None:
+            self.data[HEADER] = XML_DECL + etree.tostring(self._header, encoding="UTF-8")
+        for n, root in self.sections.items():
+            self.data[n] = XML_DECL + etree.tostring(root, encoding="UTF-8")
+        with zipfile.ZipFile(out_path, "w") as z:
+            for info in self.infos:  # 원래 순서·압축 방식 유지(mimetype 은 맨 앞, 무압축)
+                z.writestr(info, self.data[info.filename], compress_type=info.compress_type)

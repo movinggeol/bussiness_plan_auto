@@ -1,0 +1,1435 @@
+// 설치 위치도 배치 화면(layout_ui.html)을 실제 브라우저(머리 없는 Chrome/Edge)에서 조작해 점검한다.
+// 새 패키지 없이 Node 22 의 내장 WebSocket 으로 브라우저 원격 조작(CDP)을 쓴다.
+//
+//   node ui_check.mjs <화면 주소> <브라우저 실행 파일> [--fixtures=<시험 자료 폴더>] [--shot=<화면 그림.png>]
+//   화면 그림 경로를 주면 눈으로 확인할 그림 네 장(화면, 설비 정보 창 _equipment, 색 선택 창 _color, 수량 반영 확인 창 _qty)을 저장한다.
+//
+// 결과는 마지막 줄에 JSON 한 줄로 낸다: {"점검 이름": {"ok": true|false, "detail": "..."}}
+// 이 스크립트가 띄운 브라우저(임시 프로필)만 닫는다. 사용자가 열어 둔 브라우저는 건드리지 않는다.
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const args = process.argv.slice(2);
+const [url, browserPath] = args.filter((a) => !a.startsWith("--"));
+const option = (name) => { const hit = args.find((a) => a.startsWith("--" + name + "=")); return hit ? hit.slice(name.length + 3) : null; };
+const shotPath = option("shot");          // 눈으로 확인할 화면 그림을 저장할 경로
+const fixtures = option("fixtures");      // 시험 자료 폴더(drawing2.png: 지금 도면의 2배 크기 그림)
+if (!url || !browserPath) { console.error("usage: node ui_check.mjs <url> <browser>"); process.exit(2); }
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const profile = mkdtempSync(join(tmpdir(), "bpa-ui-"));
+const child = spawn(browserPath, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile,
+  "--no-first-run", "--no-default-browser-check", "--window-size=1600,900", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+
+function devtoolsPort() {
+  return new Promise((resolve, reject) => {
+    let buf = "";
+    const timer = setTimeout(() => reject(new Error("browser did not start")), 30000);
+    child.stderr.on("data", (d) => {
+      buf += d;
+      const m = buf.match(/DevTools listening on ws:\/\/[^:]+:(\d+)\//);
+      if (m) { clearTimeout(timer); resolve(+m[1]); }
+    });
+    child.on("exit", () => reject(new Error("browser exited early")));
+  });
+}
+
+let ws, nextId = 1;
+const waiting = new Map();
+const listeners = [];
+function send(method, params = {}) {
+  const id = nextId++;
+  ws.send(JSON.stringify({ id, method, params }));
+  return new Promise((resolve, reject) => waiting.set(id, { resolve, reject, method }));
+}
+async function evaluate(expression) {
+  const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+  if (r.exceptionDetails) throw new Error("page error: " + (r.exceptionDetails.exception?.description || r.exceptionDetails.text));
+  return r.result.value;
+}
+async function until(expression, what, ms = 8000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await evaluate(expression)) return;
+    await sleep(50);
+  }
+  throw new Error("timeout: " + what);
+}
+const key = async (code, keyName, vk, modifiers = 0) => {
+  const base = { modifiers, code, key: keyName, windowsVirtualKeyCode: vk };
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+};
+const SHIFT = 8, CTRL = 2;
+const shot = async (suffix) => { if (shotPath) writeFileSync(shotPath.replace(/[.]png$/, suffix + ".png"), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64")); };
+const mouse = (type, x, y, extra = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: 1, clickCount: 1, ...extra });
+async function dragMouse(from, to, steps = 8) {
+  await mouse("mouseMoved", from[0], from[1], { button: "none", buttons: 0 });
+  await mouse("mousePressed", from[0], from[1]);
+  for (let i = 1; i <= steps; i++) {
+    await mouse("mouseMoved", from[0] + (to[0] - from[0]) * i / steps, from[1] + (to[1] - from[1]) * i / steps);
+    await sleep(15);
+  }
+  await mouse("mouseReleased", to[0], to[1], { buttons: 0 });
+}
+async function ctrlKey(code, key, vk) {
+  const base = { modifiers: 2, code, key, windowsVirtualKeyCode: vk };
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...base });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
+}
+const center = (selector) => evaluate(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+  return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+const item = (i) => evaluate(`JSON.parse(JSON.stringify(S.layout.items[${i}]))`);
+const serverLayout = async () => (await (await fetch(new URL("/api/state", url))).json()).layout;
+const savedAs = async (expected, what) => {
+  const end = Date.now() + 5000;
+  while (Date.now() < end) {
+    if (JSON.stringify((await serverLayout()).items) === JSON.stringify(expected)) return;
+    await sleep(100);
+  }
+  throw new Error("not saved: " + what);
+};
+
+const results = {};
+async function check(name, fn) {
+  try { results[name] = { ok: true, detail: String((await fn()) ?? "") }; }
+  catch (e) { results[name] = { ok: false, detail: e.message }; }
+}
+
+async function main() {
+  const port = await devtoolsPort();
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  ws = new WebSocket(pages.find((p) => p.type === "page").webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error("devtools connection failed")); });
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+    if (msg.id && waiting.has(msg.id)) {
+      const w = waiting.get(msg.id);
+      waiting.delete(msg.id);
+      if (msg.error) w.reject(new Error(w.method + ": " + msg.error.message)); else w.resolve(msg.result);
+    } else if (msg.method) for (const fn of listeners) fn(msg);
+  };
+  const requests = [];
+  listeners.push((m) => { if (m.method === "Network.requestWillBeSent") requests.push(m.params.request.url); });
+  listeners.push((m) => { if (m.method === "Page.javascriptDialogOpening") send("Page.handleJavaScriptDialog", { accept: true }); });   // 삭제 확인 창은 '확인'으로 답한다
+  await send("Page.enable");
+  await send("Network.enable");
+  await send("Page.navigate", { url });
+  await until("typeof S !== 'undefined' && S !== null && !!document.querySelector('[data-item]')", "화면 불러오기", 20000);
+  await until("!!imgUrl.drawing", "도면 그림 받기", 20000);
+  await sleep(300);
+
+  // 1. 끄는 동안 그림을 다시 받아 오면 도면이 비었다가 다시 나타난다(회귀 점검).
+  await check("drag_does_not_reload_images", async () => {
+    await evaluate("window.__bg = svg.querySelector('image'); 0");
+    const from = await center('[data-item="0"]');
+    const before = requests.length;
+    await dragMouse(from, [from[0] + 60, from[1] + 40]);
+    await sleep(200);
+    const img = requests.slice(before).filter((u) => u.includes("/img/"));
+    if (img.length) throw new Error("끄는 동안 그림 요청 " + img.length + "건");
+    if (!(await evaluate("window.__bg === svg.querySelector('image') && window.__bg.isConnected"))) throw new Error("도면 그림 요소가 바뀌었습니다");
+  });
+  // 설치 지점 기능은 없앴다. 이전 자료의 설치 지점(시험 배치의 0번)은 설비 위치로 옮겨지고, 저장된 파일에도 남지 않는다.
+  // 이전 판 자료(시험 배치 0번: x, y 카드 / ax, ay 설치 지점)는 x, y 설치 위치 / cx, cy 카드로 바뀌어 읽히고 저장된다.
+  await check("old_anchor_data_upgraded", async () => {
+    if (await evaluate("S.layout.items.some((it) => 'ax' in it || 'ay' in it)")) throw new Error("화면의 배치에 ax, ay 가 남아 있습니다");
+    const it0 = await item(0);
+    if (it0.cx - it0.x !== 548 - 250 || it0.cy - it0.y !== 37 - 400) throw new Error("옮긴 위치: " + JSON.stringify(it0));
+    if (await evaluate("!!document.querySelector('[data-anchor]')")) throw new Error("번호 방식인데 설치 지점이 그려졌습니다");
+    const c = await center('[data-item="0"]');
+    await mouse("mousePressed", c[0], c[1]);
+    await mouse("mouseReleased", c[0], c[1], { buttons: 0 });
+    const buttons = await evaluate(`[...document.querySelectorAll("#sel button")].map((b) => b.textContent)`);
+    if (buttons.some((b) => b.includes("카드"))) throw new Error("번호 방식인데 카드 단추가 있습니다: " + buttons.join(", "));
+    await until("document.getElementById('status').textContent === '저장됨'", "앞선 저장");
+    if ((await serverLayout()).items.some((it) => "ax" in it || "ay" in it)) throw new Error("저장된 파일에 설치 지점이 남아 있습니다");
+    await key("Escape", "Escape", 27);
+  });
+
+  // 2. 실행 취소·다시 실행
+  await check("undo_redo_keys", async () => {
+    const start = await item(1);
+    const from = await center('[data-item="1"]');
+    await dragMouse(from, [from[0] - 50, from[1] + 70]);
+    const moved = await item(1);
+    if (moved.x === start.x && moved.y === start.y) throw new Error("설비가 움직이지 않았습니다");
+    await ctrlKey("KeyZ", "z", 90);
+    const undone = await item(1);
+    if (undone.x !== start.x || undone.y !== start.y) throw new Error("Ctrl+Z 후 위치 " + JSON.stringify(undone));
+    await savedAs(await evaluate("JSON.parse(JSON.stringify(S.layout.items))"), "실행 취소 결과");
+    await ctrlKey("KeyY", "y", 89);
+    const redone = await item(1);
+    if (redone.x !== moved.x || redone.y !== moved.y) throw new Error("Ctrl+Y 후 위치 " + JSON.stringify(redone));
+    await savedAs(await evaluate("JSON.parse(JSON.stringify(S.layout.items))"), "다시 실행 결과");
+  });
+  await check("undo_redo_buttons_and_delete", async () => {
+    const n = await evaluate("S.layout.items.length");
+    const c = await center('[data-item="2"]');
+    await mouse("mousePressed", c[0], c[1]);
+    await mouse("mouseReleased", c[0], c[1], { buttons: 0 });
+    await evaluate(`[...document.querySelectorAll("#sel button")].find((b) => b.textContent === "삭제").click(); 0`);
+    if (await evaluate("S.layout.items.length") !== n - 1) throw new Error("삭제되지 않았습니다");
+    if (await evaluate("document.getElementById('redo').disabled") !== true) throw new Error("새 변경 뒤에는 다시 실행이 꺼져야 합니다");
+    await evaluate("document.getElementById('undo').click(); 0");
+    if (await evaluate("S.layout.items.length") !== n) throw new Error("실행 취소 단추가 동작하지 않습니다");
+    await evaluate("document.getElementById('redo').click(); 0");
+    if (await evaluate("S.layout.items.length") !== n - 1) throw new Error("다시 실행 단추가 동작하지 않습니다");
+    await evaluate("document.getElementById('undo').click(); 0");
+  });
+
+  // 3. 설비 목록은 도면 오른쪽에 있다.
+  await check("equipment_list_on_right", async () => {
+    const ok = await evaluate(`document.getElementById("eqList").getBoundingClientRect().left >= document.getElementById("stage").getBoundingClientRect().right`);
+    if (!ok) throw new Error("설비 목록이 도면 오른쪽에 있지 않습니다");
+  });
+  // 설비 목록은 설비마다 카드(그림, 번호·명칭, 배치/기준정보 수량, 신규·기존 표)이고 두 줄로 늘어배치하는다.
+  await check("equipment_cards", async () => {
+    const cards = await evaluate(`[...document.querySelectorAll("#eqList .eq")].map((c) => { const r = c.getBoundingClientRect(); const e = S.equipment.find((x) => x.id === c.dataset.eq);
+      return { top: Math.round(r.top), left: Math.round(r.left), name: c.querySelector(".nm b").textContent,
+        chips: [...c.querySelectorAll(".chip")].map((x) => x.textContent).join(","), img: !!c.querySelector(".pic img"), has: e.has_image,
+        order: [...c.children].map((x) => x.className).join(",") }; })`);
+    if (cards.length !== (await evaluate("S.equipment.length"))) throw new Error("카드 수가 설비 수와 다릅니다");
+    if (!(cards[0].top === cards[1].top && cards[0].left < cards[1].left && cards[2].top > cards[0].top)) throw new Error("두 줄 배치가 아닙니다: " + JSON.stringify(cards.map((c) => [c.left, c.top])));
+    for (const c of cards) {
+      if (!/^신규 \d+\/\d+,기존 \d+\/\d+$/.test(c.chips) || c.order !== "pic,ttl,chips" || c.img !== c.has) throw new Error("카드 구성: " + JSON.stringify(c));
+    }
+    const dc = cards.find((c) => c.name === "데이터 수집장치");
+    if (dc.chips !== "신규 1/2,기존 0/1") throw new Error("데이터 수집장치 수량 표시: " + dc.chips);
+    // [신규 n/n] 아래에 [기존 n/n]이 배치된다.
+    const stacked = await evaluate(`(() => { const [a, b] = document.querySelectorAll('#eqList .eq[data-eq="data_collector"] .chip');
+      const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(); return rb.top >= ra.bottom && Math.abs(ra.left - rb.left) < 1; })()`);
+    if (!stacked) throw new Error("신규·기존 표가 위아래로 놓이지 않았습니다");
+  });
+  await check("drop_from_list", async () => {
+    const n = await evaluate("S.layout.items.length");
+    const at = await center("#stage");
+    await evaluate(`(() => { const dt = new DataTransfer(); dt.setData("text/plain", JSON.stringify({ eq: S.equipment[0].id, kind: "new" }));
+      svg.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt, clientX: ${at[0]}, clientY: ${at[1]} })); return 0; })()`);
+    if (await evaluate("S.layout.items.length") !== n + 1) throw new Error("놓은 설비가 추가되지 않았습니다");
+    await ctrlKey("KeyZ", "z", 90);
+    if (await evaluate("S.layout.items.length") !== n) throw new Error("배치를 실행 취소하지 못했습니다");
+  });
+
+  // 목록의 "신규"·"기존"을 누른 뒤 도면을 누르면 그 자리에 하나씩 배치된다(누르기로 배치).
+  await check("click_to_place_from_list", async () => {
+    const n = await evaluate("S.layout.items.length");
+    const eq = await evaluate("S.equipment[2].id");
+    const chipOf = (kind) => `#eqList .eq[data-eq="${eq}"] .chip[data-kind="${kind}"]`;
+    const press = async (x, y, button = "left") => {
+      const buttons = button === "right" ? 2 : 1;
+      await mouse("mouseMoved", x, y, { button: "none", buttons: 0 });
+      await mouse("mousePressed", x, y, { button, buttons });
+      await mouse("mouseReleased", x, y, { button, buttons: 0 });
+    };
+    const toModel = (p) => evaluate(`(() => { const q = svg.createSVGPoint(); q.x = ${p[0]}; q.y = ${p[1]};
+      const r = q.matrixTransform(svg.getScreenCTM().inverse()); return [Math.round(r.x), Math.round(r.y)]; })()`);
+    const armed = () => evaluate(`[...document.querySelectorAll("#eqList .chip.armed")].map((c) => c.dataset.eq + "/" + c.dataset.kind)`);
+    const box = await evaluate(`(() => { const r = svg.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    const p1 = [box[0] - 60, box[1] - 30], p2 = [box[0] + 50, box[1] + 40];
+    const noticeText = () => evaluate("document.getElementById('notice').hidden ? '' : document.getElementById('notice').textContent");
+    await evaluate(`document.querySelector(${JSON.stringify(chipOf("existing"))}).scrollIntoView({ block: "center" }); 0`);
+    const c = await center(chipOf("existing"));
+    // 0) 정해진 수량까지만 배치하는다: 기존 수량이 0 이면 "기존"을 눌러도 켜지지 않고 수량을 늘리라고 알린다.
+    await press(c[0], c[1]);
+    if ((await armed()).length) throw new Error("수량이 0 인데 배치가 켜졌습니다");
+    if (!(await noticeText()).includes("수량을 늘리")) throw new Error("수량 안내: " + await noticeText());
+    // 설비를 눌러 설비 정보 창에서 기존 3대, 신규 3대로 늘리면 배치할 수 있다.
+    await evaluate(`document.querySelector('#eqList .eq[data-eq="${eq}"] .nm').click(); 0`);
+    await evaluate(`(() => { for (const [kind, v] of [["existing", 3], ["new", 3]]) { const i = document.querySelector('#eqQty input[data-kind="' + kind + '"][data-proc="침지"]');
+      i.value = v; i.dispatchEvent(new Event("input", { bubbles: true })); } return 0; })()`);
+    await evaluate("document.getElementById('eqSave').click(); 0");
+    await until(`!document.getElementById("eqDlg").open && S.equipment[2].qty_existing === 3 && S.equipment[2].qty_new === 3`, "수량 늘리기");
+    // 1) "기존"을 누르면 배치가 켜진다(설비 정보 창은 열리지 않는다).
+    await press(c[0], c[1]);
+    if (JSON.stringify(await armed()) !== JSON.stringify([eq + "/existing"])) throw new Error("켜진 표: " + JSON.stringify(await armed()));
+    if (await evaluate("document.getElementById('eqDlg').open")) throw new Error("표를 눌렀는데 설비 정보 창이 열렸습니다");
+    const hint = await evaluate("document.getElementById('placeHint').hidden ? '' : document.getElementById('placeHint').textContent");
+    if (!hint.includes("기존 배치") || !hint.includes(await evaluate(`S.equipment[2].name`)) || !hint.includes("남은 수량 3대")) throw new Error("안내: " + hint);
+    // 2) 도면 위에서는 놓일 모양이 마우스를 따라다닌다.
+    await mouse("mouseMoved", p1[0], p1[1], { button: "none", buttons: 0 });
+    if ((await evaluate("ghost.getAttribute('visibility')")) !== "visible") throw new Error("미리 보기가 보이지 않습니다");
+    // 3) 누를 때마다 그 자리에 하나씩 배치된다(배치는 켜진 채로 있다).
+    await press(p1[0], p1[1]);
+    await press(p2[0], p2[1]);
+    if ((await evaluate("S.layout.items.length")) !== n + 2) throw new Error("배치된 수: " + ((await evaluate("S.layout.items.length")) - n));
+    if (JSON.stringify(await armed()) !== JSON.stringify([eq + "/existing"])) throw new Error("남은 수량이 있는데 배치가 끝났습니다");
+    const [a, b] = [await item(n), await item(n + 1)];
+    const [m1, m2] = [await toModel(p1), await toModel(p2)];
+    if (a.eq !== eq || a.kind !== "existing" || a.x !== m1[0] || a.y !== m1[1] || b.x !== m2[0] || b.y !== m2[1]) throw new Error("배치된 자리: " + JSON.stringify([a, b, m1, m2]));
+    if (JSON.stringify(await evaluate("selItems()")) !== JSON.stringify([n + 1])) throw new Error("방금 놓은 설비가 선택되지 않았습니다");
+    if (!(await evaluate(`document.querySelector(${JSON.stringify(chipOf("existing"))}).textContent`)).startsWith("기존 2/")) throw new Error("목록의 배치 수가 늘지 않았습니다");
+    await savedAs(await evaluate("JSON.parse(JSON.stringify(S.layout.items))"), "놓은 설비");
+    // 4) Esc 로 끝내면 도면을 눌러도 놓이지 않는다.
+    await key("Escape", "Escape", 27);
+    if ((await armed()).length || !(await evaluate("document.getElementById('placeHint').hidden"))) throw new Error("Esc 로 끝나지 않았습니다");
+    await press(p1[0], p1[1] + 20);
+    if ((await evaluate("S.layout.items.length")) !== n + 2) throw new Error("끝낸 뒤에도 놓였습니다");
+    // 5) 같은 표를 다시 누르면 끝나고, 오른쪽 단추로도 끝난다. 다른 표를 누르면 그 설비로 바뀐다.
+    await press(c[0], c[1]); await press(c[0], c[1]);
+    if ((await armed()).length) throw new Error("같은 표를 다시 눌러도 끝나지 않았습니다");
+    await press(c[0], c[1]);
+    const cn = await center(chipOf("new"));
+    await press(cn[0], cn[1]);
+    if (JSON.stringify(await armed()) !== JSON.stringify([eq + "/new"])) throw new Error("다른 표로 바뀌지 않았습니다");
+    await press(p1[0], p1[1], "right");
+    if ((await armed()).length) throw new Error("오른쪽 단추로 끝나지 않았습니다");
+    // 6) 놓은 것은 번호(번호 점)만 그려지고 설비 그림은 없다. 누른 자리가 곧 설치 위치다.
+    await press(cn[0], cn[1]);
+    await press(p2[0], p2[1]);
+    const d = await item(n + 2);
+    const tr = await evaluate(`document.querySelector('[data-item="${n + 2}"]').getAttribute("transform")`);
+    if (d.kind !== "new" || tr !== "translate(" + m2[0] + " " + m2[1] + ")") throw new Error("번호 점 배치: " + JSON.stringify([d, tr, m2]));
+    const parts = await evaluate(`[...document.querySelector('[data-item="${n + 2}"]').children].map((c) => c.tagName).join(",")`);
+    if (parts !== "circle,text") throw new Error("놓은 것의 구성: " + parts);
+    await shot("_place");
+    // 7) 정해진 수량을 다 배치하면 배치가 저절로 끝나고, 다시 눌러도 켜지지 않는다.
+    await key("Escape", "Escape", 27);
+    await press(c[0], c[1]);
+    await press(p1[0], p1[1] + 40);
+    if ((await armed()).length) throw new Error("수량을 다 놓았는데 배치가 켜져 있습니다");
+    if (!(await noticeText()).includes("모두 배치했습니다")) throw new Error("다 놓은 뒤의 안내: " + await noticeText());
+    await press(c[0], c[1]);
+    if ((await armed()).length || (await evaluate("S.layout.items.length")) !== n + 4) throw new Error("수량을 넘어 배치가 켜졌습니다");
+    // 8) 놓은 것은 하나씩 실행 취소된다.
+    for (let i = 0; i < 4; i++) await key("KeyZ", "z", 90, CTRL);      // 배치 4번
+    if ((await evaluate("S.layout.items.length")) !== n) throw new Error("실행 취소 결과가 처음과 다릅니다");
+  });
+
+  // 목록의 "신규" 표를 실제 마우스로 끌어 도면에 배치하는다(브라우저의 끌어다 배치 전체 과정).
+  await check("real_mouse_drag_from_list", async () => {
+    const n = await evaluate("S.layout.items.length");
+    const eq = await evaluate("S.equipment[0].id");                         // 신규 수량이 남아 있는 설비
+    await evaluate(`document.querySelector('#eqList .eq[data-eq="${eq}"] .chip').scrollIntoView({ block: "center" }); 0`);
+    const from = await center(`#eqList .eq[data-eq="${eq}"] .chip`);
+    const to = await center("#stage");
+    let data = null;
+    const onDrag = (m) => { if (m.method === "Input.dragIntercepted") data = m.params.data; };
+    listeners.push(onDrag);
+    await send("Input.setInterceptDrags", { enabled: true });
+    try {
+      await mouse("mouseMoved", from[0], from[1], { button: "none", buttons: 0 });
+      await mouse("mousePressed", from[0], from[1]);
+      for (let i = 1; i <= 5 && !data; i++) { await mouse("mouseMoved", from[0] - 8 * i, from[1] + 4 * i); await sleep(60); }
+      if (!data) throw new Error("끌기가 시작되지 않았습니다");
+      for (const type of ["dragEnter", "dragOver", "drop"]) await send("Input.dispatchDragEvent", { type, x: to[0], y: to[1], data });
+      await mouse("mouseReleased", to[0], to[1], { buttons: 0 });
+    } finally {
+      await send("Input.setInterceptDrags", { enabled: false });
+      listeners.splice(listeners.indexOf(onDrag), 1);
+    }
+    await until("S.layout.items.length === " + (n + 1), "놓은 설비 추가");
+    const it = await item(n);
+    const at = await center(`[data-item="${n}"]`);
+    if (it.eq !== eq || it.kind !== "new" || Math.abs(at[0] - to[0]) > 3 || Math.abs(at[1] - to[1]) > 3) throw new Error("배치된 위치: " + JSON.stringify([it, at, to]));
+    await key("KeyZ", "z", 90, CTRL);
+    if (await evaluate("S.layout.items.length") !== n) throw new Error("실행 취소되지 않았습니다");
+  });
+
+  // 선택한 설비는 설비 목록에서도 표시된다(누를 때, 끄는 동안).
+  await check("selected_equipment_marked_in_list", async () => {
+    const marked = () => evaluate(`[...document.querySelectorAll("#eqList .eq.on")].map((r) => r.dataset.eq)`);
+    const eq4 = await evaluate("S.layout.items[4].eq");
+    const c = await center('[data-item="4"]');
+    await mouse("mousePressed", c[0], c[1]);
+    await mouse("mouseReleased", c[0], c[1], { buttons: 0 });
+    if (JSON.stringify(await marked()) !== JSON.stringify([eq4])) throw new Error("누른 설비가 목록에 표시되지 않았습니다: " + await marked());
+    const eq0 = await evaluate("S.layout.items[0].eq");
+    const a = await center('[data-item="0"]');
+    await mouse("mousePressed", a[0], a[1]);
+    await mouse("mouseMoved", a[0] + 10, a[1] + 10);
+    const during = await marked();
+    await mouse("mouseMoved", a[0], a[1]);
+    await mouse("mouseReleased", a[0], a[1], { buttons: 0 });
+    if (JSON.stringify(during) !== JSON.stringify([eq0])) throw new Error("끄는 동안 목록 표시: " + during);
+    const empty = await evaluate(`(() => { const r = document.getElementById("stage").getBoundingClientRect();
+      for (let y = r.y + 30; y < r.bottom - 30; y += 20) for (let x = r.x + 30; x < r.right - 30; x += 20) {
+        const t = document.elementFromPoint(x, y);
+        if (t && t.tagName === "image" && !t.hasAttribute("data-el") && !t.closest("[data-item]")) return [x, y];
+      } return null; })()`);
+    await mouse("mousePressed", empty[0], empty[1]);
+    await mouse("mouseReleased", empty[0], empty[1], { buttons: 0 });
+    if ((await marked()).length) throw new Error("선택을 풀어도 목록 표시가 남았습니다");
+  });
+
+  // 4. 확대·축소
+  await check("zoom_wheel_and_buttons", async () => {
+    const width = () => evaluate("svg.getBoundingClientRect().width");
+    const w0 = await width();
+    const at = await center('[data-item="4"]');
+    await mouse("mouseWheel", at[0], at[1], { button: "none", buttons: 0, deltaX: 0, deltaY: -600 });
+    await sleep(100);
+    const w1 = await width();
+    if (!(w1 > w0 * 1.3)) throw new Error("휠로 확대되지 않았습니다: " + w0 + " -> " + w1);
+    const after = await center('[data-item="4"]');
+    if (Math.abs(after[0] - at[0]) > 3 || Math.abs(after[1] - at[1]) > 3) throw new Error("휠 위치가 고정되지 않았습니다: " + at + " -> " + after);
+    await evaluate("document.getElementById('zoomIn').click(); 0");
+    const w2 = await width();
+    if (!(w2 > w1 * 1.1)) throw new Error("+ 단추로 확대되지 않았습니다");
+    await evaluate("document.getElementById('zoomOut').click(); 0");
+    const w3 = await width();
+    if (!(w3 < w2 * 0.95)) throw new Error("- 단추로 축소되지 않았습니다");
+    // 확대한 상태에서도 끈 거리만큼 도면 좌표가 맞게 바뀐다.
+    const start = await item(4);
+    const scale = (await evaluate("svg.getScreenCTM().a"));
+    const from = await center('[data-item="4"]');
+    await dragMouse(from, [from[0] + 90, from[1] + 45]);
+    const moved = await item(4);
+    if (Math.abs(moved.x - start.x - 90 / scale) > 2 || Math.abs(moved.y - start.y - 45 / scale) > 2)
+      throw new Error("확대 상태의 이동 좌표가 맞지 않습니다: " + JSON.stringify([start, moved, scale]));
+    await evaluate("document.getElementById('zoomReset').click(); 0");
+    const w4 = await width();
+    if (Math.abs(w4 - w0) > 2) throw new Error("맞춤으로 돌아오지 않았습니다: " + w0 + " -> " + w4);
+    return "배율 " + (w1 / w0).toFixed(2);
+  });
+  await check("pan_by_dragging_empty_area", async () => {
+    await evaluate("document.getElementById('zoomIn').click(); document.getElementById('zoomIn').click(); document.getElementById('zoomIn').click(); 0");
+    const before = await evaluate("[stage.scrollLeft, stage.scrollTop]".replace(/stage/g, "document.getElementById('stage')"));
+    const box = await evaluate(`(() => { const r = document.getElementById("stage").getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; })()`);
+    const empty = await evaluate(`(() => { const r = document.getElementById("stage").getBoundingClientRect();
+      for (let y = r.y + 30; y < r.bottom - 30; y += 20) for (let x = r.x + 30; x < r.right - 30; x += 20) {
+        const t = document.elementFromPoint(x, y);
+        if (t && t.tagName === "image" && !t.hasAttribute("data-el") && !t.closest("[data-item]")) return [x, y];
+      } return null; })()`);
+    if (!empty) throw new Error("빈 곳을 찾지 못했습니다 " + box);
+    // Space 를 누른 채 끌면 화면이 옮겨진다(빈 곳을 그냥 끌면 범위 고르기다)
+    const space = { code: "Space", key: " ", windowsVirtualKeyCode: 32 };
+    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...space });
+    await dragMouse(empty, [empty[0] - 40, empty[1] - 30]);
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...space });
+    const after = await evaluate("[document.getElementById('stage').scrollLeft, document.getElementById('stage').scrollTop]");
+    if (!(after[0] > before[0] + 20 && after[1] > before[1] + 10)) throw new Error("화면이 옮겨지지 않았습니다: " + before + " -> " + after);
+    await evaluate("document.getElementById('zoomReset').click(); 0");
+  });
+
+  // 빈 곳에서 끌면 범위 안의 설비와 꾸밈 요소를 함께 고르고, 고른 것 하나를 끌면 전체가 같은 거리만큼 옮겨진다.
+  await check("band_select_items_and_elements", async () => {
+    const keep = await evaluate("JSON.stringify({ items: S.layout.items, elements: S.layout.elements })");   // 뒤 점검을 위해 끝나면 되돌린다
+    await evaluate(`S.layout.items = [{ eq: S.equipment[0].id, kind: "new", x: 100, y: 100 }, { eq: S.equipment[1].id, kind: "new", x: 160, y: 120 },
+      { eq: S.equipment[2].id, kind: "new", x: 700, y: 450 }];
+      S.layout.elements = [{ type: "text", x: 90, y: 150, size: 14, text: "묶음" }]; selected = null; changed(); 0`);
+    await until("document.getElementById('status').textContent === '저장됨' && !unsaved && S.element_boxes.length === 1 && S.element_boxes[0].sig", "저장");
+    const scr = (x, y) => evaluate(`(() => { const q = svg.createSVGPoint(); q.x = ${x}; q.y = ${y}; const r = q.matrixTransform(svg.getScreenCTM()); return [r.x, r.y]; })()`);
+    const a = await scr(60, 70), b = await scr(260, 200);
+    await dragMouse(a, b);
+    const sel = await evaluate("[selItems(), selEls()]");
+    if (JSON.stringify(sel) !== "[[0,1],[0]]") throw new Error("범위 고르기: " + JSON.stringify(sel));
+    if (!(await evaluate("document.getElementById('sel').textContent.includes('설비 2개, 요소 1개 선택')"))) throw new Error("선택 항목 표시");
+    const from = await scr(100, 100);
+    await dragMouse(from, [from[0] + 50, from[1] + 30]);
+    const got = await evaluate("[S.layout.items[0].x - 100, S.layout.items[0].y - 100, S.layout.items[1].x - 160, S.layout.elements[0].x - 90, S.layout.elements[0].y - 150, S.layout.items[2].x]");
+    if (!(got[0] > 5 && got[0] === got[2] && got[0] === got[3] && got[1] === got[4] && got[5] === 700)) throw new Error("함께 옮기기: " + JSON.stringify(got));
+    await ctrlKey("KeyZ", "z", 90);
+    if (await evaluate("S.layout.elements[0].x") !== 90) throw new Error("함께 옮긴 것이 한 번에 실행 취소되지 않았습니다");
+    await key("Escape", "Escape", 27);
+    await evaluate(`(() => { const k = JSON.parse(${JSON.stringify(keep)}); S.layout.items = k.items; S.layout.elements = k.elements; changed(); return 0; })()`);
+    await until("document.getElementById('status').textContent === '저장됨' && !unsaved", "되돌리기 저장");
+  });
+
+  // 여러 개 다루기: Shift 로 고르기, 함께 끌기, 복사·붙여넣기, 방향키, 정렬
+  await check("multi_select_copy_paste_nudge_align", async () => {
+    const xy = () => evaluate("S.layout.items.map((it) => [it.x, it.y])");
+    const picked = () => evaluate("selItems()");
+    // 앞선 점검들이 옮긴 설비가 겹치지 않도록 1~4번을 처음 자리로 되돌려 놓고 시작한다.
+    await evaluate(`[[660, 60], [720, 60], [780, 60], [584, 108]].forEach(([x, y], k) => { S.layout.items[k + 1].x = x; S.layout.items[k + 1].y = y; }); selected = null; changed(); 0`);
+    const c1 = await center('[data-item="1"]'), c2 = await center('[data-item="2"]');
+    await mouse("mousePressed", c1[0], c1[1]); await mouse("mouseReleased", c1[0], c1[1], { buttons: 0 });
+    await mouse("mousePressed", c2[0], c2[1], { modifiers: SHIFT }); await mouse("mouseReleased", c2[0], c2[1], { buttons: 0, modifiers: SHIFT });
+    if (JSON.stringify(await picked()) !== "[1,2]") throw new Error("Shift 로 고른 설비: " + await picked());
+    if ((await evaluate(`document.querySelectorAll("#eqList .eq.on").length`)) !== 2) throw new Error("목록에 두 설비가 표시되지 않았습니다");
+    if (!(await evaluate(`document.querySelector("#sel span").textContent`)).includes("2개")) throw new Error("선택 수 표시가 없습니다");
+    // 고른 것 가운데 하나를 끌면 함께 움직인다.
+    const before = await xy();
+    const scale = (await evaluate("svg.getScreenCTM().a"));
+    await dragMouse(c1, [c1[0] + 40, c1[1] + 24]);
+    let now = await xy();
+    for (const i of [1, 2]) if (Math.abs(now[i][0] - before[i][0] - 40 / scale) > 2 || Math.abs(now[i][1] - before[i][1] - 24 / scale) > 2) throw new Error("함께 움직이지 않았습니다: " + JSON.stringify([before, now]));
+    if (now[0][0] !== before[0][0]) throw new Error("고르지 않은 설비가 움직였습니다");
+    await key("KeyZ", "z", 90, CTRL);
+    // 복사·붙여넣기
+    const n = before.length;
+    await mouse("mousePressed", c1[0], c1[1]); await mouse("mouseReleased", c1[0], c1[1], { buttons: 0 });
+    await mouse("mousePressed", c2[0], c2[1], { modifiers: SHIFT }); await mouse("mouseReleased", c2[0], c2[1], { buttons: 0, modifiers: SHIFT });
+    await key("KeyC", "c", 67, CTRL);
+    await key("KeyV", "v", 86, CTRL);
+    // 1번(식품 물성 측정기)은 신규 수량이 다 찼으므로 빠지고, 2번(관제모니터)만 붙는다.
+    if ((await evaluate("S.layout.items.length")) !== n + 1 || JSON.stringify(await picked()) !== JSON.stringify([n])) throw new Error("붙여넣기 결과: " + await picked());
+    if (!(await evaluate("document.getElementById('notice').textContent")).includes("1개는 붙이지 않았습니다")) throw new Error("붙여넣기 안내가 없습니다");
+    const pasted = await item(n), source = await item(2);
+    if (pasted.eq !== source.eq || pasted.x === source.x) throw new Error("붙여 넣은 설비가 원본과 겹칩니다");
+    await key("KeyZ", "z", 90, CTRL);
+    if ((await evaluate("S.layout.items.length")) !== n) throw new Error("붙여넣기를 실행 취소하지 못했습니다");
+    // 방향키: 이어서 누른 것은 실행 취소 한 단계
+    await mouse("mousePressed", c1[0], c1[1]); await mouse("mouseReleased", c1[0], c1[1], { buttons: 0 });
+    for (let i = 0; i < 3; i++) await key("ArrowRight", "ArrowRight", 39);
+    await key("ArrowDown", "ArrowDown", 40, SHIFT);
+    now = await xy();
+    if (now[1][0] !== before[1][0] + 3 || now[1][1] !== before[1][1] + 10) throw new Error("방향키 이동: " + JSON.stringify([before[1], now[1]]));
+    await key("KeyZ", "z", 90, CTRL);
+    now = await xy();
+    if (now[1][0] !== before[1][0] || now[1][1] !== before[1][1]) throw new Error("방향키 이동이 한 번에 취소되지 않았습니다: " + JSON.stringify(now[1]));
+    // 전체 선택 후 왼쪽 맞춤
+    await key("KeyA", "a", 65, CTRL);
+    if ((await picked()).length !== n) throw new Error("전체 선택이 되지 않았습니다");
+    await evaluate(`[...document.querySelectorAll("#sel button")].find((b) => b.textContent === "왼쪽 맞춤").click(); 0`);
+    now = await xy();
+    const left = Math.min(...before.map((p) => p[0]));
+    if (!now.every((p) => p[0] === left)) throw new Error("왼쪽 맞춤 결과: " + JSON.stringify(now));
+    await key("KeyZ", "z", 90, CTRL);
+    await key("Escape", "Escape", 27);
+    if ((await picked()).length) throw new Error("Esc 로 선택이 풀리지 않았습니다");
+  });
+
+  // 설비는 번호(번호 점)으로만 그린다. 크기 조절 칸은 번호의 크기를 바꾼다.
+  await check("number_dots_only_and_size", async () => {
+    const setInput = (id, v, events) => evaluate(`(() => { const i = document.getElementById("${id}"); i.value = "${v}";
+      for (const n of ${JSON.stringify(events)}) i.dispatchEvent(new Event(n, { bubbles: true })); return 0; })()`);
+    const radius = () => evaluate(`+document.querySelector('[data-item="1"] circle').getAttribute("r")`);
+    if ((await evaluate("[document.getElementById('style').value, [...document.getElementById('style').options].map((o) => o.value).join(',')].join('/')")) !== "dot/dot,card")
+      throw new Error("표시 방식의 기본값은 번호이어야 합니다");
+    const kinds = await evaluate(`[...document.querySelectorAll("[data-item]")].map((g) => [...g.children].map((c) => c.tagName).join(",")).filter((x) => x !== "circle,text")`);
+    if (kinds.length) throw new Error("번호이 아닌 표시: " + kinds.join(" | "));
+    const auto = await evaluate("S.auto_card");
+    if (Math.abs((await radius()) - 13 * auto / 46) > 0.01) throw new Error("자동 크기의 반지름: " + await radius());
+    await setInput("cardSize", 80, ["input", "change"]);
+    if (Math.abs((await radius()) - 13 * 80 / 46) > 0.01) throw new Error("크기를 바꿔도 번호이 커지지 않았습니다: " + await radius());
+    await until("document.getElementById('status').textContent === '저장됨'", "크기 저장");
+    const saved = await serverLayout();
+    if (saved.card !== 80 || saved.style !== "dot") throw new Error("저장된 배치: " + JSON.stringify({ card: saved.card, style: saved.style }));
+    await shot("_dot");
+    await evaluate("document.getElementById('cardAuto').click(); 0");
+    if (Math.abs((await radius()) - 13 * auto / 46) > 0.01) throw new Error("자동 크기로 돌아오지 않았습니다");
+    // 번호은 설비 위치에 찍는다.
+    const it0 = await item(0);
+    const tr = await evaluate(`document.querySelector('[data-item="0"]').getAttribute("transform")`);
+    if (tr !== "translate(" + it0.x + " " + it0.y + ")") throw new Error("번호 점 위치: " + tr + " / " + JSON.stringify(it0));
+  });
+
+  // 도면 밖(회색 작업 영역)에도 배치할 수 있고, 그림 영역(흰 바탕)이 그만큼 넓어져 화면과 만든 그림이 같다.
+  await check("place_outside_drawing", async () => {
+    const n = await evaluate("S.layout.items.length");
+    const saved = () => until("document.getElementById('status').textContent === '저장됨' && !unsaved", "저장");
+    const toScreen = (x, y) => evaluate(`(() => { const m = svg.getScreenCTM(); return [m.a * ${x} + m.e, m.d * ${y} + m.f]; })()`);
+    const outBox = () => evaluate("['x', 'y', 'width', 'height'].map((k) => +outRect.getAttribute(k))");
+    const before = await outBox();
+    // 신규 수량이 남은 설비(콩 자동 투입기)를 도면 왼쪽 밖 (-80, 100)에 배치하는다.
+    const eq = await evaluate("S.equipment[0].id");
+    const chipSel = `#eqList .eq[data-eq="${eq}"] .chip[data-kind="new"]`;
+    await evaluate(`document.querySelector(${JSON.stringify(chipSel)}).scrollIntoView({ block: "center" }); 0`);
+    const c = await center(chipSel);
+    await mouse("mousePressed", c[0], c[1]); await mouse("mouseReleased", c[0], c[1], { buttons: 0 });
+    const p = await toScreen(-80, 100);
+    await mouse("mouseMoved", p[0], p[1], { button: "none", buttons: 0 });
+    await mouse("mousePressed", p[0], p[1]); await mouse("mouseReleased", p[0], p[1], { buttons: 0 });
+    const it = await item(n);
+    if (!it || Math.abs(it.x + 80) > 1 || Math.abs(it.y - 100) > 1) throw new Error("도면 밖에 놓지 못했습니다: " + JSON.stringify(it));
+    const after = await outBox();
+    if (!(after[0] < it.x - 14) || after[2] <= before[2]) throw new Error("그림 영역이 넓어지지 않았습니다: " + JSON.stringify([before, after]));
+    const ws = await evaluate("ws");
+    if (!(ws[0] < after[0])) throw new Error("작업 영역이 그림 영역보다 넓지 않습니다");
+    await saved();
+    let st = await (await fetch(new URL("/api/state", url))).json();
+    if (JSON.stringify(st.bounds.layout) !== JSON.stringify(await evaluate("canvasBounds()"))) throw new Error("서버와 화면의 그림 영역이 다릅니다: " + JSON.stringify([st.bounds.layout, await evaluate("canvasBounds()")]));
+    // 만든 그림의 크기가 화면의 흰 영역과 같다(3배).
+    await fetch(new URL("/api/render?view=layout", url), { method: "POST" });
+    const png = new DataView(await (await fetch(new URL("/img/layout", url))).arrayBuffer());
+    const b = st.bounds.layout;
+    if (png.getUint32(16) !== (b[2] - b[0]) * 3 || png.getUint32(20) !== (b[3] - b[1]) * 3) throw new Error("만든 그림 크기: " + [png.getUint32(16), png.getUint32(20), b]);
+    // 카드 방식에서 카드를 도면 위쪽 밖에 두어도 같다.
+    await evaluate(`(() => { const s = document.getElementById("style"); s.value = "card"; s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    await evaluate(`S.layout.items[${n}].cx = -80; S.layout.items[${n}].cy = -150; changed(); 0`);
+    await saved();
+    st = await (await fetch(new URL("/api/state", url))).json();
+    if (JSON.stringify(st.bounds.layout) !== JSON.stringify(await evaluate("canvasBounds()")) || !(st.bounds.layout[1] < -150 - 23)) throw new Error("카드 방식의 그림 영역: " + JSON.stringify([st.bounds.layout, await evaluate("canvasBounds()")]));
+    await shot("_outside");
+    for (let i = 0; i < 3; i++) await key("KeyZ", "z", 90, CTRL);      // 카드 위치, 표시 방식, 배치
+    await saved();
+    if ((await evaluate("S.layout.items.length")) !== n || (await evaluate("styleOf()")) !== "dot") throw new Error("뒷정리");
+  });
+
+  // 카드 방식: 숫자+그림 카드를 설치 지점과 가로·세로로만 꺾이는 점선으로 잇고, 선 토막을 끌어 꺾이는 곳을 정한다.
+  await check("card_style_anchor_and_bends", async () => {
+    const setStyle = (v) => evaluate(`(() => { const s = document.getElementById("style"); s.value = "${v}"; s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    const ortho = (i) => evaluate(`routeOf(S.layout.items[${i}]).every((p, k, a) => k === 0 || p[0] === a[k - 1][0] || p[1] === a[k - 1][1])`);
+    const segs = () => evaluate(`document.querySelectorAll("[data-seg]").length`);
+    const press = async (x, y) => { await mouse("mouseMoved", x, y, { button: "none", buttons: 0 }); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y, { buttons: 0 }); };
+    const toModel = (p) => evaluate(`(() => { const q = svg.createSVGPoint(); q.x = ${p[0]}; q.y = ${p[1]};
+      const r = q.matrixTransform(svg.getScreenCTM().inverse()); return [Math.round(r.x), Math.round(r.y)]; })()`);
+    const saved = () => until("document.getElementById('status').textContent === '저장됨' && !unsaved", "저장");
+    // 1번은 사용자가 "사진 숨김"을 고른 설비, 2번은 번호 방식에서 놓아 카드 위치가 없는 설비다.
+    await setStyle("dot");
+    await evaluate(`(() => { const a = S.layout.items[1], b = S.layout.items[2]; a.nocard = true;
+      for (const it of [a, b]) { delete it.cx; delete it.cy; delete it.bends; } delete b.nocard; changed(); return 0; })()`);
+    await setStyle("card");
+    // 1) 사진 표시인 0번은 카드·꺾인 선·설치 지점이 보이고, 사진 숨김으로 고른 1번은 번호 표시 보인다.
+    //    카드 위치가 없던 2번에는 카드 방식으로 바꿀 때 카드가 붙는다(표시 방식을 바꿔도 그대로이던 문제의 회귀 점검).
+    const parts = (i) => evaluate(`[...document.querySelector('[data-item="${i}"]').children].map((c) => c.tagName).join(",")`);
+    if (!(await parts(0)).startsWith("rect") || !(await evaluate(`!!document.querySelector('[data-anchor="0"]')`))) throw new Error("사진 표시 설비: " + await parts(0));
+    if ((await parts(1)) !== "circle,text" || (await evaluate(`!!document.querySelector('[data-anchor="1"]')`))) throw new Error("사진 숨김 설비: " + await parts(1));
+    if (!(await parts(2)).startsWith("rect") || (await evaluate("S.layout.items[2].cy")) == null) throw new Error("카드 방식으로 바꿨는데 카드가 붙지 않았습니다: " + await parts(2));
+    if (!(await ortho(0))) throw new Error("자동 선이 직각으로 꺾이지 않습니다");
+    // 2) 누르기로 배치하면 누른 자리가 설치 지점이고 카드는 그 위에 배치된다.
+    const n = await evaluate("S.layout.items.length");
+    const eq = await evaluate("S.equipment[2].id");                         // 앞 점검에서 신규 수량을 늘린 설비
+    const chipSel = `#eqList .eq[data-eq="${eq}"] .chip[data-kind="new"]`;
+    await evaluate(`document.querySelector(${JSON.stringify(chipSel)}).scrollIntoView({ block: "center" }); 0`);   // 목록이 내려가 있으면 표가 가려진다
+    const cn = await center(chipSel);
+    await press(cn[0], cn[1]);
+    const box = await evaluate(`(() => { const r = svg.getBoundingClientRect(); return [r.x + r.width * 0.45, r.y + r.height * 0.7]; })()`);
+    await press(box[0], box[1]);
+    await key("Escape", "Escape", 27);
+    const m = await toModel(box), up = Math.round(1.6 * (await evaluate("cardSize()")));
+    let it = await item(n);
+    if (it.x !== m[0] || it.y !== m[1] || it.cx !== m[0] || it.cy !== m[1] - up) throw new Error("카드 방식으로 놓은 자리: " + JSON.stringify([it, m, up]));
+    if (JSON.stringify(await evaluate("selItems()")) !== JSON.stringify([n])) throw new Error("놓은 설비가 선택되지 않았습니다");
+    if ((await segs()) !== 1) throw new Error("곧은 선의 손잡이 수: " + await segs());
+    // 3) 설치 지점을 오른쪽으로 끌면 카드는 그대로이고 선은 세로-가로-세로로 꺾인다.
+    const a = await center(`[data-anchor="${n}"]`);
+    await dragMouse(a, [a[0] + 90, a[1] + 10]);
+    it = await item(n);
+    if (it.cx !== m[0] || it.x <= m[0] || !(await ortho(n)) || (await segs()) !== 3) throw new Error("설치 지점 끌기: " + JSON.stringify(it) + " 손잡이 " + await segs());
+    // 4) 가운데(가로) 토막을 아래로 끌면 꺾이는 높이가 바뀌고 꺾이는 점이 저장된다.
+    const h1 = await center('[data-seg="1"]');
+    await dragMouse(h1, [h1[0], h1[1] + 25]);
+    it = await item(n);
+    const auto = await evaluate(`autoBends(S.layout.items[${n}])`);
+    if (!it.bends || it.bends.length !== 2 || it.bends[0][1] === auto[0][1] || !(await ortho(n))) throw new Error("가로 토막 끌기: " + JSON.stringify([it, auto]));
+    await saved();
+    if (JSON.stringify((await serverLayout()).items[n].bends) !== JSON.stringify(it.bends)) throw new Error("꺾이는 점이 저장되지 않았습니다");
+    // 5) 카드에 붙은 첫 토막(세로)을 옆으로 끌면 꺾이는 점이 늘고 선은 여전히 직각이다.
+    const h0 = await center('[data-seg="0"]');
+    await dragMouse(h0, [h0[0] - 40, h0[1]]);
+    it = await item(n);
+    if (it.bends.length <= 2 || !(await ortho(n))) throw new Error("첫 토막 끌기: " + JSON.stringify(it));
+    // 6) 카드를 끌어도 선은 직각을 지킨다.
+    const c = await center(`[data-item="${n}"]`);
+    await dragMouse(c, [c[0] - 30, c[1] - 20]);
+    if (!(await ortho(n))) throw new Error("카드를 끈 뒤 선이 비스듬합니다: " + JSON.stringify(await item(n)));
+    await shot("_card");
+    // 7) 지시선 자동, 사진 숨김(번호 표시), 사진 표시
+    const btn = (label) => evaluate(`[...document.querySelectorAll("#sel button")].find((b) => b.textContent === "${label}").click(); 0`);
+    await btn("지시선 자동");
+    if ("bends" in (await item(n))) throw new Error("지시선 자동이 되지 않았습니다");
+    await btn("사진 숨김");
+    it = await item(n);
+    if ("cx" in it || (await parts(n)) !== "circle,text" || (await evaluate(`!!document.querySelector('[data-anchor="${n}"]')`))) throw new Error("사진 숨김: " + JSON.stringify(it));
+    await btn("사진 표시");
+    if (!("cx" in (await item(n))) || !(await parts(n)).startsWith("rect")) throw new Error("사진 표시이 되지 않았습니다");
+    await saved();
+    // 8) 만든 그림도 카드 방식이다(서버 이미지 생성 성공). 시험한 설비를 지우고 번호 방식으로 돌아간다.
+    if (!(await (await fetch(new URL("/api/render", url), { method: "POST" })).json()).ok) throw new Error("이미지 생성 실패");
+    if ((await serverLayout()).style !== "card") throw new Error("표시 방식이 저장되지 않았습니다");
+    await key("Delete", "Delete", 46);
+    await setStyle("dot");
+    await saved();
+    if ((await evaluate("S.layout.items.length")) !== n || (await serverLayout()).style !== "dot") throw new Error("뒷정리");
+  });
+
+  // 서버에 연결하지 못하면 알리고, 연결되면 스스로 다시 저장한다.
+  await check("save_failure_notice_and_retry", async () => {
+    await until("document.getElementById('status').textContent === '저장됨'", "앞선 저장");
+    await send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    try {
+      await evaluate("S.layout.items[1].x += 7; changed(); 0");
+      await until("!document.getElementById('offline').hidden && document.getElementById('status').classList.contains('bad')", "저장 실패 안내");
+      await shot("_offline");
+    } finally {
+      await send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+    }
+    await until("document.getElementById('offline').hidden && document.getElementById('status').textContent === '저장됨'", "다시 저장", 12000);
+    await savedAs(await evaluate("JSON.parse(JSON.stringify(S.layout.items))"), "연결된 뒤의 배치");
+  });
+
+  // 설비 정보 창에 견적서 수량이 나오고, 신규 수량 합계가 다르면 알린다.
+  await check("equipment_quote_quantity", async () => {
+    await until("quoteQty.data_collector != null", "견적서 수량 받기", 30000);
+    const quote = await evaluate("quoteQty.data_collector");
+    await evaluate(`document.querySelector('#eqList .eq[data-eq="data_collector"] .nm').click(); 0`);
+    const line = () => evaluate("[document.getElementById('eqQuote').hidden, document.getElementById('eqQuote').textContent, document.getElementById('eqQuote').classList.contains('bad')]");
+    let got = await line();
+    if (got[0] || !got[1].includes("견적서 수량 " + quote + "대") || got[2]) throw new Error("견적 수량 표시: " + JSON.stringify(got));
+    await evaluate(`(() => { const i = document.querySelector('#eqQty input[data-kind="new"]'); i.value = ${quote} + 5; i.dispatchEvent(new Event("input", { bubbles: true })); return 0; })()`);
+    got = await line();
+    if (!got[2] || !got[1].includes("다릅니다")) throw new Error("견적서와 다를 때의 표시: " + JSON.stringify(got));
+    await evaluate("document.getElementById('eqClose').click(); 0");
+  });
+
+  // 설비 정보 창: 추가, 수량 조정, 그림 올리기·내려받기, 삭제
+  await check("equipment_add_edit_image_delete", async () => {
+    const setVal = (selector, v) => evaluate(`(() => { const i = document.querySelector(${JSON.stringify(selector)}); i.value = ${JSON.stringify(v)};
+      i.dispatchEvent(new Event("input", { bubbles: true })); return 0; })()`);
+    const click = (selector) => evaluate(`document.querySelector(${JSON.stringify(selector)}).click(); 0`);
+    const n0 = await evaluate("S.equipment.length");
+    await click("#eqAdd");
+    await setVal("#eqName", "시험 설비");
+    await setVal("#eqPrice", "1500000");
+    await setVal('#eqQty input[data-kind="new"]', "2");
+    if (await evaluate("document.getElementById('eqSumNew').textContent") !== "2") throw new Error("수량 합계가 맞지 않습니다");
+    await click("#eqSave");
+    await until("S.equipment.length === " + (n0 + 1) + " && document.getElementById('eqTitle').textContent === '설비 정보'", "설비 추가");
+    const id = await evaluate("eqEdit");
+    const row = await evaluate(`document.querySelector('#eqList .eq[data-eq="${id}"]').textContent`);
+    if (!row.includes("시험 설비") || !row.includes("신규 0/2")) throw new Error("목록 표시: " + row);
+    // 그림 올리기
+    const png = join(profile, "eq.png");
+    writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+    const { root } = await send("DOM.getDocument");
+    const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "#eqFile" });
+    await send("DOM.setFileInputFiles", { nodeId, files: [png] });
+    await until(`S.equipment.find((e) => e.id === "${id}").has_image && !!document.querySelector("#eqPic img") && !document.getElementById("eqDown").hidden`, "그림 올리기");
+    await shot("_equipment");
+    // 그림 내려받기: 설비 명칭을 파일 이름으로 보낸다
+    const res = await fetch(new URL(await evaluate("document.getElementById('eqDown').getAttribute('href')"), url));
+    const cd = res.headers.get("content-disposition") || "";
+    if (!res.ok || !cd.startsWith("attachment") || !cd.includes(encodeURIComponent("시험 설비") + ".png")) throw new Error("내려받기 응답: " + res.status + " " + cd);
+    await click("#eqClose");
+    // 견적서에서 온 설비는 명칭이 잠겨 있고 수량은 바꿀 수 있다.
+    await click('#eqList .eq[data-eq="data_collector"] .nm');
+    if (!(await evaluate("document.getElementById('eqDlg').open && document.getElementById('eqName').disabled"))) throw new Error("견적서 설비의 명칭을 바꿀 수 있습니다");
+    const proc = await evaluate("S.processes[0]");
+    await setVal('#eqQty input[data-kind="existing"]', "3");
+    await click("#eqSave");
+    await until(`!document.getElementById("eqDlg").open && S.equipment.find((e) => e.id === "data_collector").by_process.existing[${JSON.stringify(proc)}] === 3`, "수량 저장");
+    // 도면에 놓은 뒤 설비를 삭제하면 표시도 함께 사라진다.
+    const at = await center("#stage");
+    await evaluate(`(() => { const dt = new DataTransfer(); dt.setData("text/plain", JSON.stringify({ eq: "${id}", kind: "new" }));
+      svg.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt, clientX: ${at[0]}, clientY: ${at[1]} })); return 0; })()`);
+    await click(`#eqList .eq[data-eq="${id}"] .nm`);
+    await click("#eqDelete");
+    await until(`S.equipment.length === ${n0} && !S.layout.items.some((it) => it.eq === "${id}") && !document.getElementById("eqDlg").open`, "설비 삭제");
+    const st = await (await fetch(new URL("/api/state", url))).json();
+    if (st.equipment.some((e) => e.id === id) || st.layout.items.some((it) => it.eq === id)) throw new Error("서버에 삭제가 반영되지 않았습니다");
+    if (!(await evaluate("document.getElementById('undo').disabled"))) throw new Error("삭제 뒤에는 실행 취소 이력을 비워야 합니다");
+  });
+
+  // 관리 창: 삭제한 설비 복원, 기준정보 백업으로 되돌리기
+  await check("manage_restore_equipment_and_backup", async () => {
+    const names = () => evaluate("S.equipment.map((e) => e.name)");
+    const n0 = (await names()).length;
+    await evaluate("document.getElementById('manageBtn').click(); 0");
+    await until("document.getElementById('manageDlg').open && document.querySelectorAll('#mgBackups button').length > 0", "관리 창");
+    const removed = await evaluate(`[...document.querySelectorAll("#mgRemoved li")].map((li) => li.textContent)`);
+    if (!removed.some((x) => x.includes("시험 설비") && x.includes("복원"))) throw new Error("삭제한 설비 목록: " + removed.join(" | "));
+    await shot("_manage");
+    await evaluate(`[...document.querySelectorAll("#mgRemoved li")].find((li) => li.textContent.includes("시험 설비")).querySelector("button").click(); 0`);
+    await until("S.equipment.some((e) => e.name === '시험 설비')", "설비 복원");
+    if ((await names()).length !== n0 + 1) throw new Error("되살린 뒤 설비 수: " + (await names()).length);
+    if (!(await evaluate("S.equipment.find((e) => e.name === '시험 설비').manual && S.equipment.find((e) => e.name === '시험 설비').has_image"))) throw new Error("되살린 설비의 값이 다릅니다");
+    // 가장 오래된 백업(첫 변경 전)으로 되돌리면 시험 설비가 없고 수집장치의 기존 수량도 처음 값이다.
+    await until("!document.getElementById('manageMsg').textContent.includes('되돌렸')", "안내 문구");
+    await evaluate(`[...document.querySelectorAll("#mgBackups button")].pop().click(); 0`);
+    await until("!S.equipment.some((e) => e.name === '시험 설비') && document.getElementById('manageMsg').textContent.includes('되돌렸습니다')", "백업으로 되돌리기");
+    const dc = await evaluate("S.equipment.find((e) => e.id === 'data_collector').qty_existing");
+    if (dc !== 1) throw new Error("되돌린 뒤 수집장치 기존 수량: " + dc);
+    await evaluate("document.getElementById('manageClose').click(); 0");
+  });
+
+  // 5. 설비 색상: 색 견본·색상 코드로 신규·기존 색을 정한다. 빨간색 계열은 적용할 수 없다.
+  await check("color_dialog", async () => {
+    const type = (id, text) => evaluate(`(() => { const i = document.getElementById("${id}"); i.focus(); i.value = "${text}";
+      i.dispatchEvent(new Event("input", { bubbles: true })); i.blur(); return 0; })()`);
+    await evaluate("document.getElementById('colorBtn').click(); 0");
+    if (!(await evaluate("document.getElementById('colorDlg').open"))) throw new Error("색 선택 창이 열리지 않았습니다");
+    const shown = await evaluate("[document.getElementById('hexExisting').value, document.getElementById('hexNew').value]");
+    if (shown[0] !== "#2E75B6" || shown[1] !== "#7030A0") throw new Error("현재 색 표시: " + shown);
+    // 기존 색을 색 견본으로 바꾼다.
+    await evaluate(`document.querySelector('input[name="ctarget"][value="existing"]').click(); 0`);
+    const sw = await evaluate(`(() => { const b = document.querySelectorAll("#swatches .sw")[12 * 4 + 6]; b.click(); return b.dataset.hex; })()`);
+    if (await evaluate("document.getElementById('hexExisting').value") !== sw) throw new Error("견본을 눌러도 기존 색이 바뀌지 않았습니다");
+    // 신규 색에 빨간색을 넣으면 적용할 수 없다.
+    await type("hexNew", "#FF0000");
+    if (!(await evaluate("document.getElementById('colorApply').disabled"))) throw new Error("빨간색인데 적용할 수 있습니다");
+    await type("hexNew", "12");
+    if (!(await evaluate("document.getElementById('colorApply').disabled"))) throw new Error("형식이 틀린 코드인데 적용할 수 있습니다");
+    await type("hexNew", "#00b050");
+    await shot("_color");
+    await evaluate("document.getElementById('colorApply').click(); 0");
+    await until("!document.getElementById('colorDlg').open", "색 적용");
+    const st = await (await fetch(new URL("/api/state", url))).json();
+    if (st.new_color !== "#00B050" || st.existing_color !== sw) throw new Error("저장된 색: " + st.new_color + ", " + st.existing_color);
+    const stroke = await evaluate(`(() => { const i = S.layout.items.findIndex((it, n) => it.kind === "new" && !selItems().includes(n));
+      return document.querySelector('[data-item="' + i + '"] circle').getAttribute("fill"); })()`);
+    if (stroke !== "#00B050") throw new Error("도면의 신규 장비 색: " + stroke);
+    // 빨간색은 서버에서도 거부한다.
+    const bad = await (await fetch(new URL("/api/color", url), { method: "POST", body: JSON.stringify({ new: "#E00000" }) })).json();
+    if (bad.ok !== false) throw new Error("서버가 빨간색을 받았습니다");
+  });
+
+  // 꾸밈 요소(제목, 신규·기존 범례, 설치 장비 목록)와 기본 여백: 도면 둘레의 여백에 놓고 옮기며, 만든 그림에 그대로 들어간다.
+  await check("elements_and_margin_wysiwyg", async () => {
+    const els = () => evaluate("JSON.parse(JSON.stringify(S.layout.elements))");
+    const pick = (value) => evaluate(`(() => { const s = document.getElementById("addEl"); s.value = "${value}"; s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    const saved = () => until("document.getElementById('status').textContent === '저장됨' && !unsaved", "저장");
+    const start = await els();
+    if (start.length !== 1 || start[0].type !== "key") throw new Error("처음에는 신규·기존 범례 하나가 있어야 합니다: " + JSON.stringify(start));
+    await until(`!!document.querySelector('[data-el="0"]').getAttribute("href")`, "신규·기존 범례 그림");
+    // 여백 버튼은 없고, 도면 둘레에 기본 여백(도면 긴 변의 15%, 최소 80)이 있는 흰 캔버스가 있다.
+    if (await evaluate("!!document.getElementById('marginBtn') || !!document.getElementById('modeZone') || !!document.getElementById('applyQty')")) throw new Error("없앤 기능의 단추가 남아 있습니다");
+    const size = await evaluate("[S.drawing.w, S.drawing.h]");
+    const m = Math.max(80, Math.round(0.15 * Math.max(...size)));
+    if (JSON.stringify(await evaluate("ws")) !== JSON.stringify([-m, -m, size[0] + m, size[1] + m])) throw new Error("기본 여백: " + JSON.stringify([await evaluate("ws"), m]));
+    const vb = await evaluate("['x', 'y', 'width', 'height'].map((k) => +outRect.getAttribute(k)).join(' ')");
+    if (vb !== `0 0 ${size[0]} ${size[1]}`) throw new Error("놓은 것이 없을 때의 그림 영역은 도면이어야 합니다: " + vb);
+    // 설치 위치도 도구는 머리줄이 아니라 가운데 도구 줄에 있다.
+    if (!(await evaluate("['style', 'cardSize', 'cardAuto', 'addEl', 'render', 'undo'].every((id) => !!document.getElementById(id).closest('#tools'))"))) throw new Error("설치 위치도 도구가 도구 줄에 없습니다");
+    // 제목과 설치 장비 목록을 배치하는다.
+    await pick("text");
+    await pick("list");
+    await saved();
+    let now = await els();
+    if (now.length !== 3 || now[1].type !== "text" || now[2].type !== "list") throw new Error("도면 요소: " + JSON.stringify(now));
+    if (now[1].y >= 0 || now[2].y < size[1]) throw new Error("제목은 도면 위, 목록은 도면 아래 여백에 놓여야 합니다: " + JSON.stringify(now));
+    await until(`[...document.querySelectorAll("[data-el]")].every((n) => !!n.getAttribute("href"))`, "요소 그림");
+    // 제목 글자를 고치면 그림과 크기가 바뀐다.
+    const c1 = await center('[data-el="1"]');
+    await mouse("mousePressed", c1[0], c1[1]); await mouse("mouseReleased", c1[0], c1[1], { buttons: 0 });
+    const w0 = await evaluate("S.element_boxes[1].w");
+    await evaluate(`(() => { const i = document.getElementById("elText"); i.value = "주요 장비 설치 위치도 (시험)"; i.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    await until("S.element_boxes[1] && S.element_boxes[1].w > " + w0, "제목 크기 갱신");
+    await evaluate(`[...document.querySelectorAll("#sel button")].find((b) => b.textContent === "크게").click(); 0`);
+    await saved();
+    if (!((await els())[1].size > now[1].size)) throw new Error("글자가 커지지 않았습니다");
+    // 끌어 옮기면 좌표가 바뀌고 실행 취소된다.
+    const before = (await els())[1];
+    const c = await center('[data-el="1"]');
+    const scale = (await evaluate("svg.getScreenCTM().a"));
+    await dragMouse(c, [c[0] + 60, c[1] + 6]);
+    const moved = (await els())[1];
+    if (Math.abs(moved.x - before.x - 60 / scale) > 2 || Math.abs(moved.y - before.y - 6 / scale) > 2) throw new Error("요소 이동: " + JSON.stringify([before, moved, scale]));
+    await key("KeyZ", "z", 90, CTRL);
+    if ((await els())[1].x !== before.x) throw new Error("요소 이동을 실행 취소하지 못했습니다");
+    await key("KeyY", "y", 89, CTRL);
+    await saved();
+    await shot("_elements");
+    // 화면에 보이는 요소 그림은 서버가 그린 것이고, 만든 그림에는 여백까지 들어간다.
+    const st = await (await fetch(new URL("/api/state", url))).json();
+    if (JSON.stringify(st.layout.elements) !== JSON.stringify(await els())) throw new Error("저장된 요소가 화면과 다릅니다");
+    const hrefs = await evaluate(`[...document.querySelectorAll("[data-el]")].map((n) => n.dataset.img)`);
+    if (JSON.stringify(hrefs) !== JSON.stringify(st.element_boxes.map((b) => "el/" + b.sig))) throw new Error("화면의 요소 그림이 서버의 것과 다릅니다");
+    const made = await (await fetch(new URL("/api/render", url), { method: "POST" })).json();
+    if (!made.ok) throw new Error("이미지 생성 실패");
+    const png = new DataView(await (await fetch(new URL("/img/layout", url))).arrayBuffer());
+    const dims = [png.getUint32(16), png.getUint32(20)], b = st.bounds.layout;
+    if (dims[0] !== (b[2] - b[0]) * 3 || dims[1] !== (b[3] - b[1]) * 3 || !(b[1] < 0 && b[3] > size[1])) throw new Error("만든 그림의 크기: " + [dims, b]);
+    // 요소를 지울 수 있다.
+    const c0 = await center('[data-el="0"]');
+    await mouse("mousePressed", c0[0], c0[1]); await mouse("mouseReleased", c0[0], c0[1], { buttons: 0 });
+    await key("Delete", "Delete", 46);
+    if ((await els()).length !== 2 || (await els())[0].type !== "text") throw new Error("요소 삭제");
+    await key("KeyZ", "z", 90, CTRL);
+    await saved();
+    // 선택 항목의 "삭제" 단추를 실제 마우스로 눌러 지운다(2026-11-23 사용자 보고: 추가만 되고 삭제가 안 됨).
+    // (1) 고르기만 한 제목, (2) 글자 칸을 고친 뒤 곧바로 "삭제"를 누른 제목.
+    const delBtn = () => center('#sel button.danger');
+    const pickEl = async (i) => { const p = await center(`[data-el="${i}"]`); await mouse("mousePressed", p[0], p[1]); await mouse("mouseReleased", p[0], p[1], { buttons: 0 }); };
+    const clickAt = async ([x, y]) => { await mouse("mouseMoved", x, y, { button: "none", buttons: 0 }); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y, { buttons: 0 }); };
+    const n0 = (await els()).length;
+    await pickEl(1);
+    if ((await evaluate("JSON.stringify(selected)")) !== '{"type":"el","index":1}') throw new Error("요소 고르기: " + await evaluate("JSON.stringify(selected)"));
+    await clickAt(await delBtn());
+    if ((await els()).length !== n0 - 1) throw new Error("삭제 단추로 지우지 못했습니다: " + JSON.stringify(await els()));
+    await key("KeyZ", "z", 90, CTRL);
+    await saved();
+    await pickEl(1);
+    const inp = await center("#elText");
+    await clickAt(inp);
+    await send("Input.insertText", { text: "가" });
+    await clickAt(await delBtn());
+    await until(`S.layout.elements.length === ${n0 - 1}`, "글자를 고친 뒤 삭제 단추로 지우기", 3000);
+    await key("KeyZ", "z", 90, CTRL);
+    await key("KeyZ", "z", 90, CTRL);
+    await saved();
+    if ((await els()).length !== n0) throw new Error("되돌리기: " + JSON.stringify(await els()));
+    return "만든 그림 " + dims.join("×");
+  });
+
+  // 크기가 다른 도면으로 바꾸면 배치를 새 크기에 맞출지 묻고, 맞추면 좌표가 배율만큼 바뀐다.
+  if (fixtures) await check("drawing_replace_rescale", async () => {
+    await until("document.getElementById('status').textContent === '저장됨' || !unsaved", "앞선 저장");
+    const before = await evaluate("JSON.parse(JSON.stringify({ items: S.layout.items, zones: S.layout.zones, w: S.drawing.w, h: S.drawing.h }))");
+    const { root } = await send("DOM.getDocument");
+    const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "#file" });
+    await send("DOM.setFileInputFiles", { nodeId, files: [join(fixtures, "drawing2.png")] });
+    await until("document.getElementById('fitDlg').open", "도면 크기 확인 창", 20000);
+    const text = await evaluate("document.getElementById('fitText').textContent");
+    if (!text.includes(before.w + "×" + before.h) || !text.includes(before.w * 2 + "×" + before.h * 2)) throw new Error("크기 안내: " + text);
+    await shot("_fit");
+    await evaluate("document.getElementById('fitOk').click(); 0");
+    const after = await evaluate("JSON.parse(JSON.stringify({ items: S.layout.items, zones: S.layout.zones, w: S.drawing.w }))");
+    if (after.w !== before.w * 2) throw new Error("새 도면 너비: " + after.w);
+    before.items.forEach((it, i) => { const a = after.items[i];
+      if (a.x !== it.x * 2 || a.y !== it.y * 2) throw new Error("설비 좌표: " + JSON.stringify([it, a])); });
+    before.zones.forEach((z, i) => { const a = after.zones[i];
+      if (a.x !== z.x * 2 || a.w !== z.w * 2 || a.h !== z.h * 2) throw new Error("구역 좌표: " + JSON.stringify([z, a])); });
+    await until("document.getElementById('status').textContent === '저장됨'", "맞춘 배치 저장");
+    await key("KeyZ", "z", 90, CTRL);          // 맞추기 전으로 되돌릴 수 있다
+    if ((await item(0)).x !== before.items[0].x) throw new Error("크기 맞춤을 실행 취소하지 못했습니다");
+    await key("KeyY", "y", 89, CTRL);
+  });
+
+  // 사업계획서 반영: 화면에서 실행하고 결과 파일을 받는다(PDF 없이).
+  await check("sync_document", async () => {
+    await evaluate("document.getElementById('syncBtn').click(); 0");
+    await until("document.getElementById('syncDlg').open", "사업계획서 반영 창");
+    const docs = await evaluate("readyPlans()");
+    if (!docs.length) {
+      if (!(await evaluate("document.getElementById('syncRun').disabled && document.getElementById('syncMsg').textContent.includes('사업계획서')"))) throw new Error("문서가 없을 때의 안내가 없습니다");
+      await evaluate("document.getElementById('syncClose').click(); 0");
+      return "문서 없음: 안내만 확인";
+    }
+    // 처음 반영: 표는 미리 골라져 있고, 표시가 없는 설치 위치도 그림은 그림을 보여 주며 고르지 않은 상태다(사용자가 확인하고 고른다)
+    await until("document.querySelectorAll('#syncItems li').length > 3", "반영할 항목");
+    const items = await evaluate(`[...document.querySelectorAll("#syncItems li")].map((li) => [li.dataset.key, li.querySelector("input").checked, !!li.querySelector("img")])`);
+    const lay = items.find((x) => x[0].startsWith("layout:"));
+    if (!items.find((x) => x[0] === "tables")[1] || !lay || lay[1] || !lay[2]) throw new Error("처음 반영 항목: " + JSON.stringify(items));
+    await until(`document.querySelector('#syncItems li[data-key="${lay[0]}"] img').naturalWidth > 0`, "바꿀 그림 보기");
+    await evaluate(`document.querySelector('#syncItems li[data-key="${lay[0]}"] input').click(); 0`);
+    await evaluate("document.getElementById('syncPdf').checked = false; document.getElementById('syncCt').checked = false; document.getElementById('syncRun').click(); 0");
+    await until("!document.getElementById('syncResult').hidden || document.getElementById('syncMsg').textContent !== ''", "사업계획서 반영 끝", 240000);
+    const msg = await evaluate("document.getElementById('syncMsg').textContent");
+    if (msg) throw new Error(msg);
+    await shot("_sync");
+    const links = await evaluate(`[...document.querySelectorAll("#syncFiles a")].map((a) => [a.textContent, a.getAttribute("href")])`);
+    if (links.length !== 2 || !links[0][1].includes("_synced.hwpx")) throw new Error("결과 파일: " + JSON.stringify(links));
+    const res = await fetch(new URL(links[0][1], url));
+    const body = new Uint8Array(await res.arrayBuffer());
+    if (!res.ok || !(res.headers.get("content-disposition") || "").startsWith("attachment") || body[0] !== 0x50 || body[1] !== 0x4b) throw new Error("결과 문서 내려받기: " + res.status);
+    const count = await evaluate("document.getElementById('syncCount').textContent");
+    if (!/^변경 \d+건$/.test(count)) throw new Error("변경 건수 표시: " + count);
+    const notes = await evaluate(`[...document.querySelectorAll("#syncNotes li")].map((li) => li.textContent)`);
+    if (!notes.some((x) => x.includes("설치 위치도 그림을 다시 그렸습니다"))) throw new Error("알림: " + notes.join(" | "));
+    // 같은 원본으로 다시 열면 반영할 수 있는 항목과 확인한 그림이 모두 미리 골라진다(지난 반영과 비교하지 않는다)
+    await evaluate("loadSyncPlan(); 0");
+    await until(`!!document.querySelector('#syncItems li[data-key="${lay[0]}"]')`, "다시 연 반영 항목");
+    const again = await evaluate(`document.querySelector('#syncItems li[data-key="${lay[0]}"] input').checked && document.querySelector('#syncItems li[data-key="tables"] input').checked`);
+    if (!again) throw new Error("반영할 수 있는 항목이 미리 골라지지 않았습니다");
+    await evaluate("document.getElementById('syncClose').click(); 0");
+    return count;
+  });
+
+  // 설비 부분 찾기 창: 미리 넣어 둔 찾기 결과(test_ui.seed_review)를 보여 주고, 고친 결과를 새 버전으로 등록한다.
+  await check("plan_review_dialog", async () => {
+    const pid = await evaluate("(readyPlans()[0] || {}).id || ''");
+    if (!pid) return "문서 없음";
+    const n0 = await evaluate("S.plans.length");
+    await evaluate(`[...document.querySelectorAll('#planList button')].find((b) => b.textContent === '설비 찾기').click(); 0`);
+    await until("document.getElementById('reviewDlg').open && document.querySelectorAll('#rvList li').length === 2", "설비 찾기 창");
+    const rows = await evaluate(`[...document.querySelectorAll("#rvList li")].map((li) => { const c = li.querySelector("input");
+      return [c.value, c.checked, c.disabled, li.textContent.includes("PDF 23쪽")]; })`);
+    if (JSON.stringify(rows[0]) !== '["f1",true,false,true]' || !rows[1][2]) throw new Error("찾은 곳: " + JSON.stringify(rows));
+    await until("[...document.querySelectorAll('#rvList img, #rvPairs img')].every((i) => i.naturalWidth > 0)", "캡처 그림");
+    if (await evaluate("document.getElementById('rvPreview').hidden || document.querySelectorAll('#rvPairs .pair img').length !== 2"))
+      throw new Error("고치기 전후 그림이 없습니다");
+    if (!(await evaluate("document.getElementById('rvVersion').value.endsWith('설비 검토')"))) throw new Error("새 버전 이름");
+    await evaluate("document.getElementById('rvVersion').value = 'v5 설비 검토'; document.getElementById('rvAdopt').click(); 0");
+    await until("!document.getElementById('reviewDlg').open", "새 버전 등록");
+    await until(`S.plans.length === ${n0 + 1}`, "버전 목록");
+    return await evaluate("S.plans[S.plans.length - 1].version");
+  });
+
+  // PPT 내보내기: 설치 위치도·HW 구성도 도구 줄에 단추가 있고, 도면·범례 슬라이드가 든 PPT 를 받는다.
+  await check("ppt_export", async () => {
+    const n = await evaluate("document.querySelectorAll('.pptBtn').length");
+    if (n !== 2) throw new Error("PPT 단추 수: " + n);
+    const r = await evaluate("postJson('/api/export/pptx', {})");
+    if (!r.ok || !r.slides.includes("범례")) throw new Error("PPT 내보내기: " + JSON.stringify(r));
+    const res = await fetch(new URL("/out/" + encodeURIComponent(r.file) + "?download=1", url));
+    const body = new Uint8Array(await res.arrayBuffer());
+    if (!res.ok || body[0] !== 0x50 || body[1] !== 0x4b) throw new Error("PPT 내려받기: " + res.status);
+    return r.slides.join(", ");
+  });
+
+  if (shotPath) {   // 눈으로 확인할 화면 그림: 설비 하나를 선택하고 조금 확대한 상태
+    const c = await center('[data-item="4"]');
+    await mouse("mousePressed", c[0], c[1]);
+    await mouse("mouseReleased", c[0], c[1], { buttons: 0 });
+    await mouse("mouseWheel", c[0], c[1], { button: "none", buttons: 0, deltaX: 0, deltaY: -200 });
+    await sleep(300);
+    writeFileSync(shotPath, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+  }
+
+  // 데이터 수집 구성: 창에서 그룹을 만들어 저장한다. 데이터 집계(2.7.1) 보기는 없앴다(이전 자료의 그룹 지정은 저장할 때 빠진다).
+  await check("collection_dialog_without_collect_view", async () => {
+    const val = (id, v) => evaluate(`(() => { const e = document.getElementById("${id}"); e.value = ${JSON.stringify(v)};
+      e.dispatchEvent(new Event("change", { bubbles: true })); e.dispatchEvent(new Event("input", { bubbles: true })); return 0; })()`);
+    await evaluate(`S.layout.items = [{ eq: "data_collector", kind: "new", x: 584, y: 300 }, { eq: "texture_analyzer", kind: "new", x: 650, y: 300 },
+      { eq: "tablet_pc", kind: "new", x: 300, y: 300 }]; selected = null; changed(); 0`);
+    await evaluate("document.getElementById('colBtn').click(); 0");
+    await until("document.getElementById('colDlg').open", "데이터 수집 구성 창");
+    if (!(await evaluate("document.getElementById('colGroups').textContent.includes('수집 그룹이 없습니다')"))) throw new Error("빈 구성 안내가 없습니다");
+    await evaluate("document.getElementById('colAdd').click(); 0");
+    if (await evaluate("document.getElementById('colForm').hidden")) throw new Error("그룹 입력 칸이 열리지 않았습니다");
+    await val("cgCollector", "data_collector");
+    await val("cgProcess", "침지");
+    await val("cgStandard", "OPC-UA");
+    await val("cgData", "경도\n응집성");
+    await evaluate(`document.querySelector('#cgTargets input[value="texture_analyzer"]').click(); 0`);
+    // 집계 장치를 대상으로도 고르면 받지 않는다
+    await evaluate(`document.querySelector('#cgTargets input[value="data_collector"]').click(); document.getElementById('cgApply').click(); 0`);
+    if (!(await evaluate("document.getElementById('cgMsg').textContent.includes('대상 설비로 고를 수 없습니다')"))) throw new Error("집계 장치를 대상으로 받았습니다");
+    await evaluate(`document.querySelector('#cgTargets input[value="data_collector"]').click(); document.getElementById('cgApply').click(); 0`);
+    const row = await evaluate("document.getElementById('colGroups').textContent");
+    if (!row.includes("침지 · 식품 물성 측정기 ← 데이터 수집장치(신규)")) throw new Error("그룹 목록: " + row);
+    await val("colOfficeFree", "Mobile");
+    await shot("_collection");
+    await evaluate("document.getElementById('colSave').click(); 0");
+    await until("!document.getElementById('colDlg').open && S.collection.groups.length === 1", "데이터 수집 구성 저장");
+    const saved = (await (await fetch(new URL("/api/state", url))).json()).collection;
+    const g = saved.groups[0];
+    if (g.id !== "g1" || g.collector !== "data_collector" || g.standard !== "OPC-UA" || JSON.stringify(g.targets) !== '["texture_analyzer"]'
+        || JSON.stringify(g.data) !== '["경도","응집성"]' || JSON.stringify(saved.office) !== '["Mobile"]') throw new Error("저장된 구성: " + JSON.stringify(saved));
+    // 데이터 집계(2.7.1) 보기는 없앴다: 보기 선택, 수집 그룹 지정, 상위 시스템 상자 요소가 없다
+    await evaluate("selectItems([0, 1]); 0");
+    if (await evaluate("!!document.getElementById('itemGroup') || !!document.getElementById('elOnly') || !!document.getElementById('view') || [...document.getElementById('addEl').options].some((o) => o.value === 'system')"))
+      throw new Error("데이터 집계 보기의 기능이 남아 있습니다");
+    // 이전 화면이 보낸 수집 그룹·상위 시스템 상자는 거부하지 않고 빼고 저장한다
+    const old = await (await fetch(new URL("/api/layout", url), { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ zones: [], items: [{ eq: "data_collector", kind: "new", x: 584, y: 300, group: "g1" }],
+        elements: [{ type: "system", x: 0, y: 0, size: 12 }, { type: "text", x: 0, y: -40, size: 20, text: "제목", only: "layout" }] }) })).json();
+    const lay = await serverLayout();
+    if (!old.ok || "group" in lay.items[0] || lay.elements.length !== 1 || "only" in lay.elements[0]) throw new Error("이전 자료 저장: " + JSON.stringify([old, lay]));
+    const r = await (await fetch(new URL("/api/render", url), { method: "POST" })).json();
+    if (!r.ok || !r.file.endsWith("layout.png")) throw new Error("설치 위치도 그림: " + JSON.stringify(r));
+    const hw = await fetch(new URL("/img/hw", url));
+    if (hw.status !== 200 || hw.headers.get("content-type") !== "image/png") throw new Error("HW 구성도 미리 보기: " + hw.status);
+  });
+
+  // 왼쪽 "HW 구성도"를 누르면 가운데가 HW 구성도 작업판이 된다. 상자를 끌면 위치가 저장되고 실행 취소·자동 배치로 되돌린다.
+  await check("hw_board_drag_undo_auto", async () => {
+    await evaluate(`document.querySelector('#hwList li').click(); 0`);
+    await until("board === 'hw' && HW && HW.boxes.some((b) => b.id === 'group:g1/collector') && document.getElementById('hwImg').naturalWidth > 0", "HW 구성도 작업판");
+    if (!(await evaluate("!document.getElementById('hwStage').hidden && document.getElementById('stage').hidden && document.getElementById('layTools').hidden && document.getElementById('boardName').textContent.includes('HW')")))
+      throw new Error("작업판 전환");
+    await shot("_hw");
+    // 확대·축소는 설치 위치도와 같은 오른쪽 아래 단추를 쓰고, 배율은 작업판마다 따로 기억한다
+    const w0 = await evaluate("document.getElementById('hwCanvas').offsetWidth");
+    await evaluate("document.getElementById('zoomIn').click(); 0");
+    if (!(await evaluate(`!document.getElementById('zoom').hidden && document.getElementById('hwCanvas').offsetWidth > ${w0} && document.getElementById('zoomReset').textContent === '125%'`)))
+      throw new Error("HW 구성도 확대");
+    await evaluate("document.getElementById('zoomReset').click(); 0");
+    if (await evaluate("document.getElementById('hwCanvas').offsetWidth") !== w0) throw new Error("HW 구성도 배율 되돌리기");
+    // 가운데 두기(2026-11-23 사용자 요청): 작업판보다 작으면 가로·세로 가운데, 크면 위·왼쪽이 잘리지 않고 끝까지 스크롤된다
+    const hwGeo = () => evaluate(`(() => { const st = document.getElementById("hwStage"), s = st.getBoundingClientRect(), v = document.getElementById("hwCanvas").getBoundingClientRect();
+      return { dx: (v.left + v.width / 2) - (s.left + st.clientWidth / 2), dy: (v.top + v.height / 2) - (s.top + st.clientHeight / 2),
+        left: v.left - s.left + st.scrollLeft, top: v.top - s.top + st.scrollTop, sw: st.scrollWidth, sh: st.scrollHeight, vw: v.width, vh: v.height }; })()`);
+    await evaluate("setHwZoom(0.5); 0");
+    const small = await hwGeo();
+    if (Math.abs(small.dx) > 2 || Math.abs(small.dy) > 2) throw new Error("HW 구성도가 가운데가 아닙니다: " + JSON.stringify(small));
+    await evaluate(`setHwZoom(3); const st = document.getElementById("hwStage"); st.scrollLeft = 0; st.scrollTop = 0; 0`);
+    const large = await hwGeo();
+    if (Math.abs(large.left) > 1 || Math.abs(large.top) > 1 || large.sw < large.vw || large.sh < large.vh) throw new Error("확대한 HW 구성도가 잘립니다: " + JSON.stringify(large));
+    await evaluate("setHwZoom(1); 0");
+    const c = await center('#hwSvg rect[data-hw="group:g1/collector"]');
+    await dragMouse(c, [c[0] + 60, c[1] + 40]);
+    await until("(HW.boxes.find((b) => b.id === 'group:g1/collector').offset || {}).dx > 0", "상자 옮기기 저장");
+    const moved = await evaluate("HW.boxes.find((b) => b.id === 'group:g1/collector').offset");
+    if (!(moved.dy > 0)) throw new Error("옮긴 거리: " + JSON.stringify(moved));
+    await ctrlKey("KeyZ", "z", 90);
+    await until("!HW.boxes.find((b) => b.id === 'group:g1/collector').offset", "실행 취소");
+    await ctrlKey("KeyY", "y", 89);
+    await until("!!HW.boxes.find((b) => b.id === 'group:g1/collector').offset", "다시 실행");
+    await evaluate("document.getElementById('hwAutoAll').click(); 0");
+    await until("HW.boxes.every((b) => !b.offset)", "전체 자동 정렬");
+    const r = await (await fetch(new URL("/api/hw/render", url), { method: "POST" })).json();
+    if (!r.ok || !r.file.endsWith("hw.png")) throw new Error("HW 구성도 그림: " + JSON.stringify(r));
+    await evaluate(`document.querySelector('#drList li').click(); 0`);
+    await until("board === 'layout' && !document.getElementById('stage').hidden && document.getElementById('hwStage').hidden", "설치 위치도로 돌아가기");
+    if (await evaluate("document.getElementById('zoomReset').textContent") !== (await evaluate("Math.round(zoom * 100)")) + "%") throw new Error("설치 위치도 배율 표시");
+  });
+
+  // 범례 창: 번호 순서를 바꾸면 고객사 전체의 번호(목록·도면·범례)가 바뀌고, 도면에 배치된 설비는 범례에서 뺄 수 없다.
+  await check("legend_numbering_dialog", async () => {
+    await evaluate("document.getElementById('lgBtn').click(); 0");
+    await until("document.getElementById('legendDlg').open && document.getElementById('lgPreview').naturalWidth > 0", "범례 창과 미리 보기");
+    const first = await evaluate("lgEdit.order.filter((id) => lgEdit.in_legend[id]).slice(0, 2)");
+    await evaluate("document.querySelector('#lgList li button:last-child').click(); 0");          // 첫 설비를 한 칸 뒤로
+    if (JSON.stringify(await evaluate("lgEdit.order.slice(0, 2)")) !== JSON.stringify([first[1], first[0]])) throw new Error("순서 바꾸기");
+    await evaluate("document.getElementById('lgCols').value = '2'; document.getElementById('lgCols').dispatchEvent(new Event('input')); 0");
+    if (fixtures) await until("document.getElementById('lgDoc').naturalWidth > 0 && !document.getElementById('lgTake').disabled", "문서 범례 보기");
+    await shot("_legend");
+    await evaluate("document.getElementById('lgSave').click(); 0");
+    await until("!document.getElementById('legendDlg').open", "범례 저장");
+    const st = await (await fetch(new URL("/api/state", url))).json();
+    if (st.equipment[0].id !== first[1] || st.equipment[0].number !== 1 || st.legend_style.columns !== 2) throw new Error("저장된 범례: " + JSON.stringify([st.equipment[0], st.legend_style]));
+    if (await evaluate(`document.querySelector('#eqList .eq').dataset.eq`) !== first[1]) throw new Error("목록 순서가 번호를 따르지 않습니다");
+    // 도면에 배치된 설비를 범례에서 빼면 거부한다
+    const placed = await evaluate("S.layout.items[0].eq");
+    await evaluate("document.getElementById('lgBtn').click(); 0");
+    await until("document.getElementById('legendDlg').open", "범례 창");
+    await evaluate(`document.querySelector('#lgList li[data-id="${placed}"] input').click(); document.getElementById('lgSave').click(); 0`);
+    await until("document.getElementById('lgMsg').textContent.includes('도면에 배치된 설비')", "범례에서 빼기 거부");
+    await evaluate("document.getElementById('lgClose').click(); 0");
+  });
+
+  // 왼쪽 목록 접고 펴기: 머리글을 누르면 목록을 접고 개수를 보이며, 머리글의 단추(등록·추가)를 누르면 다시 편다.
+  await check("workspace_fold_sections", async () => {
+    const head = (list) => `document.querySelector('#wsBox h2[data-fold="${list}"]')`;
+    for (const list of ["coList", "planList", "drList"]) {
+      await evaluate(`${head(list)}.querySelector(".fold").click(); 0`);
+      const st = await evaluate(`[${head(list)}.classList.contains("folded"), document.getElementById("${list}").hidden,
+        getComputedStyle(${head(list)}.querySelector(".cnt")).display, ${head(list)}.querySelector(".cnt").textContent]`);
+      if (!st[0] || !st[1] || st[2] === "none" || !/^\(\d+\)$/.test(st[3])) throw new Error(list + " 접기: " + JSON.stringify(st));
+    }
+    if (JSON.stringify(await evaluate(`JSON.parse(localStorage.getItem("bpa.fold"))`)) !== '{"coList":true,"planList":true,"drList":true}') throw new Error("접은 상태를 기억하지 않습니다");
+    if ((await evaluate(`document.querySelector('#drList').offsetHeight`)) !== 0) throw new Error("접은 도면 목록이 보입니다");
+    await evaluate(`${head("planList")}.querySelector(".fold").click(); 0`);
+    if (await evaluate(`document.getElementById("planList").hidden`)) throw new Error("사업계획서 펴기");
+    await evaluate(`document.getElementById("coAdd").click(); 0`);                 // 단추를 누르면 접힌 목록을 편다
+    await until(`document.getElementById("coDlg").open`, "고객사 등록 창");
+    await evaluate(`document.getElementById("coDlg").close(); 0`);
+    if (await evaluate(`document.getElementById("coList").hidden || ${head("coList")}.classList.contains("folded")`)) throw new Error("단추를 눌러도 펴지지 않습니다");
+    await evaluate(`${head("drList")}.querySelector(".fold").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); 0`);
+    if (await evaluate(`document.getElementById("drList").hidden`)) throw new Error("Enter 로 펴기");
+  });
+
+  // 파일 끌어 놓기: 왼쪽 목록에 놓으면 등록·추가 창이 그 파일을 고른 채로 열리고, 형식이 다르면 알린다.
+  // 설비 정보 창에 그림을 놓으면 바로 올라가고, 놓을 수 없는 곳에 놓아도 브라우저가 파일을 열지 않는다.
+  await check("file_drag_and_drop", async () => {
+    await evaluate(`window.dropFile = (sel, name, body) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([body || "x"], name));
+      const el = typeof sel === "string" ? document.querySelector(sel) : sel;
+      el.dispatchEvent(new DragEvent("dragenter", { dataTransfer: dt, bubbles: true, cancelable: true }));
+      const hot = el.closest(".dropping") !== null || el.classList.contains("dropping");
+      const ev = new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true });
+      el.dispatchEvent(ev);
+      return { hot, prevented: ev.defaultPrevented, left: !!document.querySelector(".dropping") };
+    }; 0`);
+    let r = await evaluate(`dropFile("#planList", "memo.txt")`);
+    if (!r.hot || !r.prevented || r.left) throw new Error("사업계획서 목록 끌어 놓기 표시: " + JSON.stringify(r));
+    if (await evaluate(`document.getElementById("planDlg").open`) || !(await evaluate(`document.getElementById("status").textContent`)).includes(".hwpx, .hwp 파일만"))
+      throw new Error("다른 형식 파일을 알리지 않았습니다");
+    await evaluate(`dropFile("#planList", "계획서.HWPX")`);
+    if (!(await evaluate(`document.getElementById("planDlg").open && document.getElementById("planTitle").textContent === "사업계획서 등록" && document.getElementById("planFile").files[0].name === "계획서.HWPX"`)))
+      throw new Error("사업계획서 등록 창에 파일이 고르지지 않았습니다");
+    await evaluate(`dropFile("#planDlg", "a.png")`);
+    if (!(await evaluate(`document.getElementById("planMsg").textContent.includes("파일만") && document.getElementById("planFile").files[0].name === "계획서.HWPX"`))) throw new Error("창에 다른 형식을 놓았을 때");
+    await evaluate(`document.getElementById("planDlg").close(); 0`);
+    await evaluate(`dropFile('#wsBox h2[data-fold="drList"]', "2층.pdf")`);
+    if (!(await evaluate(`document.getElementById("drDlg").open && document.getElementById("drFile").files[0].name === "2층.pdf" && !document.getElementById("drDropHint").hidden`)))
+      throw new Error("도면 추가 창에 파일이 고르지지 않았습니다");
+    await evaluate(`dropFile("#drDlg", "3층.jpg")`);
+    if ((await evaluate(`document.getElementById("drFile").files[0].name`)) !== "3층.jpg") throw new Error("도면 추가 창에 놓은 파일");
+    await evaluate(`document.getElementById("drDlg").close(); 0`);
+    r = await evaluate(`dropFile("#tools", "a.png")`);                       // 놓을 수 없는 곳: 막기만 하고 아무것도 열지 않는다
+    if (!r.prevented || r.hot || (await evaluate(`!!document.querySelector("dialog[open]")`))) throw new Error("놓을 수 없는 곳: " + JSON.stringify(r));
+    const id = await evaluate("S.equipment[0].id");
+    await evaluate(`openEquipment("${id}"); 0`);
+    await evaluate(`(async () => { const c = document.createElement("canvas"); c.width = c.height = 2;
+      const b = await new Promise((ok) => c.toBlob(ok, "image/png")); dropFile("#eqDlg", "끌어 놓은 그림.png", b); })()`);
+    await until(`document.getElementById("eqMsg").textContent === "그림을 바꿨습니다." && S.equipment.find((e) => e.id === "${id}").has_image`, "설비 그림 끌어 놓기");
+    await evaluate(`document.getElementById("eqDlg").close(); 0`);
+  });
+
+  // 회귀(2026-11-20): 한도를 넘는 파일을 보내면 서버가 연결을 끊어 "서버에 연결하지 못했습니다"로만 보였다.
+  // 화면이 보내기 전에 서버가 알려 준 한도(max_upload)로 확인해 크기를 알린다. 한도를 작게 바꿔 시험한다.
+  await check("upload_size_limit", async () => {
+    if ((await evaluate("S.max_upload")) !== 500 * 1024 * 1024) throw new Error("서버가 한도를 알려 주지 않습니다");
+    const plans = await evaluate("S.plans.length");
+    await evaluate(`(() => { S.max_upload = 10; openPlan(null);
+      const dt = new DataTransfer(); dt.items.add(new File(["0123456789ABCDEFGHIJ"], "큰 문서.hwp")); document.getElementById("planFile").files = dt.files;
+      document.getElementById("planVer").value = "한도 시험"; document.getElementById("planOk").click(); })(); 0`);
+    await sleep(300);
+    const msg = await evaluate(`document.getElementById("planMsg").textContent`);
+    if (!msg.includes("파일이 너무 큽니다") || msg.includes("연결하지 못했습니다")) throw new Error("사업계획서 한도 안내: " + msg);
+    if (!(await evaluate(`document.getElementById("planDlg").open`)) || (await evaluate("S.plans.length")) !== plans) throw new Error("한도를 넘는 파일을 보냈습니다");
+    await evaluate(`document.getElementById("planDlg").close(); openDrawing(null);
+      const dt = new DataTransfer(); dt.items.add(new File(["0123456789ABCDEFGHIJ"], "큰 도면.png")); document.getElementById("drFile").files = dt.files;
+      document.getElementById("drOk").click(); 0`);
+    await until(`document.getElementById("drMsg").textContent.includes("파일이 너무 큽니다")`, "도면 한도 안내");
+    await evaluate(`document.getElementById("drDlg").close(); S.max_upload = ${500 * 1024 * 1024}; 0`);
+  });
+
+  // 설비 번호 고치기: 목록 카드의 번호를 눌러 새 번호를 넣으면 그 자리로 옮기고 나머지는 밀린다. 범위 밖 번호는 알리고, Esc 는 취소한다.
+  await check("equipment_number_edit", async () => {
+    const before = await evaluate(`S.equipment.filter((e) => e.number != null).map((e) => e.id)`);
+    if (before.length < 3) throw new Error("번호 있는 설비가 3개보다 적습니다");
+    const id = before[2];
+    const type = (v, key) => evaluate(`(() => { const no = document.querySelector('#eqList .eq[data-eq="${id}"] .no');
+      no.click(); const inp = no.querySelector("input"); if (!inp) return false;
+      inp.value = ${JSON.stringify(v)}; inp.dispatchEvent(new KeyboardEvent("keydown", { key: "${key}", bubbles: true })); return true; })()`);
+    if (await evaluate(`document.getElementById("eqDlg").open`)) throw new Error("번호를 누르면 설비 정보 창이 열리면 안 됩니다");
+    if (!(await type("1", "Escape"))) throw new Error("번호 입력 칸이 열리지 않습니다");
+    if (JSON.stringify(await evaluate(`S.equipment.filter((e) => e.number != null).map((e) => e.id)`)) !== JSON.stringify(before)) throw new Error("Esc 로 취소되지 않았습니다");
+    await type(String(before.length + 5), "Enter");
+    if (!(await evaluate(`document.getElementById("status").textContent`)).includes("1부터 " + before.length + "까지")) throw new Error("범위 밖 번호를 알리지 않았습니다");
+    if (await evaluate(`document.getElementById("eqDlg").open`)) throw new Error("설비 정보 창이 열렸습니다");
+    await type("1", "Enter");
+    const want = [id, before[0], before[1], ...before.slice(3)];
+    await until(`JSON.stringify(S.equipment.filter((e) => e.number != null).map((e) => e.id)) === ${JSON.stringify(JSON.stringify(want))}`, "번호 바꾸기");
+    if ((await evaluate(`S.equipment[0].number`)) !== 1 || (await evaluate(`document.querySelector('#eqList .eq .no').textContent`)) !== "1") throw new Error("목록 맨 앞 번호");
+    if (JSON.stringify(await evaluate(`S.legend_all.filter((x) => x.number != null).sort((a, b) => a.number - b.number).map((x) => x.id)`)) !== JSON.stringify(want)) throw new Error("범례 순서에 반영되지 않았습니다");
+  });
+
+  // 지시선 병합: 번호+사진 방식에서 나란히 겹친 같은 색 지시선 둘을 골라 "지시선 병합"을 누르면 한 줄 위로 옮겨지고,
+  // 점선 무늬가 도면 좌표에 맞춰져 겹친 토막이 한 줄로 그려진다. 겹치지 않으면 알린다. 실행 취소로 되돌린다.
+  await check("leader_merge", async () => {
+    const before = await evaluate(`JSON.stringify({ items: S.layout.items, style: S.layout.style || null })`);
+    const pair = await evaluate(`(() => { const its = S.layout.items; for (let i = 0; i < its.length; i++) for (let j = i + 1; j < its.length; j++)
+      if (its[i].kind === its[j].kind) return [i, j]; return null; })()`);
+    if (!pair) throw new Error("같은 구분의 설비 둘이 없습니다");
+    const [a, b] = pair;
+    const setStyle = (v) => evaluate(`(() => { const s = document.getElementById("style"); s.value = "${v}"; s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    await setStyle("card");
+    const btn = (label) => evaluate(`(() => { const b = [...document.querySelectorAll("#sel button")].find((x) => x.textContent === "${label}"); if (b) b.click(); return !!b; })()`);
+    // 멀리 떨어진 두 지시선: 병합할 것이 없다고 알린다
+    await evaluate(`(() => { const [A, B] = [S.layout.items[${a}], S.layout.items[${b}]];
+      Object.assign(A, { x: 100, y: 400, cx: 100, cy: 200 }); Object.assign(B, { x: 600, y: 420, cx: 600, cy: 150 });
+      delete A.bends; delete B.bends; changed(); selectItems([${a}, ${b}]); })(); 0`);
+    if (!(await btn("지시선 병합"))) throw new Error("지시선 병합 단추가 없습니다");
+    if (!(await evaluate(`document.getElementById("status").textContent`)).includes("겹친 지시선이 없습니다")) throw new Error("겹치지 않을 때 알림");
+    // 나란히 겹친 두 지시선(x 300 과 310): 한 줄(x 300)로 옮긴다
+    await evaluate(`(() => { const [A, B] = [S.layout.items[${a}], S.layout.items[${b}]];
+      Object.assign(A, { x: 300, y: 400, cx: 300, cy: 200 }); Object.assign(B, { x: 310, y: 420, cx: 310, cy: 150 });
+      changed(); selectItems([${a}, ${b}]); })(); 0`);
+    await btn("지시선 병합");
+    const B = await evaluate(`JSON.parse(JSON.stringify(S.layout.items[${b}]))`);
+    if (JSON.stringify(B.bends) !== "[[300,150],[300,420]]" || B.cx !== 310 || B.x !== 310) throw new Error("병합한 지시선: " + JSON.stringify(B));
+    if (!(await evaluate(`document.getElementById("status").textContent`)).includes("1곳을 한 줄로 병합")) throw new Error("병합 알림");
+    // 두 선의 세로 토막이 같은 x 이고, 점선 무늬가 도면 좌표에 맞춰져 있다
+    const lines = await evaluate(`[${a}, ${b}].flatMap((i) => [...itemNodes[i].line.querySelectorAll("line")].map((l) =>
+      [l.x1.baseVal.value, l.y1.baseVal.value, l.x2.baseVal.value, l.y2.baseVal.value, Number(l.getAttribute("stroke-dashoffset")), 9 * itemNodes[i].u]))`);
+    const vert = lines.filter(([x1, , x2]) => x1 === x2 && x1 === 300);
+    if (vert.length !== 2) throw new Error("x 300 의 세로 토막: " + JSON.stringify(lines));
+    for (const [, y1, , , off, P] of vert) if (Math.abs(off - (((y1 % P) + P) % P)) > 1e-6) throw new Error("점선 무늬가 좌표에 맞지 않습니다: " + JSON.stringify(vert));
+    await until("document.getElementById('status').textContent === '저장됨' && !unsaved", "병합 저장");
+    if (JSON.stringify((await serverLayout()).items[b].bends) !== "[[300,150],[300,420]]") throw new Error("병합이 저장되지 않았습니다");
+    await evaluate("undo(); 0");
+    if ((await evaluate(`S.layout.items[${b}].bends`)) != null) throw new Error("실행 취소");
+    // 뒷정리: 처음 배치와 표시 방식으로 되돌린다
+    await evaluate(`(() => { const o = JSON.parse(${JSON.stringify(before)}); S.layout.items = o.items; selected = null; changed(); })(); 0`);
+    await setStyle(JSON.parse(before).style || "dot");
+    await until("document.getElementById('status').textContent === '저장됨' && !unsaved", "뒷정리 저장");
+  });
+
+  // 지시선 누르기: 번호+사진 방식에서 지시선(카드 밖, 점선 틈이나 선 옆 몇 픽셀 포함)을 누르면 카드를 누른 것과 같이 그 설비를 고르고,
+  // Shift 로 더하며, 끌면 카드가 옮겨진다. 실제 마우스 입력으로 누를 자리를 확인한다.
+  await check("leader_click_selects_item", async () => {
+    const before = await evaluate(`JSON.stringify({ items: S.layout.items, style: S.layout.style || null })`);
+    const setStyle = (v) => evaluate(`(() => { const s = document.getElementById("style"); s.value = "${v}"; s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    await setStyle("card");
+    await evaluate(`(() => { const [A, B] = [S.layout.items[0], S.layout.items[1]];
+      Object.assign(A, { x: 300, y: 600, cx: 300, cy: 150 }); Object.assign(B, { x: 700, y: 600, cx: 700, cy: 150 });
+      delete A.bends; delete B.bends; selected = null; changed(); })(); 0`);
+    const scr = (x, y) => evaluate(`(() => { const q = svg.createSVGPoint(); q.x = ${x}; q.y = ${y}; const r = q.matrixTransform(svg.getScreenCTM()); return [r.x, r.y]; })()`);
+    const press = async ([x, y], modifiers = 0) => { await mouse("mouseMoved", x, y, { button: "none", buttons: 0 }); await mouse("mousePressed", x, y, { modifiers });
+      await mouse("mouseReleased", x, y, { buttons: 0, modifiers }); };
+    const off = await evaluate("2 / svg.getScreenCTM().a");                 // 선 옆 화면 2픽셀(도면 좌표)
+    await press(await scr(300 + off, 420));
+    if (JSON.stringify(await evaluate("selItems()")) !== "[0]") throw new Error("지시선을 눌러 고르지 못했습니다: " + JSON.stringify(await evaluate("selItems()")));
+    await press(await scr(700, 430), SHIFT);
+    if (JSON.stringify(await evaluate("selItems()")) !== "[0,1]") throw new Error("Shift 로 지시선을 눌러 더하지 못했습니다");
+    await key("Escape", "Escape", 27);
+    const from = await scr(300, 420);
+    await dragMouse(from, [from[0] + 40, from[1]]);
+    const A = await item(0);
+    if (!(A.cx > 300 && A.x === 300 && A.y === 600)) throw new Error("지시선을 끌어 카드를 옮기지 못했습니다: " + JSON.stringify(A));
+    // 뒷정리: 처음 배치와 표시 방식으로 되돌린다
+    await evaluate(`(() => { const o = JSON.parse(${JSON.stringify(before)}); S.layout.items = o.items; selected = null; changed(); })(); 0`);
+    await setStyle(JSON.parse(before).style || "dot");
+    await until("document.getElementById('status').textContent === '저장됨' && !unsaved", "뒷정리 저장");
+  });
+
+  // 창 옮기기(2026-11-23 사용자 요청): 모든 창의 머리글을 실제 마우스로 끌면 창이 같은 거리만큼 움직이고, 머리글은 화면 밖으로
+  // 나가지 않으며, 닫았다 다시 열면 가운데에 뜬다. 머리글이 아닌 곳을 끌면 움직이지 않는다.
+  await check("dialog_drag_by_header", async () => {
+    if (!(await evaluate(`[...document.querySelectorAll("dialog")].every((d) => d.querySelector(":scope > h2.dlgHead"))`)))
+      throw new Error("머리글을 끌 수 없는 창이 있습니다");
+    const rect = () => evaluate(`(() => { const r = document.getElementById("colorDlg").getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; })()`);
+    await evaluate(`document.getElementById("colorBtn").click(); 0`);
+    await until(`document.getElementById("colorDlg").open`, "설비 색상 창");
+    const r0 = await rect();
+    const h = await evaluate(`(() => { const r = document.querySelector("#colorDlg > h2").getBoundingClientRect(); return [r.left + 40, r.top + r.height / 2]; })()`);
+    await dragMouse(h, [h[0] + 120, h[1] + 80]);
+    const r1 = await rect();
+    if (Math.abs(r1[0] - r0[0] - 120) > 1 || Math.abs(r1[1] - r0[1] - 80) > 1) throw new Error("창이 끈 만큼 움직이지 않았습니다: " + JSON.stringify([r0, r1]));
+    const h1 = [h[0] + 120, h[1] + 80];
+    await dragMouse(h1, [h1[0], -500]);
+    if ((await rect())[1] !== 0) throw new Error("머리글이 화면 위로 나갔습니다: " + JSON.stringify(await rect()));
+    const body = await evaluate(`(() => { const r = document.getElementById("colorDlg").getBoundingClientRect(); return [r.left + r.width / 2, r.bottom - 20]; })()`);
+    const before = await rect();
+    await dragMouse(body, [body[0] + 100, body[1] - 100]);
+    if (JSON.stringify(await rect()) !== JSON.stringify(before)) throw new Error("머리글이 아닌 곳을 끌었는데 움직였습니다");
+    await evaluate(`document.getElementById("colorClose").click(); 0`);
+    await evaluate(`document.getElementById("colorBtn").click(); 0`);
+    await until(`document.getElementById("colorDlg").open`, "설비 색상 창 다시 열기");
+    if (JSON.stringify(await rect()) !== JSON.stringify(r0)) throw new Error("다시 열었을 때 가운데가 아닙니다: " + JSON.stringify([r0, await rect()]));
+    await evaluate(`document.getElementById("colorClose").click(); 0`);
+  });
+
+  // 도면 가운데 두기(2026-11-23 사용자 요청): 작업판보다 작으면 가로·세로 가운데에 있고, 확대해 커지면 위·왼쪽이 잘리지 않고
+  // 스크롤로 끝까지 볼 수 있다(전에는 세로가 늘 위에 붙어 있었다).
+  await check("stage_centered", async () => {
+    const zoom0 = await evaluate("zoom");
+    const geo = () => evaluate(`(() => { const s = stage.getBoundingClientRect(), v = svg.getBoundingClientRect();
+      return { dx: (v.left + v.width / 2) - (s.left + stage.clientWidth / 2), dy: (v.top + v.height / 2) - (s.top + stage.clientHeight / 2),
+        left: v.left - s.left + stage.scrollLeft, top: v.top - s.top + stage.scrollTop, sw: stage.scrollWidth, sh: stage.scrollHeight,
+        vw: v.width, vh: v.height }; })()`);
+    for (const z of [0.5, 1]) {
+      await evaluate(`setZoom(${z}); 0`);
+      const g = await geo();
+      if (Math.abs(g.dx) > 2 || Math.abs(g.dy) > 2) throw new Error(`배율 ${z}: 가운데가 아닙니다 ` + JSON.stringify(g));
+    }
+    await evaluate("setZoom(3); stage.scrollLeft = 0; stage.scrollTop = 0; 0");
+    const big = await geo();
+    if (Math.abs(big.left) > 1 || Math.abs(big.top) > 1) throw new Error("확대했을 때 위·왼쪽이 잘립니다: " + JSON.stringify(big));
+    if (big.sw < big.vw || big.sh < big.vh) throw new Error("확대했을 때 끝까지 스크롤되지 않습니다: " + JSON.stringify(big));
+    await evaluate(`setZoom(${zoom0}); 0`);
+  });
+
+  // 지시선 모양: 번호+사진 방식에서만 "지시선 점선/직선" 고르기가 보이고, 직선을 고르면 화면의 지시선이 끊김 없는 선이 되며
+  // 저장되고 실행 취소로 되돌아간다.
+  await check("leader_shape_select", async () => {
+    const before = await evaluate(`JSON.stringify({ items: S.layout.items, style: S.layout.style || null, leader: S.layout.leader || null })`);
+    const pick = (id, v) => evaluate(`(() => { const s = document.getElementById("${id}"); s.value = "${v}"; s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    await pick("style", "dot");
+    if (!(await evaluate(`document.getElementById("leader").hidden`))) throw new Error("번호 표시 방식에서 지시선 모양이 보입니다");
+    await pick("style", "card");
+    if (await evaluate(`document.getElementById("leader").hidden`)) throw new Error("번호+사진 방식에서 지시선 모양이 보이지 않습니다");
+    const dash = () => evaluate(`(() => { const n = itemNodes.find((n) => n && n.line); return n ? n.line.getAttribute("stroke-dasharray") : null; })()`);
+    if ((await dash()) === "none" || (await dash()) == null) throw new Error("기본 지시선이 점선이 아닙니다: " + await dash());
+    await pick("leader", "solid");
+    if ((await dash()) !== "none") throw new Error("직선을 골랐는데 점선입니다");
+    await until("document.getElementById('status').textContent === '저장됨' && !unsaved", "지시선 모양 저장");
+    if ((await serverLayout()).leader !== "solid") throw new Error("지시선 모양이 저장되지 않았습니다");
+    await evaluate("undo(); 0");
+    if ((await dash()) === "none" || (await evaluate(`document.getElementById("leader").value`)) !== "dash") throw new Error("실행 취소로 점선이 되지 않았습니다");
+    // 뒷정리
+    await evaluate(`(() => { const o = JSON.parse(${JSON.stringify(before)}); S.layout.items = o.items; S.layout.leader = o.leader || undefined; selected = null; changed(); })(); 0`);
+    await pick("style", JSON.parse(before).style || "dot");
+    await until("document.getElementById('status').textContent === '저장됨' && !unsaved", "뒷정리 저장");
+  });
+
+  // 맞춰 붙이기: 카드를 다른 카드 가까이(화면 6픽셀 어긋남) 끌어 0.5초 누르고 있으면 가운데가 정확히 맞고 안내선이 보인다.
+  // 곧바로 놓으면 맞추지 않는다. 선 토막도 다른 지시선의 줄에 맞는다.
+  await check("dwell_snap_align", async () => {
+    const before = await evaluate(`JSON.stringify({ items: S.layout.items, style: S.layout.style || null })`);
+    const setStyle = (v) => evaluate(`(() => { const s = document.getElementById("style"); s.value = "${v}"; s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    await setStyle("card");
+    // 다른 설비가 기준이 되지 않도록 두 설비만 남긴다(끝에 되돌린다)
+    const reset = () => evaluate(`(() => { S.layout.items = JSON.parse(${JSON.stringify(before)}).items.slice(0, 2); const [A, B] = S.layout.items;
+      Object.assign(A, { x: 300, y: 650, cx: 300, cy: 150 }); Object.assign(B, { x: 760, y: 650, cx: 560, cy: 420 });
+      delete A.bends; delete B.bends; selected = null; changed(); })(); 0`);
+    await reset();
+    const scr = (x, y) => evaluate(`(() => { const q = svg.createSVGPoint(); q.x = ${x}; q.y = ${y}; const r = q.matrixTransform(svg.getScreenCTM()); return [r.x, r.y]; })()`);
+    const px = await evaluate("1 / svg.getScreenCTM().a");                  // 화면 1픽셀(도면 좌표)
+    const hold = async (from, to, ms) => {
+      await mouse("mouseMoved", from[0], from[1], { button: "none", buttons: 0 });
+      await mouse("mousePressed", from[0], from[1]);
+      for (let i = 1; i <= 8; i++) { await mouse("mouseMoved", from[0] + (to[0] - from[0]) * i / 8, from[1] + (to[1] - from[1]) * i / 8); await sleep(15); }
+      await sleep(ms);
+      const guides = await evaluate("guideLayer ? guideLayer.children.length : 0");
+      await mouse("mouseReleased", to[0], to[1], { buttons: 0 });
+      return guides;
+    };
+    // 카드 B 의 가운데를 A 의 세로줄(x 300)에서 6픽셀 옆으로 끈다. 곧바로 놓으면 그 자리, 0.5초 넘게 누르면 x 300 에 맞는다.
+    const from = await scr(560, 420), to = await scr(300 + 6 * px, 420);
+    await hold(from, to, 0);
+    const quick = await item(1);
+    if (Math.abs(quick.cx - (300 + 6 * px)) > px) throw new Error("곧바로 놓았는데 맞춰졌습니다: " + JSON.stringify(quick));
+    await reset();
+    const guides = await hold(from, to, 700);
+    const B = await item(1);
+    if (B.cx !== 300) throw new Error("0.5초 누르고 있어도 맞춰지지 않았습니다: " + JSON.stringify(B));
+    if (guides < 1) throw new Error("맞춘 기준 안내선이 보이지 않았습니다");
+    if (await evaluate("guideLayer !== null")) throw new Error("놓은 뒤에도 안내선이 남았습니다");
+    // 선 토막: B 의 가로 토막을 A 의 위치점 높이(y 650)에서 6픽셀 위로 끌어 누르고 있으면 y 650 에 맞는다.
+    await reset();
+    await evaluate(`selectItems([1]); 0`);
+    const seg = await evaluate(`(() => { const h = [...document.querySelectorAll("[data-seg]")].find((r) => r.getAttribute("style").includes("ns-resize"));
+      const b = h.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+    const segY = await evaluate(`(() => { const p = routeOf(S.layout.items[1]); for (let k = 0; k + 1 < p.length; k++) if (p[k][1] === p[k + 1][1] && p[k][0] !== p[k + 1][0]) return p[k][1]; })()`);
+    const target = await scr(0, 650 - 6 * px);
+    await hold(seg, [seg[0], seg[1] + (target[1] - (await scr(0, segY))[1])], 700);
+    const ys = await evaluate(`(() => { const p = routeOf(S.layout.items[1]); return p.filter((q, k) => k + 1 < p.length && q[1] === p[k + 1][1] && q[0] !== p[k + 1][0]).map((q) => q[1]); })()`);
+    if (!ys.includes(650)) throw new Error("선 토막이 y 650 에 맞지 않았습니다: " + JSON.stringify(ys) + " (처음 " + segY + ")");
+    // 뒷정리: 처음 배치와 표시 방식으로 되돌린다
+    await evaluate(`(() => { const o = JSON.parse(${JSON.stringify(before)}); S.layout.items = o.items; selected = null; changed(); })(); 0`);
+    await setStyle(JSON.parse(before).style || "dot");
+    await until("document.getElementById('status').textContent === '저장됨' && !unsaved", "뒷정리 저장");
+  });
+
+  // 왼쪽: 고객사 등록·전환, 사업계획서 버전 등록·수정·삭제·내려받기, 도면 추가·이름·순서·전환·삭제(수량은 모든 도면을 합친다).
+  if (fixtures) await check("workspace_companies_plans_drawings", async () => {
+    const click = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).click(); 0`);
+    const setVal = (id, v) => evaluate(`document.getElementById("${id}").value = ${JSON.stringify(v)}; 0`);
+    const setFile = async (sel, path) => {
+      const { root } = await send("DOM.getDocument");
+      const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: sel });
+      await send("DOM.setFileInputFiles", { nodeId, files: [path] });
+    };
+    const btnIn = (rowSel, label) => evaluate(`[...document.querySelector(${JSON.stringify(rowSel)}).querySelectorAll(".acts button")].find((b) => b.textContent === "${label}").click(); 0`);
+    const first = await evaluate("WS.current"), firstName = await evaluate("S.company");
+    if ((await evaluate("WS.companies.length")) !== 1 || !(await evaluate(`document.querySelector('#coList li.on').textContent`)).includes(firstName)) throw new Error("고객사 목록");
+    // 1) 사업계획서: 고객사 폴더의 .hwpx 가 버전으로 보이고, 새 버전을 등록·수정·내려받기·삭제할 수 있다.
+    if (!(await evaluate("S.plans.map((p) => p.version).join(',')")).includes("plan_v5")) throw new Error("기존 문서가 버전으로 보이지 않습니다");
+    await click("#planAdd");
+    await setVal("planVer", "v6.0"); await setVal("planNote", "시험 등록");
+    await setFile("#planFile", join(fixtures, "plan_v5.hwpx"));
+    await click("#planOk");
+    await until(`S.plans.some((p) => p.version === "v6.0" && p.status === "ready") && !document.getElementById("planDlg").open`, "사업계획서 등록");
+    const pid = await evaluate(`S.plans.find((p) => p.version === "v6.0").id`);
+    await btnIn(`#planList li[data-plan="${pid}"]`, "수정");
+    await setVal("planVer", "v6.1");
+    await click("#planOk");
+    await until(`S.plans.some((p) => p.id === "${pid}" && p.version === "v6.1")`, "사업계획서 수정");
+    const dl = await fetch(new URL("/plans/" + pid, url));
+    const head = new Uint8Array(await dl.arrayBuffer()).slice(0, 2);
+    if (!dl.ok || head[0] !== 0x50 || !(dl.headers.get("content-disposition") || "").includes("plan_v5.hwpx")) throw new Error("사업계획서 내려받기");
+    await btnIn(`#planList li[data-plan="${pid}"]`, "삭제");
+    await until(`!S.plans.some((p) => p.id === "${pid}")`, "사업계획서 삭제");
+    // 2) 도면: "2층"을 추가하면 그 도면이 열리고, 거기 놓은 설비는 다른 도면의 배치 수에 합쳐진다.
+    const d1 = await evaluate("S.drawing_id");
+    await click("#drAdd");
+    await setVal("drName", "2층");
+    await setFile("#drFile", join(fixtures, "drawing2.png"));
+    await click("#drOk");
+    await until(`S.drawings.length === 2 && S.drawing_name === "2층" && S.layout.items.length === 0 && !!imgUrl.drawing`, "도면 추가");
+    const eq = await evaluate("S.equipment[3].id");
+    await evaluate(`S.layout.items.push({ eq: "${eq}", kind: "existing", x: 100, y: 100 }); changed(); 0`);
+    await until("document.getElementById('status').textContent === '저장됨' && !unsaved", "2층 저장");
+    await click(`#drList li[data-dr="${d1}"]`);
+    await until(`S.drawing_id === "${d1}" && S.layout.items.length > 0`, "도면 1로 돌아가기");
+    if ((await evaluate(`(S.placed_elsewhere["${eq}"] || {}).existing`)) !== 1) throw new Error("다른 도면의 배치 수가 합쳐지지 않았습니다");
+    if (!(await evaluate(`document.querySelector('#eqList .eq[data-eq="${eq}"] .chip[data-kind="existing"]').textContent`)).startsWith("기존 1/")) throw new Error("목록의 배치 수에 다른 도면이 빠졌습니다");
+    // 이름 바꾸기, 순서 바꾸기, 지우기
+    const d2 = await evaluate(`S.drawings.find((d) => d.name === "2층").id`);
+    await click(`#drList li[data-dr="${d2}"]`);
+    await until(`S.drawing_id === "${d2}"`, "2층 열기");
+    await btnIn(`#drList li[data-dr="${d2}"]`, "이름 수정");
+    await setVal("drName", "2층 사무실");
+    await click("#drOk");
+    await until(`S.drawing_name === "2층 사무실"`, "도면 이름");
+    await btnIn(`#drList li[data-dr="${d2}"]`, "▲");
+    await until(`S.drawings[0].id === "${d2}"`, "도면 순서");
+    await btnIn(`#drList li[data-dr="${d2}"]`, "▼");
+    await until(`S.drawings[1].id === "${d2}"`, "도면 순서 되돌리기");
+    await shot("_workspace");
+    await btnIn(`#drList li[data-dr="${d2}"]`, "삭제");
+    await until(`S.drawings.length === 1 && S.drawing_id === "${d1}" && !S.placed_elsewhere["${eq}"]`, "도면 삭제");
+    // 3) 고객사 등록: 새 고객사가 열리고 설비·도면이 없다. 정보를 고치고, 원래 고객사로 돌아온다.
+    await click("#coAdd");
+    await setVal("coName", "시험 고객사"); await setVal("coBiz", "시험 사업"); await setVal("coProc", "입고, 포장");
+    await click("#coOk");
+    await until(`WS.companies.length === 2 && S && S.company === "시험 고객사"`, "고객사 등록");
+    if ((await evaluate("S.equipment.length")) !== 0 || (await evaluate("S.drawings.length")) !== 0 || JSON.stringify(await evaluate("S.processes")) !== '["입고","포장"]') throw new Error("새 고객사의 상태");
+    await btnIn("#coList li.on", "정보 수정");
+    await setVal("coBiz", "시험 사업(수정)");
+    await click("#coOk");
+    await until(`WS.companies.some((c) => c.business === "시험 사업(수정)")`, "고객사 정보 수정");
+    await click(`#coList li[data-co="${first}"]`);
+    await until(`WS.current === "${first}" && S.company === ${JSON.stringify(firstName)} && S.layout.items.length > 0 && !!imgUrl.drawing`, "원래 고객사로 돌아오기");
+  });
+
+}
+
+let code = 0;
+try { await main(); } catch (e) { results.__run = { ok: false, detail: e.message }; }
+try { await send("Browser.close"); } catch (e) { child.kill(); }
+await new Promise((r) => { child.on("exit", r); setTimeout(r, 5000); });
+for (let i = 0; i < 10; i++) { try { rmSync(profile, { recursive: true, force: true }); break; } catch (e) { await sleep(300); } }
+if (Object.values(results).some((r) => !r.ok)) code = 1;
+console.log(JSON.stringify(results));
+process.exit(code);

@@ -1,0 +1,836 @@
+"""설치 위치도 배치 도구의 로컬 서버(추가 설치 없이 Python 기본 기능만 사용).
+
+사용: python layout_server.py <작업 폴더 또는 업체 폴더> [포트(기본 8765)]
+브라우저에서 http://127.0.0.1:8765 를 연다. 이 PC 에서만 접속할 수 있다(127.0.0.1 에만 연다).
+
+작업 폴더 아래의 업체 폴더(project.json 이 있는 하위 폴더)를 업체로 본다. 업체 폴더를 주면 그 상위 폴더를 작업 폴더로 하고
+그 업체를 먼저 연다. 서버는 지금 보고 있는 업체와 도면을 기억하고(Studio.current, App.drawing_id), 업체별 기능은 그 업체에 한다.
+업체 폴더의 파일: project.json(설비 마스터), overrides.json(보충 입력), drawings.json(도면 목록), layout.json·layouts/*.json(배치),
+drawing.*·drawings/*(도면), collection.json(수집 구성), images/(설비 그림), plans.json·plans/(사업계획서 버전),
+layout*.png(만든 그림), out/(문서 반영 결과), backup/(마스터 사본), trash/(지운 도면·사업계획서)
+주소 목록과 설계는 docs/layout_tool.md, 업체·도면·사업계획서는 docs/workspace.md, 수집 구성은 docs/collection.md 를 본다.
+"""
+from __future__ import annotations
+
+import io
+import json
+import mimetypes
+import re
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+from PIL import Image
+
+from collection import (CollectionError, check_collection, free_names, group_label, load_collection, save_input,
+                        set_picture)
+from diagrams import render_hw
+from equipment import EXISTING_COLORS, NEW_COLORS, Project, import_quote, project_colors, zero_price_notes
+from hwpx_doc import norm
+from layout import (ELEMENT_SCALE, card_size, check_layout, draw_element, element_boxes,
+                    canvas_bounds, elements_of, load_layout, margins, render_layout, save_layout, style_of,
+                    drop_anchors, drop_collect_view, validate_layout)
+from legend import LEGEND_DEFAULTS, detect_legend_style, find_legend_picture, in_legend, legend_items, legend_style, render_legend
+from workspace import (WorkspaceError, add_drawing, add_plan, companies, convert_plan, create_company, delete_drawing,
+                       delete_plan, find_drawing, find_plan, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
+                       rename_drawing, save_drawing_image, update_company, update_plan)
+from master_edit import (MasterError, add_equipment, collect_images, delete_equipment, external_images, group_choices,
+                         is_manual, list_backups, list_removed, restore_backup, restore_equipment, save_master,
+                         set_equipment_image, set_legend, update_equipment)
+
+UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
+# 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
+# 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
+API_VERSION = 11
+# 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
+# 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
+MAX_UPLOAD = 500 * 1024 * 1024
+OUT_DIR = "out"                                  # 문서 반영 결과를 두는 폴더(프로젝트 폴더 아래)
+TEMPLATE_NAME = "change_table_template.hwpx"     # 수정전후 대비표 양식. 프로젝트 폴더에 없으면 저장소의 samples/templates 를 쓴다
+
+
+class App:
+    def __init__(self, project_dir: str | Path):
+        self.dir = Path(project_dir).resolve()
+        if not (self.dir / "project.json").exists():
+            raise FileNotFoundError(f"project.json 이 없습니다: {self.dir}")
+        self.lock = threading.RLock()        # 요청을 한 번에 하나씩 처리한다(저장과 조회가 겹치지 않게)
+        self._quote_qty: dict[str, int] | None = None
+        self._sync_lock = threading.Lock()
+        self._sync = {"state": "idle", "step": "", "result": None, "error": ""}
+        self._review_lock = threading.Lock()
+        self._review = {"state": "idle", "step": "", "doc": "", "action": "", "error": ""}
+        self.drawing_id: str | None = None   # 지금 보는 도면(없으면 첫 도면)
+
+    # ---- 지금 보는 도면
+    def meta(self) -> dict | None:
+        """지금 보는 도면의 정보 {"id", "name", "layout"}. 고른 도면이 없어졌으면 첫 도면, 도면이 없으면 None."""
+        return find_drawing(self.dir, self.drawing_id) or find_drawing(self.dir, None)
+
+    def load(self) -> dict:
+        m = self.meta()
+        return load_layout(self.dir, m["layout"]) if m else {"drawing": "", "zones": [], "items": []}
+
+    def drawing_file(self, lay: dict | None = None) -> Path | None:
+        lay = lay if lay is not None else self.load()
+        return self.dir / lay["drawing"] if lay.get("drawing") else None
+
+    def out_name(self) -> str:
+        """만든 설치 위치도 그림의 파일 이름: 첫 도면(layout.json)은 layout.png, 그 밖에는 layout_<id>.png."""
+        m = self.meta()
+        return "layout.png" if not m or m["layout"] == "layout.json" else f"layout_{m['id']}.png"
+
+    def template(self) -> Path | None:
+        """수정전후 대비표 양식의 위치(없으면 None)."""
+        for p in (self.dir / TEMPLATE_NAME, Path(__file__).resolve().parent.parent / "samples" / "templates" / TEMPLATE_NAME):
+            if p.exists():
+                return p
+        return None
+
+    def project(self) -> Project:
+        return Project.load(self.dir / "project.json")
+
+    def collection(self) -> dict:
+        return load_collection(self.dir)
+
+    def state(self) -> dict:
+        prj, lay, col, meta = self.project(), self.load(), self.collection(), self.meta()
+        drawing = self.drawing_file(lay)
+        size = None
+        if drawing is not None and drawing.exists():
+            with Image.open(drawing) as im:
+                size = {"w": im.width, "h": im.height}
+        all_lays = layouts(self.dir)
+        others = [ly for m, ly in all_lays if not meta or m["id"] != meta["id"]]
+        placed_elsewhere: dict[str, dict[str, int]] = {}  # 다른 도면에 놓인 수(수량 제한과 목록의 배치 수는 모든 도면을 합친다)
+        for ly in others:
+            for it in ly.get("items", []):
+                c = placed_elsewhere.setdefault(it["eq"], {"new": 0, "existing": 0})
+                c[it["kind"]] = c.get(it["kind"], 0) + 1
+        number = {e.id: i for i, e in enumerate(legend_items(prj), start=1)}
+        new_hex, existing_hex = project_colors(prj)
+        # 꾸밈 요소를 정하지 않은 배치는 기본 요소(색 설명 상자)를 채워 보낸다. 화면이 저장할 때 함께 저장된다.
+        lay["elements"] = elements_of(lay, size["w"] if size else None)
+        lay["margin"] = dict(zip(("top", "right", "bottom", "left"), margins(lay)))
+        checks = check_layout(prj, [ly for _, ly in all_lays]) if size else \
+            ["도면이 없습니다. 왼쪽 '도면'에서 도면을 추가하십시오." if meta is None else "도면 그림이 없습니다. 도면 그림을 올려 주십시오."]
+        # 그림 영역(도면과 여백, 그 밖에 놓인 것까지). 화면이 같은 규칙으로 계산한 값과 같아야 한다.
+        bounds = {"layout": canvas_bounds(prj, lay, (size["w"], size["h"]))} if size else None
+        checks += ["데이터 수집 구성: " + m for m in check_collection(prj, col)]
+        checks += ["기준정보: " + m for m in zero_price_notes(prj)]
+        return {
+            "api_version": API_VERSION, "bounds": bounds, "company_id": self.dir.name, "max_upload": MAX_UPLOAD,
+            "drawing_id": meta["id"] if meta else None, "drawing_name": meta["name"] if meta else "",
+            "drawings": [{"id": m["id"], "name": m["name"], "items": len(ly.get("items", [])),
+                          "has_image": bool(ly.get("drawing")) and (self.dir / ly["drawing"]).exists()} for m, ly in all_lays],
+            "placed_elsewhere": placed_elsewhere, "plans": list_plans(self.dir), "business": prj.business,
+            "company": prj.company, "processes": prj.processes, "new_color": new_hex, "existing_color": existing_hex,
+            "presets": {**NEW_COLORS, **EXISTING_COLORS}, "drawing": size, "layout": lay,
+            "card": card_size(lay, size["w"] if size else None), "style": style_of(lay),
+            "auto_card": card_size({}, size["w"] if size else None),     # 카드 크기를 정하지 않았을 때 쓰는 값
+            "element_boxes": element_boxes(prj, lay, size["w"] if size else None),   # 요소의 크기와 그림 식별 값
+            # 수집 구성(collection.json): 2.1 HW 구성도의 원천
+            "collection": col, "group_labels": {g["id"]: group_label(prj, g) for g in col["groups"]},
+            "free_names": free_names(prj, col),
+            "has_template": self.template() is not None,
+            "external_images": len(external_images(prj)),
+            "groups": group_choices(prj),
+            # 설비 목록: 범례 번호 순서(번호가 있는 설비 먼저), 그다음 번호 없는 H/W 설비(범례에서 뺐거나 수량 0).
+            # N/W 항목은 범례에 넣은 것만 나온다(nw). in_legend: 범례 포함 여부(도면에 놓을 수 있는지).
+            "equipment": [{"id": e.id, "name": e.name, "number": number.get(e.id), "has_image": bool(e.image),
+                           "qty_new": e.new_total, "qty_existing": e.existing_total,
+                           "by_process": {"new": e.qty_new, "existing": e.qty_existing},
+                           "group": e.group, "subgroup": e.subgroup, "model": e.model, "spec": e.spec,
+                           "unit_price": e.unit_price, "maker": e.maker, "manual": is_manual(e),
+                           "quote_qty": e.quote_qty, "nw": e.cost_type != "HW", "in_legend": in_legend(e)}
+                          for e in legend_items(prj) + [x for x in prj.hw_items if x.id not in number]],
+            # 범례 창: 모든 설비(N/W 포함)의 포함 여부, 지금 번호 순서, 모양
+            "legend_all": [{"id": e.id, "name": e.name, "nw": e.cost_type != "HW", "in_legend": in_legend(e),
+                            "qty": e.qty_label(), "number": number.get(e.id)} for e in prj.equipment],
+            "legend_style": legend_style(prj), "legend_defaults": LEGEND_DEFAULTS,
+            "checks": checks,
+        }
+
+    def quote_quantities(self) -> dict:
+        """견적서의 설비별 수량 {식별자: 수량}. 마스터에 견적 수량이 없는 이전 마스터를 위해 견적서를 한 번 읽어 둔다."""
+        prj = self.project()
+        if self._quote_qty is None and any(e.quote_qty is None and not is_manual(e) for e in prj.hw_items):
+            found: dict[str, int] = {}
+            try:
+                ov = json.loads((self.dir / "overrides.json").read_text(encoding="utf-8"))
+                for q in ov.get("quotes", []):
+                    for it in import_quote(self.dir / q["file"], q.get("sheet")):
+                        found[norm(it["name"])] = it["qty"]
+            except Exception:      # 견적서를 읽지 못하면 수량 표시만 생략한다
+                found = {}
+            self._quote_qty = found
+        out = {}
+        for e in prj.hw_items:
+            q = e.quote_qty if e.quote_qty is not None else (self._quote_qty or {}).get(norm(e.name))
+            if q is not None and not is_manual(e):
+                out[e.id] = q
+        return {"ok": True, "quote_qty": out}
+
+    def save_layout(self, layout: dict) -> dict:
+        prj, meta = self.project(), self.meta()
+        if meta is None:
+            return {"ok": False, "errors": ["도면이 없습니다. 왼쪽 '도면'에서 도면을 추가하십시오."]}
+        cur = self.load()
+        new = {"drawing": cur["drawing"], "zones": layout.get("zones", []), "items": layout.get("items", [])}
+        for key in ("card", "style", "leader", "margin", "elements"):   # 표시 크기, 표시 방식, 지시선 모양, 여백, 꾸밈 요소(선택)
+            value = layout.get(key, cur.get(key))
+            if value is not None:
+                new[key] = value
+        drop_anchors(new)                            # 이전 판 화면이 보낸 위치점(ax, ay)은 지금 형식으로 바꾼다(모르는 표시 방식은 거부)
+        drop_collect_view(new)                       # 없앤 데이터 집계 보기의 값(수집 그룹, 상위 시스템 상자)은 거부하지 않고 뺀다
+        errs = validate_layout(new, prj)
+        if errs:
+            return {"ok": False, "errors": errs}
+        save_layout(self.dir, new, meta["layout"])
+        st = self.state()
+        return {"ok": True, "checks": st["checks"], "element_boxes": st["element_boxes"], "bounds": st["bounds"]}
+
+    def save_collection(self, data: dict) -> dict:
+        """수집 구성을 확인해 collection.json 에 저장한다(바꾸기 전 사본을 남긴다)."""
+        try:
+            save_input(self.dir, data, self.project())
+        except CollectionError as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": True}
+
+    def collection_picture(self, name: str, filename: str, body: bytes) -> dict:
+        try:
+            return {"ok": True, "file": set_picture(self.dir, name, filename, body)}
+        except CollectionError as e:
+            return {"ok": False, "errors": [str(e)]}
+
+    # ---- 2.1 HW 구성도 작업판: 자동 배치 + 상자 위치 조정(hw_layout.json)
+    def hw_geometry(self) -> dict:
+        from hw_diagram import geometry_for_screen
+        prj, col = self.project(), self.collection()
+        return {"ok": True, "has_groups": bool(col["groups"]), **geometry_for_screen(prj, col)}
+
+    def save_hw_layout(self, data: dict) -> dict:
+        """상자 위치 조정을 통째로 저장한다. boxes: {식별자: {dx, dy}}. 지금 구성에 없는 식별자는 버린다."""
+        from hw_diagram import geometry_for_screen, save_offsets
+        boxes = data.get("boxes")
+        if not isinstance(boxes, dict) or not all(isinstance(v, dict) and all(isinstance(v.get(a), (int, float)) and abs(v[a]) <= 20000
+                                                                              for a in ("dx", "dy")) for v in boxes.values()):
+            return {"ok": False, "errors": ["상자 위치 값이 올바르지 않습니다."]}
+        known = {b["id"] for b in geometry_for_screen(self.project(), self.collection())["boxes"]}
+        save_offsets(self.dir, {k: v for k, v in boxes.items() if k in known})
+        return self.hw_geometry()
+
+    def render_hw_file(self) -> dict:
+        """2.1 HW 구성도 그림(hw.png)을 업체 폴더에 만든다."""
+        col = self.collection()
+        if not col["groups"]:
+            return {"ok": False, "errors": ["수집 그룹이 없습니다. '데이터 수집 구성'에서 먼저 정하십시오."]}
+        out = self.dir / "hw.png"
+        render_hw(self.project(), col).save(out)
+        return {"ok": True, "file": str(out)}
+
+    def hw_png(self) -> bytes:
+        """2.1 HW 구성도 미리 보기(PNG)."""
+        buf = io.BytesIO()
+        render_hw(self.project(), self.collection()).save(buf, "PNG")
+        return buf.getvalue()
+
+    def element_image(self, sig: str) -> bytes | None:
+        """꾸밈 요소 그림(PNG, 투명 바탕). sig 는 state 의 element_boxes 가 알려 준 값이다. 없으면 None."""
+        prj, lay = self.project(), self.load()
+        drawing = self.drawing_file(lay)
+        width = None
+        if drawing is not None and drawing.exists():
+            with Image.open(drawing) as im:
+                width = im.width
+        new_hex, existing_hex = project_colors(prj)
+        for el, box in zip(elements_of(lay, width), element_boxes(prj, lay, width)):
+            if box["sig"] == sig:
+                buf = io.BytesIO()
+                draw_element(prj, el, new_hex, existing_hex, ELEMENT_SCALE, style_of(lay)).save(buf, "PNG")
+                return buf.getvalue()
+        return None
+
+    def edit_equipment(self, action: str, eq_id: str | None, data: dict | None = None,
+                       filename: str = "", body: bytes = b"") -> dict:
+        """설비 추가(add)·수정(update)·삭제(delete)·그림 올리기(image). 입력 오류는 화면에 보여 줄 문장으로 돌려준다."""
+        try:
+            if action == "add":
+                return {"ok": True, "id": add_equipment(self.dir, data or {}).id}
+            if action == "update":
+                return {"ok": True, "id": update_equipment(self.dir, eq_id, data or {}).id}
+            if action == "delete":
+                return {"ok": True, "removed_items": delete_equipment(self.dir, eq_id)}
+            if action == "image":
+                return {"ok": True, "file": set_equipment_image(self.dir, eq_id, filename, body).name}
+        except MasterError as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": False, "errors": ["없는 주소입니다"]}
+
+    # ---- 범례: 번호 순서, 범례 포함, 모양
+    def save_legend(self, data: dict) -> dict:
+        try:
+            set_legend(self.dir, data)
+        except MasterError as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": True}
+
+    def legend_png(self, data: dict | None = None) -> bytes:
+        """범례 미리 보기(PNG). data 를 주면 저장하지 않은 설정(numbering, in_legend, legend)으로 그린다."""
+        import tempfile
+        from legend import default_in_legend, normalize_legend_style
+        prj = self.project()
+        if data:
+            by_id = {e.id: e for e in prj.equipment}
+            prj.numbering = [x for x in data.get("numbering", prj.numbering) if x in by_id]
+            for k, v in (data.get("in_legend") or {}).items():
+                if k in by_id and isinstance(v, bool):
+                    by_id[k].in_legend = None if v == default_in_legend(by_id[k]) else v
+            try:
+                prj.legend = normalize_legend_style(data.get("legend", prj.legend))
+            except ValueError:
+                pass
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "legend.png"
+            render_legend(prj, str(out))
+            return out.read_bytes()
+
+    def plan_legend(self, pid: str) -> dict:
+        """사업계획서 버전의 범례 그림 위치와 그 그림에서 짐작한 모양(머리줄 색, 단 수)."""
+        from hwpx_doc import HwpxDoc
+        src = plan_hwpx(self.dir, pid)
+        if src is None:
+            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 고르십시오."]}
+        doc = HwpxDoc(str(src))
+        found = find_legend_picture(doc)
+        if found is None:
+            return {"ok": False, "errors": ["이 문서에서 범례 그림을 찾지 못했습니다."]}
+        pic, ref, href, how = found
+        return {"ok": True, "href": href, "how": how, "style": detect_legend_style(doc.data[href])}
+
+    def plan_bin(self, pid: str, href: str) -> bytes | None:
+        """사업계획서 안의 그림 파일(BinData) 내용. 문서 반영 창과 범례 창에서 문서의 그림을 보여 줄 때 쓴다."""
+        from hwpx_doc import HwpxDoc
+        src = plan_hwpx(self.dir, pid)
+        if src is None or not href.startswith("BinData/"):
+            return None
+        return HwpxDoc(str(src)).data.get(href)
+
+    def set_colors(self, new: str | None, existing: str | None) -> dict:
+        """신규·기존 장비 색(#RRGGBB 또는 미리 정한 색 이름)을 project.json 과 overrides.json 에 저장한다."""
+        prj = self.project()
+        try:
+            new_hex, existing_hex = project_colors(prj, new, existing)
+        except ValueError as e:
+            return {"ok": False, "errors": [str(e)]}
+        prj.new_color, prj.existing_color = new_hex, existing_hex
+        save_master(self.dir, prj, "색 변경")
+        return {"ok": True, "new_color": new_hex, "existing_color": existing_hex}
+
+    # ---- 관리: 삭제한 설비, 마스터 사본, 설비 그림 모으기
+    def manage(self) -> dict:
+        prj = self.project()
+        return {"ok": True, "removed": list_removed(self.dir), "backups": list_backups(self.dir),
+                "external_images": [e.name for e in external_images(prj)]}
+
+    def manage_action(self, action: str, data: dict) -> dict:
+        try:
+            if action == "restore-equipment":
+                return {"ok": True, "id": restore_equipment(self.dir, str(data.get("trash_id", ""))).id}
+            if action == "restore-backup":
+                return {"ok": True, "files": restore_backup(self.dir, str(data.get("name", "")))}
+            if action == "collect-images":
+                return {"ok": True, **collect_images(self.dir)}
+        except MasterError as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": False, "errors": ["없는 주소입니다"]}
+
+    # ---- 문서 반영: 오래 걸릴 수 있어 따로 돌리고, 화면이 진행 상태를 물어본다
+    def sync_plan(self, doc: str) -> dict:
+        """문서 반영 창의 항목 목록(sync_plan.plan). doc: 사업계획서 버전 id."""
+        from sync_plan import plan
+        src = plan_hwpx(self.dir, doc)
+        if src is None:
+            return {"ok": False, "errors": ["반영할 사업계획서 버전을 고르십시오(한글 변환을 마친 버전만 고를 수 있습니다)."]}
+        return {"ok": True, **plan(self.dir, src, doc)}
+
+    def start_sync(self, doc: str, pdf: bool, change_table: bool, only: list[str] | None = None) -> dict:
+        """doc: 사업계획서 버전 id(plans.json). 그 버전의 .hwpx 를 원본으로 문서 반영을 따로 실행한다.
+
+        only: 반영할 항목(문서 반영 창에서 고른 것). None 이면 모두. 빈 목록이면 거부한다."""
+        src, plan = plan_hwpx(self.dir, doc), find_plan(self.dir, doc)
+        if src is None:
+            return {"ok": False, "errors": ["반영할 사업계획서 버전을 고르십시오(한글 변환을 마친 버전만 고를 수 있습니다)."]}
+        if only is not None and not only:
+            return {"ok": False, "errors": ["반영할 항목을 하나 이상 고르십시오."]}
+        template = self.template() if change_table else None
+        if change_table and template is None:
+            return {"ok": False, "errors": [f"수정전후 대비표 양식({TEMPLATE_NAME})이 없습니다."]}
+        with self._sync_lock:
+            if self._sync["state"] == "running":
+                return {"ok": False, "errors": ["문서 반영이 이미 실행 중입니다."]}
+            self._sync = {"state": "running", "step": "시작하는 중", "result": None, "error": ""}
+
+        def work() -> None:
+            from sync_run import run_sync
+            try:
+                stem = src.stem if not plan["file"].startswith("plans/") else re.sub(r'[<>:"/\\|?*\s]+', "_", plan["version"])
+                out = self.dir / OUT_DIR / f"{stem}_synced.hwpx"
+                r = run_sync(self.dir, src, out, change_table=template, pdf=pdf, pdf_required=False,
+                             progress=lambda text: self._sync.update(step=text), only=only, state_key=doc)
+                result = {"changes": r["changes"], "notes": r["notes"], "applied": r["applied"],
+                          "files": {k: (v.name if v else None) for k, v in r["files"].items()}}
+                self._sync.update(state="done", step="끝났습니다", result=result)
+            except Exception as e:     # 화면에 원인을 보여 준다
+                self._sync.update(state="error", step="", error=f"{type(e).__name__}: {e}")
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True}
+
+    def sync_status(self) -> dict:
+        return {"ok": True, **self._sync}
+
+    def out_file(self, name: str) -> Path | None:
+        p = self.dir / OUT_DIR / name
+        return p if Path(name).name == name and p.is_file() else None
+
+    # ---- 설비 부분 찾기(Claude API, plan_review.py)
+    def review_get(self, doc: str) -> dict:
+        """저장한 찾기 결과와 진행 상태. 찾은 곳마다 고칠 수 있는지(fixable)와 캡처 주소를 붙인다."""
+        from plan_review import fixable, load_review
+        rev = load_review(self.dir, doc)
+        view = None
+        if rev is not None:
+            base = f"/review/{doc}/"
+            view = {k: rev.get(k) for k in ("at", "model", "summary", "usage", "backend", "cost_usd", "seconds")}
+            view["findings"] = [{**f, "fixable": fixable(f), "image": base + f"b_{f['id']}.png"} for f in rev["findings"]]
+            pv = rev.get("preview")
+            if pv:
+                view["preview"] = {**pv, "pairs": [{**p, "before": base + f"b_{p['id']}.png", "after": base + f"a_{p['id']}.png"}
+                                                   for p in pv["pairs"]]}
+        job = dict(self._review) if self._review.get("doc") == doc else {"state": "idle", "step": "", "error": ""}
+        if job.get("state") == "running" and job.get("t0"):
+            job["elapsed"] = int(time.monotonic() - job["t0"])        # 화면에 경과 시간을 보인다
+        job.pop("t0", None)
+        return {"ok": True, "review": view, "job": job}
+
+    def review_start(self, doc: str, action: str, ids: list[str] | None = None) -> dict:
+        """찾기(analyze) 또는 고친 결과 미리 보기(preview)를 따로 실행한다. 진행 상태는 review_get 의 job."""
+        from plan_review import ReviewError, analyze, preview
+        if action not in ("analyze", "preview"):
+            return {"ok": False, "errors": ["모르는 작업입니다."]}
+        if plan_hwpx(self.dir, doc) is None:
+            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 고르십시오."]}
+        with self._review_lock:
+            if self._review["state"] == "running":
+                return {"ok": False, "errors": ["설비 부분 찾기가 이미 실행 중입니다."]}
+            self._review = {"state": "running", "step": "시작하는 중", "doc": doc, "action": action, "error": "",
+                            "t0": time.monotonic()}
+
+        def work() -> None:
+            step = lambda text: self._review.update(step=text)     # noqa: E731
+            try:
+                if action == "analyze":
+                    analyze(self.dir, doc, progress=step)
+                else:
+                    preview(self.dir, doc, ids or [], progress=step)
+                self._review.update(state="done", step="끝났습니다")
+            except ReviewError as e:
+                self._review.update(state="error", step="", error=str(e))
+            except Exception as e:     # 화면에 원인을 보여 준다
+                self._review.update(state="error", step="", error=f"{type(e).__name__}: {e}")
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True}
+
+    def review_adopt(self, doc: str, version: str) -> dict:
+        from plan_review import ReviewError, adopt
+        try:
+            plan = adopt(self.dir, doc, version)
+        except (ReviewError, WorkspaceError) as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": True, "plan": plan}
+
+    def review_image(self, doc: str, name: str) -> bytes | None:
+        from plan_review import capture_dir
+        if not re.fullmatch(r"[ab]_f\d+\.png", name) or not re.fullmatch(r"[\w-]+", doc):
+            return None
+        p = capture_dir(self.dir, doc) / name
+        return p.read_bytes() if p.is_file() else None
+
+    def export_ppt(self) -> dict:
+        """모든 도면의 설치 위치도, 범례, HW 구성도를 PPT 한 파일(out/도면.pptx)로 만든다. 도형은 PowerPoint에서 하나씩 고칠 수 있다."""
+        from diagram_ppt import export_pptx
+        try:
+            r = export_pptx(self.dir, self.dir / OUT_DIR / "도면.pptx")
+        except ValueError as e:
+            return {"ok": False, "errors": [str(e)]}
+        except PermissionError:
+            return {"ok": False, "errors": ["도면.pptx 가 PowerPoint에서 열려 있어 저장하지 못했습니다. 닫은 뒤 다시 하십시오."]}
+        return {"ok": True, "file": Path(r["file"]).name, "slides": r["slides"]}
+
+    def render(self) -> dict:
+        """지금 도면의 설치 위치도 그림(layout.png 또는 layout_<id>.png)을 만든다."""
+        prj, lay = self.project(), self.load()
+        if self.drawing_file(lay) is None or not self.drawing_file(lay).exists():
+            return {"ok": False, "errors": ["도면 그림이 없습니다."]}
+        out = self.dir / self.out_name()
+        render_layout(prj, lay, self.dir, out)
+        return {"ok": True, "file": str(out)}
+
+    def upload_drawing(self, filename: str, body: bytes) -> dict:
+        """지금 보는 도면의 그림을 바꾼다. 도면이 없으면 "도면 1"을 만든다."""
+        meta = self.meta()
+        if meta is None:
+            try:
+                self.drawing_id = add_drawing(self.dir, "도면 1", filename, body)
+            except WorkspaceError as e:
+                return {"ok": False, "errors": [str(e)]}
+            lay = self.load()
+            with Image.open(self.dir / lay["drawing"]) as im:
+                return {"ok": True, "old": None, "new": {"w": im.width, "h": im.height}}
+        before = None                                # 덮어쓰기 전에 이전 도면의 크기를 읽어 둔다
+        cur = self.drawing_file()
+        if cur is not None and cur.exists():
+            with Image.open(cur) as im:
+                before = {"w": im.width, "h": im.height}
+        try:
+            name = save_drawing_image(self.dir, meta, filename, body)
+        except WorkspaceError as e:
+            return {"ok": False, "errors": [str(e)]}
+        lay = self.load()
+        lay["drawing"] = name
+        save_layout(self.dir, lay, meta["layout"])
+        with Image.open(self.dir / name) as im:
+            new = {"w": im.width, "h": im.height}
+        # old·new: 이전·새 도면 크기. 크기가 다르면 화면이 배치를 새 크기에 맞출지 묻는다.
+        return {"ok": True, "old": before, "new": new}
+
+    def image_path(self, kind: str, key: str) -> Path | None:
+        if kind == "drawing":
+            return self.drawing_file()
+        if kind == "layout":
+            return self.dir / self.out_name()
+        if kind == "free":                       # 자유 글자 설비의 그림(collection.json 의 pictures)
+            from diagrams import picture_of
+            return picture_of(self.project(), self.collection(), key)
+        if kind == "eq":
+            e = next((e for e in self.project().equipment if e.id == key), None)
+            return self.project().image_path(e) if e else None
+        return None
+
+
+class Studio:
+    """작업 폴더 하나. 업체 목록, 지금 보는 업체(current), 업체별 App 을 둔다. 화면이 한 번에 한 업체·한 도면을 다룬다."""
+
+    def __init__(self, root: str | Path, initial: str | None = None):
+        self.root = Path(root).resolve()
+        self.lock = threading.RLock()        # 요청을 한 번에 하나씩 처리한다(저장과 조회가 겹치지 않게)
+        self.apps: dict[str, App] = {}
+        ids = [c["id"] for c in companies(self.root)]
+        self.current = initial if initial in ids else (ids[0] if ids else None)
+
+    def app(self) -> App | None:
+        if not self.current or not (self.root / self.current / "project.json").exists():
+            return None
+        if self.current not in self.apps:
+            self.apps[self.current] = App(self.root / self.current)
+        return self.apps[self.current]
+
+    def workspace(self) -> dict:
+        return {"ok": True, "api_version": API_VERSION, "companies": companies(self.root), "current": self.current}
+
+    def select(self, company: str | None, drawing: str | None) -> dict:
+        """보는 업체·도면을 바꾼다. company 만 주면 그 업체의 첫 도면(이전에 보던 도면이 있으면 그것)을 연다."""
+        if company is not None:
+            if company not in [c["id"] for c in companies(self.root)]:
+                return {"ok": False, "errors": [f"없는 고객사입니다: {company}"]}
+            self.current = company
+        app = self.app()
+        if app is not None and drawing is not None:
+            if drawing not in [d["id"] for d in list_drawings(app.dir)]:
+                return {"ok": False, "errors": [f"없는 도면입니다: {drawing}"]}
+            app.drawing_id = drawing
+        return {"ok": True}
+
+    def create_company(self, data: dict) -> dict:
+        cid = create_company(self.root, data)
+        self.current = cid
+        return {"ok": True, "id": cid}
+
+    def update_company(self, cid: str, data: dict) -> dict:
+        if cid not in [c["id"] for c in companies(self.root)]:
+            return {"ok": False, "errors": [f"없는 고객사입니다: {cid}"]}
+        update_company(self.root / cid, data)
+        return {"ok": True}
+
+    # ---- 지금 보는 업체의 도면
+    def drawing_action(self, app: App, did: str | None, action: str, data: dict, filename: str = "", body: bytes = b"") -> dict:
+        if action == "add":
+            app.drawing_id = add_drawing(app.dir, data.get("name", ""), filename, body)
+            return {"ok": True, "id": app.drawing_id}
+        if action == "rename":
+            rename_drawing(app.dir, did, data.get("name", ""))
+        elif action == "move":
+            move_drawing(app.dir, did, int(data.get("delta", 0)))
+        elif action == "delete":
+            delete_drawing(app.dir, did)
+            if app.drawing_id == did:
+                app.drawing_id = None
+        else:
+            return {"ok": False, "errors": ["없는 주소입니다"]}
+        return {"ok": True}
+
+    # ---- 지금 보는 업체의 사업계획서 버전
+    def add_plan(self, app: App, version: str, note: str, filename: str, body: bytes) -> dict:
+        plan = add_plan(app.dir, version, filename, body, note)
+        if plan["status"] == "converting":   # .hwp 는 한글로 따로 바꾼다(1~2분). 화면이 목록을 다시 물어 상태를 본다
+            threading.Thread(target=convert_plan, args=(app.dir, plan["id"]), kwargs={"lock": self.lock}, daemon=True).start()
+        return {"ok": True, "id": plan["id"], "status": plan["status"]}
+
+    def plan_action(self, app: App, pid: str, action: str, data: dict) -> dict:
+        if action == "update":
+            update_plan(app.dir, pid, data)
+        elif action == "delete":
+            delete_plan(app.dir, pid)
+        else:
+            return {"ok": False, "errors": ["없는 주소입니다"]}
+        return {"ok": True}
+
+    def plan_file(self, app: App, pid: str) -> tuple[Path, str] | None:
+        """내려받을 사업계획서 파일과 내려받기 이름(등록할 때의 파일 이름, .hwp 를 바꾼 것이면 .hwpx)."""
+        plan = find_plan(app.dir, pid)
+        if plan is None or not (app.dir / plan["file"]).is_file():
+            return None
+        f = app.dir / plan["file"]
+        return f, Path(plan.get("source") or f.name).with_suffix(f.suffix).name
+
+
+NO_COMPANY = {"ok": False, "no_company": True, "errors": ["고객사가 없습니다. 왼쪽 '고객사'에서 고객사를 등록하십시오."]}
+
+
+def make_handler(studio: Studio):
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, code: int, body: bytes, ctype: str, download_as: str | None = None) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            if download_as:      # 내려받기: 한글 파일 이름은 RFC 5987 형식으로 보낸다
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(download_as))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, obj, code: int = 200) -> None:
+            self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        # 요청은 한 번에 하나씩 처리한다(studio.lock). 자동 저장과 조회가 같은 순간에 겹치지 않게 한다.
+        def do_GET(self):  # noqa: N802 (표준 라이브러리 규약 이름)
+            with studio.lock:
+                self._get()
+
+        def do_POST(self):  # noqa: N802
+            with studio.lock:
+                self._post()
+
+        def _get(self) -> None:
+            url = urlparse(self.path)
+            path = url.path
+            app = studio.app()
+            try:
+                if path == "/":
+                    self._send(200, UI_FILE.read_bytes(), "text/html; charset=utf-8")
+                elif path == "/api/workspace":
+                    self._json(studio.workspace())
+                elif app is None and (path.startswith("/api/") or path.startswith("/img/") or path.startswith("/out/")
+                                      or path.startswith("/plans/") or path.startswith("/review/")):
+                    self._json(NO_COMPANY, 404 if not path.startswith("/api/") else 200)
+                elif path.startswith("/plans/") and "/bin/" in path:   # 사업계획서 안의 그림(BinData)
+                    pid, _, href = unquote(path)[len("/plans/"):].partition("/bin/")
+                    data = app.plan_bin(pid, href)
+                    if data is None:
+                        self._json({"ok": False, "errors": ["그림이 없습니다"]}, 404)
+                    else:
+                        self._send(200, data, mimetypes.guess_type(href)[0] or "application/octet-stream")
+                elif path.startswith("/api/plans/") and path.endswith("/legend"):   # 문서의 범례 그림과 짐작한 모양
+                    self._json(app.plan_legend(unquote(path)[len("/api/plans/"):-len("/legend")]))
+                elif path == "/img/legend":                # 범례 미리 보기(저장한 설정)
+                    self._send(200, app.legend_png(), "image/png")
+                elif path.startswith("/plans/"):           # 사업계획서 내려받기
+                    found = studio.plan_file(app, unquote(path)[len("/plans/"):])
+                    if found is None:
+                        self._json({"ok": False, "errors": ["파일이 없습니다"]}, 404)
+                    else:
+                        self._send(200, found[0].read_bytes(), "application/octet-stream", found[1])
+                elif path == "/api/review":                # 설비 부분 찾기 결과와 진행 상태
+                    self._json(app.review_get((parse_qs(url.query).get("doc") or [""])[0]))
+                elif path.startswith("/review/"):           # 찾은 곳의 캡처(고치기 전 b_, 고친 뒤 a_)
+                    doc, _, name = unquote(path)[len("/review/"):].partition("/")
+                    png = app.review_image(doc, name)
+                    if png is None:
+                        self._json({"ok": False, "errors": ["그림이 없습니다"]}, 404)
+                    else:
+                        self._send(200, png, "image/png")
+                elif path == "/api/state":
+                    self._json(app.state())
+                elif path == "/api/quote-qty":
+                    self._json(app.quote_quantities())
+                elif path == "/api/manage":
+                    self._json(app.manage())
+                elif path == "/api/sync":
+                    self._json(app.sync_status())
+                elif path == "/api/sync/plan":           # 반영할 항목(바뀐 항목 미리 고름, 처음 바꾸는 그림)
+                    self._json(app.sync_plan((parse_qs(url.query).get("doc") or [""])[0]))
+                elif path.startswith("/out/"):
+                    f = app.out_file(unquote(path)[len("/out/"):])
+                    if f is None:
+                        self._json({"ok": False, "errors": ["파일이 없습니다"]}, 404)
+                    else:
+                        ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+                        self._send(200, f.read_bytes(), ctype, f.name if parse_qs(url.query).get("download") else None)
+                elif path.startswith("/img/element/"):
+                    png = app.element_image(unquote(path)[len("/img/element/"):])
+                    if png is None:
+                        self._json({"ok": False, "errors": ["그림이 없습니다"]}, 404)
+                    else:
+                        self._send(200, png, "image/png")
+                elif path == "/api/hw":                   # HW 구성도 작업판의 상자 자리
+                    self._json(app.hw_geometry())
+                elif path == "/img/hw":                  # 2.1 HW 구성도 미리 보기(파일로 저장하지 않는다)
+                    self._send(200, app.hw_png(), "image/png")
+                elif path.startswith("/img/"):
+                    parts = unquote(path).split("/")[2:]
+                    f = app.image_path(parts[0], "/".join(parts[1:]))
+                    if f is None or not f.exists():
+                        self._json({"ok": False, "errors": ["그림이 없습니다"]}, 404)
+                    else:
+                        name = None
+                        if parts[0] == "eq" and parse_qs(url.query).get("download"):
+                            e = next(e for e in app.project().equipment if e.id == parts[1])
+                            name = e.name + f.suffix.lower()
+                        self._send(200, f.read_bytes(), mimetypes.guess_type(f.name)[0] or "application/octet-stream", name)
+                else:
+                    self._json({"ok": False, "errors": ["없는 주소입니다"]}, 404)
+            except Exception as e:  # 화면에 원인을 보여 주기 위해 모든 오류를 응답으로 돌려준다
+                self._json({"ok": False, "errors": [f"{type(e).__name__}: {e}"]}, 500)
+
+        def _post(self) -> None:
+            url = urlparse(self.path)
+            path = url.path
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_UPLOAD:
+                self._json({"ok": False, "errors": [f"파일이 너무 큽니다({MAX_UPLOAD // 2**20}MB 이하)"]}, 413)
+                return
+            body = self.rfile.read(n)
+            try:
+                data = json.loads(body.decode("utf-8")) if body and self.headers.get("Content-Type", "").startswith("application/json") else {}
+                header = lambda k: unquote(self.headers.get(k, ""))     # noqa: E731  (한글은 encodeURIComponent 로 보낸다)
+                if path == "/api/select":
+                    self._json(studio.select(data.get("company"), data.get("drawing")))
+                    return
+                if path == "/api/companies":
+                    self._json(studio.create_company(data))
+                    return
+                if path.startswith("/api/companies/"):
+                    self._json(studio.update_company(unquote(path)[len("/api/companies/"):], data))
+                    return
+                app = studio.app()
+                if app is None:
+                    self._json(NO_COMPANY)
+                elif path == "/api/drawings":
+                    self._json(studio.drawing_action(app, None, "add", {"name": header("X-Name")}, header("X-Filename"), body))
+                elif path.startswith("/api/drawings/"):
+                    did, _, action = unquote(path)[len("/api/drawings/"):].partition("/")
+                    self._json(studio.drawing_action(app, did, action, data))
+                elif path == "/api/plans":
+                    self._json(studio.add_plan(app, header("X-Version"), header("X-Note"), header("X-Filename"), body))
+                elif path.startswith("/api/plans/"):
+                    pid, _, action = unquote(path)[len("/api/plans/"):].partition("/")
+                    self._json(studio.plan_action(app, pid, action or "update", data))
+                elif path == "/api/layout":
+                    self._json(app.save_layout(json.loads(body.decode("utf-8"))))
+                elif path == "/api/hw/layout":
+                    self._json(app.save_hw_layout(data))
+                elif path == "/api/hw/render":
+                    self._json(app.render_hw_file())
+                elif path == "/api/legend":
+                    self._json(app.save_legend(data))
+                elif path == "/api/legend/preview":         # 저장하지 않은 범례 설정의 미리 보기(PNG)
+                    self._send(200, app.legend_png(data), "image/png")
+                elif path == "/api/color":
+                    req = json.loads(body.decode("utf-8"))
+                    self._json(app.set_colors(req.get("new"), req.get("existing")))
+                elif path == "/api/render":
+                    self._json(app.render())
+                elif path == "/api/export/pptx":
+                    self._json(app.export_ppt())
+                elif path == "/api/review":
+                    req = json.loads(body.decode("utf-8"))
+                    ids = req.get("ids")
+                    self._json(app.review_start(str(req.get("doc", "")), str(req.get("action", "")),
+                                                [str(x) for x in ids] if isinstance(ids, list) else None))
+                elif path == "/api/review/adopt":
+                    req = json.loads(body.decode("utf-8"))
+                    self._json(app.review_adopt(str(req.get("doc", "")), str(req.get("version", ""))))
+                elif path == "/api/collection":
+                    self._json(app.save_collection(json.loads(body.decode("utf-8"))))
+                elif path == "/api/collection/picture":
+                    self._json(app.collection_picture(unquote(self.headers.get("X-Name", "")),
+                                                      unquote(self.headers.get("X-Filename", "")), body))
+                elif path == "/api/drawing":
+                    self._json(app.upload_drawing(unquote(self.headers.get("X-Filename", "")), body))
+                elif path == "/api/sync":
+                    req = json.loads(body.decode("utf-8"))
+                    only = req.get("only")
+                    self._json(app.start_sync(str(req.get("doc", "")), bool(req.get("pdf")), bool(req.get("change_table")),
+                                              [str(x) for x in only] if isinstance(only, list) else None))
+                elif path.startswith("/api/manage/"):
+                    self._json(app.manage_action(path[len("/api/manage/"):], json.loads(body.decode("utf-8")) if body else {}))
+                elif path == "/api/equipment":
+                    self._json(app.edit_equipment("add", None, json.loads(body.decode("utf-8"))))
+                elif path.startswith("/api/equipment/"):
+                    parts = unquote(path).split("/")[3:]          # <식별자>[/delete|/image]
+                    action = parts[1] if len(parts) > 1 else "update"
+                    if action == "image":
+                        self._json(app.edit_equipment("image", parts[0], filename=unquote(self.headers.get("X-Filename", "")), body=body))
+                    else:
+                        self._json(app.edit_equipment(action, parts[0], json.loads(body.decode("utf-8")) if body else None))
+                else:
+                    self._json({"ok": False, "errors": ["없는 주소입니다"]}, 404)
+            except (WorkspaceError, MasterError) as e:      # 입력 오류는 화면에 보여 줄 문장으로 돌려준다
+                self._json({"ok": False, "errors": [str(e)]})
+            except Exception as e:
+                self._json({"ok": False, "errors": [f"{type(e).__name__}: {e}"]}, 500)
+
+        def log_message(self, fmt, *args):  # 요청 기록은 남기지 않는다(경로에 업체명이 들어갈 수 있음)
+            pass
+
+    return Handler
+
+
+def make_studio(folder: str | Path) -> Studio:
+    """작업 폴더면 그대로, 업체 폴더(project.json 이 있음)면 그 상위 폴더를 작업 폴더로 하고 그 업체를 먼저 연다."""
+    folder = Path(folder).resolve()
+    if (folder / "project.json").exists():
+        return Studio(folder.parent, folder.name)
+    if not folder.is_dir():
+        raise FileNotFoundError(f"작업 폴더가 없습니다: {folder}")
+    return Studio(folder)
+
+
+def serve(folder: str, port: int = 8765) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(make_studio(folder)))
+
+
+if __name__ == "__main__":
+    port = int(sys.argv[2]) if len(sys.argv) > 2 else 8765
+    srv = serve(sys.argv[1], port)
+    print(f"설치 위치도 배치 도구: http://127.0.0.1:{port}  (끝내려면 Ctrl+C)")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass

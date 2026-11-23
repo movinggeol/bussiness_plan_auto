@@ -1,0 +1,185 @@
+"""문장 수정·대비표·그림 표시·N/W 테스트.
+
+실행: python -m unittest test_text   (poc 폴더에서)
+"""
+import re
+import unittest
+from pathlib import Path
+
+from lxml import etree
+
+from change_table import by_page, summarize
+from equipment import Equipment, Project
+from hwp_auto import FOOTER_RE
+from hwpx_doc import HP, NS, para_text, replace_in_paragraph, set_picture_tag
+from sync import Change
+from text_sync import build_delta, name_pattern
+
+SAMPLES = Path(__file__).resolve().parent.parent / "samples" / "pulip"
+
+
+def _para(*runs):
+    """runs: 글자 묶음별 글자 목록. 목록 안의 None 은 줄바꿈 같은 비글자 요소."""
+    p = etree.Element(HP + "p", nsmap={"hp": NS["hp"]})
+    for texts in runs:
+        run = etree.SubElement(p, HP + "run")
+        for t in texts:
+            if t is None:
+                etree.SubElement(run, HP + "ctrl")
+            else:
+                etree.SubElement(run, HP + "t").text = t
+    etree.SubElement(p, HP + "linesegarray")
+    return p
+
+
+class TestReplaceInParagraph(unittest.TestCase):
+    def test_within_one_run(self):
+        p = _para(["게이트웨이: cMT-FHDX-820 적용"])
+        done = replace_in_paragraph(p, re.compile(re.escape("cMT-FHDX-820")), "cMT-G02X")
+        self.assertEqual(done, [("cMT-FHDX-820", "cMT-G02X")])
+        self.assertEqual(para_text(p), "게이트웨이: cMT-G02X 적용")
+        self.assertIsNone(p.find("hp:linesegarray", NS))        # 줄 배치 정보는 지운다
+
+    def test_across_runs(self):
+        p = _para(["데이터 수집"], ["장치 2"], ["대를 설치"])
+        pat = re.compile(f"({name_pattern('데이터 수집장치')}\\s*)2(\\s*대)")
+        replace_in_paragraph(p, pat, lambda m: f"{m.group(1)}3{m.group(2)}")
+        self.assertEqual(para_text(p), "데이터 수집장치 3대를 설치")
+
+    def test_does_not_cross_non_text_element(self):
+        p = _para(["콩 자동", None, " 투입기"])
+        self.assertEqual(replace_in_paragraph(p, re.compile(name_pattern("콩 자동 투입기")), "X"), [])
+
+    def test_multiple_matches(self):
+        p = _para(["A 2대, A 2대"])
+        self.assertEqual(len(replace_in_paragraph(p, re.compile(r"(A )2(대)"), lambda m: m.group(1) + "5" + m.group(2))), 2)
+        self.assertEqual(para_text(p), "A 5대, A 5대")
+
+
+class TestDelta(unittest.TestCase):
+    def test_removed_added_qty_and_model_token(self):
+        old22 = {"a": {"_name": "관제모니터", 16: "1"}, "b": {"_name": "데이터 수집장치", 16: "2"}}
+        new22 = {"b": {"_name": "데이터 수집장치", 16: "3"}, "c": {"_name": "Edge PC", 16: "1"}}
+        old43 = {"b": {"_name": "데이터 수집장치", "규격": "-게이트웨이: cMT-FHDX-820\n-LS PLC-DN32S"}}
+        new43 = {"b": {"_name": "데이터 수집장치", "규격": "- 게이트웨이 : cMT-G02X\n- LS PLC-DN32S"}}
+        d = build_delta(old22, new22, 16, old43, new43)
+        self.assertEqual((d["removed"], d["added"]), (["관제모니터"], ["Edge PC"]))
+        self.assertEqual(d["qty"], {"데이터 수집장치": ("2", "3")})
+        self.assertEqual(d["tokens"], {"cMT-FHDX-820": ("cMT-G02X", "데이터 수집장치")})
+
+
+class TestChangeTable(unittest.TestCase):
+    def test_summarize_groups_by_section_and_skips_layout(self):
+        rows = summarize([
+            Change("4.3 H/W 구입비", "관제 모니터", "행 삭제", "단가(천원) 890, 수량 1개", "없음"),
+            Change("4.3 H/W 구입비", "데이터 수집장치", "수량", "2개", "3개"),
+            Change("4.3 H/W 구입비", "표 속성", "쪽 경계 나눔", "a", "b"),
+            Change("4.1 총괄", "총 사업비", "합계", "381,000", "385,670"),
+        ])
+        self.assertEqual([r[0] for r in rows], ["4.3 H/W 구입비", "4.1 총괄"])
+        self.assertEqual(rows[0][1], ["- 관제 모니터 (단가(천원) 890, 수량 1개)", "- 데이터 수집장치 수량: 2개"])
+        self.assertEqual(rows[0][2], ["- 관제 모니터 삭제", "- 데이터 수집장치 수량: 3개"])
+
+    def test_multiline_shows_only_changed_lines(self):
+        rows = summarize([Change("4.3 H/W 구입비", "데이터 수집장치", "규격",
+                                 "-외함:ABS\n-게이트웨이: cMT-FHDX-820", "-외함:ABS\n-게이트웨이: cMT-G02X")])
+        self.assertEqual(rows[0][1], ["- 데이터 수집장치 규격:", "   -게이트웨이: cMT-FHDX-820"])
+        self.assertEqual(rows[0][2], ["- 데이터 수집장치 규격:", "   -게이트웨이: cMT-G02X"])
+
+    def test_rows_follow_page_order(self):
+        rows = [("4.3 H/W 구입비", [], []), ("□ 유지관리 및 하자보수 대상", [], []), ("4.1 총괄", [], []), ("1.6 SW·HW", [], [])]
+        got = by_page(rows, {"4.3 H/W 구입비": "64", "4.1 총괄": "62", "1.6 SW·HW": "20"})
+        self.assertEqual([r[0] for r in got], ["1.6 SW·HW", "4.1 총괄", "4.3 H/W 구입비", "□ 유지관리 및 하자보수 대상"])
+        self.assertEqual(by_page(rows, None), rows)                                  # 쪽 번호가 없으면 순서를 바꾸지 않는다
+
+
+class TestMisc(unittest.TestCase):
+    def test_footer_page_number(self):
+        self.assertEqual(FOOTER_RE.search("- 64 -\n4.3 H/W 구입비(B)\n구 분").group(1), "64")
+        self.assertIsNone(FOOTER_RE.search("단가 - 64 - 원"))
+
+    def test_picture_tag(self):
+        pic = etree.Element(HP + "pic", nsmap={"hp": NS["hp"]})
+        set_picture_tag(pic, "bpa:legend", "설명")
+        self.assertEqual(pic.find("hp:shapeComment", NS).text.split("\n")[0], "bpa:legend")
+
+    def test_nw_items_are_separate_from_hw(self):
+        prj = Project("c", "b", ["침지"], [
+            Equipment("a", "태블릿 PC", unit_price=600_000, qty_new={"침지": 1}),
+            Equipment("n", "LAN 배선 공사", unit_price=1_500_000, qty_new={"-": 1}, cost_type="NW")])
+        self.assertEqual((prj.hw_total, prj.nw_total), (600_000, 1_500_000))
+        self.assertEqual([e.name for e in prj.hw_items], ["태블릿 PC"])
+
+    def test_zero_price_new_equipment_is_reported(self):
+        from equipment import zero_price_notes
+        prj = Project("c", "b", ["침지"], [
+            Equipment("a", "청소기", unit_price=0, qty_new={"침지": 2}),
+            Equipment("b", "콩 자동 투입기", unit_price=0, qty_existing={"침지": 1}),     # 기존만 있으면 금액에 들어가지 않는다
+            Equipment("n", "LAN 배선 공사", unit_price=0, qty_new={"-": 1}, cost_type="NW")])
+        notes = zero_price_notes(prj)
+        self.assertEqual(len(notes), 2)
+        self.assertTrue(notes[0].startswith("'청소기' 단가가 0원입니다(신규 2)"))
+        self.assertIn("LAN 배선 공사", notes[1])
+
+
+@unittest.skipUnless((SAMPLES / "plan_v5.hwpx").exists() and (SAMPLES / "project_fixture.json").exists(),
+                     "풀잎라인 샘플이 없어 통합 테스트를 건너뜁니다")
+class TestPulipText(unittest.TestCase):
+    def test_install_hardware_line_follows_automation_equipment(self):
+        from hwpx_doc import HwpxDoc
+        from sync import sync_all
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        prj.equipment = [e for e in prj.equipment if e.name != "식품 물성 측정기"]
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        changes, notes = sync_all(d, prj)
+        _, p = d.find_paragraph("설치 하드웨어")
+        self.assertTrue(para_text(p).strip().endswith("설치 하드웨어 : 콩 자동 투입기 외"))
+        self.assertTrue(any(c.field == "설비 목록(본문)" for c in changes))
+        self.assertTrue(any("삭제된 설비 '식품 물성 측정기'" in n for n in notes))   # 문장은 고치지 않고 알린다
+
+    def test_text_change_sections_get_page_headings(self):
+        """대비표 쪽 번호: 본문 문장을 고친 절(예: □ 유지관리 및 하자보수 대상)도 찾을 제목에 들어간다."""
+        from hwpx_doc import HwpxDoc
+        from sync import section_headings, sync_all
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        prj.equipment = [e for e in prj.equipment if e.name != "식품 물성 측정기"]
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        changes, _ = sync_all(d, prj)
+        sec = next(c.section for c in changes if c.field == "설비 목록(본문)")
+        self.assertTrue(sec.startswith("□"))
+        self.assertIn(sec, section_headings(d, changes))
+
+    def test_sync_reports_zero_price(self):
+        from hwpx_doc import HwpxDoc
+        from sync import sync_all
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        next(e for e in prj.equipment if e.name == "태블릿 PC").unit_price = 0
+        _, notes = sync_all(HwpxDoc(str(SAMPLES / "plan_v5.hwpx")), prj, parts=("tables",))
+        self.assertTrue(any(n.startswith("[확인 필요] 기준정보: '태블릿 PC' 단가가 0원입니다") for n in notes))
+
+    def test_legend_found_by_original_name_then_by_tag(self):
+        from hwpx_doc import HwpxDoc
+        from legend import apply_legend, find_legend_picture
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        self.assertEqual(find_legend_picture(d)[3], "원본 이름")
+        apply_legend(d, Project.load(SAMPLES / "project_fixture.json"), "노랑")
+        self.assertEqual(find_legend_picture(d)[3], "표시")
+
+    def test_nw_item_reaches_44_and_41(self):
+        from checker import check_44
+        from hwpx_doc import HwpxDoc
+        from sync import sync_all
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        prj.equipment.append(Equipment("lan", "LAN 배선 공사", "네트워크", spec="UTP CAT.6", unit_price=1_500_000,
+                                       qty_new={"-": 1}, cost_type="NW"))
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        self.assertTrue(check_44(d, prj))                      # 동기화 전에는 어긋남이 잡힌다
+        sync_all(d, prj)
+        self.assertEqual(check_44(d, prj), [])
+        t41 = d.table_after("4.1 총괄")
+        self.assertEqual(t41.cell(5, 4).text.strip(), "1,500")              # N/W 구축비(D) 행
+        self.assertIn("381,000", t41.cell(t41.rows - 1, 4).text)            # 총사업비는 고정(4.2 할인으로 맞춤)
+
+
+if __name__ == "__main__":
+    unittest.main()

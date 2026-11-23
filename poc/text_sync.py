@@ -1,0 +1,136 @@
+"""본문 문장 속 설비 값 감지·수정(표 밖 영역).
+
+합의한 규칙:
+- 값만 바뀐 경우(모델 표기, 문장 속 수량, 설비 목록 줄)는 다른 담당의 문장이라도 자동으로 고친다.
+- 설비가 추가·삭제된 경우 문장은 고치지 않고 '확인 필요'로 알린다(문장 흐름이 바뀌므로 사람이 판단).
+설비명은 띄어쓰기를 무시하고 찾는다. 수정전후 대비표 구역과 이미 동기화한 표는 건드리지 않는다.
+"""
+from __future__ import annotations
+
+import re
+
+from checker import MODEL_TOKEN_RE, _heading_of
+from equipment import Project
+from hwpx_doc import HP, HwpxDoc, norm, para_text, replace_in_paragraph
+
+OWNED_TABLE_KEYS = ("SW, HW 보유현황", "도입예정 장비 세부내역", "H/W 구입비(B)", "N/W 구축비", "4.1 총괄")
+# 설비 구성이 바뀌면 고쳐야 하는 그림이 있는 절. 뒤의 셋은 다른 담당(양재혁 님) 절로 알리기만 한다
+# (2.5 AI 통합시스템 구성도·기존 시스템과의 통합 계획에 수집장치·Edge PC·PLC, 2.9 기능구성도에 "설비 데이터" 모듈이 나온다).
+PICTURE_SECTIONS = ("HW 구성도", "주요 장비 설치 위치도", "데이터 집계 포인트", "표준연계",
+                    "AI 통합시스템 구성도", "기존 시스템과의 통합 계획", "솔루션 기능 구성도")
+QTY_UNITS = r"(?:대|개|set|SET|EA|ea|식)"
+MAX_NOTES_PER_ITEM = 8
+
+
+def name_pattern(name: str) -> str:
+    """설비명을 띄어쓰기와 관계없이 찾는 정규식 조각."""
+    return r"\s*".join(re.escape(ch) for ch in norm(name))
+
+
+def scan_paragraphs(doc: HwpxDoc):
+    """감지·수정 대상 문단: 대비표 구역과 설비 담당 표 안의 문단을 뺀 나머지."""
+    skip = set()
+    for root in doc.sections.values():
+        if any("수정전후대비표" in norm(para_text(p)) for p in root.iter(HP + "p")):
+            skip.update(root.iter(HP + "p"))
+    for key in OWNED_TABLE_KEYS:
+        t = doc.table_after(key)
+        if t is not None:
+            skip.update(t.tbl.iter(HP + "p"))
+    return [p for _, p in doc.iter_paragraphs() if p not in skip]
+
+
+def mention_index(doc: HwpxDoc, names: list[str]) -> dict[str, dict[str, int]]:
+    """설비명 -> {제목: 언급 횟수}. 표 밖 본문에서 설비가 어디에 나오는지 보여 준다."""
+    heads = _heading_of(doc)
+    out: dict[str, dict[str, int]] = {n: {} for n in names}
+    pats = {n: re.compile(name_pattern(n)) for n in names}
+    for p in scan_paragraphs(doc):
+        txt = para_text(p)
+        for n, pat in pats.items():
+            k = len(pat.findall(txt))
+            if k:
+                h = heads.get(p) or "문서 앞부분"
+                out[n][h] = out[n].get(h, 0) + k
+    return out
+
+
+def build_delta(old22: dict, new22: dict, total_new_col, old43: dict, new43: dict) -> dict:
+    """표 동기화의 이전·이후 행으로 '무엇이 바뀌었는지'를 뽑는다."""
+    delta = {"removed": [old22[k]["_name"] for k in old22 if k not in new22],
+             "added": [new22[k]["_name"] for k in new22 if k not in old22],
+             "qty": {}, "tokens": {}}
+    for k in new22:
+        if k in old22 and total_new_col is not None:
+            a, b = str(old22[k].get(total_new_col, "")).strip(), str(new22[k].get(total_new_col, "")).strip()
+            if a != b and a.isdigit() and b.isdigit():
+                delta["qty"][new22[k]["_name"]] = (a, b)
+    for k in new43:
+        if k in old43:
+            a = set(MODEL_TOKEN_RE.findall(old43[k]["규격"])) - set(MODEL_TOKEN_RE.findall(new43[k]["규격"]))
+            b = set(MODEL_TOKEN_RE.findall(new43[k]["규격"])) - set(MODEL_TOKEN_RE.findall(old43[k]["규격"]))
+            if len(a) == 1 and len(b) == 1:
+                delta["tokens"][a.pop()] = (b.pop(), new43[k]["_name"])
+    return delta
+
+
+def sync_text(doc: HwpxDoc, prj: Project, delta: dict, changes: list, notes: list[str], Change) -> None:
+    heads = _heading_of(doc)
+    paras = scan_paragraphs(doc)
+
+    def where(p):
+        return heads.get(p) or "문서 앞부분"
+
+    # 1) 모델 표기: 이전 모델 코드가 본문에 남아 있으면 새 코드로 바꾼다
+    for old_tok, (new_tok, item) in delta["tokens"].items():
+        pat = re.compile(re.escape(old_tok))
+        for p in paras:
+            for before, after in replace_in_paragraph(p, pat, new_tok):
+                changes.append(Change(where(p), item, "모델 표기(본문)", before, after))
+
+    # 2) 문장 속 수량: '설비명 2대' 처럼 이전 수량이 붙어 있으면 새 수량으로 바꾼다
+    for name, (old_q, new_q) in delta["qty"].items():
+        pat = re.compile(f"({name_pattern(name)}\\s*){re.escape(old_q)}(\\s*{QTY_UNITS})")
+        for p in paras:
+            for before, after in replace_in_paragraph(p, pat, lambda m: f"{m.group(1)}{new_q}{m.group(2)}"):
+                changes.append(Change(where(p), name, "수량(본문)", before, after))
+
+    # 3) 설비 목록 줄: '설치 하드웨어 : A, B 외' 는 자동화 설비 목록에서 나오는 값이므로 맞춘다
+    auto = [e.name for e in prj.hw_items if e.new_total and norm(e.group) == norm("자동화 설비")]
+    others = [e for e in prj.hw_items if e.new_total and e.name not in auto]
+    listed = auto or [e.name for e in others[:1]]
+    if listed:
+        want = ", ".join(listed) + (" 외" if len(listed) < len(auto) + len(others) else "")
+        pat = re.compile(r"(설치\s*하드웨어\s*:\s*)(.+?)\s*$")
+        for p in paras:
+            m = pat.search(para_text(p))
+            if m and norm(m.group(2)) != norm(want):
+                for before, after in replace_in_paragraph(p, pat, lambda mm: mm.group(1) + want):
+                    changes.append(Change(where(p), "설치 하드웨어", "설비 목록(본문)", before.strip(), after.strip()))
+
+    # 4) 삭제된 설비가 본문에 남아 있는 곳: 고치지 않고 알린다
+    for name in delta["removed"]:
+        pat = re.compile(name_pattern(name))
+        hits = [(where(p), para_text(p).strip()) for p in paras if pat.search(para_text(p))]
+        for sec, txt in hits[:MAX_NOTES_PER_ITEM]:
+            m = pat.search(txt)
+            a = max(0, m.start() - 18)
+            notes.append(f"[확인 필요] 삭제된 설비 '{name}' 언급: {sec} / …{txt[a:m.end() + 18]}…")
+        if len(hits) > MAX_NOTES_PER_ITEM:
+            notes.append(f"[확인 필요] 삭제된 설비 '{name}' 언급이 {len(hits) - MAX_NOTES_PER_ITEM}곳 더 있습니다")
+
+    # 5) 추가된 설비가 본문에 한 번도 나오지 않으면 알린다
+    idx = mention_index(doc, delta["added"])
+    for name in delta["added"]:
+        if not idx[name]:
+            notes.append(f"[확인 필요] 추가된 설비 '{name}'이(가) 본문 문장에 없습니다(서술 추가 여부 확인)")
+
+    # 6) 그림은 글자를 읽을 수 없으므로, 설비 구성이 바뀌면 설비 그림이 있는 절을 알린다
+    if delta["removed"] or delta["added"] or delta["qty"]:
+        secs = []
+        for key in PICTURE_SECTIONS:
+            _, p = doc.find_paragraph(key)
+            if p is not None:
+                secs.append(para_text(p).strip())
+        if secs:
+            notes.append("[확인 필요] 설비 구성이 바뀌었습니다. 그림을 고쳐야 하는 절: " + "; ".join(secs))

@@ -1,0 +1,110 @@
+"""사업계획서 반영 계획 테스트: 반영할 수 있는 항목은 모두 미리 고르고, 고른 항목만 반영하며, 표시 없는 그림은 확인을 거쳐 바꾼다.
+
+실행: python -m unittest test_sync_plan   (poc 폴더에서)
+samples/pulip 의 plan_v5.hwpx 와 project_fixture.json 이 있을 때만 실행된다.
+"""
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from equipment import Project
+from hwpx_doc import HwpxDoc
+
+SAMPLES = Path(__file__).resolve().parent.parent / "samples"
+PULIP = SAMPLES / "pulip"
+
+
+@unittest.skipUnless((PULIP / "plan_v5.hwpx").exists() and (PULIP / "project_fixture.json").exists(),
+                     "samples/pulip 사본이 없으면 건너뛴다")
+class TestSyncPlan(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        shutil.copy2(PULIP / "project_fixture.json", self.dir / "project.json")
+        Image.new("RGB", (825, 535), "white").save(self.dir / "drawing.png")
+        (self.dir / "layout.json").write_text(json.dumps({"drawing": "drawing.png", "zones": [], "items": [
+            {"eq": "data_collector", "kind": "new", "x": 300, "y": 300}]}), encoding="utf-8")
+        self.src = PULIP / "plan_v5.hwpx"
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def plan(self):
+        from sync_plan import plan
+        return {it["key"]: it for it in plan(self.dir, self.src, "p1")["items"]}
+
+    def sync(self, only, name="out.hwpx"):
+        from sync_run import run_sync
+        return run_sync(self.dir, self.src, self.dir / "out" / name, only=only, state_key="p1")
+
+    def test_first_plan_checks_tables_but_asks_for_untagged_pictures(self):
+        from sync_plan import plan
+        r = plan(self.dir, self.src, "p1")
+        items = {it["key"]: it for it in r["items"]}
+        self.assertTrue(items["tables"]["check"] and items["t16"]["check"])
+        self.assertEqual((items["legend"]["picture"]["how"], items["legend"]["check"]), ("원본 이름", False))
+        self.assertEqual((items["layout:d1"]["picture"]["how"], items["layout:d1"]["check"]), ("위치", False))
+        self.assertNotEqual(items["layout:d1"]["picture"]["href"], items["legend"]["picture"]["href"])   # 범례 그림을 설치 위치도 자리로 잡지 않는다
+        self.assertFalse(items["hw"]["available"])                                    # 수집 구성이 없다
+
+    def test_only_selected_items_change_and_state_follows(self):
+        src = HwpxDoc(str(self.src))
+        plan0 = self.plan()
+        r = self.sync(["layout:d1"])                                                  # 범례는 고르지 않았다
+        self.assertEqual(r["applied"], ["layout:d1"])
+        self.assertIn("반영한 항목: 2.3 설치 위치도: ", r["lines"][1])                     # 변경 내역에는 키 대신 화면의 항목 이름
+        out = HwpxDoc(str(r["files"]["hwpx"]))
+        legend_href = plan0["legend"]["picture"]["href"]
+        self.assertEqual(out.data[legend_href], src.data[legend_href])                # 고르지 않은 범례 그림은 그대로
+        self.assertNotEqual(out.data[plan0["layout:d1"]["picture"]["href"]], src.data[plan0["layout:d1"]["picture"]["href"]])
+        self.assertEqual(r["changes"], [])                                            # 표도 고치지 않았다
+        items = self.plan()
+        lay = items["layout:d1"]
+        self.assertEqual((lay["picture"]["confirmed"], lay["check"]), (True, True))   # 확인한 그림은 다음부터 미리 고른다
+        self.assertFalse(items["legend"]["check"])                                    # 처음 바꾸는 그림이므로 확인을 기다린다
+
+    def test_tables_always_checked_without_comparing_last_sync(self):
+        """사용자 결정(2026-11-18 재확인): 지난 반영과 비교하지 않는다. 바뀐 것이 없어도 반영할 수 있는 항목은 미리 고른다."""
+        self.sync(["tables"])
+        items = self.plan()
+        self.assertTrue(items["tables"]["check"] and items["t16"]["check"])
+        self.assertFalse(any("changed" in it or "again" in it for it in items.values()))
+        state = json.loads((self.dir / "sync_state.json").read_text(encoding="utf-8"))
+        self.assertEqual(list(state), ["sources"])                                    # 요약값 기록(last)을 남기지 않는다
+
+    def test_sync_16_keeps_rows_the_tool_did_not_make(self):
+        from sync import Change, sync_16
+        prj = Project.load(PULIP / "project_fixture.json")
+        prj.equipment = [e for e in prj.equipment if e.name != "콩 자동 투입기"]
+        free, keep = [], []
+        sync_16(HwpxDoc(str(self.src)), prj, free)                                    # 이전 동작: 마스터에 없는 신규 행을 지운다
+        notes: list[str] = []
+        sync_16(HwpxDoc(str(self.src)), prj, keep, notes, deletable=set())
+        self.assertFalse(any(c.field == "행 삭제" for c in keep))
+        self.assertTrue(any(c.field == "행 삭제" for c in free))
+        self.assertTrue(any("'콩 자동 투입기' 행은" in n and "지우지 않았습니다" in n for n in notes))
+        allowed: list[Change] = []
+        sync_16(HwpxDoc(str(self.src)), prj, allowed, [], deletable={"콩자동투입기"})
+        self.assertEqual([c.field == "행 삭제" for c in allowed], [c.field == "행 삭제" for c in free])
+
+    def test_sync_16_existing_only_item_is_not_new(self):
+        """기준정보에 기존 수량만 있는 설비는 '마스터에 없다'고 알리지 않고, 보유 O·미도입으로 맞춘다."""
+        from sync import sync_16
+        prj = Project.load(PULIP / "project_fixture.json")
+        e = next(x for x in prj.equipment if x.name == "콩 자동 투입기")
+        e.qty_new, e.qty_existing = {}, {"침지": 1}
+        doc = HwpxDoc(str(self.src))
+        changes, notes = [], []
+        sync_16(doc, prj, changes, notes, deletable=set())
+        self.assertFalse(any("콩 자동 투입기" in n for n in notes))
+        got = {c.field: c.after for c in changes if c.item == "콩 자동 투입기"}
+        self.assertEqual(got, {"보유여부": "O", "신규 도입": "", "미도입": "√", "추정금액(백만원)": ""})
+        self.assertFalse(any(c.field == "행 삭제" for c in changes))
+
+
+if __name__ == "__main__":
+    unittest.main()

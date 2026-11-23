@@ -1,0 +1,366 @@
+"""수집 구성(collection.json)과 그로 그리는 2.1 HW 구성도, 문서 대조 테스트(2.7.1 그림은 바꾸지 않는다).
+
+실행: python -m unittest test_collection   (poc 폴더에서)
+통합 테스트는 samples/pulip 의 plan_v5.hwpx, project_fixture.json, collection_fixture.json 이 있을 때만 실행된다.
+"""
+import copy
+import io
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from collection import (CollectionError, check_collection, check_collection_doc, check_input, free_names, group_label,
+                        load_collection, normalize, save_collection, save_input, set_picture, validate)
+from diagrams import HW_TAG, picture_of, render_hw, render_hw_fit
+from equipment import Equipment, Project, is_red
+from layout import drop_collect_view, load_layout, validate_layout
+
+SAMPLES = Path(__file__).resolve().parent.parent / "samples"
+PULIP = SAMPLES / "pulip"
+G02X_SPEC = "- 게이트웨이 : cMT-G02X"
+
+
+def _project(spec: str = G02X_SPEC) -> Project:
+    return Project("테스트", "사업", ["침지", "포장"], [
+        Equipment("col", "데이터 수집장치", spec=spec, qty_new={"침지": 2}, qty_existing={"침지": 1}),
+        Equipment("feeder", "콩 자동 투입기", qty_new={"침지": 1}),
+        Equipment("tab", "태블릿 PC", qty_new={"침지": 1}),
+        Equipment("mon", "관제 모니터", qty_new={"포장": 1}),
+    ])
+
+
+def _collection() -> dict:
+    return normalize({
+        "office": ["mon", "Mobile"],
+        "groups": [
+            {"id": "g1", "collector": "col", "kind": "existing", "process": "침지", "targets": ["침지조"], "plc": True,
+             "port": "RS485", "data": ["수온", "침지 시간"]},
+            {"id": "g2", "collector": "col", "kind": "new", "process": "침지", "targets": ["feeder"], "plc": True,
+             "data": ["가동 시간"]},
+            {"id": "g3", "collector": "col", "kind": "new", "process": "침지", "targets": ["침지조"], "standard": "OPC-UA",
+             "data": ["경도"]},
+            {"id": "g4", "collector": "tab", "kind": "new", "link": "무선", "process": "침지", "targets": ["작업자"],
+             "manual": True, "data": ["콩 종류"]},
+        ]})
+
+
+def _layout() -> dict:
+    return {"drawing": "drawing.png", "zones": [{"process": "침지", "x": 0, "y": 0, "w": 400, "h": 300}], "card": 46,
+            "items": [{"eq": "col", "kind": "existing", "x": 60, "y": 150, "group": "g1"},
+                      {"eq": "col", "kind": "new", "x": 160, "y": 150, "group": "g2"},
+                      {"eq": "feeder", "kind": "new", "x": 220, "y": 150, "group": "g2"},
+                      {"eq": "col", "kind": "new", "x": 300, "y": 150, "group": "g3"},
+                      {"eq": "tab", "kind": "new", "x": 360, "y": 250, "group": "g4"},
+                      {"eq": "mon", "kind": "new", "x": 360, "y": 60}],
+            "elements": [{"type": "system", "x": 150, "y": -110, "size": 8}, {"type": "key", "x": 5, "y": 5, "size": 9}],
+            "margin": {"top": 120, "right": 0, "bottom": 0, "left": 0}}
+
+
+def _drawing(pdir: Path, size=(400, 300)) -> None:
+    Image.new("RGB", size, "white").save(pdir / "drawing.png")
+
+
+def _png() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), "#2E75B6").save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _has_red(im: Image.Image) -> bool:
+    small = im.convert("RGB").resize((max(1, im.width // 3), max(1, im.height // 3)))
+    return any(is_red("#%02X%02X%02X" % px) for px in set(small.getdata()))
+
+
+class TestModel(unittest.TestCase):
+    def test_normalize_fills_defaults_and_accepts_comma_text(self):
+        col = normalize({"groups": [{"id": "g1", "collector": "col", "targets": "침지조, feeder", "data": "수온\n침지 시간\n"}]})
+        self.assertEqual(col["upper"], ["AI Server", "MES", "Edge PC"])
+        self.assertEqual(col["groups"][0]["targets"], ["침지조", "feeder"])
+        self.assertEqual(col["groups"][0]["data"], ["수온", "침지 시간"])
+        self.assertEqual((col["groups"][0]["kind"], col["groups"][0]["link"]), ("new", "유선"))
+
+    def test_renamed_is_normalized_and_kept_on_save(self):
+        col = normalize({"renamed": {" 침지기 ": "침지조", "PC": "P C", "": "x"}})
+        self.assertEqual(col["renamed"], {"침지기": "침지조"})      # 띄어쓰기만 다른 것과 빈 값은 뺀다
+        with tempfile.TemporaryDirectory() as tmp:
+            prj = _project()
+            prj.save(Path(tmp) / "project.json")
+            save_collection(tmp, {**_collection(), "renamed": {"침지기": "침지조"}})
+            data = {k: v for k, v in _collection().items() if k != "renamed"}   # 화면은 renamed 를 보내지 않는다
+            self.assertEqual(save_input(tmp, data, prj)["renamed"], {"침지기": "침지조"})
+
+    def test_validate_reports_bad_values(self):
+        prj = _project()
+        col = _collection()
+        col["groups"][1]["id"] = "g1"                     # 겹치는 식별자
+        col["groups"][2]["collector"] = "없는설비"
+        col["groups"][3]["process"] = "출하"              # 공정 목록에 없음
+        col["groups"][0]["kind"] = "old"
+        errs = " / ".join(validate(col, prj))
+        for want in ("식별자가 겹칩니다", "집계 장치는 설비 마스터의 H/W 설비여야", "공정 '출하'", "구분은 new 또는 existing"):
+            self.assertIn(want, errs)
+        with self.assertRaises(CollectionError):
+            check_input(col, prj)
+        self.assertEqual(validate(_collection(), prj), [])
+
+    def test_group_label_and_free_names(self):
+        prj, col = _project(), _collection()
+        self.assertEqual(group_label(prj, col["groups"][1]), "침지 · 콩 자동 투입기 ← 데이터 수집장치(신규)")
+        # 사람 입력 그룹의 '작업자'는 그림 대상이 아니다. 상위 시스템과 PLC 도 그림을 붙일 수 있다(HW 구성도 양식)
+        self.assertEqual(free_names(prj, col), ["Mobile", "AI Server", "MES", "Edge PC", "침지조", "PLC"])
+
+
+class TestCheckCollection(unittest.TestCase):
+    def test_consistent_collection_has_no_findings(self):
+        self.assertEqual(check_collection(_project(), _collection()), [])
+
+    def test_collector_count_must_match_master(self):
+        prj, col = _project(), _collection()
+        col["groups"] = [g for g in col["groups"] if g["id"] != "g3"]
+        self.assertIn("데이터 수집장치 신규 1대가 어느 수집 그룹에도 들어 있지 않습니다", check_collection(prj, col))
+        col["groups"].append(dict(col["groups"][0], id="g9"))
+        self.assertIn("데이터 수집장치 기존: 수집 그룹 2개 / 마스터 1대(그룹이 장치보다 많습니다)", check_collection(prj, col))
+
+    def test_new_equipment_missing_from_collection_is_reported(self):
+        prj, col = _project(), _collection()
+        col["office"] = []
+        self.assertIn("'관제 모니터'이(가) 수집 구성(집계 장치, 대상 설비, 사무실 기기)에 없어 HW 구성도에 나오지 않습니다",
+                      check_collection(prj, col))
+
+    def test_gateway_rule(self):
+        col = _collection()
+        msgs = check_collection(_project(spec="- 게이트웨이 : cMT-SVR-200"), col)
+        self.assertIn("OPC-UA 표준연계 그룹의 집계 장치 '데이터 수집장치' 규격에 게이트웨이 cMT-G02X 가 없습니다", msgs)
+        for g in col["groups"]:
+            g["standard"] = ""
+        msgs = check_collection(_project(), col)
+        self.assertTrue(any("OPC-UA 표준연계 그룹이 없는데 '데이터 수집장치' 규격의 게이트웨이가 cMT-G02X" in m for m in msgs))
+
+    def test_empty_collection_is_not_checked(self):
+        self.assertEqual(check_collection(_project(), normalize({})), [])
+
+
+class TestCollectViewRemoved(unittest.TestCase):
+    def test_old_layout_drops_group_system_and_only(self):
+        """데이터 집계(2.7.1) 보기를 없앴다. 이전 자료의 그룹 지정·상위 시스템 상자·only 는 읽을 때 지우고 오류로 거부하지 않는다."""
+        lay = _layout()
+        lay["elements"].append({"type": "text", "x": 1, "y": 1, "size": 10, "text": "2.7.1 전용", "only": "collect"})
+        lay["elements"][1]["only"] = "layout"
+        drop_collect_view(lay)
+        self.assertFalse(any("group" in it for it in lay["items"]))
+        self.assertEqual(lay["elements"], [{"type": "key", "x": 5, "y": 5, "size": 9}])
+        self.assertEqual(validate_layout(lay, _project()), [])
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "layout.json").write_text(json.dumps(_layout(), ensure_ascii=False), encoding="utf-8")
+            self.assertEqual([e["type"] for e in load_layout(tmp)["elements"]], ["key"])
+
+
+class TestRender(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        _drawing(self.dir)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_hw_diagram_has_no_red_and_grows_with_groups(self):
+        prj, col = _project(), _collection()
+        im = render_hw(prj, col, width=1200)
+        self.assertEqual(im.mode, "RGB")
+        self.assertFalse(_has_red(im))
+        fewer = copy.deepcopy(col)
+        fewer["groups"] = [g for g in fewer["groups"] if not g["manual"]]
+        self.assertLess(render_hw(prj, fewer, width=1200).height, im.height)    # 사람 입력 칸이 빠진다
+
+    def test_hw_fit_fills_tall_frame(self):
+        prj, col = _project(), _collection()
+        base = render_hw(prj, col)
+        fit = render_hw_fit(prj, col, 1.42)               # v5 의 2.1 그림 틀(3153x4487)과 같은 비율
+        self.assertGreater(fit.height, base.height)
+        self.assertLess(abs(fit.height / fit.width - 1.42), abs(base.height / base.width - 1.42))
+        self.assertEqual(render_hw_fit(prj, col, 0.2).size, base.size)    # 틀이 내용보다 납작하면 그대로 그린다
+
+    def test_free_name_picture_is_saved_and_used(self):
+        prj = _project()
+        prj.base_dir = self.dir
+        save_input(self.dir, _collection(), prj)
+        rel = set_picture(self.dir, "침지조", "침지조.png", _png())
+        col = load_collection(self.dir)
+        self.assertEqual(col["pictures"]["침지조"], rel)
+        self.assertTrue(rel.startswith("images/") and (self.dir / rel).exists())
+        self.assertEqual(picture_of(prj, col, "침지조"), self.dir / rel)
+        self.assertIsNone(picture_of(prj, col, "Mobile"))
+        with self.assertRaises(CollectionError):
+            set_picture(self.dir, "침지조", "a.gif", _png())
+        save_input(self.dir, {"groups": col["groups"], "office": col["office"]}, prj)   # 화면은 pictures 를 보내지 않는다
+        self.assertEqual(load_collection(self.dir)["pictures"], {"침지조": rel})
+
+
+@unittest.skipUnless((PULIP / "plan_v5.hwpx").exists() and (PULIP / "project_fixture.json").exists()
+                     and (PULIP / "collection_fixture.json").exists(), "samples/pulip 사본이 없으면 건너뛴다")
+class TestDocument(unittest.TestCase):
+    """풀잎라인 v5.0 문서와 수집 구성(collection_fixture.json, v5 의 2.1 그림을 옮긴 것) 대조."""
+
+    @classmethod
+    def setUpClass(cls):
+        from hwpx_doc import HwpxDoc
+        cls.HwpxDoc = HwpxDoc
+        cls.prj = Project.load(PULIP / "project_fixture.json")
+        cls.col = normalize(json.loads((PULIP / "collection_fixture.json").read_text(encoding="utf-8")))
+        cls.doc = HwpxDoc(str(PULIP / "plan_v5.hwpx"))
+
+    def test_v5_matches_fixture(self):
+        self.assertEqual(check_collection(self.prj, self.col), [])
+        self.assertEqual(check_collection_doc(self.doc, self.prj, self.col), [])
+
+    def test_mismatches_are_reported(self):
+        col = copy.deepcopy(self.col)
+        col["groups"][0]["targets"] = ["침지기"]         # v5 의 2.1 그림 표기(2.7.3 표는 '침지조')
+        col["groups"] = [g for g in col["groups"] if g["id"] not in ("g2", "g4")]
+        for g in col["groups"]:
+            g["standard"] = ""
+        msgs = check_collection_doc(self.doc, self.prj, col)
+        self.assertIn("[2.7.3] 수집 그룹 '침지 · 침지기 ← 데이터 수집장치(기존)'에 해당하는 행(설비 '침지기', 디바이스 '데이터 수집장치')이 없습니다", msgs)
+        self.assertIn("[2.7.3] 표에 있는 '콩 자동 투입기'이(가) 수집 구성에 없습니다", msgs)
+        self.assertTrue(any(m.startswith("[2.8] OPC-UA 표준연계 그룹이 없는데") for m in msgs))
+
+    def test_goal_table_collect_value(self):
+        col = copy.deepcopy(self.col)
+        for g in col["groups"]:
+            g["manual"] = True
+        msgs = check_collection_doc(self.doc, self.prj, col)
+        self.assertTrue(any(m.startswith("[1.4] 침지 (품질판정 및 수율예측): 데이터 수집이 '자동'인데") for m in msgs))
+
+    def test_pictures_replaced_and_tagged(self):
+        from diagrams import apply_hw
+        doc = self.HwpxDoc(str(PULIP / "plan_v5.hwpx"))
+        hw = apply_hw(doc, self.prj, self.col)
+        self.assertIn("image45", hw)
+        self.assertIn("찾은 방법: 위치", hw)
+        self.assertIsNotNone(doc.find_picture(HW_TAG))
+        with Image.open(io.BytesIO(doc.data["BinData/image45.png"])) as im:
+            self.assertEqual(im.size, (3153, 4487))   # 문서의 그림 틀 비율을 지킨다
+        self.assertIn("찾은 방법: 표시", apply_hw(doc, self.prj, self.col))   # 두 번째부터는 표시로 찾는다
+
+    def test_run_sync_redraws_collection_pictures(self):
+        from sync_run import run_sync
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            shutil.copy2(PULIP / "project_fixture.json", pdir / "project.json")
+            col = json.loads((PULIP / "collection_fixture.json").read_text(encoding="utf-8"))
+            col["renamed"] = {"침지기": "침지조"}      # 2026-11-18 결정: v5 2.1 그림의 '침지기'를 표의 '침지조'로 통일
+            (pdir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+            _drawing(pdir, (825, 535))
+            lay = {"drawing": "drawing.png", "zones": [{"process": "침지", "x": 0, "y": 0, "w": 825, "h": 535}],
+                   "items": [{"eq": "data_collector", "kind": "new", "x": 300, "y": 300, "group": "g2"}],
+                   "elements": [{"type": "system", "x": 300, "y": 20, "size": 12}]}
+            (pdir / "layout.json").write_text(json.dumps(lay, ensure_ascii=False), encoding="utf-8")
+            prj = Project.load(pdir / "project.json")
+            prj.find("콩 자동 투입기").qty_new = {"침지": 2}       # 설비 구성이 바뀌어 '그림을 고쳐야 하는 절' 알림이 생긴다
+            prj.save(pdir / "project.json")
+            r = run_sync(pdir, PULIP / "plan_v5.hwpx", pdir / "out" / "결과.hwpx")
+            notes = "\n".join(r["notes"])
+            self.assertIn("HW 구성도 그림을 다시 그렸습니다", notes)
+            renamed = "[표기 통일] 2.1 HW 구성도: 이전 표기 '침지기'을(를) '침지조'(으)로 그렸습니다"
+            self.assertIn(renamed, notes)
+            self.assertIn(f"  {renamed}", r["lines"])                              # 변경 내역 파일에도 남는다
+            self.assertNotIn("이전 표기 '침지기'이(가) 남아 있습니다", notes)       # v5 본문에는 '침지기'가 없다
+            self.assertNotIn("데이터 집계 포인트 그림을 다시 그렸습니다", notes)      # 2.7.1 그림은 바꾸지 않는다
+            src = self.HwpxDoc(str(PULIP / "plan_v5.hwpx"))
+            out = self.HwpxDoc(str(r["files"]["hwpx"]))
+            self.assertEqual(out.data["BinData/image56.png"], src.data["BinData/image56.png"])
+            pic_note = next(n for n in r["notes"] if "그림을 고쳐야 하는 절" in n)
+            self.assertNotIn("2.1 HW 구성도", pic_note)            # 방금 다시 그린 절은 빠진다
+            self.assertIn("2.7.1 데이터 집계 포인트", pic_note)     # 바꾸지 않았으므로 사람이 확인하도록 알린다
+            self.assertIn("2.8 표준연계", pic_note)
+            self.assertIn("□ 솔루션 기능 구성도", pic_note)        # 다른 담당 절(2.9)의 그림도 알린다
+            r2 = run_sync(pdir, PULIP / "plan_v5.hwpx", pdir / "out" / "결과2.hwpx", no_collect=True)
+            self.assertNotIn("HW 구성도 그림을 다시 그렸습니다", "\n".join(r2["notes"]))
+            self.assertNotIn("[표기 통일]", "\n".join(r2["notes"]))                 # 다시 그리지 않으면 알리지 않는다
+
+    def test_renamed_old_label_left_in_text_is_reported(self):
+        """본문·표에 이전 표기가 남아 있으면 절과 함께 알린다(고치지 않는다)."""
+        col = copy.deepcopy(self.col)
+        col["renamed"] = {"침지조": "침지기"}              # 반대 방향으로 통일했다고 가정하면 표의 '침지조'가 남는다
+        msgs = [m for m in check_collection_doc(self.doc, self.prj, col) if m.startswith("이전 표기")]
+        self.assertEqual(len(msgs), 2)                    # 2.7.2·2.7.3 표의 설비 칸('침지 조건' 같은 본문은 아니다)
+        self.assertTrue(msgs[0].startswith("이전 표기 '침지조'이(가) 남아 있습니다('침지기'(으)로 통일):"))
+        self.assertIn("2.7.2", msgs[0])
+        self.assertIn("2.7.3", msgs[1])
+
+    def test_has_label_word_boundaries(self):
+        from collection import has_label
+        self.assertTrue(has_label("침지조", "침지조"))
+        self.assertTrue(has_label("기존 침지조에서 수온을", "침지조"))           # 뒤에 조사가 붙어도 찾는다
+        self.assertTrue(has_label("콩 자동투입기를 도입", "콩 자동 투입기"))     # 띄어쓰기는 무시한다
+        self.assertFalse(has_label("최적 조건(침지 조건)을", "침지조"))         # 다른 단어에 걸친 것은 아니다
+        self.assertFalse(has_label("기존침지조", "침지조"))                      # 다른 단어의 중간
+        self.assertFalse(has_label("침지조", ""))
+
+    def test_renamed_notes(self):
+        from collection import renamed_notes
+        col = copy.deepcopy(self.col)
+        col["renamed"] = {"침지기": "침지조", "세척기": "자동 세척기"}
+        self.assertEqual(renamed_notes(self.prj, col), [
+            "[표기 통일] 2.1 HW 구성도: 이전 표기 '침지기'을(를) '침지조'(으)로 그렸습니다",
+            "[확인 필요] 표기 통일 '세척기' -> '자동 세척기': 수집 구성에 '자동 세척기'이(가) 없습니다"])
+
+
+class TestServer(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        _project().save(self.dir / "project.json")
+        (self.dir / "layout.json").write_text(json.dumps(_layout(), ensure_ascii=False), encoding="utf-8")
+        _drawing(self.dir)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_save_collection_state_render_and_backup(self):
+        from layout_server import App
+        from master_edit import list_backups, restore_backup
+        app = App(self.dir)
+        st = app.state()
+        self.assertEqual(st["collection"]["groups"], [])
+        self.assertNotIn("collect_geometry", st)
+        bad = app.save_collection({"groups": [{"id": "g1", "collector": "없음"}]})
+        self.assertFalse(bad["ok"])
+        self.assertIn("집계 장치는 설비 마스터의 H/W 설비여야", bad["errors"][0])
+        self.assertTrue(app.save_collection(_collection())["ok"])
+        st = app.state()
+        self.assertEqual(len(st["collection"]["groups"]), 4)
+        self.assertEqual(st["group_labels"]["g2"], "침지 · 콩 자동 투입기 ← 데이터 수집장치(신규)")
+        self.assertEqual(st["free_names"], ["Mobile", "AI Server", "MES", "Edge PC", "침지조", "PLC"])
+        self.assertEqual(app.render()["ok"], True)
+        self.assertTrue((self.dir / "layout.png").exists())
+        with Image.open(io.BytesIO(app.hw_png())) as im:
+            self.assertEqual(im.format, "PNG")
+        saved = app.save_layout(_layout())                # 이전 자료의 그룹 지정·상위 시스템 상자는 빼고 저장한다
+        self.assertTrue(saved["ok"])
+        self.assertFalse(any("group" in it for it in load_layout(self.dir)["items"]))
+        # 수집 구성을 바꾸기 전 사본이 남고, 사본으로 되돌리면 collection.json 도 돌아간다
+        fewer = _collection()
+        fewer["groups"] = fewer["groups"][:1]
+        self.assertTrue(app.save_collection(fewer)["ok"])
+        self.assertEqual(len(load_collection(self.dir)["groups"]), 1)
+        latest = next(b for b in list_backups(self.dir) if b["reason"] == "수집 구성 변경")
+        self.assertIn("collection.json", restore_backup(self.dir, latest["name"]))
+        self.assertEqual(len(load_collection(self.dir)["groups"]), 4)
+
+    def test_picture_upload_route(self):
+        from layout_server import App
+        app = App(self.dir)
+        app.save_collection(_collection())
+        self.assertTrue(app.collection_picture("침지조", "a.png", _png())["ok"])
+        self.assertFalse(app.collection_picture("침지조", "a.txt", b"x")["ok"])
+        self.assertTrue(app.image_path("free", "침지조").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

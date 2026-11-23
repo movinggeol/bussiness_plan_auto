@@ -1,0 +1,698 @@
+"""사업계획서 설비 관련 부분 찾기(Claude API)와 고치기 전후 미리 보기, 적용.
+
+사업계획서마다 양식과 목차가 달라 제목으로 찾는 규칙만으로는 설비 관련 부분을 다 찾지 못한다(2026-11-20 사용자 요청).
+그래서 사업계획서 PDF(글자와 쪽 그림)와 설비 기준정보를 Claude API에 보내, 설비 관련 부분의 쪽·위치·기준정보와의 차이·
+고칠 문장을 받는다. 지침은 review_prompt.md 에 있고 코드와 따로 고칠 수 있다.
+
+흐름(화면의 "설비 부분 찾기" 창)
+1. analyze: 버전의 PDF(없으면 한글로 만든다)를 보내 찾은 곳(findings)을 받는다. review/<버전 id>.json 에 저장하고,
+   찾은 곳마다 PDF에서 위치를 찾아 강조한 캡처(review/<버전 id>/b_<번호>.png)를 만든다. 같은 버전을 다시 열면 저장한 결과를 쓴다.
+2. preview: 사용자가 고른 곳을 고친다. 도구 항목(tables, t16, legend, layout, hw)은 지금의 사업계획서 반영(run_sync)으로,
+   설비 값만 바꾸는 문장은 before -> after 로 바꾼다. 결과 PDF에서 같은 곳을 찾아 고친 뒤 캡처(a_<번호>.png)를 만든다.
+3. adopt: 미리 본 결과를 새 사업계획서 버전으로 등록한다.
+
+자료를 보내는 범위: 사용자 결정(2026-11-20)으로 PDF의 글자와 쪽 그림을 함께 보낸다(저장소 CLAUDE.md 의 예외).
+실행 방식(REVIEW_BACKEND): cli(기본)는 이 PC에 로그인된 Claude Code 를 claude -p 로 불러 구독으로 처리한다(추가 비용 없음).
+api 는 API 키로 보내며 크레딧이 차감된다. 모델은 ANTHROPIC_MODEL, 없으면 claude-opus-5-5. 설계: docs/plan_review.md
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+from equipment import Project, atomic_write
+
+REVIEW_DIR = "review"
+PROMPT_FILE = Path(__file__).with_name("review_prompt.md")
+MODEL = "claude-opus-5-5"                     # 기본 모델. .env 나 환경변수 ANTHROPIC_MODEL 로 바꾼다
+ENV_FILE = Path(__file__).resolve().parent.parent / ".env"   # 저장소 맨 위의 .env (키 값은 코드·기록에 옮기지 않는다)
+FALLBACK_BETA = "server-side-fallback-2026-07-01"
+EFFORT = "high"
+MAX_PDF = 32 * 1024 * 1024                    # 요청 하나의 크기 한도
+BACKENDS = ("cli", "api")                     # cli: Claude Code 구독 로그인(추가 비용 없음), api: API 키(크레딧 차감)
+# Claude Code 의 Read 도구는 10쪽을 넘는 PDF 를 쪽 범위로만 읽고, 쪽 범위 읽기에는 pdftoppm(poppler)이 있어야 한다.
+# 이 PC에는 없으므로(2026-11-20 확인) PDF 를 10쪽 이하 파일로 나눠 통째로 읽게 한다(글자와 그림이 함께 들어간다).
+CLI_PAGES = 10
+CLI_TIMEOUT = 40 * 60                         # 초
+CLI_DROP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_PID", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_EFFORT")
+# 모델별 가격(달러 / 100만 토큰, 2026-11 기준, 캐시는 5분 쓰기·읽기)과 요청에서 쓸 수 있는 기능
+MODELS = {
+    "claude-opus-5-5": {"price": (4.0, 20.0, 5.0, 0.20), "effort": True, "fallbacks": True, "max_tokens": 64000},
+    "claude-fable-5-2": {"price": (8.0, 40.0, 10.0, 0.20), "effort": True, "fallbacks": True, "max_tokens": 64000},
+    "claude-sonnet-5-5": {"price": (2.0, 10.0, 2.5, 0.10), "effort": True, "fallbacks": True, "max_tokens": 64000},
+    "claude-haiku-5-5": {"price": (0.10, 0.50, 0.125, 0.01), "effort": True, "fallbacks": False, "max_tokens": 64000,
+                         "long": (100_000, (0.50, 2.50, 0.625, 0.05))},     # 입력이 10만 토큰을 넘으면 단가가 오른다(캐시 단가는 어림)
+    "claude-haiku-4-5": {"price": (1.0, 5.0, 1.25, 0.10), "effort": False, "fallbacks": False, "max_tokens": 64000},
+}
+PRICE = dict(zip(("input", "output", "cache_write", "cache_read"), MODELS[MODEL]["price"]))   # 기본 모델 가격(문서용)
+TOOL_ITEMS = ("tables", "t16", "legend", "layout", "hw", "none")
+RELATIONS = ("tool_item", "equipment_value", "needs_rewrite", "reference_only")
+HIGHLIGHT = "#ED7D31"                         # 캡처의 강조 테두리(주황, 빨간색은 쓰지 않는다)
+SPECIFIC_QUOTE = 15                           # 띄어쓰기를 뺀 글자 수. 인용 전체가 이만큼 길게 맞으면 범위보다 글자를 믿는다
+
+_FINDING = {
+    "type": "object",
+    "properties": {
+        "page": {"type": "integer"}, "printed_page": {"type": "string"}, "section": {"type": "string"},
+        "kind": {"type": "string", "enum": ["table", "picture", "text"]}, "topic": {"type": "string"},
+        "quote": {"type": "string"}, "region": {"type": "array", "items": {"type": "number"}},
+        "owner": {"type": "string", "enum": ["설비", "다른 담당"]},
+        "relation": {"type": "string", "enum": list(RELATIONS)},
+        "tool_item": {"type": "string", "enum": list(TOOL_ITEMS)},
+        "issue": {"type": "string"}, "before": {"type": "string"}, "after": {"type": "string"},
+        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+    },
+    "required": ["page", "printed_page", "section", "kind", "topic", "quote", "region", "owner", "relation", "tool_item",
+                 "issue", "before", "after", "confidence"],
+    "additionalProperties": False,
+}
+SCHEMA = {
+    "type": "object",
+    "properties": {"summary": {"type": "string"}, "findings": {"type": "array", "items": _FINDING}},
+    "required": ["summary", "findings"],
+    "additionalProperties": False,
+}
+
+
+class ReviewError(ValueError):
+    """화면에 그대로 보여 줄 수 있는 오류."""
+
+
+# ---------- 보낼 자료 ----------
+def master_summary(prj: Project, col: dict | None = None) -> dict:
+    """Claude 에 보내는 설비 기준정보 요약(원 단위 금액, 공정별 수량, 수집 구성의 그룹)."""
+    eqs = []
+    for e in prj.equipment:
+        eqs.append({"명칭": e.name, "구분": e.group, "세부 구분": e.subgroup, "비용 구분": e.cost_type,
+                    "규격": e.spec, "단가(원)": e.unit_price, "신규 수량(공정별)": e.qty_new,
+                    "기존 수량(공정별)": e.qty_existing, "신규 합계": e.new_total, "기존 합계": e.existing_total})
+    out = {"고객사": prj.company, "사업": prj.business, "공정(제조공정도 순서)": prj.processes, "설비": eqs}
+    if col and col.get("groups"):
+        out["데이터 수집 그룹"] = [{k: v for k, v in g.items() if v not in (None, "", [], {})} for g in col["groups"]]
+        if col.get("renamed"):
+            out["renamed"] = col["renamed"]
+    return out
+
+
+def plan_pdf(pdir: Path, pid: str, convert=None) -> Path:
+    """버전의 PDF(plans/<id>.pdf). 없거나 .hwpx 보다 오래되었으면 한글로 만든다. convert(원본, 결과): 시험에서 바꿔 끼운다."""
+    from workspace import plan_hwpx
+    src = plan_hwpx(pdir, pid)
+    if src is None:
+        raise ReviewError("한글 변환을 마친 사업계획서 버전을 고르십시오.")
+    pdf = src.with_suffix(".pdf")
+    if not pdf.exists() or pdf.stat().st_mtime < src.stat().st_mtime:
+        if convert is None:
+            from hwp_auto import hwp_convert
+            hwp_convert(src, pdf, "PDF")
+        else:
+            convert(src, pdf)
+    return pdf
+
+
+def load_env(path: Path | None = None) -> None:
+    """저장소 맨 위의 .env(이름=값 줄)를 환경변수로 읽는다. 이미 설정된 환경변수는 바꾸지 않는다."""
+    p = Path(path or ENV_FILE)
+    if not p.is_file():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+def model_name() -> str:
+    """쓸 모델: 환경변수(또는 .env)의 ANTHROPIC_MODEL, 없으면 MODEL."""
+    load_env()
+    return os.environ.get("ANTHROPIC_MODEL") or MODEL
+
+
+def request_args(model: str) -> dict:
+    """모델에 맞는 요청 인자. Haiku 4.5 는 노력(effort)을 받지 않고, Haiku 는 서버 대체 모델(fallbacks)이 없다."""
+    cap = MODELS.get(model, MODELS[MODEL])
+    out_cfg = {"format": {"type": "json_schema", "schema": SCHEMA}}
+    if cap["effort"]:
+        out_cfg["effort"] = EFFORT
+    args = {"model": model, "max_tokens": cap["max_tokens"], "output_config": out_cfg}
+    if cap["fallbacks"]:
+        args.update(betas=[FALLBACK_BETA], fallbacks="default")
+    return args
+
+
+def _client():
+    """Claude API 클라이언트. 자격 증명이 없으면 무엇을 해야 하는지 알린다(키 값은 보이지 않는다)."""
+    import anthropic
+    load_env()
+    has_env = any(os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"))
+    has_profile = (Path.home() / ".config" / "anthropic").exists()
+    if not (has_env or has_profile):
+        raise ReviewError("Claude API 키가 없습니다. 저장소 맨 위 .env 나 환경변수에 ANTHROPIC_API_KEY 를 넣은 뒤 서버(bpa.py layout)를 다시 실행하십시오.")
+    return anthropic.Anthropic()
+
+
+def cost_usd(usage: dict, model: str = MODEL) -> float:
+    cap = MODELS.get(model, MODELS[MODEL])
+    pin, pout, pw, pr = cap["price"]
+    total_in = sum(usage.get(k, 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    if cap.get("long") and total_in > cap["long"][0]:
+        pin, pout, pw, pr = cap["long"][1]
+    return round((usage.get("input_tokens", 0) * pin + usage.get("output_tokens", 0) * pout
+                  + usage.get("cache_creation_input_tokens", 0) * pw
+                  + usage.get("cache_read_input_tokens", 0) * pr) / 1_000_000, 4)
+
+
+# ---------- Claude Code CLI(구독) ----------
+def backend() -> str:
+    """찾기를 실행할 방식. .env 나 환경변수 REVIEW_BACKEND: cli(기본, Claude Code 구독 로그인) 또는 api(API 키, 크레딧 차감)."""
+    load_env()
+    b = (os.environ.get("REVIEW_BACKEND") or "cli").strip().lower()
+    return b if b in BACKENDS else "cli"
+
+
+def _version_key(p: Path) -> tuple:
+    m = re.search(r"claude-code-(\d+(?:\.\d+)*)", str(p))
+    return tuple(int(x) for x in m.group(1).split(".")) if m else ()
+
+
+def find_cli() -> str:
+    """Claude Code 실행 파일. CLAUDE_CLI(.env) > PATH 의 claude > VS Code 확장의 최신 버전 > ~/.local/bin/claude.exe."""
+    load_env()
+    given = os.environ.get("CLAUDE_CLI")
+    if given and Path(given).is_file():
+        return given
+    on_path = shutil.which("claude")
+    if on_path:
+        return on_path
+    ext = sorted((Path.home() / ".vscode" / "extensions").glob("anthropic.claude-code-*/resources/native-binary/claude*.exe"),
+                 key=_version_key)
+    for p in [*reversed(ext), Path.home() / ".local" / "bin" / "claude.exe"]:
+        if p.is_file():
+            return str(p)
+    raise ReviewError("Claude Code 실행 파일을 찾지 못했습니다. VS Code 에 Claude Code 확장을 설치하거나 "
+                      ".env 에 CLAUDE_CLI=<claude.exe 경로> 를 넣으십시오.")
+
+
+def cli_env() -> dict:
+    """CLI 에 넘길 환경변수. API 키가 넘어가면 CLI 도 API 로 과금되므로 빼고, 이 도구를 띄운 Claude Code 세션의 정보도 뺀다."""
+    env = dict(os.environ)
+    for k in list(env):
+        if k in CLI_DROP_ENV or k.startswith(("CLAUDE_CODE_", "CLAUDECODE")):
+            env.pop(k)
+    return env
+
+
+def split_pdf(pdf: Path, folder: Path) -> list[tuple[str, int, int]]:
+    """PDF 를 CLI_PAGES 쪽 이하 파일로 나눠 folder 에 둔다. [(파일 이름, 원본 시작 쪽, 끝 쪽)], 쪽은 1부터."""
+    import pymupdf
+    out = []
+    with pymupdf.open(pdf) as d:
+        for a in range(0, d.page_count, CLI_PAGES):
+            b = min(a + CLI_PAGES, d.page_count) - 1
+            name = f"{pdf.stem}_p{a + 1:03d}-{b + 1:03d}.pdf"
+            part = pymupdf.open()
+            part.insert_pdf(d, from_page=a, to_page=b)
+            part.save(folder / name)
+            part.close()
+            out.append((name, a + 1, b + 1))
+    return out
+
+
+def _cli_prompt(parts: list[tuple[str, int, int]], summary: dict) -> str:
+    total = parts[-1][2] if parts else 0
+    lines = "\n".join(f"- {n}: 원본 {a}~{b}쪽" for n, a, b in parts)
+    return (f"사업계획서 PDF(모두 {total}쪽)를 {CLI_PAGES}쪽씩 나눈 파일이 현재 폴더에 있습니다.\n{lines}\n\n"
+            "Read 도구로 각 파일을 pages 인자 없이 통째로, 위 순서대로 빠짐없이 읽으십시오(글자와 그림 모두). "
+            "파일 안의 n번째 쪽은 원본의 (시작 쪽 + n - 1)쪽입니다. page 는 원본 PDF의 쪽 번호로 적습니다. "
+            "읽지 못한 파일이 있으면 summary 에 그 파일을 적으십시오.\n\n"
+            "설비 기준정보(JSON):\n" + json.dumps(summary, ensure_ascii=False, indent=1) +
+            "\n\n지침대로 이 사업계획서에서 설비 관련 부분을 모두 찾아, 정해진 JSON 형식으로 답하십시오.")
+
+
+def _cli_error(text: str) -> str:
+    t = (text or "").lower()
+    if "login" in t or "log in" in t or "authenticat" in t:
+        return "Claude Code 에 로그인되어 있지 않습니다. VS Code 의 Claude Code 에서 로그인한 뒤 다시 하십시오."
+    if "limit" in t:
+        return "구독 사용 한도에 걸렸습니다. 한도가 풀린 뒤 다시 하십시오."
+    return ""
+
+
+def cli_step(ev: dict, parts: list[tuple[str, int, int]], seen: set) -> str | None:
+    """stream-json 한 줄(ev)에서 화면에 보일 진행 문구. 바뀔 것이 없으면 None. seen: 읽기 시작한 묶음 번호."""
+    if ev.get("type") != "assistant":
+        return None
+    n = len(parts)
+    for c in (ev.get("message") or {}).get("content") or []:
+        if not isinstance(c, dict) or c.get("type") != "tool_use":
+            continue
+        if c.get("name") == "StructuredOutput":
+            return "Claude Code가 결과를 쓰는 중"
+        if c.get("name") == "Read":
+            name = Path(str((c.get("input") or {}).get("file_path", ""))).name
+            for k, (part, a, b) in enumerate(parts, start=1):
+                if part == name:
+                    seen.add(k)
+                    return f"Claude Code가 문서를 읽는 중 {len(seen)}/{n}(원본 {a}~{b}쪽)"
+    if parts and len(seen) >= n:
+        return "Claude Code가 기준정보와 비교해 찾은 곳을 정리하는 중"
+    return None
+
+
+def run_cli(cmd: list[str], prompt: str, cwd: str, env: dict, on_event=None, popen=None) -> tuple[dict | None, str]:
+    """CLI 를 stream-json 으로 실행해 줄마다 on_event(ev)를 부르고 (마지막 result 줄, stderr 끝부분)을 돌려준다.
+    CLI_TIMEOUT 을 넘기면 끝내고 ReviewError. popen: subprocess.Popen 과 같은 함수(시험에서 바꿔 끼운다)."""
+    import threading
+    proc = (popen or subprocess.Popen)(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       text=True, encoding="utf-8", errors="replace", cwd=cwd, env=env)
+    err: list[str] = []
+    reader = threading.Thread(target=lambda: err.append(proc.stderr.read() or ""), daemon=True)   # stderr 가 차서 멈추지 않게
+    reader.start()
+    timed_out = threading.Event()
+    timer = threading.Timer(CLI_TIMEOUT, lambda: (timed_out.set(), proc.kill()))
+    timer.start()
+    final = None
+    try:
+        proc.stdin.write(prompt)
+        proc.stdin.close()
+        for line in proc.stdout:
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("type") == "result":
+                final = ev
+            elif on_event:
+                on_event(ev)
+        proc.wait()
+    finally:
+        timer.cancel()
+    reader.join(5)
+    if timed_out.is_set():
+        raise ReviewError(f"Claude Code 가 {CLI_TIMEOUT // 60}분 안에 끝나지 않았습니다. 다시 하십시오.")
+    return final, "".join(err).strip()[-300:]
+
+
+def call_claude_cli(pdf: Path, summary: dict, model: str | None = None, popen=None,
+                    progress=None) -> tuple[dict, dict, str, float]:
+    """Claude Code CLI(claude -p, 구독 로그인)로 찾는다. (결과, 사용량, 답한 모델, API 환산 비용 참고값)을 돌려준다.
+    PDF 는 저장소 밖 임시 폴더에 10쪽씩 나눠 두고 그 폴더만 읽게 한다(저장소 CLAUDE.md 를 읽지 않고, 대화 기록도 남기지 않는다).
+    출력은 stream-json 으로 받아 몇 번째 묶음을 읽는지 progress(문구)로 알린다.
+    popen: subprocess.Popen 과 같은 함수(시험에서 바꿔 끼운다)."""
+    model = model or model_name()
+    say = progress or (lambda text: None)
+    cmd = [find_cli(), "-p", "--output-format", "stream-json", "--verbose", "--model", model, "--tools", "Read",
+           "--allowedTools", "Read", "--no-session-persistence", "--append-system-prompt-file", str(PROMPT_FILE),
+           "--json-schema", json.dumps(SCHEMA)]
+    if MODELS.get(model, {}).get("effort", True):
+        cmd += ["--effort", EFFORT]
+    with tempfile.TemporaryDirectory(prefix="bpa_review_") as tmp:
+        parts = split_pdf(pdf, Path(tmp))
+        seen: set = set()
+        last = [""]
+
+        def on_event(ev: dict) -> None:
+            text = cli_step(ev, parts, seen)
+            if text and text != last[0]:
+                last[0] = text
+                say(text)
+
+        say("Claude Code를 시작하는 중")
+        out, err = run_cli(cmd, _cli_prompt(parts, summary), tmp, cli_env(), on_event, popen)
+    if not isinstance(out, dict):
+        raise ReviewError(f"Claude Code 실행이 실패했습니다({model}). {_cli_error(err)} {err}".strip())
+    if out.get("is_error") or out.get("subtype") != "success":
+        msg = str(out.get("result") or out.get("subtype") or "")[:300]
+        raise ReviewError(f"Claude Code 가 답하지 못했습니다({model}). {_cli_error(msg)} {msg}".strip())
+    result = out.get("structured_output")
+    if result is None:
+        try:
+            result = json.loads(out.get("result") or "")
+        except ValueError as e:
+            raise ReviewError("Claude Code 의 답을 읽지 못했습니다(JSON 형식 아님).") from e
+    if not isinstance(result, dict) or not isinstance(result.get("findings"), list):
+        raise ReviewError("Claude Code 의 답에 찾은 곳 목록이 없습니다.")
+    mu = out.get("modelUsage") or {}
+    keys = {"input_tokens": "inputTokens", "output_tokens": "outputTokens",
+            "cache_creation_input_tokens": "cacheCreationInputTokens", "cache_read_input_tokens": "cacheReadInputTokens"}
+    usage = {k: sum(int(v.get(c, 0) or 0) for v in mu.values()) for k, c in keys.items()}
+    used = max(mu, key=lambda m: mu[m].get("outputTokens", 0)) if mu else model
+    return result, usage, used, round(float(out.get("total_cost_usd") or 0), 4)
+
+
+# ---------- 1. 분석 ----------
+def review_path(pdir: Path, pid: str) -> Path:
+    return Path(pdir) / REVIEW_DIR / f"{pid}.json"
+
+
+def load_review(pdir: Path, pid: str) -> dict | None:
+    p = review_path(pdir, pid)
+    try:
+        return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+    except ValueError:
+        return None
+
+
+def call_claude(pdf: Path, summary: dict, client=None, model: str | None = None) -> tuple[dict, dict, str]:
+    """PDF 와 기준정보 요약을 보내 (결과, 사용량, 실제 답한 모델)을 돌려준다. 거절·잘림·형식 오류는 ReviewError.
+    model: 없으면 model_name()(ANTHROPIC_MODEL, 없으면 claude-opus-5-5)."""
+    model = model or model_name()
+    data = pdf.read_bytes()
+    if len(data) > MAX_PDF:
+        raise ReviewError(f"PDF가 {len(data) // (1024 * 1024)}MB로 한 번에 보낼 수 있는 크기(32MB)를 넘습니다.")
+    client = client or _client()
+    content = [
+        {"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                        "data": base64.standard_b64encode(data).decode("ascii")}, "title": pdf.name},
+        {"type": "text", "text": "설비 기준정보(JSON):\n" + json.dumps(summary, ensure_ascii=False, indent=1)},
+        {"type": "text", "text": "지침대로 이 사업계획서에서 설비 관련 부분을 모두 찾아 주십시오."},
+    ]
+    try:
+        with client.beta.messages.stream(
+            **request_args(model),
+            cache_control={"type": "ephemeral"},
+            system=PROMPT_FILE.read_text(encoding="utf-8"),
+            messages=[{"role": "user", "content": content}],
+        ) as stream:
+            msg = stream.get_final_message()
+    except Exception as e:                                   # 인증·한도·연결 오류를 화면에 보여 준다
+        name = type(e).__name__
+        hint = {"AuthenticationError": "API 키가 올바르지 않습니다.", "PermissionDeniedError": "API 키에 권한이 없습니다.",
+                "RateLimitError": "요청 한도에 걸렸습니다. 잠시 뒤 다시 하십시오.",
+                "APIConnectionError": "인터넷 연결을 확인하십시오."}.get(name, "")
+        detail = str(getattr(e, "message", "") or "")[:300]      # API 의 오류 설명(키 값은 들어 있지 않다)
+        raise ReviewError(f"Claude API 호출이 실패했습니다({name}, {model}). {hint} {detail}".strip()) from e
+    if msg.stop_reason == "refusal":
+        raise ReviewError("Claude 가 이 요청을 처리하지 않았습니다(refusal). 문서 내용을 확인하십시오.")
+    if msg.stop_reason == "max_tokens":
+        raise ReviewError("답이 길어 중간에 잘렸습니다. 문서를 나눠 다시 하십시오.")
+    text = next((b.text for b in msg.content if getattr(b, "type", "") == "text"), "")
+    try:
+        result = json.loads(text)
+    except ValueError as e:
+        raise ReviewError("Claude 의 답을 읽지 못했습니다(JSON 형식 아님).") from e
+    u = msg.usage
+    usage = {k: int(getattr(u, k, 0) or 0) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens",
+                                                     "cache_read_input_tokens")}
+    return result, usage, getattr(msg, "model", model)
+
+
+BOUNDARY_NOTE = "(설비가 추가·삭제되는 문장이라 자동으로 고치지 않습니다)"
+
+
+def _names_in(text: str, names: set[str]) -> set[str]:
+    key = "".join((text or "").split())
+    return {n for n in names if n and n in key}
+
+
+def guard_boundary(findings: list[dict], equipment_names: list[str]) -> None:
+    """담당 경계(저장소 CLAUDE.md): 다른 담당 영역의 문장은 설비 값만 고친다. Claude 가 "설비 값만 바꾸는 문장"으로 낸 것 중
+    기준정보 설비명이 before 에 있다가 after 에서 빠지거나, 설비명이 늘면서 나열 항목 수도 늘면 설비 추가·삭제로 보고
+    needs_rewrite(확인 필요)로 바꾼다. 실제 실행(2026-11-20, Opus)에서 6.2 설치 하드웨어 목록을 바꾸는 안을 equipment_value 로 냈다.
+    설비명의 띄어쓰기만 바꾸는 경우(예: "콩 자동 투입 장치" -> "콩 자동 투입기")는 그대로 둔다."""
+    names = {"".join(n.split()) for n in equipment_names}
+    items = lambda t: len(re.split(r"[,、·]", t or ""))      # noqa: E731
+    for f in findings:
+        if f.get("relation") != "equipment_value":
+            continue
+        b, a = _names_in(f.get("before", ""), names), _names_in(f.get("after", ""), names)
+        if (b - a) or ((a - b) and items(f.get("after")) > items(f.get("before"))):
+            f["relation"] = "needs_rewrite"
+            f["issue"] = f"{f.get('issue', '')} {BOUNDARY_NOTE}".strip()
+
+
+def analyze(pdir: Path, pid: str, client=None, convert=None, progress=None, model: str | None = None, popen=None) -> dict:
+    """버전 pid 의 설비 관련 부분을 찾아 저장하고 돌려준다(review/<pid>.json + 캡처). 걸린 시간(초)도 남긴다.
+    실행 방식은 backend(): cli 는 Claude Code 구독(cost_usd 는 API 였다면 든 비용의 참고값), api 는 API 키(실제 비용)."""
+    import time
+    from collection import load_collection
+    say = progress or (lambda text: None)
+    pdir = Path(pdir)
+    say("PDF를 준비하는 중(한글 변환 1~2분)")
+    pdf = plan_pdf(pdir, pid, convert)
+    prj = Project.load(pdir / "project.json")
+    asked = model or model_name()
+    mode = backend()
+    summary = master_summary(prj, load_collection(pdir))
+    t0 = time.monotonic()
+    if mode == "cli":
+        result, usage, model, cost = call_claude_cli(pdf, summary, asked, popen, say)
+    else:
+        say("Claude가 문서를 읽는 중(1~5분)")
+        result, usage, model = call_claude(pdf, summary, client, asked)
+        cost = cost_usd(usage, asked)
+    seconds = round(time.monotonic() - t0, 1)
+    findings = [{**f, "id": f"f{n}"} for n, f in enumerate(result.get("findings", []), start=1)]
+    guard_boundary(findings, [e.name for e in prj.equipment])
+    say("캡처를 만드는 중")
+    for f in findings:
+        f["pdf_page"], f["found"] = make_captures(pdir, pid, pdf, [f], "b")[f["id"]]
+    out = {"at": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "model": model, "pdf": pdf.name, "summary": result.get("summary", ""),
+           "usage": usage, "backend": mode, "cost_usd": cost, "seconds": seconds, "findings": findings}
+    review_path(pdir, pid).parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(review_path(pdir, pid), json.dumps(out, ensure_ascii=False, indent=1))
+    return out
+
+
+# ---------- 캡처 ----------
+def _variants(text: str) -> list[str]:
+    t = " ".join((text or "").split())
+    out = [t, t[:24], t[:12]] if t else []
+    return [v for v in dict.fromkeys(out) if len(v) >= 2]
+
+
+def _word_hits(page, text: str) -> list:
+    """띄어쓰기·줄바꿈을 무시하고 쪽의 단어를 이어 text 를 찾는다. 찾은 곳마다 걸친 단어들을 합친 범위.
+    표의 좁은 칸처럼 글자가 여러 줄로 나뉘면 search_for 로는 찾지 못한다(2026-11-20 실제 실행에서 확인)."""
+    import pymupdf
+    key = "".join((text or "").split())
+    if len(key) < 2:
+        return []
+    words = page.get_text("words")
+    joined, owner = "", []
+    for n, w in enumerate(words):
+        joined += w[4]
+        owner += [n] * len(w[4])
+    out, start = [], joined.find(key)
+    while start >= 0:
+        idx = sorted(set(owner[start:start + len(key)]))
+        r = pymupdf.Rect(words[idx[0]][:4])
+        for i in idx[1:]:
+            r |= pymupdf.Rect(words[i][:4])
+        out.append(r)
+        start = joined.find(key, start + len(key))
+    return out
+
+
+def _hits(page, text: str) -> list:
+    return page.search_for(text) or _word_hits(page, text)
+
+
+def locate(d, f: dict, text: str):
+    """PDF(fitz 문서)에서 찾은 곳의 (쪽 번호 0부터, 범위 또는 None, 찾은 방법). 쪽은 Claude 가 알려 준 쪽 근처부터 찾는다."""
+    import pymupdf
+    n = d.page_count
+    want = min(max(int(f.get("page") or 1) - 1, 0), n - 1)
+    order = sorted(range(n), key=lambda i: abs(i - want))
+    variants = _variants(text)
+    for v in variants:
+        # 인용 전체가 길게 맞으면 우연히 겹칠 가능성이 낮아 Claude 의 어림 범위보다 글자를 믿는다
+        specific = v == variants[0] and len("".join(v.split())) >= SPECIFIC_QUOTE
+        for i in order:
+            hits = _hits(d[i], v)
+            if hits:
+                reg = _region_rect(d[i].rect, f) if i == want else None
+                if reg is not None:
+                    reg = pymupdf.Rect(reg.x0 - 20, reg.y0 - 20, reg.x1 + 20, reg.y1 + 20)
+                if reg is not None and len(hits) > 1:     # 같은 글자가 여러 번이면 Claude 가 알려 준 범위에 가까운 것
+                    c = (reg.x0 + reg.x1) / 2, (reg.y0 + reg.y1) / 2
+                    hits = sorted(hits, key=lambda h: (not h.intersects(reg), abs((h.x0 + h.x1) / 2 - c[0]) + abs(h.y0 - reg.y0)))
+                if reg is not None and not specific and not any(h.intersects(reg) for h in hits):
+                    return i, _region_rect(d[i].rect, f), "위치"   # 같은 글자가 다른 곳에만 있다: Claude 가 본 범위를 믿는다
+                r = hits[0]
+                for h in hits[1:]:
+                    if abs(h.y0 - r.y1) < 30:
+                        r |= h
+                return i, r, "글자"
+    reg = _region_rect(d[want].rect, f)
+    return (want, reg, "위치") if reg is not None else (want, None, "쪽")
+
+
+def _region_rect(pr, f: dict):
+    """Claude 가 알려 준 범위(쪽에 대한 비율)를 쪽 좌표로. 없거나 잘못되었으면 None."""
+    import pymupdf as fitz
+    reg = f.get("region") or []
+    if len(reg) == 4 and all(0 <= v <= 1 for v in reg) and reg[2] > reg[0] and reg[3] > reg[1]:
+        return fitz.Rect(reg[0] * pr.width, reg[1] * pr.height, reg[2] * pr.width, reg[3] * pr.height)
+    return None
+
+
+def capture(d, page: int, rect, out_png: Path, kind: str = "text", region=None) -> None:
+    """쪽의 그 곳을 강조한 캡처. 범위가 없으면 쪽 전체를 작게 그린다.
+
+    - 문장: 찾은 글자 위아래를 조금 넓혀 자른다.
+    - 표·그림: Claude 가 알려 준 범위(region)를, 없으면 찾은 글자(제목)부터 아래로 넓게 자른다.
+    - 한 장에 두 쪽이 나란한 PDF(가로가 긴 장)는 그 곳이 있는 쪽 절반만 자른다.
+    """
+    import pymupdf as fitz
+    from PIL import Image, ImageDraw
+    pg = d[page]
+    pr = pg.rect
+    if rect is None and region is None:
+        pix = pg.get_pixmap(dpi=70)
+        Image.frombytes("RGB", (pix.width, pix.height), pix.samples).save(out_png)
+        return
+    mark = rect if rect is not None else region
+    if kind == "text" or (region is None and rect is None):
+        pad = pr.height * 0.08
+        area = fitz.Rect(mark.x0, mark.y0 - pad, mark.x1, mark.y1 + pad)
+    elif region is not None:
+        area = fitz.Rect(region) | mark
+        area = fitz.Rect(area.x0, area.y0 - pr.height * 0.02, area.x1, area.y1 + pr.height * 0.02)
+    else:
+        area = fitz.Rect(mark.x0, mark.y0 - pr.height * 0.02, mark.x1, mark.y1 + pr.height * 0.45)
+    x0, x1 = pr.x0, pr.x1
+    if pr.width > pr.height * 1.2:                      # 두 쪽이 나란한 장: 그 곳이 있는 절반
+        mid = (pr.x0 + pr.x1) / 2
+        if area.x1 <= mid + 5:
+            x1 = mid
+        elif area.x0 >= mid - 5:
+            x0 = mid
+    clip = fitz.Rect(x0, max(pr.y0, area.y0), x1, min(pr.y1, area.y1))
+    rect = mark
+    dpi = 110
+    pix = pg.get_pixmap(dpi=dpi, clip=clip)
+    im = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    k = dpi / 72
+    box = [(rect.x0 - clip.x0) * k - 4, (rect.y0 - clip.y0) * k - 4, (rect.x1 - clip.x0) * k + 4, (rect.y1 - clip.y0) * k + 4]
+    ImageDraw.Draw(im).rectangle(box, outline=HIGHLIGHT, width=3)
+    im.save(out_png)
+
+
+def capture_dir(pdir: Path, pid: str) -> Path:
+    return Path(pdir) / REVIEW_DIR / pid
+
+
+def make_captures(pdir: Path, pid: str, pdf: Path, findings: list[dict], prefix: str, texts: dict | None = None) -> dict:
+    """찾은 곳마다 캡처를 만든다. prefix: b(고치기 전) | a(고친 뒤). texts: {id: 찾을 글자}(없으면 quote).
+    돌려주는 값: {id: (PDF 쪽 번호 1부터, 찾은 방법)}."""
+    import pymupdf as fitz
+    out_dir = capture_dir(pdir, pid)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    where = {}
+    with fitz.open(pdf) as d:
+        for f in findings:
+            text = (texts or {}).get(f["id"], f.get("quote", ""))
+            page, rect, how = locate(d, f, text)
+            region = _region_rect(d[page].rect, f) if page + 1 == int(f.get("page") or 0) else None   # Claude 가 본 쪽일 때만
+            if how == "위치":                             # 글자를 못 찾아 범위로 정한 경우
+                rect, region = None, rect
+            capture(d, page, rect, out_dir / f"{prefix}_{f['id']}.png", f.get("kind", "text"), region)
+            where[f["id"]] = (page + 1, how)
+    return where
+
+
+# ---------- 2. 고치기 ----------
+def fixable(f: dict) -> bool:
+    """도구가 고칠 수 있는 곳: 도구 항목이거나, 설비 값만 바꾸는 문장(before·after 가 있고 다름)."""
+    if f.get("tool_item") in TOOL_ITEMS[:-1]:
+        return True
+    return f.get("relation") == "equipment_value" and bool(f.get("before")) and bool(f.get("after")) and f["before"] != f["after"]
+
+
+def only_keys(findings: list[dict], lays, doc=None) -> list[str]:
+    """고른 곳에서 사업계획서 반영 항목 키를 만든다(layout 은 그림이 있는 모든 도면). 작성 전 양식이면 양식 초안도 한다."""
+    from draft import DRAFT_KEY, is_blank_form
+    keys = []
+    for f in findings:
+        t = f.get("tool_item")
+        if t == "layout":
+            keys += [f"layout:{m['id']}" for m, _ in lays]
+        elif t in ("tables", "t16", "legend", "hw"):
+            keys.append(t)
+    if keys and doc is not None and is_blank_form(doc):
+        keys.insert(0, DRAFT_KEY)
+    return list(dict.fromkeys(keys))
+
+
+def _loose(text: str) -> re.Pattern:
+    """띄어쓰기를 무시하고 찾는 정규식(PDF 에서 옮긴 글자와 문서 글자의 띄어쓰기가 다를 수 있다)."""
+    chars = [c for c in text if not c.isspace()]
+    return re.compile(r"\s*".join(re.escape(c) for c in chars))
+
+
+def apply_text_fixes(doc, fixes: list[dict], change_cls) -> tuple[list, list[str]]:
+    """설비 값만 바꾸는 문장을 고친다. fixes: [{"section", "topic", "before", "after"}].
+    before 를 띄어쓰기 무시로 찾아 after 로 바꾼다. 못 찾거나 두 곳 이상이면 고치지 않고 알린다."""
+    from hwpx_doc import para_text, replace_in_paragraph
+    changes, notes = [], []
+    for fx in fixes:
+        pat = _loose(fx["before"])
+        hits = [p for _, p in doc.iter_paragraphs() if pat.search(para_text(p))]
+        if len(hits) != 1:
+            why = "찾지 못했습니다" if not hits else f"{len(hits)}곳에 있어 어느 것인지 알 수 없습니다"
+            notes.append(f"[확인 필요] 검토한 문장을 {why}: {fx['before'][:40]!r}")
+            continue
+        done = replace_in_paragraph(hits[0], pat, fx["after"])
+        if done:
+            changes.append(change_cls(fx.get("section") or "본문", fx.get("topic") or "문장", "문장(검토)", fx["before"], fx["after"]))
+    return changes, notes
+
+
+def preview(pdir: Path, pid: str, ids: list[str], convert=None, progress=None) -> dict:
+    """고른 곳(ids)을 고친 결과 문서와 PDF 를 만들고, 고치기 전후 캡처를 돌려준다."""
+    from hwpx_doc import HwpxDoc
+    from sync_run import run_sync
+    from workspace import find_plan, layouts, plan_hwpx
+    say = progress or (lambda text: None)
+    pdir = Path(pdir)
+    rev = load_review(pdir, pid)
+    if rev is None:
+        raise ReviewError("먼저 설비 부분 찾기를 실행하십시오.")
+    picked = [f for f in rev["findings"] if f["id"] in set(ids) and fixable(f)]
+    if not picked:
+        raise ReviewError("고칠 곳을 하나 이상 고르십시오(도구가 고칠 수 있는 곳만 고를 수 있습니다).")
+    src = plan_hwpx(pdir, pid)
+    lays = [(m, ly) for m, ly in layouts(pdir) if ly.get("items")]
+    only = only_keys(picked, lays, HwpxDoc(str(src)))
+    fixes = [{"section": f["section"], "topic": f["topic"], "before": f["before"], "after": f["after"]}
+             for f in picked if f.get("relation") == "equipment_value" and f.get("tool_item") == "none"]
+    plan = find_plan(pdir, pid)
+    stem = re.sub(r'[<>:"/\\|?*\s]+', "_", plan["version"] if plan else pid)
+    out = pdir / "out" / f"{stem}_검토반영.hwpx"
+    r = run_sync(pdir, src, out, pdf=True, only=only, state_key=pid, text_fixes=fixes, progress=say,
+                 pdf_convert=convert)
+    say("고친 뒤 캡처를 만드는 중")
+    texts = {f["id"]: (f["after"] if f.get("tool_item") == "none" and f.get("after") else f.get("quote", "")) for f in picked}
+    after = make_captures(pdir, pid, r["files"]["pdf"], picked, "a", texts)
+    pairs = [{"id": f["id"], "topic": f["topic"], "section": f["section"], "before_page": f.get("pdf_page"),
+              "after_page": after[f["id"]][0], "after_found": after[f["id"]][1]} for f in picked]
+    state = {"at": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "ids": [f["id"] for f in picked], "only": only,
+             "hwpx": out.name, "pdf": Path(r["files"]["pdf"]).name, "report": Path(r["files"]["report"]).name,
+             "changes": r["changes"], "notes": r["notes"], "pairs": pairs}
+    rev["preview"] = state
+    atomic_write(review_path(pdir, pid), json.dumps(rev, ensure_ascii=False, indent=1))
+    return state
+
+
+# ---------- 3. 적용 ----------
+def adopt(pdir: Path, pid: str, version: str, note: str = "") -> dict:
+    """미리 본 결과를 새 사업계획서 버전으로 등록한다. 등록한 버전을 돌려준다."""
+    from workspace import add_plan
+    pdir = Path(pdir)
+    rev = load_review(pdir, pid)
+    if not rev or not rev.get("preview"):
+        raise ReviewError("먼저 고친 결과를 미리 보십시오.")
+    f = pdir / "out" / rev["preview"]["hwpx"]
+    if not f.exists():
+        raise ReviewError("미리 본 결과 파일이 없습니다. 다시 미리 보십시오.")
+    return add_plan(pdir, version, f.name, f.read_bytes(), note or f"설비 부분 찾기 결과 적용({rev['preview']['at']})")

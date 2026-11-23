@@ -1,0 +1,14 @@
+# 도입기업 자료(외부 반출 금지)
+samples/
+out/
+
+# 비밀값
+.env
+.env.*
+
+# Python
+__pycache__/
+*.pyc
+
+# Node
+node_modules/

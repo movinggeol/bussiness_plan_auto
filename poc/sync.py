@@ -1,0 +1,696 @@
+"""설비 마스터 기준으로 사업계획서의 설비 영역을 고친다(동기화).
+
+- 2.2 도입예정 장비 세부내역, 4.3 H/W 구입비: 본문 행을 마스터로 다시 만든다(값 변경·추가·삭제를 한 번에 처리).
+  4.3 은 구분 병합(자동화 설비 / IT 시스템 > 세부 구분)을 다시 계산한다.
+- 1.6 SW·HW 보유현황: 설비 행만 고치거나 추가·삭제한다. 일반 항목 행(제어시스템, 센서류 등)은 건드리지 않는다.
+- 4.1 총괄: H/W·N/W 행을 4.3·4.4 합계에 맞추고 계산식을 다시 계산한다. 총사업비는 고정한다(2026-11-18 결정):
+  H/W·N/W가 늘어난 만큼 4.2 표의 '할인' 금액을 더 깎고 4.1 S/W 개발비 행(합계·정부지원금)을 줄인다.
+  할인 행이 없거나 할인이 0보다 커져야 하면 총사업비가 바뀌고 알린다. 총사업비가 비어 있으면(공고 양식에 처음 쓰는 경우)
+  H/W·N/W 행만 채우고 할인은 조정하지 않는다.
+- 범례 그림을 마스터로 다시 그린다.
+- 양식 초안(draft): 2.2 공정 열을 기준정보 공정으로 맞추고(draft.set_processes_22), 1.6 에 기존 설비 행도 넣으며,
+  양식 예시 문장은 고치지 않고 알림 하나로 정리한다.
+문서에 이미 쓰인 설비명 표기(띄어쓰기)와 같은 내용의 규격 문구는 그대로 둔다. 바꾼 내용은 Change 목록으로 돌려준다.
+"""
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass
+
+from lxml import etree
+
+from checker import _heading_of, _spec_diff
+from equipment import Project, money, spec_core, spec_for_doc, zero_price_notes
+from hwpx_doc import (HP, NS, HwpxDoc, Table, cell_number, delete_row, norm, para_text, recalc_table,
+                      set_formula_expr, set_tc_lines)
+from legend import apply_legend
+from text_sync import build_delta, sync_text
+
+GENERIC_16 = ("제어시스템", "센서류", "RFID", "머신비전", "로봇")
+
+# 변경 목록의 절 이름 -> 문서에서 그 절 제목을 찾는 글자
+SECTION_KEYS = {"1.6 SW·HW 보유현황": "SW, HW 보유현황", "2.2 도입예정 장비 세부내역": "도입예정 장비 세부내역",
+                "4.3 H/W 구입비": "H/W 구입비(B)", "4.4 N/W 구축비": "N/W 구축비", "4.1 총괄": "4.1 총괄",
+                "4.2 S/W 개발비": "S/W 구입·개발비"}
+
+
+def section_headings(doc: HwpxDoc, changes: list | None = None) -> dict[str, str]:
+    """절 이름 -> 문서의 실제 제목 글자(쪽 번호를 찾을 때 쓴다).
+
+    changes 를 주면 본문 문장을 고친 절(절 이름이 곧 제목 앞부분, 예: '□ 유지관리 및 하자보수 대상')도 넣는다.
+    """
+    out = {}
+    for label, key in SECTION_KEYS.items():
+        _, p = doc.find_paragraph(key)
+        if p is not None:
+            out[label] = para_text(p).strip()
+    for c in changes or []:
+        if c.section not in out and c.section != "문서 앞부분":
+            out[c.section] = c.section
+    return out
+
+
+@dataclass
+class Change:
+    section: str
+    item: str
+    field: str
+    before: str
+    after: str
+
+    def __str__(self):
+        return f"{self.section} | {self.item} | {self.field}: {self.before!r} -> {self.after!r}"
+
+
+# ---------- 표 셀 도우미 ----------
+def _tc_text(tc) -> str:
+    return "\n".join(para_text(p) for p in tc.find("hp:subList", NS).findall("hp:p", NS))
+
+
+def _set_addr(tc, row: int, col: int | None = None) -> None:
+    a = tc.find("hp:cellAddr", NS)
+    a.set("rowAddr", str(row))
+    if col is not None:
+        a.set("colAddr", str(col))
+
+
+def _set_span(tc, rowspan: int, colspan: int | None = None) -> None:
+    s = tc.find("hp:cellSpan", NS)
+    s.set("rowSpan", str(rowspan))
+    if colspan is not None:
+        s.set("colSpan", str(colspan))
+
+
+def _size(tc) -> tuple[int, int]:
+    z = tc.find("hp:cellSz", NS)
+    return int(z.get("width")), int(z.get("height"))
+
+
+def _set_size(tc, width: int | None = None, height: int | None = None) -> None:
+    z = tc.find("hp:cellSz", NS)
+    if width is not None:
+        z.set("width", str(width))
+    if height is not None:
+        z.set("height", str(height))
+
+
+def _tr_map(table: Table) -> dict[int, etree._Element]:
+    out = {}
+    for tr in table.tbl.findall("hp:tr", NS):
+        tcs = tr.findall("hp:tc", NS)
+        if tcs:
+            out[int(tcs[0].find("hp:cellAddr", NS).get("rowAddr"))] = tr
+    return out
+
+
+def _set_tc(tc, lines: list[str] | str) -> None:
+    set_tc_lines(tc, [lines] if isinstance(lines, str) else lines)
+
+
+def _shift_rows_after(table: Table, after_row: int, delta: int) -> None:
+    for c in table.cells():
+        if c.row > after_row:
+            _set_addr(c.tc, c.row + delta)
+
+
+def _row_summary(row: dict, labels: dict) -> str:
+    """추가·삭제된 행의 값 요약(규격·구분 제외). 대비표에 그대로 쓴다."""
+    parts = [f"{label} {row[col]}" for col, label in labels.items()
+             if label not in ("규격", "구분") and str(row.get(col, "")).strip()]
+    return ", ".join(parts) or "있음"
+
+
+def _diff_rows(section: str, old: dict, new: dict, labels: dict, out: list[Change]) -> None:
+    for k in old:                                # 문서 순서대로: 삭제 -> 추가 -> 값 변경
+        if k not in new:
+            out.append(Change(section, old[k]["_name"], "행 삭제", _row_summary(old[k], labels), "없음"))
+    for k in new:
+        if k not in old:
+            out.append(Change(section, new[k]["_name"], "행 추가", "없음", _row_summary(new[k], labels)))
+    for k in new:
+        if k not in old:
+            continue
+        for col, label in labels.items():
+            a, b = old[k].get(col, ""), new[k].get(col, "")
+            if norm(a) != norm(b):
+                out.append(Change(section, new[k]["_name"], label, a, b))
+
+
+def _count(n: int) -> str:
+    return str(n) if n else ""
+
+
+def _fill_sum_row(t: Table, first: int, n: int) -> None:
+    """본문 행(first 부터 n 행) 바로 아래 합계 행에서 계산식이 없는 칸(첫 칸 제외)에 열 합계를 쓴다.
+
+    공고 양식의 합계 행에는 계산식이 없어 비어 있다. 계산식이 있는 칸은 recalc_table 이 채우므로 건드리지 않는다.
+    """
+    for c in t.cells():
+        if c.row != first + n or c.col == 0 or c.colspan != 1 or c.formula is not None:
+            continue
+        v = sum(cell_number(t.cell(r, c.col).text) for r in range(first, first + n))
+        text = f"{v:,.0f}" if v == int(v) else f"{v:,.1f}"
+        if c.text.strip() != text:
+            _set_tc(c.tc, text)
+
+
+def _allow_split(t: Table, sec: str, old_rows: int, changes: list[Change]) -> None:
+    """행이 늘어난 표를 쪽 경계에서 나눌 수 있게 바꾼다.
+
+    '글자처럼 취급'(treatAsChar=1)인 표는 쪽 나눔 설정과 관계없이 나뉘지 않아, 커지면 통째로 다음 쪽으로
+    넘어가고 제목만 남은 쪽이 생긴다(풀잎라인 4.3 시험에서 확인). 같은 문서에서 실제로 나뉘는 표의 설정
+    (treatAsChar=0, pageBreak=CELL)으로 맞추고, 가로 위치는 가운데로 둔다. 머리글 반복은 문서 설정을 따른다.
+    """
+    if t.rows <= old_rows:
+        return
+    pos = t.tbl.find("hp:pos", NS)
+    before = f"글자처럼 취급={pos.get('treatAsChar')}, 쪽 나눔={t.tbl.get('pageBreak')}"
+    if pos.get("treatAsChar") == "1" or t.tbl.get("pageBreak") != "CELL":
+        t.tbl.set("pageBreak", "CELL")
+        if pos.get("treatAsChar") == "1":
+            pos.set("treatAsChar", "0")
+            pos.set("horzRelTo", "COLUMN")
+            pos.set("horzAlign", "CENTER")
+        changes.append(Change(sec, "표 속성", "쪽 경계 나눔", before, "글자처럼 취급=0, 쪽 나눔=CELL(셀 단위)"))
+
+
+# ---------- 2.2 ----------
+def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change]):
+    sec = "2.2 도입예정 장비 세부내역"
+    t = doc.table_after("도입예정 장비 세부내역")
+    old_rows = t.rows
+    cells = t.cells()
+    first = max(c.row + c.rowspan for c in cells if c.row == 0)          # 머리글 다음 행
+    top = {norm(c.text): c.col for c in cells if c.row == 0}
+    proc = {norm(c.text): c.col for c in cells if c.row == 1}
+    price_col = next(c for k, c in top.items() if "단가" in k)
+    amount_col = next(c for k, c in top.items() if "추정금액" in k)
+    total_row = next(c.row for c in cells if c.col == 0 and norm(c.text) == "계")
+    labels = {price_col: "추정단가(만원)", amount_col: "추정금액(만원)"}
+    for p in prj.processes + ["합계"]:
+        if norm(p) in proc:
+            labels[proc[norm(p)]] = f"{p} 신규"
+            labels[proc[norm(p)] + 1] = f"{p} 기존"
+
+    trs = _tr_map(t)
+    old, spelled = {}, {}
+    for r in range(first, total_row):
+        row = {c.col: c.text.strip() for c in cells if c.row == r}
+        row["_name"] = row.get(0, "")
+        old[norm(row["_name"])] = row
+        spelled[norm(row["_name"])] = row["_name"]
+
+    proto = copy.deepcopy(trs[first])
+    for r in range(first, total_row):
+        t.tbl.remove(trs[r])
+    total_tr = trs[total_row]
+    _shift_rows_after(t, total_row - 1, len(prj.hw_items) - (total_row - first))
+
+    new = {}
+    for i, e in enumerate(prj.hw_items):
+        tr = copy.deepcopy(proto)
+        has_new = e.new_total > 0
+        vals = {0: spelled.get(norm(e.name), e.name),
+                price_col: money(e.unit_price, "만원", 1) if has_new else "0",
+                amount_col: money(e.amount, "만원", 1)}
+        for p in prj.processes:
+            c0 = proc.get(norm(p))
+            if c0 is not None:
+                vals[c0], vals[c0 + 1] = _count(e.qty_new.get(p, 0)), _count(e.qty_existing.get(p, 0))
+        c0 = proc.get(norm("합계"))
+        if c0 is not None:
+            vals[c0], vals[c0 + 1] = _count(e.new_total), _count(e.existing_total)
+        for tc in tr.findall("hp:tc", NS):
+            col = int(tc.find("hp:cellAddr", NS).get("colAddr"))
+            _set_addr(tc, first + i)
+            _set_tc(tc, vals.get(col, ""))
+        total_tr.addprevious(tr)
+        new[norm(e.name)] = {**vals, "_name": vals[0]}
+    n = len(prj.hw_items)
+    t.tbl.set("rowCnt", str(max(c.row + c.rowspan for c in t.cells())))
+    for c in t.cells():
+        if c.row == first + n and c.formula is not None:
+            set_formula_expr(c, f"=SUM(?{first + 1}:?{first + n})")
+    recalc_table(t)
+    _fill_sum_row(t, first, n)
+    _diff_rows(sec, old, new, labels, changes)
+    _allow_split(t, sec, old_rows, changes)
+    return old, new, proc.get(norm("합계"))
+
+
+# ---------- 4.3 ----------
+def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
+    sec = "4.3 H/W 구입비"
+    t = doc.table_after("H/W 구입비(B)")
+    old_rows = t.rows
+    cells = t.cells()
+    hdr = {norm(c.text): c.col for c in cells if c.row == 0}
+    col = {k: next(c for kk, c in hdr.items() if kk.startswith(k)) for k in ("품명", "규격", "단가", "수량", "소계")}
+    first = 1
+    total_row = next(c.row for c in cells if norm(c.text).startswith("합계"))
+    body = [c for c in cells if first <= c.row < total_row]
+
+    # 원형(서식) 셀: 데이터 열, 2칸 구분(세부 구분 없음), 1칸 구분, 세부 구분
+    data_proto = {}
+    for c in sorted(body, key=lambda c: c.row):
+        if c.col >= 2:
+            data_proto.setdefault(c.col, c.tc)
+    g2 = next((c.tc for c in body if c.col == 0 and c.colspan == 2), None)
+    g1 = next((c.tc for c in body if c.col == 0 and c.colspan == 1), None)
+    sp = next((c.tc for c in body if c.col == 1), None)
+    if g2 is None and g1 is not None:
+        g2 = copy.deepcopy(g1)
+        _set_size(g2, width=_size(g1)[0] + (_size(sp)[0] if sp is not None else _size(g1)[0]))
+    if g1 is None and g2 is not None:
+        g1 = copy.deepcopy(g2)
+        _set_size(g1, width=_size(g2)[0] // 2)
+    if sp is None:
+        sp = copy.deepcopy(g1)
+        _set_size(sp, width=_size(g2)[0] - _size(g1)[0])
+    row_h = _size(data_proto[col["품명"]])[1]
+
+    group_text = {norm(c.text): [ln for ln in c.text.split("\n")] for c in body if c.col == 0}
+    sub_text = {norm(c.text): [c.text] for c in body if c.col == 1}
+    old, spelled = {}, {}
+    for r in range(first, total_row):
+        name = t.cell(r, col["품명"]).text.strip()
+        g0, g1c = t.cell(r, 0), t.cell(r, 1)
+        old[norm(name)] = {"_name": name, "구분": norm(g0.text) + ("" if g1c.tc is g0.tc else "/" + norm(g1c.text)),
+                           **{k: t.cell(r, c).text for k, c in col.items()}}
+        spelled[norm(name)] = name
+
+    trs = _tr_map(t)
+    for r in range(first, total_row):
+        t.tbl.remove(trs[r])
+    total_tr = trs[total_row]
+    items = [e for e in prj.hw_items if e.new_total > 0]
+    _shift_rows_after(t, total_row - 1, len(items) - (total_row - first))
+
+    # 구분 -> 세부 구분 순서로 묶는다(처음 나온 순서 유지)
+    groups: dict[str, list] = {}
+    for e in items:
+        groups.setdefault(e.group, []).append(e)
+    for g, es in groups.items():
+        order = list(dict.fromkeys(e.subgroup for e in es))
+        groups[g] = sorted(es, key=lambda e: order.index(e.subgroup))
+
+    new, row = {}, first
+    for g, es in groups.items():
+        has_sub = any(e.subgroup for e in es)
+        for k, e in enumerate(es):
+            tr = etree.Element(HP + "tr")
+            if k == 0:
+                gtc = copy.deepcopy(g1 if has_sub else g2)
+                _set_addr(gtc, row, 0)
+                _set_span(gtc, len(es), 1 if has_sub else 2)
+                _set_size(gtc, height=row_h * len(es))
+                _set_tc(gtc, group_text.get(norm(g), [g]))
+                tr.append(gtc)
+            if has_sub and (k == 0 or es[k - 1].subgroup != e.subgroup):
+                run = 1
+                while k + run < len(es) and es[k + run].subgroup == e.subgroup:
+                    run += 1
+                stc = copy.deepcopy(sp)
+                _set_addr(stc, row, 1)
+                _set_span(stc, run, 1)
+                _set_size(stc, height=row_h * run)
+                _set_tc(stc, sub_text.get(norm(e.subgroup), [e.subgroup]))
+                tr.append(stc)
+            # 핵심 규격이 마스터와 같으면 문서 문구를 살리고 규칙(모델명·제조사·공급기업 표기)만 고친다
+            prev = old.get(norm(e.name))
+            if prev is not None and _spec_diff(spec_core(prev["규격"]), spec_core(e.spec)) is None:
+                spec_lines = spec_for_doc(e, base=prev["규격"])
+            else:
+                spec_lines = spec_for_doc(e)
+            vals = {col["품명"]: spelled.get(norm(e.name), e.name),
+                    col["규격"]: spec_lines,
+                    col["단가"]: money(e.unit_price, "천원", 1),
+                    col["수량"]: f"{e.new_total}개",
+                    col["소계"]: money(e.amount, "천원", 1)}
+            for c in sorted(data_proto):
+                dtc = copy.deepcopy(data_proto[c])
+                _set_addr(dtc, row, c)
+                _set_tc(dtc, vals.get(c, ""))
+                tr.append(dtc)
+            total_tr.addprevious(tr)
+            new[norm(e.name)] = {"_name": vals[col["품명"]],
+                                 "구분": norm(g) + ("/" + norm(e.subgroup) if has_sub else ""),
+                                 **{k2: "\n".join(v) if isinstance(v := vals[c2], list) else v
+                                    for k2, c2 in col.items()}}
+            row += 1
+    n = len(items)
+    t.tbl.set("rowCnt", str(max(c.row + c.rowspan for c in t.cells())))
+    for c in t.cells():
+        if c.row == first + n and c.formula is not None:
+            set_formula_expr(c, f"=SUM(?{first + 1}:?{first + n})")
+    recalc_table(t)
+    total_cell = t.cell(first + n, t.cols - 1)
+    if total_cell is not None and total_cell.formula is None:     # 공고 양식: 합계 칸에 계산식이 없다
+        want = money(sum(e.amount for e in items), "천원") + "천원"
+        if norm(total_cell.text) != norm(want):
+            _set_tc(total_cell.tc, want)
+    _diff_rows(sec, old, new, {"구분": "구분", "규격": "규격", "단가": "단가(천원)", "수량": "수량",
+                               "소계": "소계(천원)"}, changes)
+    _allow_split(t, sec, old_rows, changes)
+    return old, new
+
+
+# ---------- 1.6 ----------
+def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] | None = None,
+            deletable: set[str] | None = None, draft: bool = False) -> None:
+    """1.6 SW·HW 보유현황의 설비 행을 마스터에 맞춘다.
+
+    deletable: 지워도 되는 행의 설비명(norm). 주면 그 설비(이 도구가 다루다 마스터에서 지운 설비)의 행만 지우고, 마스터에 없는
+    다른 신규 도입 행은 지우지 않고 알린다(도구가 다루지 않는 내용을 없애지 않는다). None 이면 이전처럼 모두 지운다.
+    기준정보에 기존 수량만 있는 설비의 신규 도입 행은 보유 O·미도입으로 바꾼다(기준정보에 있으므로 지우거나 알리지 않는다).
+    draft(양식 초안): 기존 수량만 있는 설비도 행을 넣고(보유 O, 미도입 √), 새 행은 설비 칸 끝의 '기타' 행 앞에 넣는다.
+    양식에 표가 없으면 만들지 않고 알린다.
+    """
+    sec = "1.6 SW·HW 보유현황"
+    notes = notes if notes is not None else []
+    t = doc.table_after("SW, HW 보유현황")
+    if t is None:
+        notes.append("[확인 필요] 이 양식에는 1.6 SW·HW 보유현황 표가 없어 고치지 않았습니다")
+        return
+    old_rows = t.rows
+    cells = t.cells()
+    h = {norm(c.text): c.col for c in cells if c.row == 1}
+    own_col = next(c for k, c in h.items() if k.startswith("보유"))
+    new_col = next(c for k, c in h.items() if k.startswith("신규"))
+    imp_col = next(c for k, c in h.items() if k.startswith("기능"))
+    no_col = next(c for k, c in h.items() if k.startswith("미도입"))
+    amt_col = next(c for k, c in h.items() if k.startswith("추정금액"))
+    blk = next(c for c in cells if c.col == 0 and norm(c.text).startswith("설비(H/W)"))
+    b0, b1 = blk.row, blk.row + blk.rowspan - 1
+
+    def setv(r, c, v, item, label):
+        cell = t.cell(r, c)
+        if cell.text.strip() != v:
+            changes.append(Change(sec, item, label, cell.text.strip(), v))
+            _set_tc(cell.tc, v)
+
+    want = {norm(e.name): e for e in prj.hw_items if e.new_total > 0}
+    owned = {norm(e.name) for e in prj.hw_items if not e.new_total and e.existing_total}   # 기존 수량만 있는 설비
+    seen = set()
+    for r in range(b1, b0 - 1, -1):            # 아래부터 지워야 행 번호가 흔들리지 않는다
+        name = t.cell(r, 1).text.strip()
+        k = norm(name)
+        if any(k.startswith(norm(g)) for g in GENERIC_16):
+            continue
+        if k in want:
+            e = want[k]
+            seen.add(k)
+            setv(r, new_col, "√", name, "신규 도입")
+            setv(r, imp_col, "", name, "기능 개선")
+            setv(r, no_col, "", name, "미도입")
+            setv(r, amt_col, money(e.amount, "백만원", 2), name, "추정금액(백만원)")
+        elif t.cell(r, new_col).text.strip() == "√":
+            if k in owned and t.cell(r, own_col).text.strip() not in ("O", "○"):
+                setv(r, own_col, "O", name, "보유여부")      # 새 행과 같이 보유여부는 기준정보의 기존 수량을 따른다
+            if k in owned or t.cell(r, own_col).text.strip() in ("O", "○"):
+                setv(r, new_col, "", name, "신규 도입")
+                setv(r, no_col, "√", name, "미도입")
+                setv(r, amt_col, "", name, "추정금액(백만원)")
+            elif deletable is not None and k not in deletable:
+                notes.append(f"[확인 필요] 1.6 표의 '{name}' 행은 마스터에 없지만 이 도구가 넣은 행인지 알 수 없어 지우지 않았습니다")
+            else:
+                delete_row(t, r)
+                b1 -= 1
+                changes.append(Change(sec, name, "행 삭제", "있음", "없음"))
+    add = [(e, ("O" if e.existing_total else "X", "√", "", money(e.amount, "백만원", 2)))
+           for k, e in want.items() if k not in seen]
+    if draft:
+        present = {norm(t.cell(r, 1).text) for r in range(b0, b1 + 1)}
+        add += [(e, ("O", "", "√", "")) for e in prj.hw_items
+                if not e.new_total and e.existing_total and norm(e.name) not in present]
+    at = b1 - 1 if draft and b1 > b0 and norm(t.cell(b1, 1).text) == "기타" else b1    # 초안: '기타' 행 앞에 넣는다
+    for e, (own, new, no, amt) in add:
+        new_cells = {c.col: c for c in t.insert_row_after(at)}
+        at += 1
+        b1 += 1
+        for c, v in ((1, e.name), (own_col, own), (new_col, new), (imp_col, ""), (no_col, no), (amt_col, amt)):
+            if c in new_cells:
+                _set_tc(new_cells[c].tc, v)
+        for c, cell in new_cells.items():
+            if c not in (0, 1, own_col, new_col, imp_col, no_col, amt_col):
+                _set_tc(cell.tc, "")
+        changes.append(Change(sec, e.name, "행 추가", "없음", "있음"))
+    _allow_split(t, sec, old_rows, changes)
+
+
+# ---------- 4.4 ----------
+NW_EMPTY = ("해당없음", "-", "-", "-", "0개", "0")
+
+
+def sync_44(doc: HwpxDoc, prj: Project, changes: list[Change]) -> None:
+    """4.4 N/W 구축비: 마스터의 N/W 항목(cost_type='NW')으로 행을 다시 만든다. 없으면 '해당없음' 한 줄.
+
+    원형 행의 구분 칸이 여러 행에 걸친 병합이면(공고 양식의 'N/W 공사') 한 행 크기로 풀고, 같은 구분이 이어지는 행만 다시 합친다.
+    """
+    sec = "4.4 N/W 구축비"
+    t = doc.table_after("N/W 구축비")
+    if t is None:
+        return
+    old_rows = t.rows
+    cells = t.cells()
+    total_row = next(c.row for c in cells if norm(c.text).startswith("합계"))
+    labels = {1: "규격", 3: "단가(천원)", 4: "수량", 5: "소계(천원)"}
+    old = {}
+    for r in range(1, total_row):
+        row = {c.col: c.text.strip() for c in cells if c.row == r}
+        row[1], row[2] = row.get(2, ""), None                   # labels 의 1번 자리에 규격을 둔다
+        row["_name"] = t.cell(r, 1).text.strip()
+        if norm(t.cell(r, 0).text) != norm(NW_EMPTY[0]):
+            old[norm(row["_name"])] = row
+    trs = _tr_map(t)
+    proto = copy.deepcopy(trs[1])
+    row_h = min(_size(tc)[1] for tc in proto.findall("hp:tc", NS) if tc.find("hp:cellSpan", NS).get("rowSpan") == "1")
+    for tc in proto.findall("hp:tc", NS):          # 병합 칸을 한 행 크기로 푼다(그대로 복제하면 칸이 겹쳐 한글이 열지 못한다)
+        _set_span(tc, 1)
+        _set_size(tc, height=row_h)
+    for r in range(1, total_row):
+        t.tbl.remove(trs[r])
+    items = prj.nw_items
+    n = max(len(items), 1)
+    _shift_rows_after(t, total_row - 1, n - (total_row - 1))
+    new = {}
+    rows = [(e.group, e.name, spec_for_doc(e), money(e.unit_price, "천원", 1), f"{e.new_total}개",
+             money(e.amount, "천원", 1)) for e in items] or [NW_EMPTY]
+    for i, vals in enumerate(rows):
+        tr = copy.deepcopy(proto)
+        run = 1                                     # 같은 구분이 이어지는 행 수(첫 행의 구분 칸을 합친다)
+        while i + run < len(rows) and norm(rows[i + run][0]) == norm(vals[0]):
+            run += 1
+        same_as_prev = i > 0 and norm(rows[i - 1][0]) == norm(vals[0])
+        for tc in tr.findall("hp:tc", NS):
+            col = int(tc.find("hp:cellAddr", NS).get("colAddr"))
+            if col == 0 and same_as_prev:
+                tr.remove(tc)
+                continue
+            _set_addr(tc, 1 + i)
+            if col == 0 and run > 1:
+                _set_span(tc, run)
+                _set_size(tc, height=row_h * run)
+            _set_tc(tc, vals[col])
+        trs[total_row].addprevious(tr)
+        if items:
+            new[norm(vals[1])] = {"_name": vals[1], 1: "\n".join(vals[2]), 3: vals[3], 4: vals[4], 5: vals[5]}
+    t.tbl.set("rowCnt", str(max(c.row + c.rowspan for c in t.cells())))
+    total_cell = t.cell(1 + n, t.cols - 1)
+    want = money(prj.nw_total, "천원") + "천원"
+    _diff_rows(sec, old, new, labels, changes)
+    if norm(total_cell.text) != norm(want):
+        changes.append(Change(sec, "합계", "합계(천원)", total_cell.text.strip(), want))
+        if total_cell.formula is None:
+            _set_tc(total_cell.tc, want)
+    for c in t.cells():
+        if c.row == 1 + n and c.formula is not None:
+            set_formula_expr(c, f"=SUM(?2:?{1 + n})")
+    recalc_table(t)
+    _allow_split(t, sec, old_rows, changes)
+
+
+# ---------- 4.2 할인 ----------
+SW_TABLE_HEADINGS = ("S/W 구입·개발비", "S/W 개발비")   # 4.2 표 앞 제목(양식마다 다르면 여기에 더한다)
+DISCOUNT_LABEL = "할인"                                  # 4.2 표에서 S/W 개발비를 조정하는 행의 첫 칸
+
+
+def _discount_row(doc: HwpxDoc):
+    """4.2 표와 할인 행 번호. 양식에 없으면 (None, None)."""
+    for h in SW_TABLE_HEADINGS:
+        t = doc.table_after(h)
+        if t is None:
+            continue
+        row = next((c.row for c in t.cells() if c.col == 0 and norm(c.text) == DISCOUNT_LABEL), None)
+        if row is not None:
+            return t, row
+    return None, None
+
+
+def _adjust_discount(doc: HwpxDoc, reduce_won: int, changes: list[Change], notes: list[str]) -> int:
+    """총사업비를 지키려고 4.2 할인 금액을 reduce_won 만큼 더 깎는다(음수면 덜 깎는다).
+    할인이 0보다 커질 수는 없으므로 실제로 조정한 금액을 돌려준다. 할인 행이 없으면 0."""
+    sec = "4.2 S/W 개발비"
+    t, row = _discount_row(doc)
+    if t is None:
+        notes.append("[확인 필요] 4.2 표에서 '할인' 행을 찾지 못해 S/W 개발비로 총사업비를 맞추지 못했습니다")
+        return 0
+    cells = [c for c in t.cells() if c.row == row and c.col > 0 and cell_number(c.text)]
+    old = int(round(cell_number(cells[0].text))) if cells else 0
+    new = old - reduce_won
+    if new > 0:
+        notes.append(f"[확인 필요] 설비 금액이 줄어 할인 금액이 0보다 커져야 합니다({money(new, '원')}원). "
+                     f"할인을 0으로 두었으므로 총사업비가 바뀝니다")
+        new = 0
+    if new == old:
+        return 0
+    if not cells:                                   # 할인이 0 이던 행: 합계 행에서 '계'(마지막 열)와 같은 값인 열을 채운다
+        tot = next((c.row for c in t.cells() if c.col == 0 and norm(c.text).startswith("합계")), None)
+        if tot is None:
+            notes.append("[확인 필요] 4.2 표에서 '합계' 행을 찾지 못해 할인 금액을 넣지 못했습니다")
+            return 0
+        last = cell_number(t.cell(tot, t.cols - 1).text)
+        cols = {c.col for c in t.cells() if c.row == tot and c.col > 0 and cell_number(c.text) == last}
+        cells = [c for c in t.cells() if c.row == row and c.col in cols and c.formula is None]
+    for c in cells:
+        unit = "원" if c.text.strip().endswith("원") else ""
+        v = money(new, "원") + unit
+        changes.append(Change(sec, DISCOUNT_LABEL, f"{c.col}열", c.text.strip(), v))
+        _set_tc(c.tc, v)
+    for r in recalc_table(t, cols={c.col for c in cells}):   # 고친 열의 합계만(다른 칸은 양재혁 님 영역)
+        changes.append(Change(sec, t.cell(r["row"], 0).text.strip(), f"{r['col']}열", r["shown"], r["new"]))
+    notes.append(f"[확인 필요] 총사업비를 유지하려고 4.2 할인 금액을 {money(old, '원')}원 -> {money(new, '원')}원으로 "
+                 f"바꿨습니다. SW개발비 산출내역서(엑셀)의 할인 금액도 같게 고쳐야 합니다(양재혁 님)")
+    return old - new
+
+
+# ---------- 4.1 ----------
+def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str]) -> None:
+    sec = "4.1 총괄"
+    t = doc.table_after("4.1 총괄")
+    cells = t.cells()
+    top = {norm(c.text): c.col for c in cells if c.row == 0}
+    gov_col, sum_col = top["정부지원금"], top["합계"]
+    sub = {norm(c.text): c.col for c in cells if c.row == 1}
+    cash_col, kind_col = sub.get("현금"), sub.get("현물")
+    col_name = {gov_col: "정부지원금", sum_col: "합계", cash_col: "도입기업부담금(현금)", kind_col: "도입기업부담금(현물)"}
+    tot_row = next(c.row for c in cells if c.col == 0 and norm(c.text).startswith("총사업비"))
+    old_total = t.cell(tot_row, sum_col).text.strip()
+    want = money(prj.hw_total, "천원")
+    def row_of(key):
+        return next((c.row for c in cells if c.col == 0 and norm(c.text).startswith(key)), None)
+
+    def set_row(row, total):
+        """비목 행의 합계를 total(원)로 하고, 정부지원금 = 합계 - 현금 - 현물(문서의 민간부담 값은 그대로 둔다)."""
+        name = t.cell(row, 0).text.strip()
+        private = sum(cell_number(t.cell(row, c).text) for c in (cash_col, kind_col) if c is not None)
+        gov = total / 1000 - private
+        if gov < 0:
+            notes.append(f"[확인 필요] {name}: 합계 {money(total, '천원')}천원이 문서의 도입기업부담금보다 작습니다")
+            gov = 0
+        for c, v in ((gov_col, money(int(round(gov * 1000)), "천원")), (sum_col, money(total, "천원"))):
+            cell = t.cell(row, c)
+            if not (cell.text.strip() or cell_number(v)):
+                continue                        # 빈칸이고 값도 0이면 그대로 둔다
+            if cell_number(cell.text) != cell_number(v) or not cell.text.strip():
+                changes.append(Change(sec, name, col_name[c], cell.text.strip(), v))
+                _set_tc(cell.tc, v)
+
+    delta = 0                                   # H/W·N/W 합계가 늘어난 금액(원)
+    for key, total in (("H/W구입비", prj.hw_total), ("N/W구축비", prj.nw_total)):
+        row = row_of(key)
+        if row is None:
+            continue
+        delta += total - int(round(cell_number(t.cell(row, sum_col).text) * 1000))
+        set_row(row, total)
+    # 총사업비 고정(2026-11-18 결정): 늘어난 만큼 4.2 할인으로 S/W 개발비를 줄인다.
+    # 총사업비가 아직 비어 있으면(공고 양식에 처음 쓰는 경우) 지킬 총사업비가 없으므로 조정하지 않는다.
+    first_fill = not cell_number(old_total)
+    sw_row = row_of("S/W개발비")
+    if first_fill:
+        pass
+    elif delta and sw_row is not None:
+        reduced = _adjust_discount(doc, delta, changes, notes)
+        if reduced:
+            old_sw = t.cell(sw_row, sum_col).text.strip()
+            set_row(sw_row, int(round(cell_number(old_sw) * 1000)) - reduced)
+            _notify_old_amount(doc, t, old_sw, "S/W 개발비", notes)
+    elif delta:
+        notes.append("[확인 필요] 4.1 표에서 S/W 개발비 행을 찾지 못해 총사업비를 유지하지 못했습니다")
+    for r in recalc_table(t):
+        changes.append(Change(sec, t.cell(r["row"], 0).text.strip(), col_name.get(r["col"], f"{r['col']}열"),
+                              r["shown"], r["new"]))
+    new_total = t.cell(tot_row, sum_col).text.strip()
+    total_k = cell_number(new_total)
+    if not total_k:
+        notes.append("[확인 필요] 4.1 총사업비가 비어 있어 H/W 구입비가 총사업비의 절반을 넘는지 확인하지 못했습니다. "
+                     "S/W 개발비가 들어간 뒤 다시 반영하면 확인합니다")
+    elif prj.hw_total / 1000 > total_k / 2:
+        notes.append(f"[규칙] H/W 구입비 {want}천원이 총사업비 {new_total}의 절반을 넘습니다")
+    if not first_fill and norm(old_total) != norm(new_total):
+        notes.append(f"[확인 필요] 총사업비가 {old_total} -> {new_total} 로 바뀌었습니다. 정부지원금·민간부담 배분은 "
+                     f"양재혁 님 영역이므로 확인이 필요합니다")
+        _notify_old_amount(doc, t, old_total, "총사업비", notes)
+
+
+def _notify_old_amount(doc: HwpxDoc, t41: Table, old: str, label: str, notes: list[str]) -> None:
+    """4.1 표 밖에 이전 금액 글자가 남아 있으면 알린다(다른 담당자 영역이므로 고치지 않는다)."""
+    old_num = old.replace("천원", "").strip()
+    if not cell_number(old_num):
+        return
+    in_41 = set(t41.tbl.iter(HP + "p"))
+    heads = _heading_of(doc)
+    for _, p in doc.iter_paragraphs():
+        if p not in in_41 and old_num in para_text(p):
+            where = heads.get(p) or "문서 앞부분"
+            notes.append(f"[확인 필요] 이전 {label} '{old_num}'이 남아 있습니다: {where} / "
+                         f"{para_text(p).strip()[:40]!r}")
+
+
+def _merge_example_rows(changes: list[Change]) -> None:
+    """양식 초안: 2.2·4.3·4.4 에서 지운 행(양식 예시 행)을 절마다 한 줄로 묶는다(행마다 적으면 변경 내역이 길어진다).
+    다시 반영하는 초안에서는 지운 설비 행일 수 있으므로 지운 행의 이름을 그대로 적는다."""
+    names: dict[str, list[str]] = {}
+    keep = []
+    for c in changes:
+        if c.field == "행 삭제" and c.section in ("2.2 도입예정 장비 세부내역", "4.3 H/W 구입비", "4.4 N/W 구축비"):
+            names.setdefault(c.section, []).append(c.item or "(빈 행)")
+        else:
+            keep.append(c)
+    changes[:] = keep + [Change(sec, f"{len(v)}행", "행 삭제", ", ".join(v), "없음") for sec, v in names.items()]
+
+
+PARTS = ("t16", "tables", "legend")     # 문서 반영 항목 가운데 sync_all 이 하는 것(sync_plan.ITEMS 참고)
+
+
+def sync_all(doc: HwpxDoc, prj: Project, color: str | None = None, parts=PARTS, legend_found=None,
+             deletable_16: set[str] | None = None, draft: bool = False) -> tuple[list[Change], list[str]]:
+    """마스터 기준으로 표·문장·범례를 고친다. parts: 할 항목(t16: 1.6 표, tables: 2.2·4.3·4.4·4.1 표와 본문 문장,
+    legend: 범례 그림). 문서 반영은 사용자가 작업한 것과 관련된 항목만 고른다(sync_plan).
+    legend_found: 미리 정한 범례 그림 자리. deletable_16: sync_16 참고.
+    draft: 공고 양식에서 초안을 만든다(2.2 공정 열, 1.6 기존 설비 행). 양식의 본문 문장은 예시이므로 고치지 않는다."""
+    changes: list[Change] = []
+    notes: list[str] = []
+    if "t16" in parts or "tables" in parts:
+        notes += [f"[확인 필요] 기준정보: {m}" for m in zero_price_notes(prj)]
+    if "t16" in parts:
+        sync_16(doc, prj, changes, notes, deletable_16, draft=draft)
+    if "tables" in parts:
+        if draft:
+            from draft import set_processes_22
+            set_processes_22(doc, prj, changes, notes)
+        old22, new22, total_col = sync_22(doc, prj, changes)
+        old43, new43 = sync_43(doc, prj, changes)
+        sync_44(doc, prj, changes)
+        sync_41(doc, prj, changes, notes)
+        if draft:
+            from draft import plain_written
+            plain_written(doc)
+            _merge_example_rows(changes)
+            notes.append("[확인 필요] 양식 초안: 본문 문장은 양식 예시 그대로 두었습니다. 설비 서술은 작성 담당과 확인하십시오")
+        else:
+            sync_text(doc, prj, build_delta(old22, new22, total_col, old43, new43), changes, notes, Change)
+    if "legend" in parts:
+        ref = apply_legend(doc, prj, color, legend_found)
+        notes.append(f"범례 그림을 다시 그렸습니다({ref})")
+    return changes, notes

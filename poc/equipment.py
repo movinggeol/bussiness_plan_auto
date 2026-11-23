@@ -1,0 +1,296 @@
+"""설비 마스터: 사업계획서의 설비 정보가 나오는 단일 원천.
+
+P1 단계에서는 프로젝트별 JSON 파일로 저장한다(판끼리 비교가 쉽고 의존성이 없다).
+금액은 원 단위 정수로 저장하고, 문서에 쓸 때 장마다 단위를 바꾼다(2.2 만원, 4.3 천원, 1.6 백만원).
+"""
+from __future__ import annotations
+
+import colorsys
+import json
+import os
+import re
+import time
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import openpyxl
+
+from hwpx_doc import norm
+
+# ---------- 표시 색 (사용자 결정: 빨간색 금지, 신규=보라·주황·노랑 계열, 기존=파랑 계열) ----------
+NEW_COLORS = {"보라": "#7030A0", "주황": "#ED7D31", "노랑": "#FFC000"}   # 신규 장비용 미리 정한 색
+EXISTING_COLOR = "#2E75B6"
+EXISTING_COLORS = {"파랑": EXISTING_COLOR}                                 # 기존 장비용 미리 정한 색
+DEFAULT_NEW_COLOR = "보라"
+MANUAL_SOURCE = "화면 입력"   # 배치 화면에서 추가한 설비의 출처 표시(견적서에서 온 설비와 구분한다)
+_HEX_RE = re.compile(r"#[0-9A-Fa-f]{6}")
+
+# 설비규격.xlsx 의 '구분' 중 4.3 표에서 'IT 시스템' 아래에 들어가는 세부 구분
+IT_SUBGROUPS = {"통신장비", "키오스크", "디스플레이", "서버", "IT시스템", "식별시스템"}
+
+
+def atomic_write(path: str | Path, text: str) -> None:
+    """파일을 통째로 바꿔 쓴다(임시 파일에 쓴 뒤 이름을 바꾼다).
+
+    쓰는 도중에 다른 곳(서버의 다른 요청, 문서 반영 작업)이 읽어도 반쯤 쓴 내용을 보지 않게 한다.
+    """
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    for _ in range(40):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:      # 윈도우: 다른 곳에서 읽는 중이면 잠깐 뒤에 다시 한다
+            time.sleep(0.05)
+    os.replace(tmp, path)
+
+
+@dataclass
+class Equipment:
+    id: str                      # 영문 식별자(누름틀 필드 이름 등에 쓴다)
+    name: str                    # 문서에 쓰는 정식 명칭
+    group: str = "자동화 설비"     # 4.3 구분 1단
+    subgroup: str = ""           # 4.3 구분 2단(IT 시스템 아래)
+    model: str = ""              # 모델 코드(공급설비 관리대장 기준)
+    spec: str = ""               # 규격(여러 줄)
+    unit_price: int = 0          # 원
+    qty_new: dict[str, int] = field(default_factory=dict)       # 공정별 신규 수량
+    qty_existing: dict[str, int] = field(default_factory=dict)  # 공정별 기존 수량
+    image: str = ""              # 범례·도면용 그림 경로
+    source: str = ""             # 값의 출처(견적서 파일·시트)
+    maker: str = ""              # 제조사·제작공급사(비우면 Q- 모델 코드는 주식회사 큐이노텍으로 본다)
+    cost_type: str = "HW"        # HW: 4.3 H/W 구입비 / NW: 4.4 N/W 구축비(2.2·1.6·범례에는 넣지 않는다)
+    quote_qty: int | None = None  # 견적서의 수량(견적서에서 온 설비만). 공정별 신규 수량의 합과 같아야 한다
+    in_legend: bool | None = None  # 범례(번호)에 넣는지. None 이면 기본값: H/W 설비는 넣고 N/W 항목은 넣지 않는다
+
+    @property
+    def new_total(self) -> int:
+        return sum(self.qty_new.values())
+
+    @property
+    def existing_total(self) -> int:
+        return sum(self.qty_existing.values())
+
+    @property
+    def amount(self) -> int:
+        """도입 금액(원). 기존 장비는 금액에서 제외한다."""
+        return self.unit_price * self.new_total
+
+    def qty_label(self, space: bool = False) -> str:
+        """범례 수량 표기: 신규 2·기존 1 -> '2(1)'(space 이면 '2 (1)'), 기존만 1 -> '(1)'."""
+        n, e = self.new_total, self.existing_total
+        if n and e:
+            return f"{n} ({e})" if space else f"{n}({e})"
+        return str(n) if n else f"({e})"
+
+
+@dataclass
+class Project:
+    company: str
+    business: str
+    processes: list[str]          # 2.2 설치 수량 열(제조공정도 기준) 순서
+    equipment: list[Equipment]
+    new_color: str = DEFAULT_NEW_COLOR       # 신규 장비 색: 미리 정한 색 이름 또는 #RRGGBB
+    existing_color: str = EXISTING_COLOR     # 기존 장비 색: 미리 정한 색 이름 또는 #RRGGBB
+    numbering: list[str] = field(default_factory=list)   # 범례 번호 순서(설비 식별자). 없는 설비는 기본 순서로 뒤에 붙는다
+    legend: dict = field(default_factory=dict)           # 범례 모양(legend.LEGEND_DEFAULTS 의 키). 없는 값은 기본값
+    base_dir: Path | None = None             # 프로젝트 폴더(load 때 정해진다. 파일에는 저장하지 않는다)
+
+    def image_path(self, e: Equipment) -> Path | None:
+        """설비 그림의 실제 경로. 상대 경로(예: images/col.png)는 프로젝트 폴더 기준으로 본다."""
+        if not e.image:
+            return None
+        p = Path(e.image)
+        return p if p.is_absolute() or self.base_dir is None else self.base_dir / p
+
+    def find(self, name: str) -> Equipment | None:
+        key = norm(name)
+        return next((e for e in self.equipment if norm(e.name) == key), None)
+
+    @property
+    def hw_items(self) -> list[Equipment]:
+        return [e for e in self.equipment if e.cost_type == "HW"]
+
+    @property
+    def nw_items(self) -> list[Equipment]:
+        return [e for e in self.equipment if e.cost_type == "NW"]
+
+    @property
+    def hw_total(self) -> int:
+        return sum(e.amount for e in self.hw_items)
+
+    @property
+    def nw_total(self) -> int:
+        return sum(e.amount for e in self.nw_items)
+
+    def save(self, path: str | Path) -> None:
+        raw = asdict(self)
+        raw.pop("base_dir")
+        atomic_write(path, json.dumps(raw, ensure_ascii=False, indent=2))
+
+    @classmethod
+    def load(cls, path: str | Path) -> "Project":
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        raw["equipment"] = [Equipment(**e) for e in raw["equipment"]]
+        raw.pop("base_dir", None)
+        return cls(**raw, base_dir=Path(path).resolve().parent)
+
+
+def is_red(hex_color: str) -> bool:
+    """빨간색 계열인지 본다(도면·범례에 빨간색을 쓰지 않는 규칙). 주황(색상 약 25도)과 분홍은 해당하지 않는다."""
+    r, g, b = (int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    h, s, v = colorsys.rgb_to_hsv(r, g, b)
+    return (h * 360 <= 15 or h * 360 >= 345) and s >= 0.5 and v >= 0.3
+
+
+def color_hex(value: str | None, default: str = DEFAULT_NEW_COLOR) -> str:
+    """색 지정(미리 정한 색 이름 또는 #RRGGBB)을 #RRGGBB 로 바꾼다. 비어 있으면 default 를 쓴다.
+
+    빨간색 계열과 형식이 틀린 값은 ValueError.
+    """
+    value = (value or default).strip()
+    hex_color = {**NEW_COLORS, **EXISTING_COLORS}.get(value, value)
+    if not _HEX_RE.fullmatch(hex_color):
+        raise ValueError(f"색은 {list(NEW_COLORS) + list(EXISTING_COLORS)} 중 하나이거나 #RRGGBB 형식이어야 합니다: {value}")
+    hex_color = hex_color.upper()
+    if is_red(hex_color):
+        raise ValueError(f"빨간색 계열은 쓸 수 없습니다: {hex_color}")
+    return hex_color
+
+
+def project_colors(prj: "Project", new: str | None = None, existing: str | None = None) -> tuple[str, str]:
+    """(신규 장비 색, 기존 장비 색)을 #RRGGBB 로 돌려준다. new·existing 을 주면 마스터 값 대신 쓴다."""
+    new_hex = color_hex(new or prj.new_color, DEFAULT_NEW_COLOR)
+    existing_hex = color_hex(existing or prj.existing_color, EXISTING_COLOR)
+    if new_hex == existing_hex:
+        raise ValueError(f"신규 장비와 기존 장비의 색이 같습니다: {new_hex}")
+    return new_hex, existing_hex
+
+
+def zero_price_notes(prj: "Project") -> list[str]:
+    """신규 수량이 있는데 단가가 0원인 설비를 알린다(표의 금액이 0원으로 들어간다). 기존 수량만 있는 설비는 금액에 넣지 않으므로 뺀다."""
+    return [f"'{e.name}' 단가가 0원입니다(신규 {e.new_total}). 사업계획서 표의 금액이 0원으로 들어갑니다"
+            for e in prj.equipment if e.new_total and not e.unit_price]
+
+
+SUPPLIER = "주식회사 큐이노텍"
+_SUPPLIER_VARIANTS = re.compile(r"(\(주\)|㈜)\s*큐이노텍|큐이노텍\s*(\(주\)|㈜)")
+
+
+_META_LINE = re.compile(r"^\s*-?\s*(모델명|제조사|제작공급사)\s*:")
+
+
+def spec_core(spec: str) -> str:
+    """규격에서 모델명·제조사 줄과 기호만 있는 줄을 뺀 본문(같은 내용인지 비교할 때 쓴다)."""
+    return "\n".join(ln for ln in spec.splitlines() if ln.strip(" -") and not _META_LINE.match(ln))
+
+
+def spec_for_doc(e: "Equipment", base: str | None = None) -> list[str]:
+    """4.3 규격 칸에 쓸 줄 목록. base 를 주면 그 문구(문서의 기존 규격)를 바탕으로 고친다.
+    작성법 규칙 반영:
+    - 규격에 모델명·제조사 포함 必: 없으면 '- 모델명:', '- 제조사:' 줄을 붙인다.
+    - 공급기업 표기는 '주식회사 큐이노텍'.
+    """
+    src = e.spec if base is None else base
+    lines = [_SUPPLIER_VARIANTS.sub(SUPPLIER, ln.strip()) for ln in src.splitlines() if ln.strip(" -")]
+    body = "".join(lines).replace(" ", "")
+    if e.model and e.model.replace(" ", "") not in body:
+        lines.append(f"- 모델명: {e.model}")
+    maker = e.maker or (SUPPLIER if e.model.upper().startswith("Q-") else "")
+    if maker and maker.replace(" ", "") not in body:
+        lines.append(f"- 제조사: {maker}")
+    return lines
+
+
+# ---------- 단위 ----------
+UNIT_DIV = {"원": 1, "천원": 1_000, "만원": 10_000, "백만원": 1_000_000}
+
+
+def money(won: int, unit: str, decimals: int = 0) -> str:
+    """원 단위 금액을 장별 단위 글자로. 예) money(2_500_000, '만원') -> '250'."""
+    v = won / UNIT_DIV[unit]
+    if decimals == 0 and abs(v - round(v)) < 1e-9:
+        return f"{int(round(v)):,}"
+    s = f"{v:,.{max(decimals, 2)}f}".rstrip("0").rstrip(".")
+    return s
+
+
+# ---------- 견적서 가져오기 ----------
+NAME_MODEL_RE = re.compile(r"^(.*?)\s*\(([A-Za-z0-9][A-Za-z0-9_\-]*)\)\s*$")
+
+
+def _cell_str(v) -> str:
+    return "" if v is None else str(v).strip()
+
+
+def import_quote(xlsx: str | Path, sheet: str | None = None) -> list[dict]:
+    """큐이노텍 H/W 본견적 양식에서 품목을 읽는다.
+
+    머리글 행: '순 번 | 모 델 명 (품명) | 내용(사양) | 단 가 | 수량 | 단위 | 금액' (띄어쓰기 무시로 찾음)
+    '합계' 로 시작하는 행에서 멈춘다. 품명 끝의 괄호 안 코드는 모델 코드로 분리한다.
+    """
+    wb = openpyxl.load_workbook(xlsx, data_only=True)
+    ws = wb[sheet] if sheet else wb.worksheets[0]
+    rows = [[_cell_str(v) for v in r] for r in ws.iter_rows(values_only=True)]
+    hdr_i, cols = None, {}
+    for i, r in enumerate(rows):
+        keys = [norm(c) for c in r]
+        if any(k.startswith("모델명") for k in keys) and "단가" in keys:
+            hdr_i = i
+            for j, k in enumerate(keys):
+                if k.startswith("모델명"):
+                    cols["name"] = j
+                elif k.startswith("내용"):
+                    cols["spec"] = j
+                elif k == "단가":
+                    cols["price"] = j
+                elif k == "수량":
+                    cols["qty"] = j
+            break
+    if hdr_i is None:
+        raise ValueError(f"견적 머리글을 찾지 못했습니다: {xlsx} / {ws.title}")
+    items = []
+    for r in rows[hdr_i + 1:]:
+        name_cell = r[cols["name"]] if cols["name"] < len(r) else ""
+        if not name_cell:
+            if any(norm(c).startswith("ⓐ") or norm(c).startswith("합계") for c in r):
+                break
+            continue
+        if norm(name_cell).startswith("합계"):
+            break
+        m = NAME_MODEL_RE.match(name_cell)
+        name, model = (m.group(1), m.group(2)) if m else (name_cell, "")
+        price = r[cols["price"]].replace(",", "")
+        qty = r[cols["qty"]].replace(",", "")
+        items.append({
+            "name": name.strip(), "model": model, "spec": r[cols["spec"]],
+            "unit_price": int(float(price)) if price else 0,
+            "qty": int(float(qty)) if qty else 0,
+            "source": f"{Path(xlsx).name} / {ws.title}",
+        })
+    return items
+
+
+# ---------- 설비 규격 카탈로그(기획팀 라이브러리 설비규격.xlsx) ----------
+def load_catalog(xlsx: str | Path) -> dict[str, str]:
+    """설비명(띄어쓰기 무시) -> 구분. 구분 칸이 비면 위 행의 구분을 이어 쓴다."""
+    wb = openpyxl.load_workbook(xlsx, data_only=True)
+    ws = wb.worksheets[0]
+    out, cur = {}, ""
+    for r in ws.iter_rows(min_row=2, values_only=True):
+        cat, name = _cell_str(r[0]), _cell_str(r[1])
+        cur = cat or cur
+        if name and name != "설비명":
+            out.setdefault(norm(name), cur)
+    return out
+
+
+def classify(name: str, catalog: dict[str, str]) -> tuple[str, str]:
+    """4.3 구분(1단, 2단). 카탈로그에 IT 세부 구분이 있으면 'IT 시스템' 아래로, 없으면 자동화 설비."""
+    cat = catalog.get(norm(name), "")
+    if cat in IT_SUBGROUPS:
+        return "IT 시스템", cat
+    if cat:
+        return cat, ""
+    return "자동화 설비", ""
