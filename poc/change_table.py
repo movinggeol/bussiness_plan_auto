@@ -4,6 +4,8 @@
 표는 '페이지 | 수정 전 | 수정 후' 3열이며, 변경이 있는 절마다 한 행을 쪽 번호 순으로 쓴다.
 쪽 번호는 결과 PDF 에서 절 제목(표의 절과 본문 문장을 고친 절)을 찾아 읽고, 찾지 못하면 'OOp'로 남긴다.
 변경 사유는 사람이 써야 하므로 작성법 규칙대로 빨간 글씨 '나중에 작성'으로 남긴다.
+수정 전·후 그림(2026-11-23 사용자 결정 "남긴다", roadmap 5.11 방안 B): 원본과 결과의 PDF에서 절 제목이 있는 쪽을 찾아
+제목부터 쪽 높이의 절반까지 잘라(section_capture) 수정 전·수정 후 칸의 글자 아래에 넣는다. 설계: docs/change_table.md.
 """
 from __future__ import annotations
 
@@ -12,6 +14,9 @@ import re
 
 from hwpx_doc import HP, NS, HwpxDoc, Table, delete_row, norm, para_text, set_para_text, set_tc_lines
 
+CAPTURE_TAG = "bpa:change-capture"     # 대비표에 넣은 쪽 그림의 표시
+CAPTURE_SPAN = 0.5                       # 절 제목부터 자를 높이(쪽 높이에 대한 비율)
+CAPTURE_DPI = 110
 LAYOUT_FIELDS = ("쪽 경계 나눔",)          # 내용 변경이 아니므로 대비표에 넣지 않는다
 TODO_TEXT = "(변경 사유: 나중에 작성)"
 BODY_ROW_HEIGHT = 6000                   # 최소 높이(내용에 따라 한글이 늘린다)
@@ -80,9 +85,37 @@ def _black_like(doc: HwpxDoc, char_id: str) -> str | None:
     return same[0] if same else None
 
 
+def section_capture(pdf, heading: str) -> bytes | None:
+    """PDF 에서 절 제목(heading)이 있는 첫 쪽을 찾아 제목부터 쪽 높이의 CAPTURE_SPAN 만큼 자른 PNG. 찾지 못하면 None.
+    쪽은 hwp_auto.printed_pages 처럼 띄어쓰기를 무시한 글자로 찾고, 제목 위치는 제목 앞부분 글자로 찾는다(못 찾으면 쪽 위부터)."""
+    import pymupdf
+    key = norm(heading)
+    if not key:
+        return None
+    with pymupdf.open(str(pdf)) as d:
+        for page in d:
+            if key not in norm(page.get_text()):
+                continue
+            r = page.rect
+            hits = []
+            for n in (len(heading), 12, 8):
+                hits = page.search_for(heading.strip()[:n])
+                if hits:
+                    break
+            top = max(r.y0, hits[0].y0 - 8) if hits else r.y0 + r.height * 0.06
+            bottom = min(r.y1 - r.height * 0.06, top + r.height * CAPTURE_SPAN)    # 바닥글(쪽 번호)은 뺀다
+            clip = pymupdf.Rect(r.x0 + r.width * 0.05, top, r.x1 - r.width * 0.05, bottom)
+            return page.get_pixmap(dpi=CAPTURE_DPI, clip=clip).tobytes("png")
+    return None
+
+
 def build_change_table(template: str, out_path: str, changes, company: str, business: str,
-                       pages: dict[str, str] | None = None, supplier: str = "주식회사 큐이노텍") -> int:
-    """대비표 초안을 저장하고 표에 쓴 행(절) 수를 돌려준다."""
+                       pages: dict[str, str] | None = None, supplier: str = "주식회사 큐이노텍",
+                       pictures: dict[str, tuple[bytes | None, bytes | None]] | None = None, proto_pic=None) -> int:
+    """대비표 초안을 저장하고 표에 쓴 행(절) 수를 돌려준다.
+
+    pictures: {절: (수정 전 PNG, 수정 후 PNG)}. 주면 그 절 행의 수정 전·후 칸 글자 아래에 그림을 넣는다(section_capture).
+    proto_pic: 그림 틀로 복제할 hp:pic(양식에 그림이 없으므로 결과 사업계획서의 그림을 쓴다). 없으면 그림을 넣지 않는다."""
     rows = by_page(summarize(changes), pages)
     doc = HwpxDoc(template)
     root = next(iter(doc.sections.values()))
@@ -123,5 +156,11 @@ def build_change_table(template: str, out_path: str, changes, company: str, busi
         if red:
             for run in cells[2].paragraphs[-1].findall("hp:run", NS):
                 run.set("charPrIDRef", red)
+        before_png, after_png = (pictures or {}).get(sec, (None, None))
+        for c, png, label in ((1, before_png, "수정 전"), (2, after_png, "수정 후")):
+            if png and proto_pic is not None:
+                width = int(cells[c].tc.find("hp:cellSz", NS).get("width")) - 1200     # 칸 안쪽 여백
+                doc.add_picture_in_cell(cells[c].tc, proto_pic, png, width, CAPTURE_TAG,
+                                        f"{label} 사업계획서의 '{sec}' 쪽 그림입니다(자동 생성).")
     doc.save(out_path)
     return len(rows)

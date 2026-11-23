@@ -44,7 +44,7 @@ from master_edit import (MasterError, add_equipment, collect_images, delete_equi
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 13
+API_VERSION = 14
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -270,7 +270,8 @@ class App:
 
     def edit_equipment(self, action: str, eq_id: str | None, data: dict | None = None,
                        filename: str = "", body: bytes = b"") -> dict:
-        """설비 추가(add)·수정(update)·삭제(delete)·그림 올리기(image). 입력 오류는 화면에 보여 줄 문장으로 돌려준다."""
+        """설비 추가(add)·수정(update)·삭제(delete)·그림 올리기(image)·라이브러리 사진 고르기(library, data={"path"}).
+        입력 오류는 화면에 보여 줄 문장으로 돌려준다."""
         try:
             if action == "add":
                 return {"ok": True, "id": add_equipment(self.dir, data or {}).id}
@@ -280,9 +281,32 @@ class App:
                 return {"ok": True, "removed_items": delete_equipment(self.dir, eq_id)}
             if action == "image":
                 return {"ok": True, "file": set_equipment_image(self.dir, eq_id, filename, body).name}
+            if action == "library":                 # 라이브러리 사진을 골라 고객사 폴더로 복사(그림 올리기와 같다)
+                from library import LibraryError, read_library
+                rel = str((data or {}).get("path", ""))
+                try:
+                    picture = read_library(rel)
+                except LibraryError as e:
+                    return {"ok": False, "errors": [str(e)]}
+                return {"ok": True, "file": set_equipment_image(self.dir, eq_id, Path(rel).name, picture).name}
         except MasterError as e:
             return {"ok": False, "errors": [str(e)]}
         return {"ok": False, "errors": ["없는 주소입니다"]}
+
+    # ---- 라이브러리 사진(library.py, NAS 는 읽기만)
+    def library_list(self, name: str) -> dict:
+        from library import LibraryError, list_library
+        try:
+            return {"ok": True, "items": list_library(name)}
+        except LibraryError as e:
+            return {"ok": False, "errors": [str(e)]}
+
+    def library_file(self, rel: str) -> bytes | None:
+        from library import LibraryError, read_library
+        try:
+            return read_library(rel)
+        except (LibraryError, OSError):
+            return None
 
     # ---- 범례: 번호 순서, 범례 포함, 모양
     def save_legend(self, data: dict) -> dict:
@@ -708,6 +732,14 @@ def make_handler(studio: Studio):
                     self._json(app.sync_status())
                 elif path == "/api/sync/plan":           # 반영할 항목(바뀐 항목 미리 고름, 처음 바꾸는 그림)
                     self._json(app.sync_plan((parse_qs(url.query).get("doc") or [""])[0]))
+                elif path == "/api/library":             # 라이브러리 사진 목록(설비 이름과 맞는 것 먼저)
+                    self._json(app.library_list((parse_qs(url.query).get("name") or [""])[0]))
+                elif path.startswith("/library/"):          # 라이브러리 사진(읽기만)
+                    body = app.library_file(unquote(path)[len("/library/"):])
+                    if body is None:
+                        self._json({"ok": False, "errors": ["라이브러리 사진이 없습니다"]}, 404)
+                    else:
+                        self._send(200, body, mimetypes.guess_type(path)[0] or "application/octet-stream")
                 elif path == "/api/collection/import":   # 사업계획서의 수집 표에서 수집 그룹 초안(저장하지 않는다)
                     self._json(app.collection_import((parse_qs(url.query).get("doc") or [""])[0]))
                 elif path.startswith("/out/"):

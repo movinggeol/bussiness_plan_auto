@@ -116,6 +116,65 @@ class TestChangeTable(unittest.TestCase):
         self.assertEqual(by_page(rows, None), rows)                                  # 쪽 번호가 없으면 순서를 바꾸지 않는다
 
 
+TEMPLATE = SAMPLES.parent / "templates" / "change_table_template.hwpx"
+
+
+@unittest.skipUnless((SAMPLES / "plan_v5.pdf").exists() and TEMPLATE.exists(), "풀잎라인 PDF 와 대비표 양식이 있어야 합니다")
+class TestChangePictures(unittest.TestCase):
+    """대비표의 수정 전·후 그림(2026-11-23 결정, roadmap 5.11 방안 B)."""
+
+    def test_section_capture(self):
+        import io
+        from PIL import Image
+        from change_table import section_capture
+        png = section_capture(SAMPLES / "plan_v5.pdf", "2.2 도입예정 장비 세부내역")
+        with Image.open(io.BytesIO(png)) as im:
+            self.assertGreater(im.width, im.height)                                  # 쪽 너비, 높이는 쪽의 절반 이하
+        self.assertIsNone(section_capture(SAMPLES / "plan_v5.pdf", "없는 절 제목입니다"))
+
+    def test_build_with_pictures(self):
+        import tempfile
+        from change_table import CAPTURE_TAG, build_change_table, section_capture
+        from hwpx_doc import HwpxDoc
+        proto = HwpxDoc(str(SAMPLES / "plan_v5.hwpx")).pictures()[0][0]
+        png = section_capture(SAMPLES / "plan_v5.pdf", "4.3 H/W 구입비")
+        changes = [Change("4.3 H/W 구입비", "데이터 수집장치", "수량", "2개", "3개"), Change("4.1 총괄", "H/W", "합계", "1", "2")]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "ct.hwpx"
+            build_change_table(str(TEMPLATE), str(out), changes, "풀잎라인", "사업", {"4.3 H/W 구입비": "64"},
+                               pictures={"4.3 H/W 구입비": (png, png), "4.1 총괄": (None, png)}, proto_pic=proto)
+            doc = HwpxDoc(str(out))
+            pics = [p for p, _, _, c in doc.pictures() if c.startswith(CAPTURE_TAG)]
+            self.assertEqual(len(pics), 3)                                            # 4.3 전·후, 4.1 후
+            self.assertTrue(all(next(p.iterancestors(HP + "tc"), None) is not None for p in pics))   # 표 칸 안
+            self.assertTrue(all(h in doc.data for _, _, h, c in doc.pictures() if c.startswith(CAPTURE_TAG)))
+
+    def test_run_sync_puts_before_after_pictures(self):
+        import shutil
+        import tempfile
+        from change_table import CAPTURE_TAG
+        from hwpx_doc import HwpxDoc
+        from p1_sync_demo import scenario
+        from sync_run import run_sync
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            prj = Project.load(SAMPLES / "project_fixture.json")
+            scenario(prj)
+            prj.save(pdir / "project.json")
+            shutil.copy2(SAMPLES / "plan_v5.hwpx", pdir / "plan.hwpx")                # 옆에 PDF 가 없어 수정 전 PDF 를 만든다
+            made = []
+
+            def fake_pdf(src, dst):                                                  # 한글 대신 풀잎라인 PDF 를 쓴다
+                made.append(Path(dst).name)
+                shutil.copy2(SAMPLES / "plan_v5.pdf", dst)
+            r = run_sync(pdir, pdir / "plan.hwpx", pdir / "out" / "v.hwpx", change_table=TEMPLATE, pdf_convert=fake_pdf,
+                         no_layout=True, no_collect=True)
+            self.assertEqual(made, ["v.pdf", "v_수정전.pdf"])
+            self.assertFalse(any("수정 전후 그림을 넣지 못했습니다" in n for n in r["notes"]))
+            ct = HwpxDoc(str(r["files"]["change_table"]))
+            self.assertGreaterEqual(len([1 for _, _, _, c in ct.pictures() if c.startswith(CAPTURE_TAG)]), 2)
+
+
 class TestMisc(unittest.TestCase):
     def test_footer_page_number(self):
         self.assertEqual(FOOTER_RE.search("- 64 -\n4.3 H/W 구입비(B)\n구 분").group(1), "64")

@@ -870,32 +870,53 @@ class HwpxDoc:
         return None
 
     # ---------- 쓰기 ----------
+    def _add_png(self, payload: bytes) -> str:
+        """PNG 를 BinData 에 넣고 목록(content.hpf)에 항목을 더한다. 새 binaryItemIDRef 를 돌려준다."""
+        opf = "{%s}" % NS["opf"]
+        ids = {it.get("id") for it in self.manifest.iter(opf + "item")}
+        n = 1
+        while f"image{n}" in ids or f"BinData/image{n}.png" in self.data:
+            n += 1
+        ref, href = f"image{n}", f"BinData/image{n}.png"
+        etree.SubElement(self.manifest.find(f".//{opf}manifest"), opf + "item",
+                         {"id": ref, "href": href, "media-type": "image/png", "isEmbeded": "1"})
+        self.data[href] = payload
+        info = zipfile.ZipInfo(href, date_time=time.localtime()[:6])
+        info.compress_type = zipfile.ZIP_DEFLATED
+        self.infos.append(info)
+        self.data["Contents/content.hpf"] = XML_DECL + etree.tostring(self.manifest, encoding="UTF-8")
+        return ref
+
+    @staticmethod
+    def _shape_picture(new_pic, ref: str, payload: bytes, size: tuple[int, int], tag: str, note: str) -> None:
+        """복제한 그림(hp:pic)의 그림 파일·크기를 바꾼다. 틀 모양(글자처럼 취급, 여백 등)은 그대로 둔다."""
+        from PIL import Image
+        with Image.open(io.BytesIO(payload)) as im:
+            px_w, px_h = im.size
+        dim_w, dim_h = px_w * 75, px_h * 75                    # 96 dpi 화소 -> HWPUNIT(1/7200 인치)
+        uid = str(int(time.time() * 1000 + int(ref[5:])) % 2_000_000_000)
+        new_pic.set("id", uid), new_pic.set("instid", str(int(uid) // 2 + 1))
+        w, h = size
+        new_pic.find("hp:offset", NS).attrib.update(dict(x="0", y="0"))
+        for tag_name in ("hp:orgSz", "hp:curSz"):
+            new_pic.find(tag_name, NS).attrib.update(dict(width=str(w), height=str(h)))
+        new_pic.find("hp:sz", NS).attrib.update(dict(width=str(w), height=str(h)))
+        for m in new_pic.find("hp:renderingInfo", NS):
+            m.attrib.update(dict(e1="1", e2="0", e3="0", e4="0", e5="1", e6="0"))
+        for k, (x, y) in enumerate(((0, 0), (w, 0), (w, h), (0, h))):
+            new_pic.find(f"hp:imgRect/hc:pt{k}", NS).attrib.update(dict(x=str(x), y=str(y)))
+        new_pic.find("hp:imgClip", NS).attrib.update(dict(left="0", top="0", right=str(dim_w), bottom=str(dim_h)))
+        new_pic.find("hp:imgDim", NS).attrib.update(dict(dimwidth=str(dim_w), dimheight=str(dim_h)))
+        new_pic.find(".//hc:img", NS).set("binaryItemIDRef", ref)
+        set_picture_tag(new_pic, tag, note)
+
     def add_picture_after(self, pic, payload: bytes, size: tuple[int, int], tag: str, note: str = ""):
         """pic 이 든 문단 바로 뒤에 새 문단을 만들어 그림(PNG payload)을 하나 더 넣는다. 새 hp:pic 을 돌려준다.
 
         표준 초안 양식에 그림 자리(예: 범례)를 미리 만들 때 쓴다. 그림 틀 모양(글자처럼 취급, 여백 등)은 pic 을 따르고,
         크기 size(HWPUNIT 가로, 세로)와 그림 파일만 바꾼다. 그림 설명문 첫 줄에 tag 를 남긴다.
         """
-        from PIL import Image
-        with Image.open(io.BytesIO(payload)) as im:
-            px_w, px_h = im.size
-        dim_w, dim_h = px_w * 75, px_h * 75                    # 96 dpi 화소 -> HWPUNIT(1/7200 인치)
-        ids = {it.get("id") for it in self.manifest.iter("{%s}item" % NS["opf"])}
-        n = 1
-        while f"image{n}" in ids or f"BinData/image{n}.png" in self.data:
-            n += 1
-        ref, href = f"image{n}", f"BinData/image{n}.png"
-        old = next(it for it in self.manifest.iter("{%s}item" % NS["opf"])
-                   if it.get("id") == pic.find(".//hc:img", NS).get("binaryItemIDRef"))
-        item = copy.deepcopy(old)
-        item.set("id", ref), item.set("href", href), item.set("media-type", "image/png")
-        old.addnext(item)
-        self.data[href] = payload
-        info = zipfile.ZipInfo(href, date_time=time.localtime()[:6])
-        info.compress_type = zipfile.ZIP_DEFLATED
-        self.infos.append(info)
-        self.data["Contents/content.hpf"] = XML_DECL + etree.tostring(self.manifest, encoding="UTF-8")
-
+        ref = self._add_png(payload)
         p = next(pic.iterancestors(HP + "p"))
         new_p = copy.deepcopy(p)
         new_pic = new_p.find(".//hp:pic", NS)
@@ -907,23 +928,36 @@ class HwpxDoc:
             if child is not new_pic:
                 run.remove(child)
         drop_lineseg(new_p)
-        uid = str(int(time.time() * 1000) % 2_000_000_000)
-        new_pic.set("id", uid), new_pic.set("instid", str(int(uid) // 2 + 1))
-        w, h = size
-        new_pic.find("hp:offset", NS).attrib.update(dict(x="0", y="0"))
-        for tag_name in ("hp:orgSz", "hp:curSz"):
-            new_pic.find(tag_name, NS).attrib.update(dict(width=str(w), height=str(h)))
-        new_pic.find("hp:sz", NS).attrib.update(dict(width=str(w), height=str(h)))
-        ri = new_pic.find("hp:renderingInfo", NS)
-        for m in ri:
-            m.attrib.update(dict(e1="1", e2="0", e3="0", e4="0", e5="1", e6="0"))
-        for k, (x, y) in enumerate(((0, 0), (w, 0), (w, h), (0, h))):
-            new_pic.find(f"hp:imgRect/hc:pt{k}", NS).attrib.update(dict(x=str(x), y=str(y)))
-        new_pic.find("hp:imgClip", NS).attrib.update(dict(left="0", top="0", right=str(dim_w), bottom=str(dim_h)))
-        new_pic.find("hp:imgDim", NS).attrib.update(dict(dimwidth=str(dim_w), dimheight=str(dim_h)))
-        new_pic.find(".//hc:img", NS).set("binaryItemIDRef", ref)
-        set_picture_tag(new_pic, tag, note)
+        self._shape_picture(new_pic, ref, payload, size, tag, note)
         p.addnext(new_p)
+        return new_pic
+
+    def add_picture_in_cell(self, tc, proto_pic, payload: bytes, width: int, tag: str, note: str = ""):
+        """표 칸(tc) 끝에 새 문단을 만들어 그림(PNG payload)을 넣는다. 새 hp:pic 을 돌려준다.
+
+        그림 틀은 proto_pic(다른 문서의 그림이어도 된다)을 복제해 글자처럼 취급으로 두고, 가로 width(HWPUNIT)에 맞춰
+        세로는 그림 비율로 정한다. 수정전후 대비표의 수정 전·후 칸에 쪽 그림을 넣을 때 쓴다.
+        """
+        from PIL import Image
+        with Image.open(io.BytesIO(payload)) as im:
+            ratio = im.height / im.width
+        ref = self._add_png(payload)
+        sub = tc.find("hp:subList", NS)
+        last = sub.findall("hp:p", NS)[-1]
+        new_p = copy.deepcopy(last)
+        runs = new_p.findall("hp:run", NS)
+        for r in runs[1:]:
+            new_p.remove(r)
+        run = runs[0] if runs else etree.SubElement(new_p, HP + "run")
+        for child in list(run):
+            run.remove(child)
+        drop_lineseg(new_p)
+        new_pic = copy.deepcopy(proto_pic)
+        run.append(new_pic)
+        new_pic.find("hp:pos", NS).attrib.update(dict(treatAsChar="1", vertRelTo="PARA", horzRelTo="PARA",
+                                                      vertOffset="0", horzOffset="0"))
+        self._shape_picture(new_pic, ref, payload, (width, int(width * ratio)), tag, note)
+        sub.append(new_p)
         return new_pic
 
     def replace_bin(self, href: str, payload: bytes) -> None:

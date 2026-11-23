@@ -88,7 +88,7 @@ python bpa.py form ../samples/gdr ../samples/gdr/plan_v5.hwpx
 python bpa.py images ../samples/pulip
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library
 ```
 
 ## 규칙
@@ -127,7 +127,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | 양식 초안(작성 전 양식일 때) | 2.2 설치 수량 열의 공정을 기준정보 공정으로 바꾸고 열 쌍 수를 맞춘다. 1.6에 기존 수량만 있는 설비도 보유 O·미도입으로 넣는다(설비 칸 끝의 "기타" 행 앞). 도구가 값을 쓴 2.2 본문과 4.1 H/W·N/W 행의 예시 글자 모양(기울임, 회색)을 본문 글자로 바꾼다. 본문 문장은 양식 예시이므로 고치지 않고, 범례 자리가 없으면 알린다. 대비표는 만들지 않는다 |
 
 수정전후 대비표 초안은 변경 목록을 절별로 묶어 쪽 순서대로 라이브러리 양식에 채운다. 쪽 번호는 결과 PDF에서 절 제목(본문 문장을 고친 절 포함)을 찾아 그 쪽의 바닥글에서 읽고, 찾지 못하면 "OOp"로 남긴다.
-변경 사유는 사람이 써야 하므로 빨간 글씨 "(변경 사유: 나중에 작성)"으로 남긴다.
+변경 사유는 사람이 써야 하므로 빨간 글씨 "(변경 사유: 나중에 작성)"으로 남긴다. 수정 전·후 칸에는 원본과 결과 PDF에서 절 제목부터 잘라 낸 그림을 넣는다([docs/change_table.md](docs/change_table.md)).
 
 ## 설치 위치도 배치 도구(화면 이름: 사업계획서 설비 편집)
 
@@ -180,7 +180,8 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `name_match.py` | 설비명 대조: 고객사 `form.json`의 별칭(`aliases`)·묶은 행(`grouped_rows`), 이름이 다른 같은 설비 후보(오타 수준, 분류 행, 같은 금액). 대조와 1.6 반영이 함께 쓴다 |
 | `form_probe.py` | 양식 판별: 사업별 설정을 하나씩 대어 설비 표를 찾고 읽어 본 뒤 맞는 설정을 고른다(표지의 사업 이름, 표 구조, 금액 단위, 수집 표 열). `bpa.py form`, 반영 창·찾기 창의 "양식:" 한 줄 |
 | `sync.py`, `text_sync.py` | 표 동기화, 본문 문장 감지·수정 |
-| `change_table.py` | 수정전후 대비표 초안 |
+| `change_table.py` | 수정전후 대비표 초안(수정 전후 쪽 그림 포함) |
+| `library.py` | 기획팀 라이브러리(NAS, 읽기만)에서 설비 사진 고르기. 위치는 환경변수 `BPA_LIBRARY_DIR`로 바꾼다 |
 | `legend.py` | 범례 번호 순서·범례 포함·모양, 범례 그림, 문서 범례 분석 |
 | `sync_plan.py` | 사업계획서 반영 계획(반영 항목, 그림 자리, 확인한 그림 기록 `sync_state.json`) |
 | `plan_review.py`, `review_prompt.md` | 설비 부분 찾기: Claude 호출(Claude Code CLI 또는 API)과 지침, 위치 찾기·캡처, 고친 결과 미리 보기, 새 버전 등록 |

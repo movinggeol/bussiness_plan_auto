@@ -656,6 +656,22 @@ async function main() {
     await evaluate("document.getElementById('eqClose').click(); 0");
   });
 
+  // 라이브러리 사진 고르기: 이름이 같은 폴더의 사진이 앞에 나오고, 누르면 그 설비의 그림이 된다(test_ui 가 시험용 라이브러리를 만든다)
+  await check("equipment_library_pick", async () => {
+    await evaluate(`document.querySelector('#eqList .eq[data-eq="data_collector"] .nm').click(); 0`);
+    await until("document.getElementById('eqDlg').open && !document.getElementById('eqLibBtn').hidden", "설비 정보 창");
+    await evaluate("document.getElementById('eqLibBtn').click(); 0");
+    await until("document.querySelectorAll('#eqLibList button').length === 2", "라이브러리 목록");
+    const first = await evaluate("[document.querySelector('#eqLibList button').className, document.querySelector('#eqLibList button').title]");
+    if (first[0] !== "hit" || first[1] !== "데이터 수집장치/1.png") throw new Error("이름이 같은 사진이 앞에 오지 않습니다: " + JSON.stringify(first));
+    await until("document.querySelector('#eqLibList img').naturalWidth > 0", "라이브러리 사진 보기");
+    await evaluate("document.querySelector('#eqLibList button').click(); 0");
+    await until("document.getElementById('eqMsg').textContent.includes('라이브러리 그림으로 바꿨습니다')", "라이브러리 사진 고르기");
+    if (!(await evaluate("S.equipment.find((e) => e.id === 'data_collector').has_image"))) throw new Error("그림이 정해지지 않았습니다");
+    await evaluate("document.getElementById('eqClose').click(); 0");
+    return "고른 사진: 데이터 수집장치/1.png";
+  });
+
   // 설비 정보 창: 추가, 수량 조정, 그림 올리기·내려받기, 삭제
   await check("equipment_add_edit_image_delete", async () => {
     const setVal = (selector, v) => evaluate(`(() => { const i = document.querySelector(${JSON.stringify(selector)}); i.value = ${JSON.stringify(v)};

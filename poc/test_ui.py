@@ -5,6 +5,7 @@ Node 22 이상과 Chrome 또는 Edge 가 있어야 한다(없으면 건너뛴다
 실행: python -m unittest test_ui   (poc 폴더에서)
 """
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -27,7 +28,7 @@ CHECKS = ["drag_does_not_reload_images", "old_anchor_data_upgraded", "undo_redo_
           "manage_restore_equipment_and_backup", "color_dialog", "elements_and_margin_wysiwyg", "drawing_replace_rescale",
           "sync_document", "collection_dialog_without_collect_view", "hw_board_drag_undo_auto", "legend_numbering_dialog", "workspace_companies_plans_drawings",
           "workspace_fold_sections", "file_drag_and_drop",
-          "equipment_number_edit", "upload_size_limit",
+          "equipment_number_edit", "upload_size_limit", "equipment_library_pick",
           "leader_merge", "leader_click_selects_item", "dwell_snap_align", "leader_shape_select", "stage_centered", "dialog_drag_by_header", "plan_review_dialog", "ppt_export"]
 DOC = "plan_v5.hwpx"            # 문서 반영 점검에 쓰는 문서(없으면 그 점검은 안내 문구만 확인한다)
 # 시험용 배치. 샘플 폴더의 layout.json 은 사용자가 화면에서 바꾸므로 쓰지 않는다. 도면도 고정 크기로 새로 만든다.
@@ -116,6 +117,13 @@ def run_checks(browser: str, tmp: Path, shot: str | None = None) -> dict:
     """임시 프로젝트로 서버를 띄우고 브라우저 점검을 실행한다. {점검 이름: {"ok", "detail"}} 를 돌려준다."""
     pdir = tmp / "pulip"
     fx = make_project(pdir)
+    lib = tmp / "library"                                 # 라이브러리 사진 고르기 점검용(library.py, BPA_LIBRARY_DIR)
+    from PIL import Image as _Image
+    (lib / "데이터 수집장치").mkdir(parents=True)
+    _Image.new("RGB", (60, 40), "#3060c0").save(lib / "데이터 수집장치" / "1.png")
+    _Image.new("RGB", (60, 40), "#808080").save(lib / "PLC.png")
+    old_lib = os.environ.get("BPA_LIBRARY_DIR")
+    os.environ["BPA_LIBRARY_DIR"] = str(lib)
     srv = serve(str(pdir), 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -127,6 +135,10 @@ def run_checks(browser: str, tmp: Path, shot: str | None = None) -> dict:
     finally:
         srv.shutdown()
         srv.server_close()
+        if old_lib is None:
+            os.environ.pop("BPA_LIBRARY_DIR", None)
+        else:
+            os.environ["BPA_LIBRARY_DIR"] = old_lib
 
 
 @unittest.skipUnless(_node_ok() and _browsers() and (SAMPLE / "project_fixture.json").exists(),

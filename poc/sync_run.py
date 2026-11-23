@@ -74,6 +74,21 @@ def _labels(keys: list[str], lays) -> list[str]:
     return [LABELS.get(k) or (f"2.3 설치 위치도: {names[k]}" if k in names else k) for k in keys]
 
 
+def _before_pdf(doc_path: Path, out: Path, pdf_convert, say) -> Path:
+    """수정 전 사업계획서의 PDF(대비표의 수정 전 그림). 원본 옆에 원본보다 새 PDF 가 있으면 그것을, 없으면 결과 폴더에 만든다."""
+    near = doc_path.with_suffix(".pdf")
+    if near.exists() and near.stat().st_mtime >= doc_path.stat().st_mtime:
+        return near
+    target = out.with_name(out.stem + "_수정전.pdf")
+    say("수정 전 문서를 한글로 PDF 로 만드는 중(수정 전후 그림, 1~2분)")
+    if pdf_convert is not None:
+        pdf_convert(doc_path, target)
+    else:
+        from hwp_auto import hwp_convert
+        hwp_convert(doc_path, target, "PDF")
+    return target
+
+
 def _apply_collect_draft(doc, prj: Project, col: dict, pdir: Path, color, drawn_lays, hit, notes, applied, say) -> list[str]:
     """양식 초안의 데이터 집계 포인트 그림을 그린다(docs/collect_point_plan.md 방안 A). 도면이 여럿이면 수집 장치가 가장 많이
     놓인 도면을 쓰고, 그 도면에 수집 장치가 없는 그룹은 그림 위쪽에 모아 그린 뒤 알린다. 바뀐 알림 목록을 돌려준다."""
@@ -116,7 +131,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     pdf_convert(원본, 결과): PDF 를 만드는 함수(시험에서 바꿔 끼운다). 없으면 한글로 만든다.
 
     돌려주는 값: {"changes": [문장], "notes": [문장], "lines": 변경 내역 파일의 줄들, "applied": [반영한 항목],
-                 "files": {"hwpx", "pdf", "change_table", "report"} (만들지 않은 것은 None),
+                 "files": {"hwpx", "pdf", "change_table", "report"} (만들지 않은 것은 None, 대비표 그림을 넣었으면 "before_pdf"),
                  "budget": [{"item", "before", "after"}] (사업비 요약 sync.budget_summary 의 반영 전후)}
     "tables"를 반영하면 H/W 견적서(엑셀)에서 고칠 곳(equipment.quote_fixes)을 알림에 넣는다.
     색이 잘못됐거나 마스터가 없으면 ValueError.
@@ -231,12 +246,23 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     if change_table and draft:
         notes.append("양식 초안은 고치기 전 판이 없어 수정전후 대비표를 만들지 않았습니다")
     elif change_table and changes:
-        from change_table import build_change_table
+        from change_table import build_change_table, section_capture
         from hwp_auto import printed_pages
+        heads = section_headings(doc, changes)
+        pages = printed_pages(files["pdf"], heads) if files["pdf"] else None
+        pictures, proto = None, None
+        if files["pdf"]:                              # 수정 전후 그림(2026-11-23 결정): 원본도 PDF 가 있어야 한다
+            try:
+                before_pdf = _before_pdf(Path(doc_path), out, pdf_convert, say)
+                pictures = {sec: (section_capture(before_pdf, h), section_capture(files["pdf"], h)) for sec, h in heads.items()}
+                proto = next((pic for pic, *_ in doc.pictures()), None)
+                files["before_pdf"] = before_pdf
+            except Exception as e:                    # 그림을 못 넣어도 글자 대비표는 만든다
+                notes.append(f"[확인 필요] 수정 전후 그림을 넣지 못했습니다: {type(e).__name__}: {e}")
         say("수정전후 대비표 초안을 만드는 중")
         ct = out.with_name(out.stem + "_대비표.hwpx")
-        pages = printed_pages(files["pdf"], section_headings(doc, changes)) if files["pdf"] else None
-        n = build_change_table(str(change_table), str(ct), changes, prj.company, prj.business, pages)
+        n = build_change_table(str(change_table), str(ct), changes, prj.company, prj.business, pages,
+                               pictures=pictures, proto_pic=proto)
         files["change_table"] = ct
         extra.append(f"수정전후 대비표 초안: {ct} (절 {n}개)" + ("" if pages else ", 쪽 번호 없음"))
     lines += ["알림"] + [f"  {n}" for n in notes] + extra

@@ -218,6 +218,12 @@
   .epic { width:150px; flex:none; display:flex; flex-direction:column; gap:6px; align-items:stretch; }
   #eqPic { width:150px; height:150px; border:1px solid var(--line); display:flex; align-items:center; justify-content:center; color:var(--sub); font-size:12px; background:#fafbfc; }
   #eqPic img { max-width:100%; max-height:100%; }
+  #eqLib { margin:0 16px 12px; }
+  #eqLib p { margin:0 0 6px; color:var(--sub); font-size:12px; }
+  #eqLibList { display:grid; grid-template-columns:repeat(auto-fill, minmax(92px, 1fr)); gap:6px; max-height:240px; overflow:auto; }
+  #eqLibList button { height:auto; padding:4px; display:flex; flex-direction:column; align-items:center; gap:2px; font-size:11px; }
+  #eqLibList button.hit { border-color:var(--accent); }
+  #eqLibList img { width:76px; height:60px; object-fit:contain; }
   .epic .btn { justify-content:center; }
   .eform { flex:1; min-width:0; display:grid; grid-template-columns:70px 1fr; gap:6px 8px; align-items:center; align-content:start; }
   .eform input, .eform select, .eform textarea { width:100%; height:28px; padding:0 6px; border:1px solid var(--line); border-radius:4px; font:inherit; }
@@ -422,7 +428,7 @@
     <h3 id="syncCheckHead"></h3>
     <ul id="syncCheck" class="msg"></ul>
     <label class="chk"><input type="checkbox" id="syncPdf"> PDF 로도 저장합니다(한글 필요, 1~2분)</label>
-    <label class="chk"><input type="checkbox" id="syncCt"> 수정전후 대비표 초안을 만듭니다(쪽 번호를 읽기 위해 PDF 도 만듭니다)</label>
+    <label class="chk"><input type="checkbox" id="syncCt"> 수정전후 대비표 초안을 만듭니다(쪽 번호와 수정 전후 그림을 위해 원본과 결과를 PDF 로 만듭니다, 2~4분)</label>
     <p id="syncStep"></p>
     <div id="syncResult" hidden>
       <div id="syncFiles"></div>
@@ -522,6 +528,7 @@
       <div id="eqPic"></div>
       <label class="btn" id="eqUp" title="PNG·JPG 그림을 고르거나 끌어 놓습니다">그림 올리기<input id="eqFile" type="file" accept=".png,.jpg,.jpeg" hidden></label>
       <a class="btn" id="eqDown" title="올려 둔 그림을 내려받습니다">그림 내려받기</a>
+      <button id="eqLibBtn" title="기획팀 라이브러리 사진을 고릅니다">라이브러리에서 고르기</button>
       <p id="eqPicNote"></p>
     </div>
     <div class="eform">
@@ -534,6 +541,7 @@
       <p id="eqSrc"></p>
     </div>
   </div>
+  <div id="eqLib" hidden><p id="eqLibNote"></p><div id="eqLibList"></div></div>
   <table id="eqQty">
     <thead><tr><th>공정</th><th>신규 수량</th><th>기존 수량</th></tr></thead>
     <tbody></tbody>
@@ -546,7 +554,7 @@
 "use strict";
 // 설치 위치도 배치 화면. 설계와 동작 규칙은 docs/layout_tool.md 에 적는다.
 const NS = "http://www.w3.org/2000/svg";
-const API_VERSION = 13;    // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
+const API_VERSION = 14;    // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
 const BASE = 46;           // 표시 크기의 기본값(layout.py 의 CARD). 도면 위 요소의 크기는 모두 (표시 크기 / BASE) 배율로 그린다
 const DOT_R = 13;          // 번호 점의 반지름(BASE 기준). layout.py 의 DOT_R 과 같다
 const ZOOM_MIN = 0.5, ZOOM_MAX = 8, ZOOM_STEP = 1.25;
@@ -1979,6 +1987,8 @@ function openEquipment(id) {
     pic.append(img);
   } else pic.textContent = "그림 없음";
   $("eqUp").hidden = !e;
+  $("eqLibBtn").hidden = !e;
+  $("eqLib").hidden = true;
   $("eqDown").hidden = !(e && e.has_image);
   if (e) $("eqDown").href = "/img/eq/" + encodeURIComponent(e.id) + "?download=1";
   $("eqPicNote").textContent = e ? "" : "설비를 저장한 뒤 그림을 올릴 수 있습니다.";
@@ -2009,6 +2019,41 @@ async function equipmentCall(path, options) {      // 오류는 설비 정보 �
   const data = await api(path, options, true);
   if (!data.ok) $("eqMsg").textContent = errorText(data);
   return data;
+}
+// 라이브러리 사진 고르기(library.py): 설비 이름과 같은 폴더의 사진을 먼저 보인다. 고르면 고객사 폴더로 복사한다(NAS 는 읽기만).
+$("eqLibBtn").addEventListener("click", async () => {
+  const box = $("eqLib");
+  if (!box.hidden) { box.hidden = true; return; }
+  const name = $("eqName").value.trim() || (S.equipment.find((x) => x.id === eqEdit) || {}).name || "";
+  const r = await equipmentCall("/api/library?name=" + encodeURIComponent(name));
+  if (!r.ok) return;
+  const list = $("eqLibList");
+  list.innerHTML = "";
+  for (const it of r.items) {
+    const b = document.createElement("button");
+    b.className = it.match === "exact" ? "hit" : "";
+    b.title = it.path;
+    const img = document.createElement("img");
+    img.alt = it.label; img.loading = "lazy";
+    img.src = "/library/" + it.path.split("/").map(encodeURIComponent).join("/");
+    b.append(img, it.label);
+    b.addEventListener("click", () => pickLibrary(it.path));
+    list.append(b);
+  }
+  const hits = r.items.filter((it) => it.match === "exact").length;
+  $("eqLibNote").textContent = (hits ? "이름이 같은 사진 " + hits + "장을 앞에 두었습니다. " : "이름이 같은 사진이 없습니다. ") + "사진을 누르면 이 설비의 그림으로 정합니다.";
+  box.hidden = false;
+});
+async function pickLibrary(path) {
+  if (!eqEdit) return;
+  const data = await equipmentCall("/api/equipment/" + encodeURIComponent(eqEdit) + "/library",
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
+  if (!data.ok) return;
+  await flushSave();
+  delete imgUrl["eq/" + eqEdit];        // 새 그림을 다시 받는다
+  await load(false);
+  openEquipment(eqEdit);
+  $("eqMsg").textContent = "라이브러리 그림으로 바꿨습니다.";
 }
 $("eqAdd").addEventListener("click", () => openEquipment(null));
 $("eqClose").addEventListener("click", () => $("eqDlg").close());
