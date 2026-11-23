@@ -105,68 +105,73 @@ class TestSingleStyle(unittest.TestCase):
         self.assertEqual(len(found), 2, found)
         self.assertTrue(all("4.3 H/W 구입비" in f and "| 구분:" in f and "바코드/" in f for f in found), found)
 
-    def test_review_check_is_reference_only_for_unsupported_form(self):
-        # 찾기 창의 도구 대조: 반영을 지원하지 않는 양식이면 묶음을 고를 수 없게(모두 참고) 하고 이유를 안내한다.
-        # 고를 수 있게 두면 "고친 결과 보기"를 눌러도 반영이 막혀 아무것도 바뀌지 않는다
+    def test_review_check_groups_are_selectable(self):
+        # 5단계부터 이 양식도 반영하므로 찾기 창의 도구 대조 묶음을 고를 수 있다(남은 차이: 4.3 구분 오타 2건 -> 표 묶음)
         from plan_review import check_items
         from workspace import add_plan
         (self.dir / "form.json").write_text(json.dumps({"base": "충남소기업형_2026"}), encoding="utf-8")
         pid = add_plan(self.dir, "V2.0", "plan_v2.hwpx", (MEDIC / "plan_v2.hwpx").read_bytes())["id"]
         chk = check_items(self.dir, pid)
-        self.assertTrue(chk["items"])
-        self.assertEqual({i["tool_item"] for i in chk["items"]}, {"none"})
-        self.assertIn("참고로만", chk["note"])
+        self.assertEqual(chk["note"], "")
+        self.assertIn("tables", {i["tool_item"] for i in chk["items"]})
 
-    def test_unreadable_quantity_is_reported_once(self):
-        # 수량 칸을 숫자로 읽지 못하면(예: "약 2") 칸 단위 대조를 하지 않고 "[구조]" 한 건으로 알린다
+    def test_unreadable_quantity_blocks_check_and_sync(self):
+        # 수량 칸을 숫자로 읽지 못하면(예: "약 2") 칸 단위 대조를 하지 않고 "[구조]" 한 건으로 알리며, 표·1.6 을 반영하지 않는다
         from checker import check_22
         from equipment import Project
         from plan_review import check_tool
-        doc, t = table22(MEDIC / "plan_v2.hwpx")
+        from sync import sync_all
+        from sync_plan import unreadable_16, unreadable_22
         from table_layout import read_22
+        doc, t = table22(MEDIC / "plan_v2.hwpx")
         lay = read_22(t)
         set_cell_text(t.cell(lay.data_rows[2], lay.process_cols["원료대기실"]), "약 2")
-        found = check_22(doc, Project.load(self.dir / "project.json"))
+        prj = Project.load(self.dir / "project.json")
+        found = check_22(doc, prj)
         self.assertEqual([(f.kind, f.doc) for f in found], [("구조", "읽지 못함")])
         self.assertIn("숫자로 읽지 못한 행", found[0].expected)
         self.assertEqual(check_tool(found[0]), "none")                   # 찾기 창에서 고를 수 있는 묶음이 아니다
-
-    def test_sync_skips_unreadable_22_and_plan_disables_tables(self):
-        from equipment import Project
-        from sync import sync_all
-        from sync_plan import unreadable_22
-        doc, t = table22(MEDIC / "plan_v2.hwpx")
         before = [c.text for c in t.cells()]
-        prj = Project.load(self.dir / "project.json")
-        prj.equipment[2].qty_new = {"원료 대기실": 2, "사출실": 1, "금형 작업실": 1}      # 기준정보를 바꿔도
-        changes, notes = sync_all(doc, prj, parts={"tables"})
-        self.assertEqual([c.text for c in t.cells()], before)              # 2.2 는 쓰지 않는다
-        # 2단계에서 한 칸 방식을 읽게 되었어도 반영(쓰기)은 5단계 전까지 하지 않는다(결정 4)
-        self.assertTrue(any("아직 반영하지 않습니다" in n and "2.2·4.x 표와 본문 문장을 반영하지 않았습니다" in n
-                            for n in notes), notes)
-        self.assertEqual(changes, [])                                      # 4.x 표(열 구성이 다름)와 본문 문장도 쓰지 않는다
+        changes, notes = sync_all(doc, prj, parts={"tables", "t16"}, deletable_16=set())
+        self.assertEqual((changes, [c.text for c in t.cells()]), ([], before))
+        self.assertTrue(any("2.2·4.x 표와 본문 문장을 반영하지 않았습니다" in n for n in notes), notes)
+        self.assertTrue(any(n.startswith("[확인 필요] 1.6 SW·HW 보유현황:") for n in notes), notes)
         self.assertIn("반영할 수 없습니다", unreadable_22(doc))
-        self.assertEqual(unreadable_22(table22(PULIP)[0]) if PULIP.exists() else "", "")
-
-    def test_t16_is_not_written_for_unsupported_form(self):
-        # 충남 소기업형 1.6 머리글은 "보유여부"가 아니라 "도입여부"라 반영이 StopIteration 으로 멈췄다. 경기도형은 반영은 되지만
-        # 묶은 행("RFID(무선 바코드 스캐너/바코드 프린터)")을 몰라 같은 설비 행을 따로 넣었다(2026-11-23 반영 시험).
-        # 표 반영을 지원하지 않는 양식(2.2 를 읽지 못함)은 1.6 도 쓰지 않고, 반영 창에서도 고르지 못한다
-        from equipment import Project
-        from form_config import find_table
-        from sync import sync_all
-        from sync_plan import unreadable_16
-        from table_layout import read_16
-        doc, _ = table22(MEDIC / "plan_v2.hwpx")
-        t16 = find_table(doc, "t16")
-        before = [c.text for c in t16.cells()]
-        self.assertIn("'보유'", read_16(t16)[0])
-        changes, notes = sync_all(doc, Project.load(self.dir / "project.json"), parts={"t16"})
-        self.assertEqual((changes, [c.text for c in t16.cells()]), ([], before))
-        self.assertTrue(any(n.startswith("[확인 필요] 1.6 SW·HW 보유현황:") and "반영하지 않았습니다" in n for n in notes), notes)
         self.assertIn("1.6 표는 반영할 수 없습니다", unreadable_16(doc))
-        if PULIP.exists():
-            self.assertEqual(unreadable_16(table22(PULIP)[0]), "")
+
+    def test_sync_writes_single_style_tables(self):
+        # 5단계: 한 칸 + 괄호 표기 양식(충남 소기업형)을 반영한다. 수량 하나 변경, 설비 하나 추가 -> 반영 직후 대조 0건.
+        # 1.6 은 "보유여부" 대신 "도입여부" 열, 4.3 은 구분 한 칸, 4.4 는 "N/W 공사 | 해당 없음" 행을 그대로 두고,
+        # 4.1(구분·금액·비고 표)은 반영하지 않고 알린다. 한글 PDF 확인은 docs/form_generalization.md 13장
+        from checker import check_16, check_22, check_43, check_44
+        from equipment import Equipment, Project
+        from form_config import find_table, open_doc
+        from sync import sync_all
+        from sync_plan import unreadable_16, unreadable_22
+        from table_layout import read_16
+        (self.dir / "form.json").write_text(json.dumps({"base": "충남소기업형_2026"}), encoding="utf-8")
+        doc = open_doc(MEDIC / "plan_v2.hwpx", self.dir)
+        self.assertEqual((unreadable_22(doc), unreadable_16(doc), read_16(find_table(doc, "t16"))), ("", "", []))
+        prj = Project.load(self.dir / "project.json")
+        next(e for e in prj.equipment if e.name == "태블릿PC").qty_new["원료 대기실"] = 2
+        prj.equipment.append(Equipment(id="label_printer", name="라벨 프린터", group="식별시스템(RFID, 바코드)",
+                                       spec="L-100 / 감열식", unit_price=200_000, qty_new={"보관실": 1}))
+        changes, notes = sync_all(doc, prj, parts={"tables", "t16"}, deletable_16=set())
+        for check in (check_16, check_22, check_43, check_44):
+            with self.subTest(check.__name__):
+                self.assertEqual(check(doc, prj), [])
+        t22 = find_table(doc, "t22")
+        rows = {"".join(c.text.split()): c.row for c in t22.cells() if c.col == 0}
+        self.assertEqual(t22.cell(rows["태블릿PC"], 2).text.strip(), "2")          # 원료 대기실(한 칸)
+        self.assertEqual(t22.cell(rows["계"], 7).text.strip(), "11")             # 신규 도입 합계
+        self.assertEqual(t22.cell(rows["계"], 6).text.strip(), "(2)")            # 사무실: 기존 PC·모바일
+        t43 = find_table(doc, "t43")
+        self.assertIn("3,380천원", "".join(c.text for c in t43.cells()))
+        self.assertIn("N/W공사", "".join("".join(c.text.split()) for c in find_table(doc, "t44").cells()))
+        self.assertTrue(any(n.startswith("[확인 필요] 4.1 총괄(사업비): 이 양식의 표 구성이 달라") for n in notes), notes)
+        t16 = find_table(doc, "t16")
+        printer = next(c.row for c in t16.cells() if c.col == 1 and "".join(c.text.split()) == "바코드프린터")
+        self.assertEqual(t16.cell(printer, 8).text.strip(), "0.70")            # 값이 같으면 문서 표기("0.70")를 둔다
 
 
 @unittest.skipUnless((GDR / "plan_v5.hwpx").exists(), "samples/gdr 이 있어야 합니다")
@@ -232,6 +237,37 @@ class TestThreeLevelHeader(unittest.TestCase):
         self.assertEqual(sum("| 데이터 수집장치 | 명칭:" in f for f in found), 3, text)
         self.assertIn("4.3 H/W 구입비 | 데이터 수집장치 | 규격", text)
         self.assertNotIn("RFID", text)                                       # 묶은 행 금액 2.66 = 스캐너 0.91 + 프린터 1.75
+
+    def test_sync_writes_three_level_header_in_won(self):
+        # 5단계: 경기도형 반영. 3단 공정 머리글, H/W 구입비(7.1) 원 단위와 소계의 "원" 글자, 별칭·묶은 행.
+        # 수량 하나 변경, 설비 하나 추가 -> 반영 직후 대조 0건
+        from checker import check_16, check_22, check_43, check_44
+        from equipment import Equipment, Project
+        from form_config import find_table, open_doc
+        from sync import sync_all
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            (d / "form.json").write_text(json.dumps(
+                {"base": "경기도형_2026",
+                 "aliases": {"온·습도 데이터 수집장치": "data_collector", "온·습도 데이터 수집 장치": "data_collector"},
+                 "grouped_rows": {"RFID(무선 바코드 스캐너/ 바코드 프린터)": ["scanner", "printer"]}}, ensure_ascii=False),
+                encoding="utf-8")
+            doc = open_doc(GDR / "plan_v5.hwpx", d)
+        prj = Project.load(GDR / "project_fixture.json")
+        next(e for e in prj.equipment if e.name == "관제모니터").qty_new = {"사무실": 2}
+        prj.equipment.append(Equipment(id="pda", name="산업용 PDA", group="키오스크", spec="PDA X-1 / 안드로이드",
+                                       unit_price=500_000, qty_new={"성형동(2동)": 1}))
+        changes, notes = sync_all(doc, prj, parts={"tables", "t16"}, deletable_16=set())
+        for check in (check_16, check_22, check_43, check_44):
+            with self.subTest(check.__name__):
+                self.assertEqual(check(doc, prj), [])
+        text43 = "".join(c.text for c in find_table(doc, "t43").cells())
+        self.assertIn("1,780,000원", text43)
+        self.assertIn("13,440,000원", text43)
+        t22 = find_table(doc, "t22")
+        rows = {"".join(c.text.split()): c.row for c in t22.cells() if c.col == 0}
+        self.assertEqual(t22.cell(rows["산업용PDA"], 5).text.strip(), "1")       # 성형동(2동)
+        self.assertEqual(t22.cell(rows["계"], 10).text.strip(), "31")          # 신규 도입 합계 29 + 관제 1 + PDA 1
 
 
 @unittest.skipUnless(PULIP.exists() and (SAMPLES / "pulip" / "project_fixture.json").exists(), "samples/pulip 이 있어야 합니다")

@@ -232,8 +232,8 @@ def _check_22_single(t, lay, prj: Project, doc=None) -> list[Finding]:
 
 
 def _qty_label(new: int, old: int) -> str:
-    """한 칸 표기: 신규 2 -> "2", 기존 1 -> "(1)", 둘 다 -> "2(1)", 없으면 ""."""
-    return (str(new) if new else "") + (f"({old})" if old else "")
+    from table_layout import qty_label
+    return qty_label(new, old)
 
 
 def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:

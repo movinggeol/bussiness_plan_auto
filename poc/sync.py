@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import copy
+import re
 from dataclasses import dataclass
 
 from lxml import etree
@@ -189,9 +190,98 @@ def _allow_split(t: Table, sec: str, old: tuple[int, int], changes: list[Change]
 
 
 # ---------- 2.2 ----------
+def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table, lay):
+    """한 칸 + 괄호 표기 2.2 표(충남 소기업형, 경기도형) 반영(양식 일반화 5단계). 공정 칸 신규 2 -> "2", 기존 1 -> "(1)", 둘 다 -> "2(1)".
+    "합계"(신규+기존)·"신규 도입"·"기존 활용" 열과 "계" 행도 채운다. 기존 활용 열은 문서의 표기를 따른다(메딕 "(1)", 지디알 "1").
+    행은 두 칸 방식처럼 첫 설비 행을 원형으로 다시 만든다. 공정은 이름으로, 없으면 머리글 경로로 맞춘다."""
+    from table_layout import qty_label
+    sec = "2.2 도입예정 장비 세부내역"
+    old_size = _table_size(t)
+    cells = t.cells()
+    first = lay.header_rows
+    total_row = next(c.row for c in cells if c.col == 0 and norm(c.text) == "계")
+    by_path = {norm(v): k for k, v in lay.process_paths.items()}
+    proc = {}
+    for p in prj.processes:
+        k = norm(p) if norm(p) in lay.process_cols else by_path.get(norm(p))
+        if k is not None:
+            proc[p] = lay.process_cols[k]
+    tot = lay.total_cols
+    labels = {lay.price_col: "추정단가(만원)", lay.amount_col: "추정금액(만원)",
+              **{c: f"{p} 수량" for p, c in proc.items()},
+              **{c: {"sum": "합계 수량", "new": "신규 수량", "old": "기존 수량"}[k] for k, c in tot.items()}}
+    trs = _tr_map(t)
+    old, spelled = {}, {}
+    amap = alias_map(form_of(doc), prj)
+    for r in range(first, total_row):
+        row = {c.col: c.text.strip() for c in cells if c.row == r}
+        row["_name"] = row.get(0, "")
+        k = norm(row["_name"])
+        old[amap.get(k, k)] = row
+        if k not in amap:
+            spelled[k] = row["_name"]
+    paren_old = "old" in tot and any(r.get(tot["old"], "").startswith("(") for r in old.values())
+    proto = copy.deepcopy(trs[first])
+    for r in range(first, total_row):
+        t.tbl.remove(trs[r])
+    total_tr = trs[total_row]
+    n = len(prj.hw_items)
+    _shift_rows_after(t, total_row - 1, n - (total_row - first))
+    new, sums = {}, {c: [0, 0] for c in [*proc.values()]}
+    for i, e in enumerate(prj.hw_items):
+        tr = copy.deepcopy(proto)
+        nt, ot = e.new_total, e.existing_total
+        vals = {0: spelled.get(norm(e.name), e.name),
+                lay.price_col: money(e.unit_price, "만원", 1) if nt else "0",
+                lay.amount_col: money(e.amount, "만원", 1)}
+        for p, c in proc.items():
+            q = (e.qty_new.get(p, 0), e.qty_existing.get(p, 0))
+            vals[c] = qty_label(*q)
+            sums[c][0] += q[0]
+            sums[c][1] += q[1]
+        if "sum" in tot:
+            vals[tot["sum"]] = _count(nt + ot)
+        if "new" in tot:
+            vals[tot["new"]] = _count(nt)
+        if "old" in tot:
+            vals[tot["old"]] = (f"({ot})" if paren_old else str(ot)) if ot else ""
+        for tc in tr.findall("hp:tc", NS):
+            col = int(tc.find("hp:cellAddr", NS).get("colAddr"))
+            _set_addr(tc, first + i)
+            _set_tc(tc, vals.get(col, ""))
+        total_tr.addprevious(tr)
+        new[norm(e.name)] = {**vals, "_name": vals[0]}
+    t.tbl.set("rowCnt", str(max(c.row + c.rowspan for c in t.cells())))
+    for c in t.cells():
+        if c.row == first + n and c.formula is not None:
+            set_formula_expr(c, f"=SUM(?{first + 1}:?{first + n})")
+    recalc_table(t)
+    # "계" 행에서 계산식이 없는 칸: 공정 칸은 한 칸 표기로, 합계·신규·기존·단가·금액은 숫자 합으로
+    nt_all, ot_all = sum(e.new_total for e in prj.hw_items), sum(e.existing_total for e in prj.hw_items)
+    want = {**{c: qty_label(*s) for c, s in sums.items()},
+            lay.price_col: money(sum(e.unit_price for e in prj.hw_items if e.new_total), "만원", 1),
+            lay.amount_col: money(sum(e.amount for e in prj.hw_items), "만원", 1)}
+    if "sum" in tot:
+        want[tot["sum"]] = str(nt_all + ot_all)
+    if "new" in tot:
+        want[tot["new"]] = str(nt_all)
+    if "old" in tot:
+        want[tot["old"]] = f"({ot_all})" if paren_old and ot_all else str(ot_all)
+    for c in t.cells():
+        if c.row == first + n and c.formula is None and c.col in want:
+            _set_tc(c.tc, want[c.col])
+    _diff_rows(sec, old, new, labels, changes)
+    _allow_split(t, sec, old_size, changes)
+    return old, new, tot.get("new", tot.get("sum"))
+
+
 def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change]):
     sec = "2.2 도입예정 장비 세부내역"
     t = find_table(doc, "t22")
+    from table_layout import PAIR, read_22
+    lay = read_22(t)
+    if lay.ok and lay.qty_style != PAIR:        # 한 칸 + 괄호 표기 양식(5단계)
+        return _sync_22_single(doc, prj, changes, t, lay)
     old_size = _table_size(t)
     cells = t.cells()
     first = max(c.row + c.rowspan for c in cells if c.row == 0)          # 머리글 다음 행
@@ -263,6 +353,8 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
     cells = t.cells()
     hdr = {norm(c.text): c.col for c in cells if c.row == 0}
     col = {k: next(c for kk, c in hdr.items() if kk.startswith(k)) for k in ("품명", "규격", "단가", "수량", "소계")}
+    group_cols = col["품명"]                 # 구분 열 수: 제조AI특화 2(구분 > 세부 구분), 충남·경기도형 1(5단계)
+    unit = form_of(doc).get("units", {}).get("t43", "천원")
     first = 1
     total_row = next(c.row for c in cells if norm(c.text).startswith("합계"))
     body = [c for c in cells if first <= c.row < total_row]
@@ -270,7 +362,7 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
     # 원형(서식) 셀: 데이터 열, 2칸 구분(세부 구분 없음), 1칸 구분, 세부 구분
     data_proto = {}
     for c in sorted(body, key=lambda c: c.row):
-        if c.col >= 2:
+        if c.col >= group_cols:
             data_proto.setdefault(c.col, c.tc)
     g2 = next((c.tc for c in body if c.col == 0 and c.colspan == 2), None)
     g1 = next((c.tc for c in body if c.col == 0 and c.colspan == 1), None)
@@ -293,7 +385,8 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
     for r in range(first, total_row):
         name = t.cell(r, col["품명"]).text.strip()
         g0, g1c = t.cell(r, 0), t.cell(r, 1)
-        old[amap.get(norm(name), norm(name))] = {"_name": name, "구분": norm(g0.text) + ("" if g1c.tc is g0.tc else "/" + norm(g1c.text)),
+        old[amap.get(norm(name), norm(name))] = {"_name": name, "구분": norm(g0.text) + ("" if g1c.tc is g0.tc or group_cols == 1
+                                                                                         else "/" + norm(g1c.text)),
                            **{k: t.cell(r, c).text for k, c in col.items()}}
         if norm(name) not in amap:
             spelled[norm(name)] = name
@@ -305,20 +398,34 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
     items = [e for e in prj.hw_items if e.new_total > 0]
     _shift_rows_after(t, total_row - 1, len(items) - (total_row - first))
 
-    # 구분 -> 세부 구분 순서로 묶는다(처음 나온 순서 유지)
+    # 소계(와 단가) 칸 끝에 단위 글자를 붙인 문서(경기도형 "890,000원")는 그 표기를 따른다
+    def tail(key):
+        vals = [v[key].strip() for v in old.values() if v.get(key, "").strip()]
+        m = [re.search(r"\d\s*(천원|원)$", v) for v in vals]
+        return m[0].group(1) if vals and all(m) else ""
+    price_tail, sub_tail = tail("단가"), tail("소계")
+
+    # 구분 -> 세부 구분 순서로 묶는다(처음 나온 순서 유지). 구분이 한 칸인 양식은 세부 구분이 있으면 그것을 구분으로 쓴다
     groups: dict[str, list] = {}
     for e in items:
-        groups.setdefault(e.group, []).append(e)
+        groups.setdefault(e.group if group_cols > 1 or not e.subgroup else e.subgroup, []).append(e)
     for g, es in groups.items():
         order = list(dict.fromkeys(e.subgroup for e in es))
         groups[g] = sorted(es, key=lambda e: order.index(e.subgroup))
 
     new, row = {}, first
     for g, es in groups.items():
-        has_sub = any(e.subgroup for e in es)
+        has_sub = group_cols > 1 and any(e.subgroup for e in es)
         for k, e in enumerate(es):
             tr = etree.Element(HP + "tr")
-            if k == 0:
+            if k == 0 and group_cols == 1:
+                gtc = copy.deepcopy(g1)
+                _set_addr(gtc, row, 0)
+                _set_span(gtc, len(es), 1)
+                _set_size(gtc, height=row_h * len(es))
+                _set_tc(gtc, group_text.get(norm(g), [g]))
+                tr.append(gtc)
+            elif k == 0:
                 gtc = copy.deepcopy(g1 if has_sub else g2)
                 _set_addr(gtc, row, 0)
                 _set_span(gtc, len(es), 1 if has_sub else 2)
@@ -344,9 +451,9 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
                 spec_lines = spec_for_doc(e)
             vals = {col["품명"]: spelled.get(norm(e.name), e.name),
                     col["규격"]: spec_lines,
-                    col["단가"]: money(e.unit_price, "천원", 1),
+                    col["단가"]: money(e.unit_price, unit, 1) + price_tail,
                     col["수량"]: f"{e.new_total}개",
-                    col["소계"]: money(e.amount, "천원", 1)}
+                    col["소계"]: money(e.amount, unit, 1) + sub_tail}
             for c in sorted(data_proto):
                 dtc = copy.deepcopy(data_proto[c])
                 _set_addr(dtc, row, c)
@@ -366,11 +473,11 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
     recalc_table(t)
     total_cell = t.cell(first + n, t.cols - 1)
     if total_cell is not None and total_cell.formula is None:     # 공고 양식: 합계 칸에 계산식이 없다
-        want = money(sum(e.amount for e in items), "천원") + "천원"
+        want = money(sum(e.amount for e in items), unit) + unit
         if norm(total_cell.text) != norm(want):
             _set_tc(total_cell.tc, want)
-    _diff_rows(sec, old, new, {"구분": "구분", "규격": "규격", "단가": "단가(천원)", "수량": "수량",
-                               "소계": "소계(천원)"}, changes)
+    _diff_rows(sec, old, new, {"구분": "구분", "규격": "규격", "단가": f"단가({unit})", "수량": "수량",
+                               "소계": f"소계({unit})"}, changes)
     _allow_split(t, sec, old_size, changes)
     return old, new
 
@@ -395,18 +502,18 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
     old_size = _table_size(t)
     cells = t.cells()
     h = {norm(c.text): c.col for c in cells if c.row == 1}
-    own_col = next(c for k, c in h.items() if k.startswith("보유"))
-    new_col = next(c for k, c in h.items() if k.startswith("신규"))
-    imp_col = next(c for k, c in h.items() if k.startswith("기능"))
-    no_col = next(c for k, c in h.items() if k.startswith("미도입"))
-    amt_col = next(c for k, c in h.items() if k.startswith("추정금액"))
+    from table_layout import col16
+    own_col, new_col, imp_col, no_col, amt_col = (col16(h, i) for i in range(5))   # 보유(충남: 도입여부)·신규·기능·미도입·추정금액
     blk = next(c for c in cells if c.col == 0 and norm(c.text).startswith("설비(H/W)"))
     b0, b1 = blk.row, blk.row + blk.rowspan - 1
 
     def setv(r, c, v, item, label):
         cell = t.cell(r, c)
-        if cell.text.strip() != v:
-            changes.append(Change(sec, item, label, cell.text.strip(), v))
+        old_v = cell.text.strip()
+        if c == amt_col and old_v and v and abs(cell_number(old_v) - cell_number(v)) < 1e-9:
+            return            # 값은 같고 표기만 다르면("0.70"과 "0.7") 문서 표기를 둔다(2026-11-23 충남 반영 시험)
+        if old_v != v:
+            changes.append(Change(sec, item, label, old_v, v))
             _set_tc(cell.tc, v)
 
     form = form_of(doc)
@@ -506,6 +613,11 @@ def sync_44(doc: HwpxDoc, prj: Project, changes: list[Change]) -> None:
     t = find_table(doc, "t44")
     if t is None:
         return
+    if not prj.nw_items and any(norm(c.text) == "해당없음" for c in t.cells()):
+        tot = next((c for c in t.cells() if norm(c.text).startswith("합계")), None)
+        last = t.cell(tot.row, t.cols - 1) if tot is not None else None
+        if last is not None and not cell_number(last.text):
+            return       # 이미 "해당 없음"이고 합계 0: 양식의 행(충남 "N/W 공사 | 해당 없음")을 바꾸지 않는다(5단계)
     old_size = _table_size(t)
     cells = t.cells()
     total_row = next(c.row for c in cells if norm(c.text).startswith("합계"))
@@ -763,7 +875,12 @@ def _sync_tables(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[
     if "t44" not in missing:
         sync_44(doc, prj, changes)
     if "t41" not in missing:
-        sync_41(doc, prj, changes, notes)
+        head41 = {norm(c.text) for c in find_table(doc, "t41").cells() if c.row == 0}
+        if {"정부지원금", "합계"} <= head41:
+            sync_41(doc, prj, changes, notes)
+        else:            # 충남·경기도형의 사업비 총괄은 구분·금액·비율 표다(5단계): 총사업비 유지 조정을 하지 않는다
+            notes.append(f"[확인 필요] 4.1 총괄(사업비): 이 양식의 표 구성이 달라 반영하지 않았습니다. H/W 구입비 "
+                         f"{money(prj.hw_total, '원')}원에 맞춰 사업비 총괄·비율·S/W 개발비를 직접 확인하십시오")
     if draft:
         from draft import plain_written
         plain_written(doc)

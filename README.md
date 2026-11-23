@@ -227,8 +227,10 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 - 문서 구조는 풀잎라인 v5.0(제조AI특화 양식)의 제목을 기준으로 찾는다. 다른 사업 양식은 제목이 다르면 조정이 필요하다.
 - 설비 부분 찾기는 Claude Code CLI 방식으로 풀잎라인 v5.0을 세 번(Haiku 5.5, Sonnet 5.5, Opus 5.5) 실제 실행해 확인했다. API 방식은 크레딧이 없어
   실제로 실행하지 못했다. 찾은 곳이 모두 맞는지는 사람이 문서와 대조해야 한다. 다른 양식 3건(전북 지역특화형, 경기도형, 충남 소기업형)에서도
-  설비 관련 부분을 찾았으나, 도구 대조(`check`)와 사업계획서 반영은 표를 제목·머리글로 찾으므로 그 양식들에서는 표를 잘못 읽는다
-  ([docs/plan_review.md](docs/plan_review.md) 8절).
+  설비 관련 부분을 찾았다([docs/plan_review.md](docs/plan_review.md) 8절).
+- 다른 사업 양식(정부일반형, 전북 지역특화형, 충남 소기업형, 경기도형)은 사업별 설정(`form.json`의 `base`, `bpa.py form`으로 판별)으로 대조·반영한다.
+  충남 소기업형·경기도형의 사업비 총괄(4.1, 7.)은 표 구성이 달라 반영하지 않고 알린다. 2.2 표를 읽지 못하는 문서는 표를 반영하지 않는다
+  ([docs/form_generalization.md](docs/form_generalization.md)).
 - 양식 초안은 2026 제조AI특화 공고 양식에서만 확인했다. 이 양식의 2.3에는 범례 그림 자리가 없어 범례가 들어가지 않는다(한글에서 그림을
   하나 넣으면 다음 반영부터 들어간다, 표준 초안 양식은 자리가 있다). 2.7.1 그림은 수집 구성이 있으면 그린다. 2.7.2·2.7.3 표의 예시 행, 본문 문장은 양식 그대로 둔다([docs/form_draft.md](docs/form_draft.md) 6장).
 

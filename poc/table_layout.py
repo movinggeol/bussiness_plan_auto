@@ -17,8 +17,7 @@ from dataclasses import dataclass, field
 from hwpx_doc import Table, cell_number, norm
 
 PAIR = "pair"                    # 공정마다 신규·기존 두 칸(지원)
-SINGLE = "single_paren"          # 공정마다 한 칸, 기존 수량은 괄호(대조만 지원, 반영은 5단계)
-SINGLE_WRITE_REASON = "공정마다 한 칸이고 기존 수량을 괄호로 적는 양식은 아직 반영하지 않습니다(대조만 합니다)"
+SINGLE = "single_paren"          # 공정마다 한 칸, 기존 수량은 괄호(대조·반영 지원, 반영은 5단계부터)
 QTY_RE = re.compile(r"^(\d+)?\((\d+)\)$|^(\d+)$")
 
 
@@ -34,6 +33,7 @@ class Layout22:
     amount_col: int | None = None
     total_cols: dict[str, int] = field(default_factory=dict)     # "sum"(신규+기존), "new", "old" 중 문서에 있는 것
     process_paths: dict[str, str] = field(default_factory=dict)  # 공정 -> 머리글 경로("2공장 (기존 구축지) > 압출동 (2공장)")
+    header_rows: int = 0                                         # 머리글 줄 수(설비 행은 그 다음 줄부터)
 
     @property
     def ok(self) -> bool:
@@ -42,6 +42,17 @@ class Layout22:
     @property
     def reason(self) -> str:
         return "; ".join(self.problems)
+
+
+def _grid(cells) -> dict[tuple[int, int], str]:
+    """(행, 열) -> 그 자리를 덮는 칸의 글자. t.cell(행, 열)과 같지만 표 전체 칸을 한 번만 훑는다
+    (t.cell 은 부를 때마다 표 전체를 훑어, 큰 문서에서 판정이 몇 초 걸렸다, 2026-11-23)."""
+    out = {}
+    for c in cells:
+        for r in range(c.row, c.row + c.rowspan):
+            for k in range(c.col, c.col + c.colspan):
+                out[(r, k)] = c.text
+    return out
 
 
 def qty_style(t: Table) -> str:
@@ -71,11 +82,12 @@ def read_22(t: Table) -> Layout22:
     names = {c.row: c.text.strip() for c in cells if c.col == 0}
     lay.data_rows = [r for r in range(first, end) if names.get(r)]
     procs = [c for k, c in proc.items() if k != norm("합계")]
+    grid = _grid(cells)
     bad = []
     for r in lay.data_rows:
-        if not (t.cell(r, total).text.strip() or t.cell(r, total + 1).text.strip()):
+        if not (grid.get((r, total), "").strip() or grid.get((r, total + 1), "").strip()):
             continue                     # 합계 칸이 빈 행(공고 양식의 예시 행)은 검증할 수 없다
-        num = lambda col: cell_number(t.cell(r, col).text)     # noqa: E731
+        num = lambda col: cell_number(grid.get((r, col), ""))     # noqa: E731
         if (sum(num(c) for c in procs), sum(num(c + 1) for c in procs)) != (num(total), num(total + 1)):
             bad.append(names[r])
     if bad and len(bad) * 2 >= len(lay.data_rows):
@@ -84,14 +96,20 @@ def read_22(t: Table) -> Layout22:
     return lay
 
 
-T16_COLUMNS = ("보유", "신규", "기능", "미도입", "추정금액")      # sync_16 이 쓰는 머리글(둘째 줄, 글자 앞부분)
+# sync_16 이 쓰는 머리글(둘째 줄, 글자 앞부분). 충남 소기업형은 "보유여부" 대신 "도입여부"다(5단계에서 같은 열로 본다)
+T16_COLUMNS = (("보유", "도입여부"), ("신규",), ("기능",), ("미도입",), ("추정금액",))
+
+
+def col16(head: dict[str, int], role: int) -> int:
+    """1.6 머리글({norm(글자): 열})에서 T16_COLUMNS[role] 열."""
+    return next(c for k, c in head.items() if k.startswith(T16_COLUMNS[role]))
 
 
 def read_16(t: Table) -> list[str]:
     """1.6 SW·HW 보유현황 표를 반영(sync_16)이 쓸 수 있는지. 문제가 없으면 [], 있으면 이유 목록.
     충남 소기업형은 "보유여부" 대신 "도입여부"라 반영이 오류로 멈췄다(2026-11-23)."""
     head = [norm(c.text) for c in t.cells() if c.row == 1]
-    missing = [k for k in T16_COLUMNS if not any(h.startswith(k) for h in head)]
+    missing = [ks[0] for ks in T16_COLUMNS if not any(h.startswith(ks) for h in head)]
     return [f"1.6 표 머리글에 {', '.join(repr(k) for k in missing)} 열이 없습니다"] if missing else []
 
 
@@ -105,7 +123,7 @@ def unsupported(doc) -> str:
     lay = read_22(t)
     if not lay.ok:
         return f"이 양식의 2.2 표를 읽지 못합니다({lay.reason})"
-    return SINGLE_WRITE_REASON if lay.qty_style != PAIR else ""
+    return ""                                     # 5단계(2026-11-23): 한 칸 + 괄호 표기 양식도 반영한다
 
 
 def parse_qty(text: str) -> tuple[int, int] | None:
@@ -135,6 +153,7 @@ def _read_single(t: Table) -> Layout22:
         lay.problems.append("머리글의 '구분' 칸을 찾지 못했습니다")
         return lay
     depth = head.rowspan
+    lay.header_rows = depth
     ncols = max(c.col + c.colspan for c in cells)
     for col in range(1, ncols):
         leaf = _covering(cells, depth - 1, col)
@@ -166,22 +185,28 @@ def _read_single(t: Table) -> Layout22:
     names = {c.row: c.text.strip() for c in cells if c.col == 0}
     lay.data_rows = [r for r in range(depth, end) if names.get(r)]
     bad, unreadable = [], []
+    grid = _grid(cells)
     for r in lay.data_rows:
-        qty = [parse_qty(t.cell(r, c).text) for c in lay.process_cols.values()]
+        qty = [parse_qty(grid.get((r, c), "")) for c in lay.process_cols.values()]
         if any(q is None for q in qty):
             unreadable.append(names[r])
             continue
         new, old = sum(q[0] for q in qty), sum(q[1] for q in qty)
-        tot = {k: parse_qty(t.cell(r, c).text) for k, c in lay.total_cols.items()}
         want = {"sum": new + old, "new": new, "old": old}
-        # 합계·신규·기존 칸: 괄호로 적어도 그 수로 본다("(1)" = 1)
-        got = {k: (v[0] + v[1]) if v else None for k, v in tot.items()}
-        if any(got[k] is None or (got[k] != want[k] and t.cell(r, lay.total_cols[k]).text.strip()) for k in got) \
-                or any(not t.cell(r, lay.total_cols[k]).text.strip() and want[k] for k in got):
-            bad.append(names[r])
+        for k, c in lay.total_cols.items():
+            q = parse_qty(grid.get((r, c), ""))
+            # 합계·신규·기존 칸: 괄호로 적어도 그 수로 본다("(1)" = 1). 빈 칸은 0
+            if q is None or q[0] + q[1] != want[k]:
+                bad.append(names[r])
+                break
     if unreadable:
         lay.problems.append(f"수량 칸을 숫자로 읽지 못한 행이 있습니다({', '.join(unreadable[:3])})")
     elif bad and len(bad) * 2 >= len(lay.data_rows):
         lay.problems.append(f"설비 행의 공정별 수량 합이 신규·기존(합계) 칸과 맞지 않습니다({len(bad)}/{len(lay.data_rows)}행: "
                             f"{', '.join(bad[:3])}{' 외' if len(bad) > 3 else ''}). 표 구조를 잘못 읽었을 수 있습니다")
     return lay
+
+
+def qty_label(new: int, old: int) -> str:
+    """한 칸 표기: 신규 2 -> "2", 기존 1 -> "(1)", 둘 다 -> "2(1)", 없으면 ""."""
+    return (str(new) if new else "") + (f"({old})" if old else "")
