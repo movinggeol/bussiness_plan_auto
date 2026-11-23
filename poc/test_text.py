@@ -148,6 +148,28 @@ class TestChangePictures(unittest.TestCase):
             self.assertEqual(len(pics), 3)                                            # 4.3 전·후, 4.1 후
             self.assertTrue(all(next(p.iterancestors(HP + "tc"), None) is not None for p in pics))   # 표 칸 안
             self.assertTrue(all(h in doc.data for _, _, h, c in doc.pictures() if c.startswith(CAPTURE_TAG)))
+            # 그림 위 띠에 이름표(쪽·절·수정 전후)를 그려 넣는다: 행이 쪽 끝에서 나뉘어도 어느 절의 그림인지 보인다
+            import io
+            from PIL import Image
+            with Image.open(io.BytesIO(png)) as src:
+                raw_h = src.height
+            hrefs = [h for _, _, h, c in doc.pictures() if c.startswith(CAPTURE_TAG)]
+            with Image.open(io.BytesIO(doc.data[hrefs[0]])) as im:
+                self.assertGreater(im.height, raw_h)                                  # 띠만큼 높다
+                band = im.crop((0, 0, im.width // 2, im.height - raw_h)).convert("L")
+                self.assertLess(min(band.getdata()), 100)                             # 띠에 글자(어두운 점)가 있다
+            notes = [c for _, _, _, c in doc.pictures() if c.startswith(CAPTURE_TAG)]
+            self.assertIn("64p 4.3 H/W 구입비 · 수정 전", notes[0])
+
+    def test_caption_band(self):
+        import io
+        from PIL import Image
+        from change_table import caption_band
+        src = io.BytesIO()
+        Image.new("RGB", (600, 200), "white").save(src, "PNG")
+        with Image.open(io.BytesIO(caption_band(src.getvalue(), "22p 2.2 도입예정 장비 세부내역 · 수정 전"))) as im:
+            self.assertEqual(im.width, 600)
+            self.assertGreater(im.height, 200)
 
     def test_run_sync_puts_before_after_pictures(self):
         import shutil

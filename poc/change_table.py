@@ -109,6 +109,29 @@ def section_capture(pdf, heading: str) -> bytes | None:
     return None
 
 
+def caption_band(png: bytes, text: str) -> bytes:
+    """그림 위에 이름표 띠(흰 바탕, 어두운 글자, 아래 구분선)를 붙인 PNG. 대비표 행이 쪽 끝에서 나뉘어 그림만 다음 쪽으로
+    넘어가도 어느 절의 그림인지 보이게 한다(2026-11-23 사용자 결정 방안 가). 글자를 그림 안에 넣어 그림과 따로 갈라지지 않는다."""
+    import io
+    from PIL import Image, ImageDraw, ImageFont
+    with Image.open(io.BytesIO(png)) as src:
+        im = src.convert("RGB")
+    size = max(14, im.width // 40)
+    try:
+        font = ImageFont.truetype("malgunbd.ttf", size)
+    except OSError:
+        font = ImageFont.load_default()
+    band = int(size * 1.9)
+    out = Image.new("RGB", (im.width, im.height + band), "white")
+    out.paste(im, (0, band))
+    d = ImageDraw.Draw(out)
+    d.text((int(size * 0.5), int(size * 0.4)), text, fill="#1F1F1F", font=font)
+    d.line([(0, band - 2), (im.width, band - 2)], fill="#9AA0A6", width=2)
+    buf = io.BytesIO()
+    out.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def build_change_table(template: str, out_path: str, changes, company: str, business: str,
                        pages: dict[str, str] | None = None, supplier: str = "주식회사 큐이노텍",
                        pictures: dict[str, tuple[bytes | None, bytes | None]] | None = None, proto_pic=None) -> int:
@@ -160,7 +183,8 @@ def build_change_table(template: str, out_path: str, changes, company: str, busi
         for c, png, label in ((1, before_png, "수정 전"), (2, after_png, "수정 후")):
             if png and proto_pic is not None:
                 width = int(cells[c].tc.find("hp:cellSz", NS).get("width")) - 1200     # 칸 안쪽 여백
-                doc.add_picture_in_cell(cells[c].tc, proto_pic, png, width, CAPTURE_TAG,
-                                        f"{label} 사업계획서의 '{sec}' 쪽 그림입니다(자동 생성).")
+                caption = f"{page + 'p ' if page else ''}{sec} · {label}"
+                doc.add_picture_in_cell(cells[c].tc, proto_pic, caption_band(png, caption), width, CAPTURE_TAG,
+                                        f"{caption}: 사업계획서 쪽 그림입니다(자동 생성).")
     doc.save(out_path)
     return len(rows)
