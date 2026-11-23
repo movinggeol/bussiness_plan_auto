@@ -331,7 +331,7 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
             # 핵심 규격이 마스터와 같으면 문서 문구를 살리고 규칙(모델명·제조사·공급기업 표기)만 고친다.
             # 마스터 규격이 비어 있으면(화면에서 규격 없이 넣은 설비) 문서 규격을 지우지 않는다(2026-11-23 담꽃 반영 시험에서 지워짐)
             prev = old.get(norm(e.name))
-            if prev is not None and _spec_diff(spec_core(prev["규격"]), spec_core(e.spec)) is None:
+            if prev is not None and (not e.spec.strip() or _spec_diff(spec_core(prev["규격"]), spec_core(e.spec)) is None):
                 spec_lines = spec_for_doc(e, base=prev["규격"])
             else:
                 spec_lines = spec_for_doc(e)
