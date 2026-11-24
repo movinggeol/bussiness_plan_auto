@@ -19,7 +19,8 @@ from equipment import (DEFAULT_NEW_COLOR, EXISTING_COLOR, MANUAL_SOURCE, Equipme
 from hwpx_doc import norm
 
 
-def build(project_dir: Path, catalog_xlsx: str) -> Project:
+def build(project_dir: Path, catalog_xlsx: str, say=print) -> Project:
+    """say: [합침]·[제외]·[주의] 알림을 받는 함수. 명령은 출력하고, 화면(master_edit.rebuild_master)은 모아서 창에 보인다."""
     ov = json.loads((project_dir / "overrides.json").read_text(encoding="utf-8"))
     catalog = load_catalog(catalog_xlsx)
     merged: dict[str, dict] = {}
@@ -33,18 +34,18 @@ def build(project_dir: Path, catalog_xlsx: str) -> Project:
     removed = {norm(n) for n in ov.get("removed", [])}
     added = {norm(m["name"]): m for m in ov.get("added", [])}
     for key in added.keys() & merged.keys():          # 화면에서 추가한 뒤 견적서에도 넣은 설비: 화면 입력 값을 우선한다
-        print(f"[합침] {merged[key]['name']}: 화면에서 추가한 설비를 견적서 품목과 합쳤습니다(식별자 {added[key]['id']})")
+        say(f"[합침] {merged[key]['name']}: 화면에서 추가한 설비를 견적서 품목과 합쳤습니다(식별자 {added[key]['id']})")
         extra[key] = added[key]
     equipment = []
     for key, it in merged.items():
         if key in removed:
-            print(f"[제외] {it['name']}: 배치 화면에서 삭제한 설비입니다(overrides.json 의 removed)")
+            say(f"[제외] {it['name']}: 배치 화면에서 삭제한 설비입니다(overrides.json 의 removed)")
             continue
         x = extra.get(key, {})
         group, sub = classify(it["name"], catalog)
         qty_new = x.get("qty_new") or {}
         if sum(qty_new.values()) != it["qty"]:
-            print(f"[주의] {it['name']}: 견적 수량 {it['qty']} 과 공정별 신규 수량 합 {sum(qty_new.values())} 이 다릅니다")
+            say(f"[주의] {it['name']}: 견적 수량 {it['qty']} 과 공정별 신규 수량 합 {sum(qty_new.values())} 이 다릅니다")
         name = x.get("name") or it["name"]            # 화면에서 바꾼 명칭(문서 표기)이 있으면 그것을 쓴다
         equipment.append(Equipment(
             id=x.get("id", key), name=name, group=x.get("group", group), subgroup=x.get("subgroup", sub),

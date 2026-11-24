@@ -137,6 +137,7 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 데이터 집계(2.7.1) 보기와 보기 선택 칸은 없앴다(2026-11-18, [hw_diagram_legend_plan.md](hw_diagram_legend_plan.md) 7.1).
 2026-11-23 사용자 요청으로 도면 작업판의 "데이터 집계 포인트" 탭으로 다시 넣었다. 이전 보기와 달리 설비 배치는 설치 위치도 탭에서만 하고,
 이 탭은 서버가 그린 그림 위에서 집계 영역·상위 시스템·도면에 없는 그룹 상자를 옮긴다(HW 구성도 작업판과 같은 방식, [collect_point_plan.md](collect_point_plan.md) 7장).
+설비의 설치 지점·카드·지시선 토막도 이 탭에서 끌어 옮긴다(2026-11-24). 설치 위치도 탭과 같은 배치(`layout.json`)를 고치므로 두 탭에 함께 보이고, 실행 취소도 된다.
 
 ## 4. 동작 규칙
 
@@ -469,7 +470,9 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 
 설비 목록의 "범례" 단추가 창을 연다(2026-11-18). 왼쪽은 모든 설비(N/W 항목 포함)의 목록으로, 번호, 명칭, 수량, "범례" 체크, ▲·▼가
 있다. 오른쪽은 모양(표 단 수, 머리줄 색, 번호 원 색: 신규·기존 색 또는 한 가지 색, 수량 표기 `2(1)`·`2 (1)`), 미리 보기(고칠 때마다
-서버가 그린다), 문서의 범례(고른 사업계획서 버전의 범례 그림과 "모양 가져오기")다. "기본 모양"은 처음 모양으로 되돌린다.
+서버가 그린다), 문서의 범례(고른 사업계획서 버전의 범례 그림과 "모양 가져오기")다. "모양 가져오기"는 1단 범례면 머리줄 색과 함께
+표의 자리·열 너비·줄 바탕색·열 구분선까지 가져와 같은 모양으로 그린다(번호 원은 빨간색 금지라 신규·기존 장비 색, 2026-11-24).
+"기본 모양"은 처음 모양으로 되돌린다.
 "저장"하면 번호가 고객사 안의 모든 도면·문서에서 바뀐다. 도면에 배치된 설비는 범례에서 뺄 수 없다.
 규칙은 [hw_diagram_legend_plan.md](hw_diagram_legend_plan.md) 7.2.
 
@@ -507,6 +510,22 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
   - 배치만 바꾸는 작업(자동 저장)은 사본을 남기지 않는다. 배치는 실행 취소로 되돌린다.
   - 사본은 도구가 지우지 않는다(파일이 작다). 필요 없으면 `backup` 폴더에서 직접 지운다.
   - 모을 그림이 없는 그림 모으기는 사본을 남기지 않는다.
+
+### 4.14 견적서: 올리기, 기준정보 다시 만들기(2026-11-23, [web_only.md](web_only.md) 1단계)
+
+설비 목록 머리의 "견적서"가 창을 연다. 명령(`bpa.py master`) 없이 화면에서 견적서 값을 기준정보에 반영하기 위한 창이다.
+
+- **목록**: `overrides.json`의 `quotes`(읽는 순서). 줄마다 파일 이름, 읽는 시트, 품목 수, 파일 고친 시각. 파일이 없거나 시트에 견적 머리글이
+  없으면 그 이유를 보인다. 같은 양식의 시트가 여럿(비교견적 등)이면 줄에서 읽을 시트를 고른다. "빼기"는 목록에서만 빼고 파일은 둔다.
+- **견적서 올리기**: 엑셀(.xlsx, .xlsm)을 고르거나 창에 끌어 놓는다. 본견적 머리글('모델명(품명)'·'단가')이 있는 시트 중 이름에 "본견적"이 든 것,
+  없으면 첫 시트를 고른다(머리글 없는 표지 시트는 건너뛴다). 머리글이 있는 시트가 없으면 받지 않는다. 같은 이름의 파일이 있으면
+  바꿔 쓸지 묻고, 바꿔 쓰면 이전 파일은 사본 폴더(`backup/<시각>_견적서 교체/`)에 남긴다. 올리기만으로는 기준정보가 바뀌지 않는다.
+- **기준정보 다시 만들기**: 먼저 바뀔 내용을 보인다(추가, 빠짐, 명칭·구분·모델명·단가·견적 수량·규격 바뀜, `[합침]`·`[제외]`·`[주의]` 알림,
+  지울 도면 표시 수). "적용"을 누르면 사본을 남기고 저장한다. 바뀔 것이 없으면 적용할 수 없다.
+  - 명령과 같은 `p1_build_master.build`를 쓴다. 화면에서 정한 공정별 수량·그림·추가·삭제·색·범례는 `overrides.json`에서 가져오므로 유지된다.
+  - 다시 만든 기준정보에 없는 설비(견적서에서 빠진 설비)를 도면에 놓은 표시는 지운다(설비 삭제와 같다). 사본에는 지우기 전 배치가 남는다.
+  - 설비규격(4.3 구분 분류표)은 기획팀 라이브러리 `\\RoemKY\기획팀\2. 라이브러리\설비규격.xlsx`를 읽는다(환경변수 `BPA_CATALOG`로 바꿈).
+    읽지 못하면 다시 만들지 않고 알린다. 분류표 없이 만들면 모든 설비가 "자동화 설비"로 바뀌어 4.3 구분이 틀어지기 때문이다.
 
 ## 5. 자료 구조
 
@@ -650,6 +669,11 @@ backup/
 | POST | `/api/manage/restore-equipment` | `{trash_id}` | 삭제한 설비 되살리기 |
 | POST | `/api/manage/restore-backup` | `{name}` | 사본으로 되돌리기. `name`은 사본 폴더 이름만 받는다 |
 | POST | `/api/manage/collect-images` | | 설비 그림 모으기. `copied`, `missing`(설비 명칭)을 돌려준다 |
+| GET | `/api/quotes` | | 견적서 목록 `quotes`([{file, sheet, sheets, items, modified, error}])와 설비규격 위치 `catalog` |
+| POST | `/api/quotes` | 파일 본문, 머리글 `X-Filename`, `X-Replace: 1`(바꿔 쓰기) | 견적서 올리기. 같은 이름이 있으면 `exists: true` 와 오류 |
+| POST | `/api/quotes/<파일>/sheet` | `{sheet}` | 읽을 시트 바꾸기 |
+| POST | `/api/quotes/<파일>/remove` | | 목록에서 빼기(파일은 둔다) |
+| POST | `/api/master/rebuild` | `{apply}` | 견적서로 기준정보 다시 만들기. `apply`가 거짓이면 바뀔 내용만(`changes`, `notes`, `dropped`), 참이면 저장(`applied`) |
 | GET | `/api/sync/plan?doc=<id>` | | 반영 항목 목록(반영할 수 있는 항목 미리 고름, 처음 바꾸는 그림), [hw_diagram_legend_plan.md](hw_diagram_legend_plan.md) 7.3 |
 | POST | `/api/sync` | `{doc, only, pdf, change_table}` | 문서 반영 시작. `doc`은 사업계획서 식별자, `only`는 반영할 항목 목록(빈 목록은 거부, 없으면 모두) |
 | GET | `/plans/<id>/bin/<BinData 경로>` | | 사업계획서 안의 그림(반영 창의 그림 확인, 범례 창의 문서 범례) |
@@ -688,11 +712,11 @@ backup/
 | `collect_diagram.py` | 데이터 집계 포인트: 그룹과 설비 표시 짝짓기, 집계 영역, 자동 배치·도면별 위치 조정·그리기([collect_point_plan.md](collect_point_plan.md) 7장) |
 | `legend.py` | 범례 번호 순서(`legend_items`), 범례 포함, 범례 모양과 그림, 문서 범례 분석([hw_diagram_legend_plan.md](hw_diagram_legend_plan.md) 7.2) |
 | `sync_plan.py` | 사업계획서 반영 계획: 반영 항목, 그림 자리, 확인한 그림 기록(7.3) |
-| `master_edit.py` | 화면에서 하는 마스터 편집(추가·수정·삭제·되살리기·그림), 사본(`backup_master`, `list_backups`, `restore_backup`), 그림 모으기(`collect_images`), `overrides.json` 기록(`save_master`) |
+| `master_edit.py` | 화면에서 하는 마스터 편집(추가·수정·삭제·되살리기·그림), 사본(`backup_master`, `list_backups`, `restore_backup`), 그림 모으기(`collect_images`), `overrides.json` 기록(`save_master`), 견적서 목록·올리기(`list_quotes`, `add_quote`, `set_quote_sheet`, `remove_quote`)와 기준정보 다시 만들기(`rebuild_master`, `master_diff`, 설비규격 위치 `catalog_file`) |
 | `sync_run.py` | 문서 반영 실행(`run_sync`). 명령줄과 화면이 함께 쓴다 |
 | `workspace.py` | 업체·도면·사업계획서 관리([workspace.md](workspace.md)) |
 | `equipment.py` | 색 확인(`is_red`, `color_hex`, `project_colors`), 설비·프로젝트 자료형, 그림 경로(`Project.image_path`), 통째로 바꿔 쓰기(`atomic_write`) |
-| `p1_build_master.py` | 마스터 생성. `added`·`removed`를 반영하고 `quote_qty`를 적는다 |
+| `p1_build_master.py` | 마스터 생성. `added`·`removed`를 반영하고 `quote_qty`를 적는다. 알림(`[합침]` 등)은 `say`로 넘긴다(명령은 출력, 화면은 창에 보임) |
 | `legend.py` | 범례 그림. 설치 위치도와 같은 번호·색을 쓴다 |
 | `ui_check.mjs`, `test_ui.py` | 실제 브라우저로 화면을 조작하는 점검 |
 
@@ -807,7 +831,7 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | `test_sync_plan.py` | 처음 반영 항목, 고른 항목만 반영(고르지 않은 범례 그림 보존), 다시 반영할 때의 미리 고름(지난 반영과 비교하지 않음), 1.6 행 삭제 제한 |
 | `test_layout.py` | 놓은 수 세기와 마스터 수량 점검(여러 도면 합산), 형식 확인, 그림의 색(빨간색 없음), 숫자원 방식(설비 그림 없음)과 크기, 카드 방식(카드·위치점·직각 점선, 겹친 지시선이 한 줄로 그려지는 점선 무늬, 지시선 점선·직선), 카드 미포함 설비의 숫자원, 자동 꺾임과 경로, 이전 자료의 위치점 변환, 도면 밖에 놓은 것에 맞춘 그림 영역(`canvas_bounds`)과 그림 크기, 꾸밈 요소(크기, 줄바꿈, 색, 식별 값)와 이전 판 여백이 들어간 그림 |
 | `test_workspace.py` | 업체·도면·사업계획서 관리와 여러 도면의 문서 반영([workspace.md](workspace.md) 8장) |
-| `test_master_edit.py` | 설비 추가·수정·삭제·되살리기·그림, 사본 남기기·되돌리기, 그림 모으기와 상대 경로, `overrides.json` 기록, 마스터 재생성 시 `added`·`removed`·`quote_qty`, 색 확인 규칙, 서버 기능(도면 크기, 표시 크기 저장, 문서 반영 입력 확인, 견적 수량), 문서 반영 실행(`run_sync`) |
+| `test_master_edit.py` | 설비 추가·수정·삭제·되살리기·그림, 사본 남기기·되돌리기, 그림 모으기와 상대 경로, `overrides.json` 기록, 마스터 재생성 시 `added`·`removed`·`quote_qty`, 견적서 올리기·시트·빼기와 화면의 기준정보 다시 만들기(미리 보기, 적용, 배치 정리, 설비규격 없을 때 거부), 색 확인 규칙, 서버 기능(도면 크기, 표시 크기 저장, 문서 반영 입력 확인, 견적 수량), 문서 반영 실행(`run_sync`) |
 | `test_ui.py` + `ui_check.mjs` | 실제 브라우저(머리 없는 Chrome, Edge)에서 화면을 조작한다 |
 
 브라우저 점검은 Node 22 이상과 Chrome 또는 Edge가 있을 때만 실행한다(없으면 건너뛴다). **설치된 브라우저마다 같은 점검을
@@ -844,8 +868,12 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | `collection_dialog_without_collect_view` | [collection.md](collection.md) 10장 |
 | `band_select_items_and_elements` | 빈 곳을 끌어 설비 2개와 요소 1개를 고르고("설비 2개, 요소 1개 선택"), 하나를 끌면 모두 같은 거리만큼 옮겨지며, 실행 취소 한 번에 되돌아간다. Space+끌기로 화면 이동(`pan_by_dragging_empty_area`) |
 | `legend_numbering_dialog` | 범례 창의 미리 보기, 순서 바꾸기, 2단 모양, 문서 범례 보기, 저장 후 목록 순서와 번호, 도면에 배치된 설비를 범례에서 빼면 거부 |
+| `collection_dialog_pickers` | 데이터 수집 구성 창: 집계 선 표기 선택지(OPC-UA, TCP-IP, 직접 입력), 직접 적은 값 저장과 다시 열기, 상위 시스템 항목 빼기·더하기, 라인 묶음 이름과 그룹 체크 저장([collection.md](collection.md) 3장) |
+| `hw_parts_separate` | HW 구성도: 사진 손잡이를 한 번 누르면 상자, 두 번 누르면 사진만 골라 옮기고 상자는 그대로. 상위 시스템 상자를 두 번 누르면 이름·사진 창이 열리고, 이름을 바꿔도 올린 사진이 따라간다 |
 | `hw_board_drag_undo_auto` | [collection.md](collection.md) 10장. 구성도가 작업판의 가로·세로 가운데에 있고 확대하면 잘리지 않음(4.5) |
+| `collect_tab_moves_equipment` | 데이터 집계 포인트 탭에서 설비 손잡이를 끌면 설치 위치도 배치가 바뀌어 저장되고 손잡이가 새 자리에 오며, 실행 취소로 되돌아온다. 카드 방식이면 카드·설치 지점·지시선 손잡이가 있고 카드만 옮길 수 있다 |
 | `collect_tab_drag_undo_render` | 데이터 집계 포인트 탭 전환(도구·작업판·탭 표시), 영역 손잡이 끌기 저장, 실행 취소, 두 그림 생성, HW 구성도에서 탭 숨김([collect_point_plan.md](collect_point_plan.md) 7.6) |
+| `quote_upload_rebuild` | 화면에서 등록한 새 고객사에 견적서를 올리면 표지 시트를 건너뛰고 본견적 시트가 목록에 나오고, 바뀔 내용(추가 2건)을 본 뒤 적용하면 설비 2개가 생긴다. 미리 보기에서는 기준정보가 바뀌지 않는다. 같은 이름을 다시 올리면 바꿔 쓸지 묻고, 바뀐 것이 없으면 적용할 수 없다(4.14) |
 | `file_drag_and_drop` | 왼쪽 사업계획서·도면 목록에 놓으면 등록·추가 창이 그 파일을 고른 채 열림, 다른 형식 알림, 창에 놓기, 놓을 수 없는 곳에서 브라우저가 파일을 열지 않음, 설비 정보 창에 놓은 그림 올리기(3.2) |
 | `leader_merge` | 겹치지 않으면 알림, 나란한 두 지시선(x 300·310)을 병합하면 한 줄(x 300)이 되고 점선 무늬가 도면 좌표에 맞춰지며 저장·실행 취소됨(4.7) |
 | `leader_click_selects_item` | 실제 마우스로 지시선(선 옆 2픽셀)을 누르면 그 설비를 고르고, Shift 로 다른 설비의 지시선을 눌러 더하며, 지시선을 끌면 카드만 옮겨짐(4.7) |
@@ -855,7 +883,7 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | `leader_shape_select` | 번호+사진 방식에서만 지시선 모양 고르기가 보이고, 직선을 고르면 화면 지시선의 점선이 없어지며 저장·실행 취소됨(4.7) |
 | `upload_size_limit` | 서버가 한도(`max_upload`)를 알려 주고, 한도를 넘는 사업계획서·도면 파일은 보내지 않고 크기를 알림(회귀) |
 | `equipment_number_edit` | 설비 카드 번호를 눌러도 설비 정보 창이 열리지 않음, Esc 취소, 범위 밖 번호 알림, 3번을 1번으로 바꾸면 나머지가 밀리고 범례 순서에도 반영(4.13) |
-| `workspace_fold_sections` | 왼쪽 패널의 고객사·사업계획서·도면 목록 접고 펴기([workspace.md](workspace.md) 4.5) |
+| `workspace_fold_sections` | 왼쪽 패널의 고객사·사업계획서·도면·HW 구성도 목록 접고 펴기([workspace.md](workspace.md) 4.5) |
 | `workspace_companies_plans_drawings` | 왼쪽 패널에서 업체 등록·바꾸기, 사업계획서 등록·수정·삭제, 도면 추가·이름 바꾸기·순서·삭제, 다른 도면에 놓은 수가 목록 수량에 더해지는지([workspace.md](workspace.md) 8장) |
 
 눈으로 확인할 화면 그림이 필요하면 `node ui_check.mjs <주소> <브라우저 경로> --fixtures=<시험 자료 폴더> --shot=<그림.png>`로
@@ -918,6 +946,7 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | 2026-11-23 | 마스터 재생성(`p1_build_master.build`): 화면에서 추가한 설비가 견적서에도 들어가면 두 번 넣던 문제 수정. 하나로 합치고 식별자는 화면 입력의 것을 쓴다(5.3 `added`) |
 | 2026-11-23 | 데이터 수집 구성 창에 "사업계획서에서 가져오기"(사업계획서 버전 고르기, [collection.md](collection.md) 3장). 판 번호 13. 서버를 다시 실행해야 함 |
 | 2026-11-23 | 설비 정보 창 "라이브러리에서 고르기"(4.8), 반영 창 대비표 선택 칸 설명(수정 전후 그림). 판 번호 14. 서버를 다시 실행해야 함 |
+| 2026-11-23 | 견적서 창(4.14): 견적서 올리기·시트·빼기, 견적서로 기준정보 다시 만들기(바뀔 내용 먼저 보기). 판 번호 15. 서버를 다시 실행해야 함 |
 | 2026-11-23 | 도면 작업판의 탭 "설치 위치도 / 데이터 집계 포인트"(3장), 두 탭의 이미지 생성이 두 그림을 함께 만듦, 데이터 수집 구성 창의 "HW 구성도 열"·"설치 위치". 판 번호 15(견적서 창과 같은 판). 서버를 다시 실행해야 함 |
 | 2026-11-24 | 설비 정보 창에서 견적서 설비의 명칭 고치기(4.8, `quote_name`, `overrides.json` 항목의 `name`). 표·범례 명칭 통일의 기준을 문서 표기로 둘 수 있게 함([company_tests.md](company_tests.md) 3.6). 판 번호 16. 서버를 다시 실행해야 함 |
 | 2026-11-24 | 라이브러리에서 고르기에 아이콘 모음(`아이콘모음.pptx`)의 그림을 더함(4.8). 화면 파일은 바뀌지 않음 |

@@ -1,4 +1,5 @@
-"""화면(설치 위치도 배치 도구)에서 설비 마스터를 고치는 기능: 설비 추가·수정·삭제, 설비 그림 올리기.
+"""화면(설치 위치도 배치 도구)에서 설비 마스터를 고치는 기능: 설비 추가·수정·삭제, 설비 그림 올리기,
+견적서 등록과 견적서로 기준정보 다시 만들기.
 
 원칙
 - 견적서에서 온 설비는 공정별 수량·그림·명칭(문서에 쓰는 표기)을 화면에서 바꾼다. 모델명·단가·규격은 견적서가 원천이므로
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import shutil
 from dataclasses import asdict
 from datetime import datetime
@@ -429,3 +431,202 @@ def collect_images(pdir: Path) -> dict:
     if copied:
         save_master(pdir, prj, "그림 모으기")
     return {"copied": copied, "missing": missing}
+
+
+# ---- 견적서와 기준정보 다시 만들기(화면만으로 작업하기 1단계, docs/web_only.md 4장)
+# 견적서 목록은 overrides.json 의 quotes([{"file", "sheet"}])이고, 파일은 업체 폴더에 둔다. 다시 만들기는 명령(bpa.py master)과
+# 같은 p1_build_master.build 를 쓴다. 설비규격(4.3 구분 분류표)을 읽지 못하면 다시 만들지 않는다(모든 설비가 "자동화 설비"로 바뀌므로).
+CATALOG_FILE = r"\\RoemKY\기획팀\2. 라이브러리\설비규격.xlsx"     # 기본 위치(읽기만). 환경변수 BPA_CATALOG 로 바꾼다
+QUOTE_EXT = {".xlsx", ".xlsm"}
+
+
+class QuoteExists(MasterError):
+    """같은 이름의 견적서가 이미 있다(화면은 바꿔 쓸지 묻고 replace 로 다시 보낸다)."""
+
+
+def catalog_file() -> Path:
+    return Path(os.environ.get("BPA_CATALOG") or CATALOG_FILE)
+
+
+def _overrides(pdir: Path) -> dict:
+    ov_path = pdir / "overrides.json"
+    if not ov_path.exists():
+        raise MasterError("이 고객사에는 overrides.json 이 없어 견적서를 등록할 수 없습니다.")
+    return json.loads(ov_path.read_text(encoding="utf-8"))
+
+
+def _save_quotes(pdir: Path, ov: dict, reason: str) -> None:
+    backup_master(pdir, reason)
+    atomic_write(pdir / "overrides.json", json.dumps(ov, ensure_ascii=False, indent=2))
+
+
+def _quote(ov: dict, file: str) -> dict:
+    q = next((q for q in ov.get("quotes", []) if q["file"] == file), None)
+    if q is None:
+        raise MasterError(f"등록하지 않은 견적서입니다: {file}")
+    return q
+
+
+def list_quotes(pdir: Path) -> list[dict]:
+    """등록한 견적서 [{"file", "sheet", "sheets": [{"sheet", "items"}], "items", "modified", "error"}] (읽는 순서).
+    뒤 견적서에 같은 설비가 또 나오면 뒤 값이 이긴다(p1_build_master)."""
+    from equipment import quote_sheets
+    out = []
+    for q in _overrides(pdir).get("quotes", []):
+        f = pdir / q["file"]
+        row = {"file": q["file"], "sheet": q.get("sheet") or "", "sheets": [], "items": None, "modified": "", "error": ""}
+        if not f.is_file():
+            row["error"] = "파일이 없습니다"
+        else:
+            row["modified"] = f"{datetime.fromtimestamp(f.stat().st_mtime):%Y-%m-%d %H:%M}"
+            try:
+                row["sheets"] = quote_sheets(f)
+            except Exception as e:             # 열 수 없는 파일(깨짐, 엑셀이 쓰는 중)도 목록에는 보인다
+                row["error"] = f"읽지 못했습니다({type(e).__name__})"
+            hit = next((s for s in row["sheets"] if s["sheet"] == row["sheet"] or not row["sheet"]), None)
+            if hit is not None:
+                row["items"] = hit["items"]
+            elif not row["error"]:
+                row["error"] = f"시트 '{row['sheet']}'에서 견적 머리글을 찾지 못했습니다"
+        out.append(row)
+    return out
+
+
+def add_quote(pdir: Path, filename: str, body: bytes, replace: bool = False) -> dict:
+    """견적서(엑셀)를 업체 폴더에 저장하고 목록에 넣는다. 읽을 시트는 본견적 머리글이 있는 시트 중 이름에 '본견적'이 든 것,
+    없으면 첫 시트를 고른다(화면에서 바꿀 수 있다). 같은 이름의 파일이 있으면 replace 일 때만 바꿔 쓰고, 이전 파일은 사본 폴더에 남긴다.
+    기준정보는 바꾸지 않는다(다시 만들기는 rebuild_master). {"file", "sheet", "sheets"} 를 돌려준다."""
+    from equipment import quote_sheets
+    name = Path(filename.replace("\\", "/")).name
+    if Path(name).suffix.lower() not in QUOTE_EXT or not body:
+        raise MasterError("견적서는 엑셀 파일(.xlsx)만 올릴 수 있습니다.")
+    ov = _overrides(pdir)
+    target = pdir / name
+    if target.exists() and not replace:
+        raise QuoteExists(f"같은 이름의 견적서가 있습니다: {name}")
+    tmp = pdir / f".upload_{name}"
+    tmp.write_bytes(body)
+    try:
+        try:
+            sheets = quote_sheets(tmp)
+        except Exception:
+            sheets = []
+        if not sheets:
+            raise MasterError(f"견적서 양식('모델명(품명)'·'단가' 머리글)을 찾지 못했습니다: {name}")
+        quotes = ov.setdefault("quotes", [])
+        q = next((q for q in quotes if q["file"] == name), None)
+        names = [s["sheet"] for s in sheets]
+        sheet = q.get("sheet") if q is not None and q.get("sheet") in names else \
+            next((s for s in names if "본견적" in s.replace(" ", "")), names[0])
+        if q is None:
+            quotes.append({"file": name, "sheet": sheet})
+        else:
+            q["sheet"] = sheet
+        folder = backup_master(pdir, "견적서 교체" if target.exists() else "견적서 등록")
+        if target.exists() and folder is not None:
+            shutil.copy2(target, folder / name)          # 바꿔 쓰기 전 견적서도 사본에 남긴다
+        tmp.replace(target)
+        atomic_write(pdir / "overrides.json", json.dumps(ov, ensure_ascii=False, indent=2))
+    finally:
+        tmp.unlink(missing_ok=True)
+    return {"file": name, "sheet": sheet, "sheets": sheets}
+
+
+def set_quote_sheet(pdir: Path, file: str, sheet: str) -> None:
+    from equipment import quote_sheets
+    ov = _overrides(pdir)
+    q = _quote(ov, file)
+    if sheet not in [s["sheet"] for s in quote_sheets(pdir / file)]:
+        raise MasterError(f"견적 머리글이 있는 시트가 아닙니다: {sheet}")
+    q["sheet"] = sheet
+    _save_quotes(pdir, ov, "견적서 시트 변경")
+
+
+def remove_quote(pdir: Path, file: str) -> None:
+    """목록에서 뺀다. 파일은 업체 폴더에 그대로 둔다. 기준정보는 다시 만들 때 바뀐다."""
+    ov = _overrides(pdir)
+    _quote(ov, file)
+    ov["quotes"] = [q for q in ov["quotes"] if q["file"] != file]
+    _save_quotes(pdir, ov, "견적서 빼기")
+
+
+def _won(n: int) -> str:
+    return f"{n:,}원"
+
+
+def master_diff(old: Project, new: Project) -> list[str]:
+    """기준정보를 다시 만들 때 바뀌는 것(사람이 읽는 문장). 설비는 식별자, 없으면 명칭(띄어쓰기 무시)으로 맞춘다."""
+    def one_line(text: str) -> str:
+        return " / ".join(x.strip() for x in text.splitlines() if x.strip()) or "(없음)"
+
+    new_by_id = {e.id: e for e in new.equipment}
+    new_by_name = {norm(e.name): e for e in new.equipment}
+    out, matched = [], set()
+    for o in old.equipment:
+        n = new_by_id.get(o.id) or new_by_name.get(norm(o.name))
+        if n is None:
+            out.append(f"빠짐: {o.name}")
+            continue
+        matched.add(n.id)
+        diffs = []
+        if o.name != n.name:
+            diffs.append(f"명칭 {o.name} → {n.name}")
+        if o.quote_label != n.quote_label and n.source != MANUAL_SOURCE:
+            diffs.append(f"견적서의 명칭 {o.quote_label} → {n.quote_label}")
+        if (o.group, o.subgroup) != (n.group, n.subgroup):
+            diffs.append(f"구분 {'/'.join(x for x in (o.group, o.subgroup) if x)} → {'/'.join(x for x in (n.group, n.subgroup) if x)}")
+        if o.model != n.model:
+            diffs.append(f"모델명 {o.model or '(없음)'} → {n.model or '(없음)'}")
+        if o.unit_price != n.unit_price:
+            diffs.append(f"단가 {_won(o.unit_price)} → {_won(n.unit_price)}")
+        if None not in (o.quote_qty, n.quote_qty) and o.quote_qty != n.quote_qty:   # 이전 기준정보에 없던 값을 채우는 것은 알리지 않는다
+            diffs.append(f"견적 수량 {o.quote_qty} → {n.quote_qty}")
+        if norm(o.spec) != norm(n.spec):
+            diffs.append(f"규격 {one_line(o.spec)} → {one_line(n.spec)}")
+        if o.source != n.source and (o.source == MANUAL_SOURCE) != (n.source == MANUAL_SOURCE):
+            diffs.append("화면에서 추가한 설비가 견적서 설비가 됩니다" if n.source != MANUAL_SOURCE else "견적서 설비가 화면 입력 설비가 됩니다")
+        if diffs:
+            out.append(f"바뀜: {n.name}: " + ", ".join(diffs))
+    for n in new.equipment:
+        if n.id not in matched:
+            qty = f", 견적 수량 {n.quote_qty}" if n.quote_qty is not None else ""
+            out.append(f"추가: {n.name} (단가 {_won(n.unit_price)}{qty})")
+    return out
+
+
+def rebuild_master(pdir: Path, apply: bool = False) -> dict:
+    """등록한 견적서와 overrides.json(화면에서 한 수량·그림·추가·삭제)으로 기준정보를 다시 만든다(bpa.py master 와 같다).
+
+    apply 가 거짓이면 바뀔 내용만 돌려준다(파일을 바꾸지 않는다). 참이면 사본을 남기고 저장하며, 다시 만든 기준정보에 없는 설비를
+    도면에 놓은 표시는 지운다(삭제와 같다). {"changes": [문장], "notes": [합침·제외·주의], "dropped": 지울 표시 수, "applied": bool}"""
+    from p1_build_master import build
+    from workspace import list_drawings
+    if not _overrides(pdir).get("quotes"):
+        raise MasterError("등록한 견적서가 없습니다. 먼저 견적서를 올리십시오.")
+    cat = catalog_file()
+    if not cat.is_file():
+        raise MasterError(f"설비규격 파일을 찾지 못해 기준정보를 다시 만들지 않았습니다({cat}). NAS 연결을 확인하십시오.")
+    notes: list[str] = []
+    try:
+        new = build(pdir, str(cat), say=notes.append)
+    except (OSError, ValueError, KeyError) as e:
+        raise MasterError(f"견적서나 설비규격을 읽지 못했습니다: {e}") from None
+    old = _load(pdir)
+    new.base_dir = old.base_dir                      # 같은 업체 폴더(그림 경로의 기준). 파일에는 저장하지 않는 값이다
+    changes = master_diff(old, new)
+    if not changes and asdict(old) != asdict(new):
+        changes = ["그 밖의 값(출처 등)이 바뀝니다"]
+    keep = {e.id for e in new.equipment}
+    drops = []                                       # (배치 파일, 배치, 남길 표시) — 지울 것이 있는 도면만
+    for meta in list_drawings(pdir):
+        lay = load_layout(pdir, meta["layout"])
+        kept = [it for it in lay.get("items", []) if it["eq"] in keep]
+        if len(kept) != len(lay.get("items", [])):
+            drops.append((meta["layout"], lay, kept))
+    dropped = sum(len(lay["items"]) - len(kept) for _, lay, kept in drops)
+    if apply and changes:
+        save_master(pdir, new, "견적서로 다시 만들기")   # 사본에는 다시 만들기 전의 배치가 들어간다
+        for file, lay, kept in drops:
+            lay["items"] = kept
+            save_layout(pdir, lay, file)
+    return {"changes": changes, "notes": notes, "dropped": dropped, "applied": bool(apply and changes)}

@@ -70,6 +70,53 @@ class TestLayout(unittest.TestCase):
         hx = head["x"] + head["w"] / 2
         self.assertTrue(any(ln["pts"][-1] == (hx, head["y"] - WRAP_PAD) for ln in moved["lines"]))   # 선이 옮긴 집계 장치의 묶음 상자에 닿는다
 
+    def test_quantity_mark_only_when_one_box(self):
+        """집계 장치·입력 장치·사무실 기기 이름 뒤 수량(" x2", 2026-11-24 사용자 요청): 그림에 상자 하나로만 나올 때만 붙인다."""
+        from hw_diagram import qty_mark
+        prj, col = _project(), _collection()
+        geo = layout_hw(prj, col)
+        self.assertEqual(qty_mark(prj, _box(geo, "group:g1/collector"), geo["boxes"]), "")    # 데이터 수집장치 2대가 그룹 둘에 나뉨
+        self.assertEqual(qty_mark(prj, _box(geo, "group:g1/input:0"), geo["boxes"]), " x2")   # POP 2대, 상자 하나
+        self.assertEqual(qty_mark(prj, _box(geo, "office:0"), geo["boxes"]), "")              # 관제 모니터 1대
+        self.assertEqual(qty_mark(prj, _box(geo, "office:1"), geo["boxes"]), "")              # 기준정보에 없는 기기
+
+    def test_link_labels_sit_above_lines_and_no_wireless_text(self):
+        """통신 표기는 선 바로 위의 띠(OPC-UA 분홍, TCP-IP 하늘색), 무선은 글자로 적지 않는다(2026-11-24 사용자 요청)."""
+        from hw_diagram import link_fill, link_pill
+        prj, col = _project(), _collection()
+        col["groups"][1]["link"] = "무선"
+        geo = layout_hw(prj, col)
+        self.assertNotIn("무선", [lb["text"] for lb in geo["labels"]])
+        opc = next(lb for lb in geo["labels"] if lb["text"] == "OPC-UA")
+        x0, y0, x1, y1 = link_pill(opc, 100)
+        self.assertLess(y1, opc["y"])                                                     # 띠의 아래 끝이 선보다 위
+        self.assertEqual((link_fill("OPC-UA"), link_fill("TCP-IP")), ("#F4B6C2", "#9DC3E6"))
+        self.assertFalse(is_red(link_fill("OPC-UA")))
+
+    def test_picture_name_and_text_are_separate_elements(self):
+        """설비 상자의 사진·명칭·설명은 개별 요소다(2026-11-24 사용자 요청). 요소만 옮기면 그 요소만, 상자를 옮기면 요소가 따라간다.
+        화면 손잡이(geometry_for_screen)에도 요소마다 나온다."""
+        prj, col = _project(), _collection()
+        base = _box(layout_hw(prj, col), "group:g1/input:0")
+        self.assertEqual(set(base["parts"]), {"pic", "name", "text"})                 # POP: 사진, 명칭, 데이터 항목
+        moved = layout_hw(prj, col, offsets={"group:g1/input:0#pic": {"dx": 40, "dy": -10}, "group:g1/input:0#text": {"dx": 0, "dy": 25}})
+        m = _box(moved, "group:g1/input:0")
+        self.assertEqual((m["x"], m["y"]), (base["x"], base["y"]))                     # 상자는 그대로
+        self.assertEqual(m["parts"]["pic"][:2], [base["parts"]["pic"][0] + 40, base["parts"]["pic"][1] - 10])
+        self.assertEqual(m["parts"]["text"][1], base["parts"]["text"][1] + 25)
+        self.assertEqual(m["parts"]["name"], base["parts"]["name"])
+        self.assertEqual(moved["unused"], [])                                          # 요소 식별자도 아는 식별자다
+        both = _box(layout_hw(prj, col, offsets={"group:g1/input:0": {"dx": 100, "dy": 0}, "group:g1/input:0#pic": {"dx": 40, "dy": 0}}),
+                    "group:g1/input:0")
+        self.assertEqual(both["parts"]["pic"][0], base["parts"]["pic"][0] + 140)       # 상자를 따라가고 요소 몫을 더한다
+        self.assertEqual(both["parts"]["name"][0], base["parts"]["name"][0] + 100)
+        with tempfile.TemporaryDirectory() as d:
+            prj.base_dir = Path(d)
+            parts = [b for b in geometry_for_screen(prj, col)["boxes"] if b.get("parent") == "group:g1/collector"]
+        self.assertEqual(sorted(b["id"].split("#")[1] for b in parts), ["name", "pic", "text"])
+        self.assertTrue(all(b["kind"] == "part" and b["label"].startswith("데이터 수집장치(집계) ") for b in parts))
+        draw_hw(prj, col, moved)                                                       # 옮긴 자리로 그린다(오류 없음)
+
     def test_render_no_red_and_offsets_file(self):
         with tempfile.TemporaryDirectory() as tmp:
             prj = _project()

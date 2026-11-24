@@ -241,7 +241,24 @@ def import_quote(xlsx: str | Path, sheet: str | None = None) -> list[dict]:
     '합계' 로 시작하는 행에서 멈춘다. 품명 끝의 괄호 안 코드는 모델 코드로 분리한다.
     """
     wb = openpyxl.load_workbook(xlsx, data_only=True)
-    ws = wb[sheet] if sheet else wb.worksheets[0]
+    return _quote_items(wb[sheet] if sheet else wb.worksheets[0], xlsx)
+
+
+def quote_sheets(xlsx: str | Path) -> list[dict]:
+    """본견적 양식 머리글이 있는 시트 [{"sheet": 이름, "items": 품목 수}] (통합 문서의 시트 순서).
+    화면에서 견적서를 올릴 때 읽을 시트를 고르는 데 쓴다(비교견적 시트도 같은 양식이면 함께 나온다)."""
+    wb = openpyxl.load_workbook(xlsx, data_only=True)
+    out = []
+    for ws in wb.worksheets:
+        try:
+            out.append({"sheet": ws.title, "items": len(_quote_items(ws, xlsx))})
+        except (ValueError, KeyError, IndexError):          # 머리글이 없거나 열이 모자란 시트
+            continue
+    return out
+
+
+def _quote_items(ws, xlsx: str | Path) -> list[dict]:
+    """시트 하나에서 견적 품목을 읽는다(import_quote, quote_sheets). 머리글이 없으면 ValueError."""
     rows = [[_cell_str(v) for v in r] for r in ws.iter_rows(values_only=True)]
     hdr_i, cols = None, {}
     for i, r in enumerate(rows):

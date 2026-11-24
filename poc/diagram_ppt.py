@@ -210,7 +210,8 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     """2.1 HW 구성도(hw_diagram.draw_hw 와 같은 배치). 좌표 단위는 너비 2400 의 그림 픽셀이다."""
     from collection import display_name
     from diagrams import _qty_suffix
-    from hw_diagram import FRAME, INK, NET, UPPER_PIC_W, W, _any, _pic, _tint, layout_hw, load_offsets
+    from hw_diagram import (FRAME, INK, NET, UPPER_PIC_W, W, _any, _pic, _tint, layout_hw, link_fill, link_pill, load_offsets,
+                            part_boxes, qty_mark)
 
     new_hex, old_hex = project_colors(prj, color)
 
@@ -238,6 +239,11 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
         k = b["kind"]
         if k in ("frame", "line"):
             continue
+        pt = b.get("parts") or part_boxes(b)          # 사진·명칭·설명(개별 요소, 작업판에서 옮긴 자리)
+
+        def at(key):                                  # (x, y, 너비, 높이)
+            r = pt[key]
+            return r[0], r[1], r[2] - r[0], r[3] - r[1]
         s.begin_group()
         if k == "legend":
             s.rect(x0, y0, w, h, fill="#FFFFFF", line="#A6A6A6", line_w=2, name="범례 틀")
@@ -266,26 +272,24 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             name = b["name"]
         elif k == "device":
             s.rect(x0, y0, w, h, fill="#FFFFFF", name="상자")
-            s.text(x0, y0, w, 40, b["name"], size=28, bold=True, color=INK, name="명칭")
-            s.picture(b.get("pic"), x0 + 10, y0 + 44, w - 20, h - 50, name="사진")
+            s.text(*at("name"), b["name"], size=28, bold=True, color=INK, name="명칭")
+            s.picture(b.get("pic"), *at("pic"), name="사진")
             name = b["name"]
         elif k == "collector":
             line = FRAME if b.get("wrapped") else kc(b["color"])    # 묶음 상자 안이면 회색 점선
             s.rect(x0, y0, w, h, fill="#FFFFFF", line=line, line_w=3 if b.get("wrapped") else lw, dash=True, name="상자")
-            name = display_name(prj, b["ref"])
-            s.text(x0, y0 + 6, w, 40, name, size=28, bold=True, color=INK, name="명칭")
-            pw = w * 0.36
-            s.picture(_pic(prj, col, b["ref"]), x0 + 12, y0 + 54, pw, h - 66, name="사진")
-            if b["lines"]:                            # 데이터 항목은 한 글자 상자에 줄로 넣는다(한 번에 고친다)
-                s.text(x0 + pw + 20, y0 + 54, x1 - 10 - (x0 + pw + 20), h - 66, NL.join(b["lines"]), size=22,
-                       color=INK, name="데이터 항목")
+            name = display_name(prj, b["ref"]) + qty_mark(prj, b, geo["boxes"])
+            s.text(*at("name"), name, size=28, bold=True, color=INK, name="명칭")
+            s.picture(_pic(prj, col, b["ref"]), *at("pic"), name="사진")
+            if "text" in pt:                          # 데이터 항목은 한 글자 상자에 줄로 넣는다(한 번에 고친다)
+                s.text(*at("text"), NL.join(b["lines"]), size=22, color=INK, name="데이터 항목")
             name += "(집계)"
         elif k == "plc":
             pic = _pic(prj, col, "PLC")
             if pic is not None:
                 s.rect(x0, y0, w, h, fill="#FFFFFF", name="상자")
-                s.text(x0 + 4, (y0 + y1) / 2 - 18, 70, 36, "PLC", size=28, bold=True, color=INK, align="l", name="명칭")
-                s.picture(pic, x0 + 80, y0 + 6, w - 86, h - 12, name="사진")
+                s.text(*at("name"), "PLC", size=28, bold=True, color=INK, align="l", name="명칭")
+                s.picture(pic, *at("pic"), name="사진")
             else:
                 s.rect(x0, y0, w, h, fill="#F2F2F2", line=FRAME, line_w=lw, text="PLC", size=40, bold=True, color=INK, name="PLC")
             name = "PLC"
@@ -293,33 +297,32 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             if k != "office":
                 s.rect(x0, y0, w, h, fill="#FFFFFF", line=kc(b["color"]), line_w=lw, dash=True, name="상자")
             e = _any(prj, b["ref"])
-            name = (e.name if e else b["ref"]) + (_qty_suffix(e) if k == "target" else "")
+            name = (e.name if e else b["ref"]) + (_qty_suffix(e) if k == "target" else qty_mark(prj, b, geo["boxes"]))
             pic = _pic(prj, col, b["ref"])
             if k == "target":
-                s.text(x0, y0 + 6, w, 40, name, size=28, bold=True, color=INK, name="명칭")
+                s.text(*at("name"), name, size=28, bold=True, color=INK, name="명칭")
                 if pic is not None:
-                    s.picture(pic, x0 + 12, y0 + 52, w - 24, h - 64, name="사진")
+                    s.picture(pic, *at("pic"), name="사진")
             elif k == "office":
                 if pic is not None:
-                    s.picture(pic, x0 + 20, y0 + 8, w - 40, h - 54, name="사진")
-                    s.text(x0, y1 - 44, w, 38, name, size=28, bold=True, color=INK, name="명칭")
+                    s.picture(pic, *at("pic"), name="사진")
+                    s.text(*at("name"), name, size=28, bold=True, color=INK, name="명칭")
                 else:
                     s.text(x0, y0, w, h, name, size=28, bold=True, color=INK, name="명칭")
             else:
-                ph = max(40, min(140, h - 66 - len(b["lines"]) * 30))
                 if pic is not None:
-                    s.picture(pic, x0 + 14, y0 + 10, w - 28, ph, name="사진")
+                    s.picture(pic, *at("pic"), name="사진")
                 title = b.get("title")
-                s.text(x0, y0 + 14 + ph, w, 36, name + (f" ({title})" if title else ""), size=28, bold=True, color=INK, name="명칭")
-                if b["lines"]:
-                    s.text(x0 + 6, y0 + 56 + ph, w - 12, len(b["lines"]) * 30, NL.join(b["lines"]), size=22,
-                           color=INK, anchor="t", name="데이터 항목")
+                s.text(*at("name"), name + (f" ({title})" if title else ""), size=28, bold=True, color=INK, name="명칭")
+                if "text" in pt:
+                    s.text(*at("text"), NL.join(b["lines"]), size=22, color=INK, anchor="t", name="데이터 항목")
         s.end_group(name)
     for lb in geo["labels"]:
         tw = _tw(lb["text"], 24)
-        if lb.get("boxed"):
-            s.round_rect(lb["x"] - tw / 2 - 12, lb["y"] - 20, tw + 24, 40, fill=_tint(NET, 0.85), line=NET, line_w=2, radius=16,
-                         text=lb["text"], size=24, bold=True, color=NET, name="통신 표시")
+        if lb.get("boxed"):                           # 통신 표기: 선 바로 위의 둥근 띠(hw_diagram.link_pill)
+            x0, y0, x1, y1 = link_pill(lb, _tw(lb["text"], 28))
+            s.round_rect(x0, y0, x1 - x0, y1 - y0, fill=link_fill(lb["text"]), radius=(y1 - y0) / 2,
+                         text=lb["text"], size=28, bold=True, color=INK, name="통신 표시")
         else:
             s.text(lb["x"], lb["y"], tw + 4, 32, lb["text"], size=24, bold=True, color=lb["color"], align="l", anchor="t",
                    name="선 이름")

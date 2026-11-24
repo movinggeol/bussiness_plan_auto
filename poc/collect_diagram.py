@@ -358,7 +358,7 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
         lines.append({"pts": [(ex, ey), (ex, bus_y)], "color": trunk, "dash": True, "arrow": "start"})   # 상위 시스템으로 들어가는 화살촉
         lines.append({"pts": [(min(xs), bus_y), (max(xs), bus_y)], "color": trunk, "dash": True})
         if col.get("upper_link"):
-            labels.append({"x": ex, "y": bus_y, "text": col["upper_link"], "color": NET, "boxed": True})
+            labels.append({"x": ex + 18, "y": bus_y, "text": col["upper_link"], "color": NET, "boxed": True, "align": "left"})
     if net:
         src = office_source(uppers)
         sx, sy = src["x"] + src["w"], src["y"] + src["h"] / 2
@@ -369,7 +369,7 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
         for p in pts:
             lines.append({"pts": [(p[0], net_y), p], "color": NET, "dash": True, "dot": (p[0], net_y)})
         if col.get("office_link"):
-            labels.append({"x": (sx + xr) / 2, "y": sy - 30, "text": col["office_link"], "color": NET, "boxed": True})
+            labels.append({"x": (sx + xr) / 2, "y": sy, "text": col["office_link"], "color": NET, "boxed": True})
     return _geo(W, band + base_h, band, f, [bx0, by0, bx1, by1], lay, areas, uppers, notes, handles, lines, labels, unused,
                 unplaced, skipped)
 
@@ -426,6 +426,10 @@ def geometry_for_screen(prj: Project, col: dict, layout: dict, project_dir, draw
     boxes = [{"id": h["id"], "kind": h["kind"], "x": round(h["x"], 1), "y": round(h["y"], 1), "w": round(h["w"], 1),
               "h": round(h["h"], 1), "label": h["label"], "offset": offsets.get(h["id"])} for h in geo["handles"]]
     by_id = {g["id"]: g for g in col.get("groups", [])}
-    return {"w": geo["w"], "h": geo["h"], "boxes": boxes, "unused": geo["unused"], "areas": len(geo["areas"]),
+    # map: 설치 위치도 좌표(도면 픽셀) -> 이 그림 좌표. 그림 x = (x - x0) * f, y = (y - y0) * f + band.
+    # 화면이 설비 표시(설치 지점, 카드, 지시선) 손잡이를 겹쳐 이 탭에서도 설치 위치도 배치를 고친다(2026-11-24 사용자 요청)
+    bx0, by0 = geo["bounds"][0], geo["bounds"][1]
+    return {"w": geo["w"], "h": geo["h"], "map": {"x0": bx0, "y0": by0, "f": geo["f"], "band": geo["band"]},
+            "boxes": boxes, "unused": geo["unused"], "areas": len(geo["areas"]),
             "unplaced": [group_label(prj, g) for g in geo["unplaced"]],
             "skipped": [group_label(prj, by_id[gid]) for gid in geo["skipped"] if gid in by_id]}

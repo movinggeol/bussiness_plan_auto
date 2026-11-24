@@ -1043,6 +1043,43 @@ async function main() {
     if (hw.status !== 200 || hw.headers.get("content-type") !== "image/png") throw new Error("HW 구성도 미리 보기: " + hw.status);
   });
 
+  // 데이터 수집 구성 창의 입력 도우미(2026-11-24 사용자 요청): 집계 선 표기는 OPC-UA·TCP-IP 를 고르거나 직접 적는다.
+  // 상위 시스템·그 밖의 기기는 골라서 더하고 ×로 뺀다. 라인 묶음은 이름을 적고 그룹을 체크한다.
+  await check("collection_dialog_pickers", async () => {
+    const pick = (id, v) => evaluate(`(() => { const s = document.getElementById("${id}"); s.value = ${JSON.stringify(v)}; s.dispatchEvent(new Event("change")); return 0; })()`);
+    await evaluate("document.getElementById('colBtn').click(); 0");
+    await until("document.getElementById('colDlg').open", "데이터 수집 구성 창");
+    const opts = await evaluate("[...document.getElementById('colUpperLinkPick').options].map((o) => o.textContent)");
+    if (JSON.stringify(opts) !== '["OPC-UA","TCP-IP","직접 입력…"]') throw new Error("집계 선 표기 선택지: " + JSON.stringify(opts));
+    if (!(await evaluate("document.getElementById('colUpperLink').hidden && document.getElementById('colUpperLinkPick').value === 'OPC-UA'"))) throw new Error("저장된 값 고르기");
+    await pick("colUpperLinkPick", "\u0001직접");
+    if (await evaluate("document.getElementById('colUpperLink').hidden")) throw new Error("직접 입력 칸이 보이지 않습니다");
+    await evaluate("document.getElementById('colUpperLink').value = 'MQTT'; 0");
+    await pick("colOfficeLinkPick", "OPC-UA");
+    const chips = await evaluate("[...document.querySelectorAll('#colUpperChips .tag')].map((c) => c.firstChild.textContent)");
+    if (JSON.stringify(chips) !== '["AI Server","MES","Edge PC"]') throw new Error("상위 시스템 항목: " + JSON.stringify(chips));
+    await evaluate("document.querySelector('#colUpperChips .tag button').click(); 0");               // AI Server 빼기
+    await evaluate(`(() => { const s = document.querySelector('#colUpperChips select'); s.value = "ERP"; s.dispatchEvent(new Event("change")); return 0; })()`);
+    if (await evaluate("document.getElementById('colUpper').value") !== "MES, Edge PC, ERP") throw new Error("상위 시스템 고치기: " + await evaluate("document.getElementById('colUpper').value"));
+    await evaluate("document.getElementById('colLineAdd').click(); 0");
+    await evaluate(`(() => { const r = document.querySelector('#colLines .lrow'); const n = r.querySelector('input[type=text]'); n.value = '두부라인'; n.dispatchEvent(new Event('input'));
+      r.querySelector('input[type=checkbox]').click(); return 0; })()`);
+    await shot("_collection_pickers");
+    await evaluate("document.getElementById('colSave').click(); 0");
+    await until("!document.getElementById('colDlg').open", "저장");
+    const saved = (await (await fetch(new URL("/api/state", url))).json()).collection;
+    if (saved.upper_link !== "MQTT" || saved.office_link !== "OPC-UA" || JSON.stringify(saved.upper) !== '["MES","Edge PC","ERP"]'
+        || JSON.stringify(saved.lines) !== '[{"name":"두부라인","groups":["g1"]}]') throw new Error("저장된 구성: " + JSON.stringify(saved));
+    // 다시 열면 직접 적은 값은 '직접 입력…'과 칸으로 보인다. 원래 값으로 되돌려 다음 점검에 넘긴다
+    await evaluate("document.getElementById('colBtn').click(); 0");
+    await until("document.getElementById('colDlg').open", "다시 연 창");
+    if (!(await evaluate("!document.getElementById('colUpperLink').hidden && document.getElementById('colUpperLink').value === 'MQTT'"))) throw new Error("직접 적은 값 보이기");
+    await pick("colUpperLinkPick", "OPC-UA"); await pick("colOfficeLinkPick", "TCP-IP");
+    await evaluate("document.getElementById('colUpper').value = 'AI Server, MES, Edge PC'; document.querySelector('#colLines .lrow button.danger').click(); 0");
+    await evaluate("document.getElementById('colSave').click(); 0");
+    await until("!document.getElementById('colDlg').open && S.collection.upper_link === 'OPC-UA' && !S.collection.lines.length", "되돌리기");
+  });
+
   // 왼쪽 "HW 구성도"를 누르면 가운데가 HW 구성도 작업판이 된다. 상자를 끌면 위치가 저장되고 실행 취소·자동 배치로 되돌린다.
   await check("hw_board_drag_undo_auto", async () => {
     await evaluate(`document.querySelector('#hwList li').click(); 0`);
@@ -1086,6 +1123,44 @@ async function main() {
     if (await evaluate("document.getElementById('zoomReset').textContent") !== (await evaluate("Math.round(zoom * 100)")) + "%") throw new Error("설치 위치도 배율 표시");
   });
 
+  // HW 구성도의 사진·명칭·설명은 개별 요소다(2026-11-24 사용자 요청): 한 번 누르면 상자, 두 번 누르면 그 요소만 골라 따로 옮긴다.
+  await check("hw_parts_separate", async () => {
+    await evaluate(`document.querySelector('#hwList li').click(); 0`);
+    await until("board === 'hw' && HW && HW.boxes.some((b) => b.id === 'group:g1/collector#pic')", "개별 요소 손잡이");
+    const sel = '#hwSvg rect[data-hw="group:g1/collector#pic"]';
+    const c = await center(sel);
+    await mouse("mouseMoved", c[0], c[1], { button: "none", buttons: 0 });
+    await mouse("mousePressed", c[0], c[1]); await mouse("mouseReleased", c[0], c[1], { buttons: 0 });
+    if (JSON.stringify(await evaluate("hwSel")) !== '["group:g1/collector"]') throw new Error("한 번 누르면 상자: " + JSON.stringify(await evaluate("hwSel")));
+    await mouse("mousePressed", c[0], c[1], { clickCount: 2 }); await mouse("mouseReleased", c[0], c[1], { buttons: 0, clickCount: 2 });
+    await until(`JSON.stringify(hwSel) === '["group:g1/collector#pic"]'`, "두 번 누르면 사진");
+    await dragMouse(c, [c[0] + 50, c[1] + 20]);
+    await until("(HW.boxes.find((b) => b.id === 'group:g1/collector#pic').offset || {}).dx > 0", "사진만 옮기기 저장");
+    if (await evaluate("!!HW.boxes.find((b) => b.id === 'group:g1/collector').offset")) throw new Error("상자까지 옮겨졌습니다");
+    await evaluate("document.getElementById('hwAutoAll').click(); 0");
+    await until("HW.boxes.every((b) => !b.offset)", "전체 자동 정렬");
+    // 상위 시스템 상자를 두 번 누르면 이름·사진 창이 열린다. 이름을 바꾸고 사진을 올리면 데이터 수집 구성에 남고, 이름을 되돌려도 사진이 따라간다
+    if (fixtures) {
+      const u = await center('#hwSvg rect[data-hw="upper:0"]');
+      await mouse("mouseMoved", u[0], u[1], { button: "none", buttons: 0 });
+      for (let i = 0; i < 2; i++) { await mouse("mousePressed", u[0], u[1], { clickCount: i + 1 }); await mouse("mouseReleased", u[0], u[1], { buttons: 0, clickCount: i + 1 }); }
+      await until("document.getElementById('upDlg').open", "상위 시스템 창");
+      const first = await evaluate("document.getElementById('upName').value");
+      if (first !== await evaluate("S.collection.upper[0]")) throw new Error("창의 명칭: " + first);
+      await evaluate("document.getElementById('upName').value = '시험 서버'; 0");
+      const { root } = await send("DOM.getDocument");
+      const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "#upFile" });
+      await send("DOM.setFileInputFiles", { nodeId, files: [join(fixtures, "drawing2.png")] });
+      await evaluate("document.getElementById('upFile').dispatchEvent(new Event('change')); 0");
+      await evaluate("document.getElementById('upOk').click(); 0");
+      await until("!document.getElementById('upDlg').open && S.collection.upper[0] === '시험 서버' && !!(S.collection.pictures || {})['시험 서버']", "이름·사진 저장");
+      await evaluate("openUpper(0); document.getElementById('upName').value = " + JSON.stringify(first) + "; document.getElementById('upOk').click(); 0");
+      await until(`!document.getElementById('upDlg').open && S.collection.upper[0] === ${JSON.stringify(first)} && !!S.collection.pictures[${JSON.stringify(first)}]`, "이름 되돌리기(사진이 따라감)");
+    }
+    await evaluate(`document.querySelector('#drList li').click(); 0`);
+    await until("board === 'layout'", "설치 위치도로 돌아가기");
+  });
+
   // 데이터 집계 포인트 탭(2026-11-23 사용자 요청): 도면 작업판에서 탭으로 바꾸면 그 도면의 배치 위에 집계 영역·상위 시스템·통신 방식이
   // 그려진다. 영역을 끌면 그 도면의 위치 조정(collect_layout.json)에 남고, 실행 취소가 되며, 이미지 생성은 두 그림을 함께 만든다.
   await check("collect_tab_drag_undo_render", async () => {
@@ -1117,6 +1192,38 @@ async function main() {
     await until("board === 'layout'", "도면으로 돌아가기");
   });
 
+  // 데이터 집계 포인트 탭에서도 설비를 옮긴다(2026-11-24 사용자 요청): 두 탭이 같은 배치(layout.json)를 쓰므로 여기서 옮기면
+  // 설치 위치도에도 그대로 보이고, 실행 취소로 되돌아온다. 카드 방식이면 카드와 지시선 토막도 손잡이가 있다.
+  await check("collect_tab_moves_equipment", async () => {
+    await evaluate(`S.layout.items = [{ eq: "data_collector", kind: "new", x: 584, y: 300 }, { eq: "texture_analyzer", kind: "new", x: 650, y: 300 }];
+      selected = null; changed(); 0`);
+    await evaluate("document.getElementById('tabCollect').click(); 0");
+    await until("board === 'collect' && HW && HW.map && document.querySelectorAll('#hwSvg .hi[data-part=\"item\"]').length === 2", "설비 손잡이");
+    const f = await evaluate("HW.map.f");
+    const c = await center('#hwSvg .hi[data-item="0"]');
+    const k = await evaluate("document.getElementById('hwSvg').getScreenCTM().a");      // 화면 픽셀 / 집계 그림 좌표
+    await dragMouse(c, [c[0] + 40, c[1] + 20]);
+    const want = [584 + Math.round(40 / k / f), 300 + Math.round(20 / k / f)];
+    await until(`S.layout.items[0].x === ${want[0]} && S.layout.items[0].y === ${want[1]} && !unsaved`, "집계 탭에서 설비 옮기기");
+    const saved = (await (await fetch(new URL("/api/state", url))).json()).layout.items[0];
+    if (saved.x !== want[0] || saved.y !== want[1]) throw new Error("저장된 배치: " + JSON.stringify(saved) + " / " + want);
+    const h = await evaluate(`(() => { const r = document.querySelector('#hwSvg .hi[data-item="0"]'); return [+r.getAttribute("cx"), +r.getAttribute("cy")]; })()`);
+    const p = await evaluate(`cpt(${want[0]}, ${want[1]})`);
+    if (Math.abs(h[0] - p[0]) > 1 || Math.abs(h[1] - p[1]) > 1) throw new Error("손잡이가 새 자리에 없습니다");
+    await ctrlKey("KeyZ", "z", 90);
+    await until("S.layout.items[0].x === 584 && S.layout.items[0].y === 300", "실행 취소");
+    // 카드 방식: 카드를 옮기면 설치 지점은 그대로이고 카드만 옮겨진다
+    await evaluate(`S.layout.style = "card"; S.layout.items[0].cx = 584; S.layout.items[0].cy = 200; changed(); 0`);
+    await evaluate("flushSave().then(() => loadHw()); 0");
+    await until("document.querySelector('#hwSvg .hi[data-item=\"0\"][data-part=\"card\"]') && document.querySelector('#hwSvg .hi[data-item=\"0\"][data-part=\"anchor\"]') && document.querySelector('#hwSvg .hi[data-item=\"0\"][data-part=\"seg\"]')", "카드·설치 지점·지시선 손잡이");
+    const cc = await center('#hwSvg .hi[data-item="0"][data-part="card"]');
+    await dragMouse(cc, [cc[0] - 30, cc[1]]);
+    await until(`S.layout.items[0].cx < 584 && S.layout.items[0].x === 584 && S.layout.items[0].y === 300 && !unsaved`, "카드 옮기기");
+    await evaluate(`S.layout.style = "dot"; delete S.layout.items[0].cx; delete S.layout.items[0].cy; delete S.layout.items[0].bends; changed(); 0`);
+    await evaluate("flushSave(); document.getElementById('tabLayout').click(); 0");
+    await until("board === 'layout' && !unsaved", "설치 위치도 탭으로");
+  });
+
   // 범례 창: 번호 순서를 바꾸면 고객사 전체의 번호(목록·도면·범례)가 바뀌고, 도면에 배치된 설비는 범례에서 뺄 수 없다.
   await check("legend_numbering_dialog", async () => {
     await evaluate("document.getElementById('lgBtn').click(); 0");
@@ -1144,13 +1251,13 @@ async function main() {
   // 왼쪽 목록 접고 펴기: 머리글을 누르면 목록을 접고 개수를 보이며, 머리글의 단추(등록·추가)를 누르면 다시 편다.
   await check("workspace_fold_sections", async () => {
     const head = (list) => `document.querySelector('#wsBox h2[data-fold="${list}"]')`;
-    for (const list of ["coList", "planList", "drList"]) {
+    for (const list of ["coList", "planList", "drList", "hwList"]) {             // HW 구성도처럼 항목이 하나여도 접는다(2026-11-24)
       await evaluate(`${head(list)}.querySelector(".fold").click(); 0`);
       const st = await evaluate(`[${head(list)}.classList.contains("folded"), document.getElementById("${list}").hidden,
         getComputedStyle(${head(list)}.querySelector(".cnt")).display, ${head(list)}.querySelector(".cnt").textContent]`);
       if (!st[0] || !st[1] || st[2] === "none" || !/^\(\d+\)$/.test(st[3])) throw new Error(list + " 접기: " + JSON.stringify(st));
     }
-    if (JSON.stringify(await evaluate(`JSON.parse(localStorage.getItem("bpa.fold"))`)) !== '{"coList":true,"planList":true,"drList":true}') throw new Error("접은 상태를 기억하지 않습니다");
+    if (JSON.stringify(await evaluate(`JSON.parse(localStorage.getItem("bpa.fold"))`)) !== '{"coList":true,"planList":true,"drList":true,"hwList":true}') throw new Error("접은 상태를 기억하지 않습니다");
     if ((await evaluate(`document.querySelector('#drList').offsetHeight`)) !== 0) throw new Error("접은 도면 목록이 보입니다");
     await evaluate(`${head("planList")}.querySelector(".fold").click(); 0`);
     if (await evaluate(`document.getElementById("planList").hidden`)) throw new Error("사업계획서 펴기");
@@ -1160,6 +1267,8 @@ async function main() {
     if (await evaluate(`document.getElementById("coList").hidden || ${head("coList")}.classList.contains("folded")`)) throw new Error("단추를 눌러도 펴지지 않습니다");
     await evaluate(`${head("drList")}.querySelector(".fold").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); 0`);
     if (await evaluate(`document.getElementById("drList").hidden`)) throw new Error("Enter 로 펴기");
+    await evaluate(`${head("hwList")}.querySelector(".fold").click(); 0`);
+    if (await evaluate(`document.getElementById("hwList").hidden`)) throw new Error("HW 구성도 펴기");
   });
 
   // 파일 끌어 놓기: 왼쪽 목록에 놓으면 등록·추가 창이 그 파일을 고른 채로 열리고, 형식이 다르면 알린다.
@@ -1499,6 +1608,53 @@ async function main() {
     await until(`WS.companies.some((c) => c.business === "시험 사업(수정)")`, "고객사 정보 수정");
     await click(`#coList li[data-co="${first}"]`);
     await until(`WS.current === "${first}" && S.company === ${JSON.stringify(firstName)} && S.layout.items.length > 0 && !!imgUrl.drawing`, "원래 고객사로 돌아오기");
+  });
+
+  // 견적서 창(화면만으로 작업하기 1단계, docs/web_only.md): 위에서 화면으로 등록한 새 고객사에 견적서를 올리고, 바뀔 내용을 본 뒤
+  // 기준정보를 다시 만들면 설비가 생긴다. 같은 이름을 다시 올리면 바꿔 쓸지 묻는다(확인 창은 '확인'으로 답한다).
+  if (fixtures) await check("quote_upload_rebuild", async () => {
+    const click = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).click(); 0`);
+    const setFile = async (sel, path) => {
+      const { root } = await send("DOM.getDocument");
+      const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: sel });
+      await send("DOM.setFileInputFiles", { nodeId, files: [path] });
+      await evaluate(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new Event("change")); 0`);
+    };
+    const first = await evaluate("WS.current");
+    const other = await evaluate(`WS.companies.find((c) => c.name === "시험 고객사").id`);
+    await click(`#coList li[data-co="${other}"]`);
+    await until(`WS.current === ${JSON.stringify(other)} && S.equipment.length === 0`, "새 고객사 열기");
+    await click("#qtBtn");
+    await until("document.getElementById('quoteDlg').open && !!document.querySelector('#qtList li')", "견적서 창");
+    if (!(await evaluate("document.getElementById('qtList').textContent")).includes("등록한 견적서가 없습니다")) throw new Error("빈 목록 안내");
+    await setFile("#qtFile", join(fixtures, "quote_test.xlsx"));
+    await until("document.getElementById('qtList').textContent.includes('quote_test.xlsx')", "견적서 올리기");
+    const row = await evaluate("document.getElementById('qtList').textContent");
+    if (!row.includes("시트 HW본견적") || !row.includes("품목 2개")) throw new Error("견적서 목록: " + row);   // 머리글 없는 표지 시트는 건너뛴다
+    await click("#qtCheck");
+    await until("!document.getElementById('qtPreview').hidden", "바뀔 내용", 20000);
+    const preview = await evaluate("document.getElementById('qtPreview').textContent");
+    if (!preview.includes("추가: 산업용 PDA (단가 500,000원, 견적 수량 1)") || !preview.includes("추가: 데이터 수집장치"))
+      throw new Error("바뀔 내용: " + preview);
+    if (await evaluate("S.equipment.length") !== 0) throw new Error("미리 보기에서 기준정보가 바뀌었습니다");
+    await shot("_quote");
+    await click("#qtApply");
+    await until("S.equipment.length === 2", "기준정보 다시 만들기", 20000);
+    const eq = await evaluate("S.equipment.map((e) => [e.name, e.model, e.unit_price, e.manual].join('|')).sort().join(',')");
+    if (eq !== "데이터 수집장치|Q-1|1000|false,산업용 PDA||500000|false") throw new Error("다시 만든 기준정보: " + eq);
+    if (!(await evaluate("document.getElementById('qtMsg').textContent")).includes("기준정보를 다시 만들었습니다")) throw new Error("완료 안내");
+    // 같은 이름을 다시 올리면 바꿔 쓸지 묻고(확인), 목록은 한 줄 그대로다. 바뀐 것이 없으면 적용할 수 없다.
+    await setFile("#qtFile", join(fixtures, "quote_test.xlsx"));
+    await until("document.getElementById('qtMsg').textContent.startsWith('올렸습니다')", "같은 이름 바꿔 쓰기");
+    if (await evaluate("document.querySelectorAll('#qtList li').length") !== 1) throw new Error("바꿔 쓴 뒤 목록");
+    await click("#qtCheck");
+    await until("!document.getElementById('qtPreview').hidden", "다시 본 바뀔 내용", 20000);
+    if (!(await evaluate("document.getElementById('qtApply').disabled && document.getElementById('qtPreview').textContent.includes('바뀌는 것이 없습니다')")))
+      throw new Error("바뀐 것이 없을 때");
+    await click("#qtClose");
+    await click(`#coList li[data-co="${first}"]`);
+    await until(`WS.current === "${first}" && !!imgUrl.drawing`, "원래 고객사로 돌아오기");
+    return eq;
   });
 
 }

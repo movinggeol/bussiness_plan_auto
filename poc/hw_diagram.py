@@ -135,6 +135,40 @@ def _locations(groups: list[dict]) -> list[str]:
     return out
 
 
+# 사진·명칭·설명을 개별 요소로 두는 상자. 상위 시스템(upper, 망 장비 device)은 두 번 누르면 이름·사진 창을 열므로 넣지 않는다
+PART_KINDS = ("collector", "target", "input", "office", "plc")
+PART_LABELS = {"pic": "사진", "name": "명칭", "text": "설명"}
+
+
+def part_boxes(b: dict) -> dict[str, list[float]]:
+    """상자 안 개별 요소의 자리 {"pic"|"name"|"text": [x0, y0, x1, y1]} (상자 자리 기준, 요소의 위치 조정 전).
+    그림(paint), PPT(diagram_ppt.add_hw_slide), 화면 손잡이(geometry_for_screen)가 같은 자리를 쓴다. 설명은 데이터 항목이 있을 때만."""
+    x0, y0, x1, y1 = b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]
+    k, lines = b["kind"], b.get("lines") or []
+    if k == "collector":
+        pw = (x1 - x0) * 0.36
+        ly = y0 + 54 + max(0, (y1 - y0 - 66 - len(lines) * 30) / 2)
+        out = {"name": [x0, y0 + 6, x1, y0 + 46], "pic": [x0 + 12, y0 + 54, x0 + 12 + pw, y1 - 12]}
+        if lines:
+            out["text"] = [x0 + pw + 20, ly, x1 - 10, ly + len(lines) * 30]
+        return out
+    if k == "target":
+        return {"name": [x0, y0 + 6, x1, y0 + 46], "pic": [x0 + 12, y0 + 52, x1 - 12, y1 - 12]}
+    if k == "input":
+        ph = max(40, min(140, (y1 - y0) - 66 - len(lines) * 30))      # 그림 칸: 이름·데이터 줄을 뺀 높이
+        out = {"pic": [x0 + 14, y0 + 10, x1 - 14, y0 + 10 + ph], "name": [x0, y0 + 14 + ph, x1, y0 + 50 + ph]}
+        if lines:
+            out["text"] = [x0 + 6, y0 + 56 + ph, x1 - 6, y0 + 56 + ph + len(lines) * 30]
+        return out
+    if k == "office":
+        return {"pic": [x0 + 20, y0 + 8, x1 - 20, y1 - 46], "name": [x0, y1 - 44, x1, y1 - 6]}
+    if k == "device":
+        return {"name": [x0, y0, x1, y0 + 40], "pic": [x0 + 10, y0 + 44, x1 - 10, y1 - 6]}
+    if k == "plc":
+        return {"name": [x0 + 4, (y0 + y1) / 2 - 18, x0 + 76, (y0 + y1) / 2 + 18], "pic": [x0 + 80, y0 + 6, x1 - 6, y1 - 6]}
+    return {}
+
+
 def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | None = None) -> dict:
     """상자와 선의 좌표(너비 W 단위). {"w", "h", "boxes": [상자], "lines": [선], "labels": [글자], "unused": [쓰지 않은 위치 기록]}
 
@@ -426,7 +460,8 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             name=(e.name if e else ref), color=(_kind(prj, ref) if e else None))
         oy += h + 34
 
-    # 위치 조정: 틀을 옮기면 그 틀의 상자(frame)가 함께 옮겨진다
+    # 위치 조정: 틀을 옮기면 그 틀의 상자(frame)가 함께 옮겨진다. 상자 안의 사진·명칭·설명은 개별 요소로, 상자를 따라가고
+    # 저마다 더 옮길 수 있다(식별자 "<상자>#pic|name|text", 2026-11-24 사용자 요청)
     offsets = offsets or {}
     known = {b["id"] for b in boxes}
     for b in boxes:
@@ -439,6 +474,14 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             dx, dy = dx + fr["dx"], dy + fr["dy"]
         b["x"] += dx
         b["y"] += dy
+        if b["kind"] in PART_KINDS:
+            b["parts"] = part_boxes(b)
+            for key, r in b["parts"].items():
+                pid = f"{b['id']}#{key}"
+                known.add(pid)
+                o = offsets.get(pid)
+                if o:
+                    b["parts"][key] = [r[0] + o["dx"], r[1] + o["dy"], r[2] + o["dx"], r[3] + o["dy"]]
     unused = [k for k in offsets if k not in known]
 
     # 선
@@ -477,15 +520,14 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         if later:
             lines_out.append({"pts": [(xc, bus_y), (xc, row_buses[later[-1]])], "color": trunk, "dash": True})
         if col.get("upper_link") and ex is not None:
-            labels.append({"x": ex, "y": bus_y, "text": col["upper_link"], "color": NET, "boxed": True})
+            labels.append({"x": ex + 18, "y": bus_y, "text": col["upper_link"], "color": NET, "boxed": True, "align": "left"})
         for r in range(len(rows)):
             for g, h in heads[r]:
                 hx, hy = bc(h, "top")
                 hy0 = hy - WRAP_PAD if h.get("wrapped") else hy     # 묶음 상자가 있으면 그 위쪽에 닿는다
                 lines_out.append({"pts": _orth((hx, row_buses[r]), (hx, hy0)), "color": kc(g["kind"]), "dash": True,
                                   "dot": (hx, row_buses[r])})
-                if g["link"] == "무선":
-                    labels.append({"x": hx + 14, "y": row_buses[r] + 22, "text": "무선", "color": kc(g["kind"])})
+                # 무선은 글자로 적지 않는다(2026-11-24 사용자 요청). 연결 방식은 데이터 수집 구성에 남는다
         for g in chains:
             gid = g["id"]
             prev = get[f"group:{gid}/collector"]
@@ -544,7 +586,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         if src is not None:
             lines_out.append({"pts": [(src["x"] + src["w"], ly), (bus_x, ly)], "color": NET, "dash": True})
             if col.get("office_link"):
-                labels.append({"x": (src["x"] + src["w"] + bus_x) / 2, "y": ly - 34, "text": col["office_link"], "color": NET, "boxed": True})
+                labels.append({"x": (src["x"] + src["w"] + bus_x) / 2, "y": ly, "text": col["office_link"], "color": NET, "boxed": True})
         ends = [ly] + [b["y"] + b["h"] / 2 for b in offs] + tcp_ys
         lines_out.append({"pts": [(bus_x, min(ends)), (bus_x, max(ends))], "color": NET, "dash": True})
         for b in offs:
@@ -599,6 +641,13 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
     for b in geo["boxes"]:
         x0, y0, x1, y1 = b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]
         k = b["kind"]
+        pt = b.get("parts") or part_boxes(b)                    # 사진·명칭·설명의 자리(개별 요소, 옮긴 거리 반영)
+
+        def text_lines(rect, lines, font=f_data):
+            ly = rect[1]
+            for t in lines:
+                _center_text(d, (rect[0], ly, rect[2], ly + 30), t, font, INK)
+                ly += 30
         if k == "legend":
             d.rectangle([x0, y0, x1, y1], fill="#FFFFFF", outline="#A6A6A6", width=2)
             x = x0 + 18
@@ -615,27 +664,24 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                 _center_text(d, (x0, y0, x1, y1), b["name"], f_box, INK)
         elif k == "device":
             d.rectangle([x0, y0, x1, y1], fill="#FFFFFF")
-            _center_text(d, (x0, y0, x1, y0 + 40), b["name"], f_name, INK)
-            _paste_fit(im, b["pic"], [x0 + 10, y0 + 44, x1 - 10, y1 - 6])
+            _center_text(d, pt["name"], b["name"], f_name, INK)
+            _paste_fit(im, b["pic"], pt["pic"])
         elif k == "collector":
             d.rectangle([x0, y0, x1, y1], fill="#FFFFFF")
             if b.get("wrapped"):                                # 묶음 상자 안: 회색 점선(색은 묶음 상자가 나타낸다)
                 _dashed_rect(d, [x0, y0, x1, y1], FRAME, 3, 8)
             else:
                 _dashed_rect(d, [x0, y0, x1, y1], kc(b["color"]), lw, dash)
-            _center_text(d, (x0, y0 + 6, x1, y0 + 46), display_name(prj, b["ref"]), f_name, INK)
-            pw = (x1 - x0) * 0.36
-            _paste_fit(im, _pic(prj, col, b["ref"]), [x0 + 12, y0 + 54, x0 + 12 + pw, y1 - 12])
-            ly = y0 + 54 + max(0, (y1 - y0 - 66 - len(b["lines"]) * 30) / 2)
-            for t in b["lines"]:
-                _center_text(d, (x0 + pw + 20, ly, x1 - 10, ly + 30), t, f_data, INK)
-                ly += 30
+            _center_text(d, pt["name"], display_name(prj, b["ref"]) + qty_mark(prj, b, geo["boxes"]), f_name, INK)
+            _paste_fit(im, _pic(prj, col, b["ref"]), pt["pic"])
+            if "text" in pt:
+                text_lines(pt["text"], b["lines"])
         elif k == "plc":
             d.rectangle([x0, y0, x1, y1], fill="#FFFFFF")
             pic = _pic(prj, col, "PLC")
             if pic is not None:
-                d.text((x0 + 4, (y0 + y1) / 2 - 18), "PLC", font=f_name, fill=INK)
-                _paste_fit(im, pic, [x0 + 80, y0 + 6, x1 - 6, y1 - 6])
+                d.text((pt["name"][0], pt["name"][1]), "PLC", font=f_name, fill=INK)
+                _paste_fit(im, pic, pt["pic"])
             else:
                 d.rectangle([x0, y0, x1, y1], fill="#F2F2F2", outline=FRAME, width=lw)
                 _center_text(d, (x0, y0, x1, y1), "PLC", f_box, INK)
@@ -644,28 +690,25 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                 d.rectangle([x0, y0, x1, y1], fill="#FFFFFF")
                 _dashed_rect(d, [x0, y0, x1, y1], kc(b["color"]), lw, dash)
             e = _any(prj, b["ref"])
-            name = (e.name if e else b["ref"]) + (_qty_suffix(e) if k == "target" else "")
+            name = (e.name if e else b["ref"]) + (_qty_suffix(e) if k == "target" else qty_mark(prj, b, geo["boxes"]))
             pic = _pic(prj, col, b["ref"])
             if k == "target":
-                _center_text(d, (x0, y0 + 6, x1, y0 + 46), name, f_name, INK)
+                _center_text(d, pt["name"], name, f_name, INK)
                 if pic is not None:
-                    _paste_fit(im, pic, [x0 + 12, y0 + 52, x1 - 12, y1 - 12])
+                    _paste_fit(im, pic, pt["pic"])
             elif k == "office":
                 if pic is not None:
-                    _paste_fit(im, pic, [x0 + 20, y0 + 8, x1 - 20, y1 - 46])
-                    _center_text(d, (x0, y1 - 44, x1, y1 - 6), name, f_name, INK)
+                    _paste_fit(im, pic, pt["pic"])
+                    _center_text(d, pt["name"], name, f_name, INK)
                 else:
                     _center_text(d, (x0, y0, x1, y1), name, f_name, INK)
             else:
-                ph = max(40, min(140, (y1 - y0) - 66 - len(b["lines"]) * 30))   # 그림 칸: 이름·데이터 줄을 뺀 높이
                 if pic is not None:
-                    _paste_fit(im, pic, [x0 + 14, y0 + 10, x1 - 14, y0 + 10 + ph])
+                    _paste_fit(im, pic, pt["pic"])
                 title = b.get("title")
-                _center_text(d, (x0, y0 + 14 + ph, x1, y0 + 50 + ph), name + (f" ({title})" if title else ""), f_name, INK)
-                ly = y0 + 56 + ph
-                for t in b["lines"]:
-                    _center_text(d, (x0 + 6, ly, x1 - 6, ly + 30), t, f_data, INK)
-                    ly += 30
+                _center_text(d, pt["name"], name + (f" ({title})" if title else ""), f_name, INK)
+                if "text" in pt:
+                    text_lines(pt["text"], b["lines"])
         elif k == "phead":                                      # 공정 열의 공정명 띠(선이 지나가도 글자가 보이게 상자 차례에 그린다)
             d.rectangle([x0, y0, x1, y1], fill=_tint(new_hex))
             _center_text(d, (x0, y0, x1, y1), b["name"], f_box, INK)
@@ -680,14 +723,43 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
             for t in b["lines"]:
                 _center_text(d, (x0 + 8, ly, x1 - 8, ly + 30), t, f_data, INK)
                 ly += 30
+    f_link = _font(FONT_B, 28)
     for lb in geo["labels"]:
         tw = d.textlength(lb["text"], font=f_small)
-        if lb.get("boxed"):
-            bx = [lb["x"] - tw / 2 - 12, lb["y"] - 20, lb["x"] + tw / 2 + 12, lb["y"] + 20]
-            d.rounded_rectangle(bx, radius=16, fill=_tint(NET, 0.85), outline=NET, width=2)
-            _center_text(d, bx, lb["text"], f_small, NET)
+        if lb.get("boxed"):                                     # 통신 표기: 선 바로 위의 둥근 띠(2026-11-24 사용자 첨부 예시)
+            bx = link_pill(lb, d.textlength(lb["text"], font=f_link))
+            d.rounded_rectangle(bx, radius=(bx[3] - bx[1]) / 2, fill=link_fill(lb["text"]))
+            _center_text(d, bx, lb["text"], f_link, INK)
         else:
             d.text((lb["x"], lb["y"]), lb["text"], font=f_small, fill=lb["color"])
+
+
+def qty_mark(prj: Project, b: dict, boxes: list[dict]) -> str:
+    """집계 장치·입력 장치·사무실 기기 이름 뒤의 수량(" x2", 2026-11-24 사용자 요청). 그 설비가 그림에 상자 하나로만 나올 때만 붙인다
+    (같은 집계 장치가 그룹마다 한 대씩 나뉘어 그려지면 상자마다 전체 수량을 붙이면 틀린다). 기준정보에 없는 기기는 붙이지 않는다."""
+    from diagrams import _qty_suffix
+    ref = b.get("ref")
+    if not ref or sum(1 for x in boxes if x.get("ref") == ref and x["kind"] in ("collector", "input", "office", "target")) != 1:
+        return ""
+    e = _any(prj, ref)
+    return _qty_suffix(e) if e is not None and hasattr(e, "new_total") else ""
+
+
+LINK_FILLS = (("OPC", "#F4B6C2"), ("TCP", "#9DC3E6"))     # 통신 표기 띠의 색(분홍·하늘색, 사용자 첨부 예시). 그 밖의 표기는 옅은 보라
+LINK_FILL_OTHER = "#D9D2E9"
+
+
+def link_fill(text: str) -> str:
+    key = text.upper().replace(" ", "")
+    return next((c for k, c in LINK_FILLS if k in key), LINK_FILL_OTHER)
+
+
+def link_pill(lb: dict, text_w: float) -> list[float]:
+    """통신 표기 띠의 자리 [x0, y0, x1, y1]. (x, y)는 선 위의 점이고 띠는 그 바로 위에 놓인다(선을 가리지 않는다).
+    align 이 left 면 x 에서 오른쪽으로, 아니면 x 를 가운데로 둔다. 그림(paint)과 PPT 가 같은 자리를 쓴다."""
+    w, h = text_w + 40, 44
+    x0 = lb["x"] if lb.get("align") == "left" else lb["x"] - w / 2
+    return [x0, lb["y"] - 8 - h, x0 + w, lb["y"] - 8]
 
 
 def render(prj: Project, col: dict, color: str | None = None, width: int = W, stretch: float = 1.0,
@@ -713,4 +785,8 @@ def geometry_for_screen(prj: Project, col: dict) -> dict:
             label = display_name(prj, b["ref"]) + "(집계)"
         out.append({"id": b["id"], "kind": b["kind"], "x": round(b["x"], 1), "y": round(b["y"], 1), "w": round(b["w"], 1),
                     "h": round(b["h"], 1), "label": label, "offset": offsets.get(b["id"])})
+        for key, (x0, y0, x1, y1) in (b.get("parts") or {}).items():    # 개별 요소(사진·명칭·설명): 상자 다음에 두어 위에 겹친다
+            pid = f"{b['id']}#{key}"
+            out.append({"id": pid, "kind": "part", "parent": b["id"], "x": round(x0, 1), "y": round(y0, 1), "w": round(x1 - x0, 1),
+                        "h": round(y1 - y0, 1), "label": f"{label} {PART_LABELS[key]}", "offset": offsets.get(pid)})
     return {"w": geo["w"], "h": round(geo["h"]), "boxes": out, "unused": geo["unused"]}

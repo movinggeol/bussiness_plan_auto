@@ -38,9 +38,10 @@ from legend import LEGEND_DEFAULTS, detect_legend_style, find_legend_picture, in
 from workspace import (WorkspaceError, add_drawing, add_plan, companies, convert_plan, create_company, delete_drawing,
                        delete_plan, find_drawing, find_plan, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
                        rename_drawing, save_drawing_image, update_company, update_plan)
-from master_edit import (MasterError, add_equipment, collect_images, delete_equipment, external_images, group_choices,
-                         is_manual, list_backups, list_removed, restore_backup, restore_equipment, save_master,
-                         set_equipment_image, set_legend, update_equipment)
+from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, catalog_file, collect_images, delete_equipment,
+                         external_images, group_choices, is_manual, list_backups, list_quotes, list_removed, rebuild_master,
+                         remove_quote, restore_backup, restore_equipment, save_master, set_equipment_image, set_legend,
+                         set_quote_sheet, update_equipment)
 
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
@@ -437,6 +438,40 @@ class App:
             return {"ok": False, "errors": [str(e)]}
         return {"ok": False, "errors": ["없는 주소입니다"]}
 
+    # ---- 견적서와 기준정보 다시 만들기(docs/web_only.md 4장, master_edit)
+    def quotes(self) -> dict:
+        try:
+            return {"ok": True, "quotes": list_quotes(self.dir), "catalog": str(catalog_file())}
+        except MasterError as e:
+            return {"ok": False, "errors": [str(e)]}
+
+    def quote_action(self, action: str, file: str = "", data: dict | None = None, body: bytes = b"", replace: bool = False) -> dict:
+        """견적서 올리기(add)·시트 바꾸기(sheet)·목록에서 빼기(remove). 같은 이름이 있으면 exists 를 붙여 돌려준다."""
+        try:
+            if action == "add":
+                r = add_quote(self.dir, file, body, replace)
+            elif action == "sheet":
+                r = set_quote_sheet(self.dir, file, str((data or {}).get("sheet", "")))
+            elif action == "remove":
+                r = remove_quote(self.dir, file)
+            else:
+                return {"ok": False, "errors": ["없는 주소입니다"]}
+        except QuoteExists as e:
+            return {"ok": False, "exists": True, "errors": [str(e)]}
+        except MasterError as e:
+            return {"ok": False, "errors": [str(e)]}
+        self._quote_qty = None                     # 견적 수량을 다시 읽게 한다
+        return {"ok": True, **(r or {})}
+
+    def rebuild_master(self, apply: bool) -> dict:
+        try:
+            r = rebuild_master(self.dir, apply)
+        except MasterError as e:
+            return {"ok": False, "errors": [str(e)]}
+        if r["applied"]:
+            self._quote_qty, self._check = None, {}    # 기준정보가 바뀌었으므로 견적 수량과 도구 대조를 다시 만든다
+        return {"ok": True, **r}
+
     # ---- 문서 반영: 오래 걸릴 수 있어 따로 돌리고, 화면이 진행 상태를 물어본다
     def sync_plan(self, doc: str) -> dict:
         """문서 반영 창의 항목 목록(sync_plan.plan). doc: 사업계획서 버전 id."""
@@ -784,6 +819,8 @@ def make_handler(studio: Studio):
                     self._json(app.quote_quantities())
                 elif path == "/api/manage":
                     self._json(app.manage())
+                elif path == "/api/quotes":               # 등록한 견적서 목록과 설비규격 위치
+                    self._json(app.quotes())
                 elif path == "/api/sync":
                     self._json(app.sync_status())
                 elif path == "/api/sync/plan":           # 반영할 항목(바뀐 항목 미리 고름, 처음 바꾸는 그림)
@@ -913,6 +950,13 @@ def make_handler(studio: Studio):
                                               [str(x) for x in only] if isinstance(only, list) else None))
                 elif path.startswith("/api/manage/"):
                     self._json(app.manage_action(path[len("/api/manage/"):], json.loads(body.decode("utf-8")) if body else {}))
+                elif path == "/api/quotes":                # 견적서 올리기(X-Replace: 1 이면 같은 이름을 바꿔 쓴다)
+                    self._json(app.quote_action("add", header("X-Filename"), body=body, replace=header("X-Replace") == "1"))
+                elif path.startswith("/api/quotes/"):      # /api/quotes/<파일>/sheet {sheet}, /api/quotes/<파일>/remove
+                    file, _, action = unquote(path)[len("/api/quotes/"):].rpartition("/")
+                    self._json(app.quote_action(action, file, data))
+                elif path == "/api/master/rebuild":        # {"apply": false} 바뀔 내용만, true 면 다시 만들어 저장
+                    self._json(app.rebuild_master(bool(data.get("apply"))))
                 elif path == "/api/equipment":
                     self._json(app.edit_equipment("add", None, json.loads(body.decode("utf-8"))))
                 elif path.startswith("/api/equipment/"):

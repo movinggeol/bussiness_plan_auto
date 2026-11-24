@@ -49,6 +49,11 @@
   #hwSvg .hb { fill:transparent; stroke:transparent; cursor:move; }
   #hwSvg .hb:hover { stroke:#9aa0aa; stroke-dasharray:8 6; }
   #hwSvg .hb.on { stroke:#2e75b6; stroke-width:4; stroke-dasharray:12 6; fill:rgba(46,117,182,0.06); }
+  #hwSvg .hb.part:hover { stroke:#2e75b6; stroke-dasharray:4 4; }
+  #hwSvg .hi { fill:transparent; stroke:transparent; cursor:move; }
+  #hwSvg .hi:hover, #hwSvg .hi.drag { stroke:#2e75b6; stroke-width:3; stroke-dasharray:8 5; }
+  #hwSvg .hi.seg { fill:none; stroke-width:20; stroke:transparent; }
+  #hwSvg .hi.seg:hover, #hwSvg .hi.seg.drag { stroke:rgba(46,117,182,0.35); stroke-dasharray:none; }
   #hwEmpty { padding:24px; color:var(--sub); }
   #wsBox h2 { display:flex; align-items:center; justify-content:space-between; padding:5px 12px; }
   #wsBox h2 button, #wsBox h2 label.btn { height:26px; padding:0 10px; font-size:13px; font-weight:normal; }
@@ -243,6 +248,19 @@
   .cgrid textarea { height:130px; padding:6px; resize:vertical; }
   .cgrid .ticks { display:flex; flex-wrap:wrap; gap:4px 14px; }
   .cgrid .ticks label { display:inline-flex; align-items:center; gap:4px; font-size:13px; }
+  /* 선택 상자 + 직접 입력(combo), 골라서 더하는 목록(chips), 라인 묶음 편집(2026-11-24 사용자 요청) */
+  .cgrid .combo { display:flex; gap:6px; }
+  .cgrid .combo select { width:auto; min-width:140px; flex:0 0 auto; }
+  .cgrid .chips { display:flex; flex-wrap:wrap; align-items:center; gap:4px 6px; }
+  .cgrid .chips .tag { display:inline-flex; align-items:center; gap:2px; padding:1px 4px 1px 8px; border:1px solid var(--line); border-radius:12px; font-size:13px; background:#f4f6fa; }
+  .cgrid .chips .tag { flex:0 0 auto; }
+  .cgrid .chips .tag button { border:0; background:none; padding:0 4px; height:20px; min-width:0; width:auto; cursor:pointer; color:#6b7280; }
+  .cgrid .chips select, .cgrid .chips input { width:auto; min-width:120px; }
+  #colLines .lrow { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; padding:4px 0; border-bottom:1px solid #eceef2; }
+  #colLines .lrow input[type=text] { width:200px; }
+  #colLines .lrow label { display:inline-flex; align-items:center; gap:4px; font-size:13px; }
+  #colLines .lrow input[type=checkbox] { width:auto; height:auto; }
+  #colLines .hint { font-size:12px; color:var(--sub); margin:2px 0 6px; }
   .cgrid .ticks input { width:auto; height:auto; }
   #colForm { border:1px solid var(--line); border-radius:6px; padding:10px; margin:8px 0; background:#fafbfc; }
   #colForm .foot { padding:8px 0 0; border-top:0; }
@@ -272,7 +290,7 @@
       <ul id="planList" class="rows2"></ul>
       <h2 data-fold="drList"><span class="fold" role="button" tabindex="0" title="목록을 접거나 폅니다">도면 (2.3)<span class="cnt"></span></span> <button id="drAdd" title="도면을 추가합니다">추가</button></h2>
       <ul id="drList" class="rows2"></ul>
-      <h2>HW 구성도 (2.1)</h2>
+      <h2 data-fold="hwList"><span class="fold" role="button" tabindex="0" title="목록을 접거나 폅니다">HW 구성도 (2.1)<span class="cnt"></span></span></h2>
       <ul id="hwList" class="rows2"></ul>
     </div>
     <input id="file" type="file" accept=".png,.jpg,.jpeg,.pdf" hidden>
@@ -327,7 +345,7 @@
   </section>
   <div id="side">
     <section id="listBox">
-      <h2>설비 목록 <span><button id="lgBtn" title="번호 순서와 범례 모양을 정합니다">범례</button> <button id="eqAdd" title="기준정보에 설비를 추가합니다">설비 추가</button></span></h2>
+      <h2>설비 목록 <span><button id="lgBtn" title="번호 순서와 범례 모양을 정합니다">범례</button> <button id="eqAdd" title="기준정보에 설비를 추가합니다">설비 추가</button> <button id="qtBtn" title="견적서를 올리고 기준정보를 다시 만듭니다">견적서</button></span></h2>
       <div id="eqList"></div>
       <div class="hint">표를 누르고 도면을 누르면 놓입니다. 숫자는 배치/기준정보 수량입니다.</div>
     </section>
@@ -375,7 +393,7 @@
       </div>
       <div class="lgpics">
         <figure><figcaption>미리 보기</figcaption><img id="lgPreview" alt="범례 미리 보기"></figure>
-        <figure><figcaption>문서의 범례 <select id="lgPlan" title="범례를 볼 사업계획서 버전"></select><button id="lgTake" title="문서 범례의 색·단 수를 가져옵니다">모양 가져오기</button></figcaption><img id="lgDoc" alt="문서의 범례"></figure>
+        <figure><figcaption>문서의 범례 <select id="lgPlan" title="범례를 볼 사업계획서 버전"></select><button id="lgTake" title="문서 범례의 표 모양·색을 가져옵니다">모양 가져오기</button></figcaption><img id="lgDoc" alt="문서의 범례"></figure>
       </div>
     </div>
   </div>
@@ -486,6 +504,27 @@
   </div>
   <div class="foot"><span id="manageMsg"></span><button id="manageClose">닫기</button></div>
 </dialog>
+<dialog id="upDlg">
+  <h2>상위 시스템</h2>
+  <div class="qbody">
+    <div class="cgrid">
+      <label for="upName">명칭</label><input id="upName" maxlength="60">
+      <label>사진</label><div class="row"><img id="upPic" alt="" style="max-height:72px;max-width:180px"><label class="btn" title="PNG·JPG 사진을 고릅니다">사진 고르기<input id="upFile" type="file" accept=".png,.jpg,.jpeg" hidden></label></div>
+    </div>
+  </div>
+  <div class="foot"><span id="upMsg" class="msgtxt"></span><button id="upOk" class="primary">저장</button><button id="upClose">닫기</button></div>
+</dialog>
+<dialog id="quoteDlg">
+  <h2>견적서</h2>
+  <div class="qbody">
+    <p class="sub">견적서를 고친 뒤 기준정보를 다시 만들면 명칭·모델명·단가·규격이 바뀝니다. 수량·그림은 그대로 둡니다.</p>
+    <ul id="qtList" class="msg rows"></ul>
+    <div class="row"><label class="btn" id="qtUp" title="H/W 견적서(엑셀)를 올립니다">견적서 올리기<input id="qtFile" type="file" accept=".xlsx,.xlsm" hidden></label></div>
+    <h3 id="qtHead" hidden></h3>
+    <ul id="qtPreview" class="msg" hidden></ul>
+  </div>
+  <div class="foot"><span id="qtMsg" class="msgtxt"></span><button id="qtCheck" title="바뀔 내용을 먼저 보여 줍니다">기준정보 다시 만들기</button><button id="qtApply" class="primary" disabled>적용</button><button id="qtClose">닫기</button></div>
+</dialog>
 <dialog id="colDlg">
   <h2>데이터 수집 구성</h2>
   <div class="qbody">
@@ -496,7 +535,7 @@
       <label>사무실 기기</label><div class="ticks" id="colOffice"></div>
       <label for="colOfficeFree">그 밖의 기기</label><input id="colOfficeFree" maxlength="300" placeholder="기준정보에 없는 기기, 쉼표로 구분 (예: PC - 생산량, Mobile)">
       <label for="colOfficeLink">사무실 선 표기</label><input id="colOfficeLink" maxlength="60" placeholder="예: TCP-IP">
-      <label for="colLines">라인 묶음</label><textarea id="colLines" placeholder="한 줄에 라인 하나: 이름: 그룹, 그룹 (예: 두부라인_제조실: g1, g2)"></textarea>
+      <label>라인 묶음</label><div><div id="colLines"></div><button id="colLineAdd" title="수집 그룹 여럿을 한 라인으로 묶습니다">라인 추가</button></div>
       <label for="colColumns">HW 구성도 열</label><select id="colColumns" title="2.1 HW 구성도의 열을 나누는 기준"><option value="group">수집 그룹별</option><option value="process">공정별(같은 공정을 한 열에)</option></select>
     </div>
     <h3>수집 그룹</h3>
@@ -2461,6 +2500,80 @@ async function openManage() {
 $("manageBtn").addEventListener("click", openManage);
 $("manageClose").addEventListener("click", () => $("manageDlg").close());
 
+// 견적서 창: 올리기, 읽을 시트, 목록에서 빼기, 견적서로 기준정보 다시 만들기(바뀔 내용을 먼저 보이고 '적용'으로 저장). docs/web_only.md 4장
+function quoteReset() { $("qtHead").hidden = $("qtPreview").hidden = true; $("qtApply").disabled = true; }
+async function loadQuotes() {
+  const r = await api("/api/quotes", undefined, true), ul = $("qtList");
+  ul.innerHTML = "";
+  if (!r.ok) { $("qtMsg").textContent = errorText(r); return; }
+  if (!r.quotes.length) emptyRow(ul, "등록한 견적서가 없습니다.");
+  for (const q of r.quotes) {
+    const li = rowItem(ul, false, q.file, q.error || "시트 " + q.sheet + " · 품목 " + q.items + "개 · " + q.modified);
+    rowActs(li, [["빼기", "목록에서 뺍니다(파일은 둡니다)", async () => {
+      if (!confirm('"' + q.file + '" 견적서를 목록에서 뺍니다. 기준정보는 다시 만들 때 바뀝니다. 계속하시겠습니까?')) return;
+      const x = await postJson("/api/quotes/" + encodeURIComponent(q.file) + "/remove");
+      $("qtMsg").textContent = x.ok ? "목록에서 뺐습니다." : errorText(x);
+      quoteReset(); loadQuotes();
+    }]]);
+    if (q.sheets.length > 1) {                    // 같은 양식의 시트가 여럿(비교견적 등)이면 읽을 시트를 고른다
+      const sel = document.createElement("select");
+      sel.title = "읽을 시트";
+      for (const s of q.sheets) sel.add(new Option(s.sheet + " (" + s.items + "개)", s.sheet));
+      sel.value = q.sheet;
+      sel.addEventListener("change", async () => {
+        const x = await postJson("/api/quotes/" + encodeURIComponent(q.file) + "/sheet", { sheet: sel.value });
+        $("qtMsg").textContent = x.ok ? "읽을 시트를 바꿨습니다." : errorText(x);
+        quoteReset(); loadQuotes();
+      });
+      li.querySelector(".acts").prepend(sel);
+    }
+  }
+}
+async function uploadQuote(f, replace) {
+  const big = tooBig(f);
+  if (big) { $("qtMsg").textContent = big; return; }
+  $("qtMsg").textContent = "올리는 중입니다.";
+  const r = await api("/api/quotes", { method: "POST", body: f,
+    headers: { "X-Filename": encodeURIComponent(f.name), "X-Replace": replace ? "1" : "0" } }, true);
+  if (!r.ok && r.exists && !replace) {
+    if (confirm(errorText(r) + ". 바꿔 쓰시겠습니까? 이전 파일은 백업에 남깁니다.")) return uploadQuote(f, true);
+    $("qtMsg").textContent = "";
+    return;
+  }
+  $("qtMsg").textContent = r.ok ? "올렸습니다. '기준정보 다시 만들기'로 반영하십시오." : errorText(r);
+  quoteReset(); loadQuotes();
+}
+$("qtBtn").addEventListener("click", () => {
+  $("qtMsg").textContent = ""; quoteReset();
+  $("quoteDlg").showModal();
+  loadQuotes();
+});
+$("qtFile").addEventListener("change", () => { const f = $("qtFile").files[0]; $("qtFile").value = ""; if (f) uploadQuote(f, false); });
+$("qtCheck").addEventListener("click", async () => {
+  quoteReset();
+  $("qtMsg").textContent = "견적서와 설비규격을 읽는 중입니다.";
+  const r = await postJson("/api/master/rebuild", { apply: false });
+  if (!r.ok) { $("qtMsg").textContent = errorText(r); return; }
+  $("qtMsg").textContent = "";
+  const lines = r.changes.concat(r.notes);
+  if (r.dropped) lines.push("다시 만든 기준정보에 없는 설비의 도면 표시 " + r.dropped + "개를 지웁니다.");
+  $("qtHead").textContent = r.changes.length ? "바뀔 내용 " + r.changes.length + "건" : "바뀔 내용";
+  fillList($("qtPreview"), r.changes.length ? lines : ["바뀌는 것이 없습니다."].concat(r.notes), "");
+  $("qtHead").hidden = $("qtPreview").hidden = false;
+  $("qtApply").disabled = !r.changes.length;
+});
+$("qtApply").addEventListener("click", async () => {
+  if (!(await flushSave())) { $("qtMsg").textContent = OFFLINE; return; }
+  $("qtApply").disabled = true;
+  const r = await postJson("/api/master/rebuild", { apply: true });
+  if (!r.ok) { $("qtMsg").textContent = errorText(r); return; }
+  quoteReset();
+  await load(false);
+  $("qtMsg").textContent = r.applied ? "기준정보를 다시 만들었습니다. 이전 상태는 백업에 남겼습니다." : "바뀌는 것이 없습니다.";
+  if (r.applied) setStatus("견적서로 기준정보를 다시 만들었습니다");
+});
+$("qtClose").addEventListener("click", () => $("quoteDlg").close());
+
 // 데이터 수집 구성 창: 상위 시스템, 사무실 기기, 수집 그룹(집계 장치 1대 + 대상 설비 + 데이터 항목), 기준정보에 없는 설비의 그림.
 // 창 안에서는 백업(colEdit)을 고치고 "저장"을 눌러야 collection.json 에 저장한다. 설계는 docs/collection.md.
 let colEdit = null, cgIndex = null, picName = "";
@@ -2498,6 +2611,7 @@ function drawColGroups() {
     ul.lastChild.append(del);
   });
   if (!colEdit.groups.length) manageRow(ul, "수집 그룹이 없습니다. \"그룹 추가\"로 만듭니다.");
+  if (colEdit.lines) drawLines();                 // 그룹이 바뀌면 라인 묶음의 고를 수 있는 그룹도 바뀐다
 }
 function openGroupForm(i) {
   cgIndex = i;
@@ -2521,6 +2635,7 @@ function openGroupForm(i) {
   $("cgInputs").value = (g.inputs || []).map((x) => x.ref + (x.data.length ? ": " + x.data.join(", ") : "")).join("\n");
   $("cgManual").checked = g.manual; $("cgType").value = g.data_type; $("cgCycle").value = g.cycle;
   $("cgData").value = g.data.join("\n");
+  syncFields();
   $("cgMsg").textContent = "";
   $("colForm").hidden = false;
   $("colForm").scrollIntoView({ block: "nearest" });
@@ -2562,6 +2677,107 @@ function drawColPics() {
   }
   if (!S.free_names.length) manageRow(ul, "기준정보에 없는 대상 설비·사무실 기기가 없습니다. 새로 적은 명칭은 저장한 뒤 그림을 올릴 수 있습니다.");
 }
+// ---- 데이터 수집 구성 창의 입력 도우미(2026-11-24 사용자 요청: 선택 상자로 고르고, 그 밖의 값은 직접 입력) ----
+// 값은 지금처럼 각 입력 칸(id)이 갖는다(읽고 쓰는 코드는 그대로). combo: 앞에 선택 상자를 두고 '직접 입력…'일 때만 칸을 보인다.
+// chips: 쉼표 목록 칸을 숨기고 항목 단추(×로 빼기)와 '추가' 선택 상자로 고친다. syncFields()는 칸 값을 바꾼 뒤 화면을 맞춘다.
+const COMBO = { colUpperLink: ["OPC-UA", "TCP-IP"], colOfficeLink: ["TCP-IP", "OPC-UA"],
+  cgPort: ["", "RS485", "RS232C", "Ethernet", "Modbus RTU"], cgPortDown: ["", "RS232C", "RS485", "디지털 입출력", "아날로그(4~20mA)"],
+  cgType: ["", "수치 계측값", "범주형", "상태값", "이벤트"], cgCycle: ["", "1초", "10초", "1분", "5분", "측정 시", "LOT 단위", "작업 시"] };
+const CHIPS = { colUpper: ["AI Server", "MES", "Edge PC", "ERP", "클라우드"], colOfficeFree: ["PC - 생산량", "Mobile", "태블릿 PC", "키오스크"],
+  cgFree: [] };
+const OWN = "\u0001직접";
+function setupFields() {
+  for (const [id, opts] of Object.entries(COMBO)) {
+    const inp = $(id), sel = document.createElement("select"), wrap = document.createElement("div");
+    wrap.className = "combo"; sel.id = id + "Pick";
+    for (const o of opts) sel.add(new Option(o || "(없음)", o));
+    sel.add(new Option("직접 입력…", OWN));
+    inp.replaceWith(wrap); wrap.append(sel, inp);
+    const lb = document.querySelector(`label[for="${id}"]`);
+    if (lb) lb.htmlFor = sel.id;
+    sel.addEventListener("change", () => {
+      if (sel.value === OWN) { inp.hidden = false; inp.value = ""; inp.focus(); } else { inp.value = sel.value; inp.hidden = true; }
+    });
+  }
+  for (const [id, opts] of Object.entries(CHIPS)) {
+    const inp = $(id), wrap = document.createElement("div");
+    inp.hidden = true; wrap.className = "chips"; wrap.id = id + "Chips"; wrap.dataset.opts = JSON.stringify(opts);
+    inp.after(wrap);
+    const lb = document.querySelector(`label[for="${id}"]`);
+    if (lb) lb.removeAttribute("for");
+  }
+}
+function drawChips(id) {
+  const inp = $(id), wrap = $(id + "Chips"), list = splitList(inp.value), opts = JSON.parse(wrap.dataset.opts);
+  const put = (l) => { inp.value = l.join(", "); drawChips(id); };
+  wrap.innerHTML = "";
+  list.forEach((t, i) => {
+    const c = document.createElement("span"), x = document.createElement("button");
+    c.className = "tag"; c.textContent = t;
+    x.textContent = "×"; x.title = "뺍니다"; x.type = "button";
+    x.addEventListener("click", () => put(list.filter((_, j) => j !== i)));
+    c.append(x); wrap.append(c);
+  });
+  const sel = document.createElement("select"), own = document.createElement("input");
+  sel.add(new Option("추가…", ""));
+  for (const o of opts) if (!list.includes(o)) sel.add(new Option(o, o));
+  sel.add(new Option("직접 입력…", OWN));
+  own.type = "text"; own.hidden = true; own.maxLength = 60; own.placeholder = "적고 Enter";
+  sel.addEventListener("change", () => {
+    if (sel.value === OWN) { own.hidden = false; own.focus(); return; }
+    if (sel.value) put(list.concat(sel.value));
+  });
+  own.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter") return;
+    ev.preventDefault();
+    const v = own.value.trim().replace(/,/g, " ");
+    if (v && !list.includes(v)) put(list.concat(v)); else drawChips(id);
+  });
+  wrap.append(sel, own);
+}
+function syncFields() {
+  for (const [id, opts] of Object.entries(COMBO)) {
+    const inp = $(id), v = inp.value.trim(), hit = opts.includes(v);
+    $(id + "Pick").value = hit ? v : OWN;
+    inp.hidden = hit;
+  }
+  for (const id of Object.keys(CHIPS)) drawChips(id);
+}
+// 라인 묶음: 라인 이름과 그 라인에 넣을 수집 그룹(체크). 한 그룹은 한 라인에만 둔다.
+function drawLines() {
+  const box = $("colLines");
+  box.innerHTML = "";
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = "여러 수집 그룹을 한 생산 라인으로 묶으면 HW 구성도에서 라인 이름 띠 아래에 나란히 놓입니다.";
+  box.append(hint);
+  (colEdit.lines || []).forEach((ln, i) => {
+    const row = document.createElement("div"), name = document.createElement("input"), del = document.createElement("button");
+    row.className = "lrow";
+    name.type = "text"; name.value = ln.name; name.maxLength = 60; name.placeholder = "라인 이름 (예: 두부라인_제조실)";
+    name.addEventListener("input", () => { ln.name = name.value; });
+    row.append(name);
+    for (const g of colEdit.groups) {
+      const lb = document.createElement("label"), cb = document.createElement("input");
+      cb.type = "checkbox"; cb.checked = ln.groups.includes(g.id);
+      cb.addEventListener("change", () => {
+        for (const other of colEdit.lines) other.groups = other.groups.filter((x) => x !== g.id);
+        if (cb.checked) ln.groups.push(g.id);
+        ln.groups.sort((a, b) => colEdit.groups.findIndex((x) => x.id === a) - colEdit.groups.findIndex((x) => x.id === b));
+        drawLines();
+      });
+      lb.append(cb, " " + groupText(g));
+      row.append(lb);
+    }
+    if (!colEdit.groups.length) row.append("수집 그룹을 먼저 만드십시오.");
+    del.textContent = "삭제"; del.className = "danger"; del.title = "이 라인을 지웁니다"; del.type = "button";
+    del.addEventListener("click", () => { colEdit.lines.splice(i, 1); drawLines(); });
+    row.append(del);
+    box.append(row);
+  });
+}
+$("colLineAdd").addEventListener("click", () => { (colEdit.lines = colEdit.lines || []).push({ name: "", groups: [] }); drawLines(); });
+setupFields();
 function openCollection() {
   colEdit = JSON.parse(JSON.stringify(S.collection));
   delete colEdit.pictures; delete colEdit.headings;   // 창에서 고치지 않는 값은 보내지 않는다(서버가 파일의 값을 유지한다)
@@ -2570,7 +2786,9 @@ function openCollection() {
   $("colOfficeLink").value = colEdit.office_link;
   tickList($("colOffice"), colEdit.office.map(masterRef).filter(Boolean));
   $("colOfficeFree").value = colEdit.office.filter((t) => !masterRef(t)).join(", ");
-  $("colLines").value = (colEdit.lines || []).map((ln) => ln.name + ": " + ln.groups.join(", ")).join("\n");
+  colEdit.lines = colEdit.lines || [];
+  drawLines();
+  syncFields();
   $("colColumns").value = colEdit.columns === "process" ? "process" : "group";
   $("colForm").hidden = true;
   $("colMsg").textContent = "";
@@ -2594,7 +2812,7 @@ $("colImport").addEventListener("click", async () => {
       "개로 바꾸고 라인 묶음을 비웁니다. 저장하기 전에는 파일이 바뀌지 않습니다. 계속하시겠습니까?")) return;
   colEdit.groups = r.groups;
   colEdit.lines = [];
-  $("colLines").value = "";
+  drawLines();
   drawColGroups();
   $("colMsg").textContent = "수집 그룹 " + r.groups.length + "개를 가져왔습니다. 확인한 뒤 저장하십시오." +
     (r.notes.length ? " 알림 " + r.notes.length + "건: " + r.notes.join(" / ") : "");
@@ -2607,8 +2825,10 @@ $("colSave").addEventListener("click", async () => {
   colEdit.office_link = $("colOfficeLink").value.trim();
   colEdit.office = tickedIds($("colOffice")).concat(splitList($("colOfficeFree").value));
   colEdit.columns = $("colColumns").value;
-  colEdit.lines = $("colLines").value.split("\n").map((ln) => ln.trim()).filter(Boolean).map((ln) => {
-    const [name, rest] = ln.split(/:(.*)/s); return { name: name.trim(), groups: splitList(rest || "") }; });
+  const ids = new Set(colEdit.groups.map((g) => g.id));
+  colEdit.lines = (colEdit.lines || []).map((ln) => ({ name: ln.name.trim(), groups: ln.groups.filter((id) => ids.has(id)) }))
+    .filter((ln) => ln.name || ln.groups.length);
+  if (colEdit.lines.some((ln) => !ln.name)) { $("colMsg").textContent = "라인 이름을 적으십시오."; return; }
   if (!(await flushSave())) { $("colMsg").textContent = OFFLINE; return; }
   const data = await api("/api/collection", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(colEdit) }, true);
   if (!data.ok) { $("colMsg").textContent = errorText(data); return; }
@@ -2730,7 +2950,8 @@ $("lgTake").addEventListener("click", () => {
   if (!Object.keys(st).length) { $("lgMsg").textContent = "문서 범례에서 모양을 읽지 못했습니다."; return; }
   Object.assign(lgEdit.legend, st);
   drawLegendForm(); previewLegend();
-  $("lgMsg").textContent = "문서 범례의 " + (st.header ? "머리줄 색과 " : "") + "단 수를 가져왔습니다. 번호 원 색은 직접 고르십시오.";
+  $("lgMsg").textContent = st.frame ? "문서 범례의 표 모양과 색을 가져왔습니다. 번호 원은 신규·기존 장비 색으로 그립니다(빨간색 금지)."
+    : "문서 범례의 " + (st.header ? "머리줄 색과 " : "") + "단 수를 가져왔습니다. 번호 원 색은 직접 고르십시오.";
 });
 $("lgReset").addEventListener("click", () => { lgEdit.legend = { ...S.legend_defaults }; drawLegendForm(); previewLegend(); });
 $("lgClose").addEventListener("click", () => $("legendDlg").close());
@@ -2840,13 +3061,14 @@ fileDrop($("planDlg"), $("planFile").accept, (f) => { pickFile($("planFile"), f)
 fileDrop($("drDlg"), $("drFile").accept, (f) => { pickFile($("drFile"), f); $("drMsg").textContent = ""; },
   (m) => { $("drMsg").textContent = m; }, () => !drEdit);
 fileDrop($("eqDlg"), $("eqFile").accept, (f) => pickFile($("eqFile"), f, true), (m) => { $("eqMsg").textContent = m; }, () => !!eqEdit);
+fileDrop($("quoteDlg"), $("qtFile").accept, (f) => pickFile($("qtFile"), f, true), (m) => { $("qtMsg").textContent = m; });
 // 왼쪽 패널: 사업계획서 목록에 문서를, 도면 목록에 그림을 놓으면 등록·추가 창을 그 파일을 고른 채로 연다.
 for (const z of [document.querySelector('#wsBox h2[data-fold="planList"]'), $("planList")])
   fileDrop(z, $("planFile").accept, (f) => { openPlan(null); pickFile($("planFile"), f); }, badStatus, () => !!S);
 for (const z of [document.querySelector('#wsBox h2[data-fold="drList"]'), $("drList")])
   fileDrop(z, $("drFile").accept, (f) => { openDrawing(null); pickFile($("drFile"), f); }, badStatus, () => !!S);
 
-// 접고 펴기: 고객사·사업계획서·도면 머리글을 누르면 목록을 접는다. 접은 상태는 이 브라우저에만 기억한다.
+// 접고 펴기: 고객사·사업계획서·도면·HW 구성도 머리글을 누르면 목록을 접는다(항목이 하나여도 접는다, 2026-11-24 사용자 요청). 접은 상태는 이 브라우저에만 기억한다.
 // 머리글의 등록·추가 단추를 누르면 접힌 목록을 편다(새로 만든 것이 보이도록).
 const FOLD_KEY = "bpa.fold";
 function foldSaved() { try { return JSON.parse(localStorage.getItem(FOLD_KEY)) || {}; } catch (e) { return {}; } }
@@ -2859,7 +3081,7 @@ function setFold(h, folded) {
   try { localStorage.setItem(FOLD_KEY, JSON.stringify(all)); } catch (e) { /* 기억하지 못해도 화면은 그대로 쓴다 */ }
 }
 function foldCounts() {
-  const n = { coList: WS ? WS.companies.length : 0, planList: S ? S.plans.length : 0, drList: S ? S.drawings.length : 0 };
+  const n = { coList: WS ? WS.companies.length : 0, planList: S ? S.plans.length : 0, drList: S ? S.drawings.length : 0, hwList: S ? 1 : 0 };
   for (const h of document.querySelectorAll("#wsBox h2[data-fold]")) h.querySelector(".cnt").textContent = "(" + n[h.dataset.fold] + ")";
 }
 for (const h of document.querySelectorAll("#wsBox h2[data-fold]")) {
@@ -2957,6 +3179,7 @@ async function switchDrawing(id) {
 // 왼쪽 "도면"을 누르면 그 도면의 작업판(설치 위치도 탭, 데이터 집계 포인트 탭), "HW 구성도"를 누르면 HW 구성도(2.1) 작업판이 된다.
 // HW 구성도와 데이터 집계 포인트: 서버가 자동 배치로 그린 그림(SB[board].img) 위에 상자마다 투명한 손잡이(hwSvg)를 겹친다.
 // 상자를 끌면 옮긴 거리를 저장하고(hw_layout.json, collect_layout.json 의 그 도면) 서버가 다시 그린다. 화면과 문서에 넣는 그림이 같은 함수로 그려진다.
+let hwLastDown = null;                      // 사진·명칭·설명 손잡이를 두 번 누름(시각) 알아보기
 let HW = null, hwSel = [], hwDrag = null, hwZoom = 1, hwUndoStack = [], hwRedoStack = [];
 function setBoard(b) {
   if (b !== board && (b === "hw" || b === "collect")) { HW = null; hwSel = []; hwUndoStack = []; hwRedoStack = []; }
@@ -3001,15 +3224,57 @@ function drawHw() {
   for (const b of HW.boxes) {                        // 집계 영역은 타원 손잡이, 그 밖에는 사각형
     const cls = "hb" + (hwSel.includes(b.id) ? " on" : "");
     const r = b.kind === "area" ? el("ellipse", { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rx: b.w / 2, ry: b.h / 2, class: cls, "data-hw": b.id }, sv)
-      : el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: cls, "data-hw": b.id }, sv);
+      : el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: cls + (b.parent ? " part" : ""), "data-hw": b.id, "data-parent": b.parent || "" }, sv);
     const t = document.createElementNS("http://www.w3.org/2000/svg", "title");
     t.textContent = b.label;
     r.append(t);
   }
+  if (board === "collect" && HW.map && S && S.layout) drawCollectItems(sv);
   $("hwUndo").disabled = !hwUndoStack.length; $("hwRedo").disabled = !hwRedoStack.length;
   $("zoomReset").textContent = Math.round(hwZoom * 100) + "%";
   $("zoomOut").disabled = hwZoom <= HW_ZOOM_MIN; $("zoomIn").disabled = hwZoom >= HW_ZOOM_MAX;
   hwDrawSelection();
+}
+// 데이터 집계 포인트 탭의 설비 손잡이(2026-11-24 사용자 요청): 설치 위치도 탭과 같은 배치(S.layout.items)를 쓴다. 설치 지점·카드·지시선
+// 토막을 끌면 그 배치를 고쳐 저장하고(두 탭이 함께 바뀐다) 집계 그림을 다시 받는다. HW.map 은 도면 좌표 -> 집계 그림 좌표 변환이다.
+function cpt(x, y) { const m = HW.map; return [(x - m.x0) * m.f, (y - m.y0) * m.f + m.band]; }
+function drawCollectItems(sv) {
+  const named = new Map(S.equipment.filter((e) => e.number).map((e) => [e.id, e.name]));
+  const u = (S.card || BASE) / BASE, f = HW.map.f;
+  S.layout.items.forEach((it, i) => {
+    if (!named.has(it.eq)) return;                   // 범례에 없는 설비는 그림에 그리지 않는다
+    const add = (tag, attrs, part, k) => {
+      const r = el(tag, { ...attrs, class: "hi" + (part === "seg" ? " seg" : ""), "data-item": i, "data-part": part, "data-k": k == null ? "" : k }, sv);
+      const t = document.createElementNS(NS, "title");
+      t.textContent = named.get(it.eq);
+      r.append(t);
+    };
+    if (isCard() && it.cx != null) {
+      const pts = routeOf(it).map(([x, y]) => cpt(x, y));
+      for (let k = 0; k + 1 < pts.length; k++) add("line", { x1: pts[k][0], y1: pts[k][1], x2: pts[k + 1][0], y2: pts[k + 1][1] }, "seg", k);
+      const [cx, cy] = cpt(it.cx, it.cy), h = (S.card || BASE) / 2 * f;
+      add("rect", { x: cx - h, y: cy - h, width: 2 * h, height: 2 * h }, "card");
+      const [ax, ay] = cpt(it.x, it.y);
+      add("circle", { cx: ax, cy: ay, r: 10 * u * f }, "anchor");
+    } else {
+      const [ax, ay] = cpt(it.x, it.y);
+      add("circle", { cx: ax, cy: ay, r: (DOT_R + 1) * u * f }, "item");
+    }
+  });
+}
+// 설비 손잡이를 놓았을 때: 옮긴 거리를 도면 좌표로 바꿔 설치 위치도와 같은 함수로 고친다(카드, 설치 지점, 지시선 토막, 숫자원이면 설비 전체).
+async function moveCollectItem(d) {
+  const it = S.layout.items[d.i], f = HW.map.f;
+  const dx = Math.round(d.dx / f), dy = Math.round(d.dy / f);
+  if (!it || (!dx && !dy)) { drawHw(); return; }
+  const before = clone(S.layout.items);
+  if (d.part === "card") moveCard(it, dx, dy);
+  else if (d.part === "anchor") moveAnchor(it, dx, dy);
+  else if (d.part === "seg") { moveSegment(it, d.k, dx, dy); tidyBends(it); }
+  else moveItem(it, dx, dy);
+  changed();
+  hwUndoStack.push({ __items: before }); hwRedoStack = [];
+  if (await flushSave()) await loadHw(); else drawHw();
 }
 function hwDrawSelection() {
   if (!sbOn()) return;
@@ -3018,9 +3283,11 @@ function hwDrawSelection() {
   const info = document.createElement("span");
   const picked = HW ? HW.boxes.filter((b) => hwSel.includes(b.id)) : [];
   const where = board === "hw" ? "HW 구성도" : "데이터 집계 포인트";
-  info.textContent = picked.length ? picked.map((b) => b.label).join(", ") + " 선택" : where + "에서 상자를 선택하십시오. 끌어서 옮깁니다.";
+  info.textContent = picked.length ? picked.map((b) => b.label).join(", ") + " 선택"
+    : board === "collect" ? "설비·카드·지시선과 영역을 끌어 옮깁니다. 설비 자리는 설치 위치도와 같습니다."
+    : where + "에서 상자를 선택하십시오. 끌어서 옮깁니다. 사진·명칭·설명은 두 번 눌러 따로 옮깁니다.";
   box.append(info);
-  if (board === "collect" && HW && !picked.length) {   // 그림에 들지 않는 그룹을 알린다(설비 위치는 설치 위치도 탭에서 정한다)
+  if (board === "collect" && HW && !picked.length) {   // 그림에 들지 않는 그룹을 알린다
     const notes = [];
     if (HW.unplaced && HW.unplaced.length) notes.push("수집 장치를 도면에 놓지 않은 그룹 " + HW.unplaced.length + "개는 위쪽에 글자로 둡니다.");
     if (HW.skipped && HW.skipped.length) notes.push("다른 도면에 놓인 그룹 " + HW.skipped.length + "개는 그 도면에서 봅니다.");
@@ -3054,7 +3321,25 @@ function hwPoint(ev) {
 $("hwSvg").addEventListener("pointerdown", (ev) => {
   if (ev.button !== 0 || !HW) return;
   ev.preventDefault();
-  const id = ev.target.getAttribute && ev.target.getAttribute("data-hw");
+  const item = ev.target.getAttribute && ev.target.getAttribute("data-item");
+  if (item != null) {                                  // 설비 손잡이(데이터 집계 포인트 탭): 하나씩 끈다
+    hwDrag = { type: "item", i: +item, part: ev.target.dataset.part, k: +ev.target.dataset.k, start: hwPoint(ev), el: ev.target };
+    ev.target.classList.add("drag");
+    $("hwSvg").setPointerCapture(ev.pointerId);
+    return;
+  }
+  let id = ev.target.getAttribute && ev.target.getAttribute("data-hw");
+  // 사진·명칭·설명(개별 요소)은 두 번 눌러 고른 뒤에만 따로 옮긴다. 한 번 누르면 그 상자 전체를 고른다(디자인 도구와 같다)
+  // 브라우저의 dblclick 은 쓰지 않는다: 첫 누름에서 손잡이를 다시 그리면(drawHw) 누른 요소가 바뀌어 dblclick 이 생기지 않는다
+  const parent = id && ev.target.getAttribute("data-parent"), now = Date.now();
+  // 상위 시스템 상자를 두 번 누르면 이름·사진 창(2026-11-24 사용자 요청)
+  if (board === "hw" && id && /^upper:\d+$/.test(id) && hwLastDown && hwLastDown.id === id && now - hwLastDown.t < 450) {
+    hwLastDown = null; openUpper(+id.split(":")[1]); return;
+  }
+  const twice = parent && !hwSel.includes(id) && hwLastDown && hwLastDown.id === id && now - hwLastDown.t < 450;
+  hwLastDown = twice ? null : { id, t: now };
+  if (twice) { hwSel = [id]; drawHw(); return; }            // 이미 고른 요소를 누르면 그 요소를 끈다
+  if (parent && !hwSel.includes(id)) id = parent;
   const add = ev.shiftKey || ev.ctrlKey || ev.metaKey;
   if (id) {
     if (add) { hwSel = hwSel.includes(id) ? hwSel.filter((x) => x !== id) : hwSel.concat(id); drawHw(); return; }
@@ -3071,8 +3356,10 @@ $("hwSvg").addEventListener("pointermove", (ev) => {
   if (!hwDrag) return;
   const p = hwPoint(ev), dx = p.x - hwDrag.start.x, dy = p.y - hwDrag.start.y;
   hwDrag.dx = dx; hwDrag.dy = dy;
-  if (hwDrag.type === "move") {
-    for (const r of $("hwSvg").querySelectorAll(".hb")) if (hwDrag.ids.includes(r.dataset.hw)) r.setAttribute("transform", "translate(" + dx + " " + dy + ")");
+  if (hwDrag.type === "item") hwDrag.el.setAttribute("transform", "translate(" + dx + " " + dy + ")");
+  else if (hwDrag.type === "move") {
+    // 상자를 옮기면 그 안의 사진·명칭·설명(개별 요소) 손잡이도 함께 움직인다
+    for (const r of $("hwSvg").querySelectorAll(".hb")) if (hwDrag.ids.includes(r.dataset.hw) || hwDrag.ids.includes(r.dataset.parent)) r.setAttribute("transform", "translate(" + dx + " " + dy + ")");
   } else {
     let r = $("hwSvg").querySelector("#hwBand");
     if (!r) r = el("rect", { id: "hwBand", fill: "rgba(46,117,182,0.08)", stroke: "#2e75b6", "stroke-width": 3, "stroke-dasharray": "10 6", "pointer-events": "none" }, $("hwSvg"));
@@ -3084,6 +3371,7 @@ async function hwEndDrag() {
   if (!hwDrag) return;
   const d = hwDrag;
   hwDrag = null;
+  if (d.type === "item") { await moveCollectItem(d); return; }
   if (d.type === "band") {
     if (d.dx != null) {                          // 범위에 다 들어간 상자를 고른다(열 틀처럼 큰 상자는 다 감쌀 때만)
       const x0 = Math.min(d.start.x, d.start.x + d.dx), x1 = Math.max(d.start.x, d.start.x + d.dx);
@@ -3096,7 +3384,11 @@ async function hwEndDrag() {
   }
   if (!d.dx && !d.dy) return;
   const o = hwOffsets();
-  for (const id of d.ids) { const c = o[id] || { dx: 0, dy: 0 }; o[id] = { dx: Math.round(c.dx + d.dx), dy: Math.round(c.dy + d.dy) }; }
+  const parentOf = (id) => (HW.boxes.find((b) => b.id === id) || {}).parent;
+  for (const id of d.ids) {
+    if (d.ids.includes(parentOf(id))) continue;     // 상자와 함께 고른 개별 요소는 상자를 따라가므로 따로 더 옮기지 않는다
+    const c = o[id] || { dx: 0, dy: 0 }; o[id] = { dx: Math.round(c.dx + d.dx), dy: Math.round(c.dy + d.dy) };
+  }
   await saveHw(o);
 }
 $("hwSvg").addEventListener("pointerup", hwEndDrag);
@@ -3108,8 +3400,75 @@ $("hwAutoSel").addEventListener("click", () => {
   saveHw(o);
 });
 $("hwAutoAll").addEventListener("click", () => { if (confirm("모든 상자를 자동 정렬 자리로 되돌릴까요?")) saveHw({}); });
-async function hwUndo() { if (!hwUndoStack.length) return; const cur = hwOffsets(); const o = hwUndoStack.pop(); if (await saveHw(o, false)) { hwRedoStack.push(cur); drawHw(); } }
-async function hwRedo() { if (!hwRedoStack.length) return; const cur = hwOffsets(); const o = hwRedoStack.pop(); if (await saveHw(o, false)) { hwUndoStack.push(cur); drawHw(); } }
+// 상위 시스템 창: HW 구성도에서 상위 시스템 상자를 두 번 누르면 연다. 명칭은 데이터 수집 구성의 상위 시스템(upper)을, 사진은
+// 기준정보 설비면 그 설비 그림을, 아니면 데이터 수집 구성의 그림(pictures)을 바꾼다. 상자 자리(hw_layout 의 upper:<순번>)는 그대로다.
+let upEdit = null, upFile = null;
+function upPicUrl(name) {
+  const id = masterRef(name);
+  return id ? "/img/eq/" + encodeURIComponent(id) : "/img/free/" + encodeURIComponent(name);
+}
+function openUpper(i) {
+  const name = S.collection.upper[i];
+  if (name == null) return;
+  upEdit = i; upFile = null;
+  $("upName").value = name;
+  $("upPic").src = upPicUrl(name) + "?t=" + Date.now();
+  $("upMsg").textContent = "";
+  $("upDlg").showModal();
+}
+$("upPic").addEventListener("error", () => { $("upPic").removeAttribute("src"); $("upPic").alt = "사진 없음"; });
+$("upFile").addEventListener("change", () => {
+  const f = $("upFile").files[0];
+  if (!f) return;
+  const big = tooBig(f);
+  if (big) { $("upMsg").textContent = big; return; }
+  upFile = f;
+  $("upPic").src = URL.createObjectURL(f);
+  $("upMsg").textContent = "저장하면 사진이 바뀝니다.";
+});
+$("upClose").addEventListener("click", () => $("upDlg").close());
+$("upOk").addEventListener("click", async () => {
+  const col = clone(S.collection), old = col.upper[upEdit], name = $("upName").value.trim();
+  if (!name) { $("upMsg").textContent = "명칭을 적으십시오."; return; }
+  if (col.upper.some((u, j) => j !== upEdit && u.replace(/\s+/g, "") === name.replace(/\s+/g, ""))) { $("upMsg").textContent = "같은 명칭이 이미 있습니다."; return; }
+  if (name !== old) {
+    col.upper[upEdit] = name;
+    const pics = col.pictures || {};
+    if (pics[old] && !pics[name]) { pics[name] = pics[old]; delete pics[old]; }   // 이름을 바꿔도 올린 사진은 따라간다
+    col.pictures = pics;
+    delete col.headings; delete col.renamed;
+    const r = await api("/api/collection", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(col) }, true);
+    if (!r.ok) { $("upMsg").textContent = errorText(r); return; }
+  }
+  if (upFile) {
+    const id = masterRef(name);
+    const r = await api(id ? "/api/equipment/" + encodeURIComponent(id) + "/image" : "/api/collection/picture",
+      { method: "POST", body: upFile, headers: { "X-Filename": encodeURIComponent(upFile.name), "X-Name": encodeURIComponent(name) } }, true);
+    if (!r.ok) { $("upMsg").textContent = errorText(r); return; }
+    if (id) forgetImages(false);
+  }
+  $("upDlg").close();
+  await load(false);
+  if (sbOn()) await loadHw();
+  setStatus("상위 시스템을 고쳤습니다");
+});
+fileDrop($("upDlg"), $("upFile").accept, (f) => pickFile($("upFile"), f, true), (m) => { $("upMsg").textContent = m; });
+// 실행 취소 한 단계: 상자 위치 조정({식별자: {dx, dy}}) 또는 데이터 집계 포인트 탭에서 옮긴 설비 배치({__items})
+async function hwStep(from, to) {
+  if (!from.length) return;
+  const o = from.pop();
+  if (o.__items) {
+    const cur = { __items: clone(S.layout.items) };
+    S.layout.items = o.__items;
+    changed();
+    if (await flushSave()) { to.push(cur); await loadHw(); }
+    return;
+  }
+  const cur = hwOffsets();
+  if (await saveHw(o, false)) { to.push(cur); drawHw(); }
+}
+async function hwUndo() { await hwStep(hwUndoStack, hwRedoStack); }
+async function hwRedo() { await hwStep(hwRedoStack, hwUndoStack); }
 $("hwUndo").addEventListener("click", hwUndo);
 $("hwRedo").addEventListener("click", hwRedo);
 const HW_ZOOM_MIN = 0.5, HW_ZOOM_MAX = 4;

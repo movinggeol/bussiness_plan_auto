@@ -50,7 +50,7 @@ P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성,
 # 1) 기존 .hwp 를 .hwpx 로 바꾼다
 python bpa.py convert <원본.hwp> <문서.hwpx>
 
-# 2) 견적서 + overrides.json 으로 설비 마스터를 만든다
+# 2) 견적서 + overrides.json 으로 설비 마스터를 만든다(화면의 "견적서" 창에서도 한다)
 python bpa.py master ../samples/pulip ../samples/catalog_equipment_spec.xlsx
 
 # 3) 마스터와 문서를 대조한다(문서는 바꾸지 않는다). 수집 구성이 있으면 구성 점검과 2.7.3·1.4·2.8 대조도 한다
@@ -183,7 +183,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `draft.py` | 공고 양식 알아보기, 양식 초안(2.2 공정 열, 예시 글자 모양 정리) |
 | `hwp_com.ps1`, `hwp_auto.py` | 한글 자동화(변환, PDF 출력), PDF에서 인쇄 쪽 번호 찾기 |
 | `equipment.py`, `p1_build_master.py` | 설비 마스터, 견적서 가져오기, 규격 분류, 색 확인(빨간색 거부) |
-| `master_edit.py` | 배치 화면에서 하는 마스터 편집(설비 추가·수정·삭제·되살리기, 그림 올리기·모으기), 마스터 사본, `overrides.json` 기록 |
+| `master_edit.py` | 배치 화면에서 하는 마스터 편집(설비 추가·수정·삭제·되살리기, 그림 올리기·모으기), 마스터 사본, `overrides.json` 기록, 견적서 올리기와 견적서로 기준정보 다시 만들기 |
 | `sync_run.py` | 문서 반영 실행(명령줄 `sync`와 배치 화면의 "문서 반영"이 함께 쓴다) |
 | `picture_text.py`, `ocr_win.ps1` | 그림 속 설비명 대조: 도구가 그리지 않은 2.1·범례 그림을 Windows 내장 OCR(한국어)로 읽어 빠진 설비를 알린다([docs/picture_check.md](docs/picture_check.md)) |
 | `checker.py` | 마스터와 문서 대조(1.6, 2.2, 4.3, 4.4, 계산식, 작성법 규칙) |

@@ -26,8 +26,8 @@ CHECKS = ["drag_does_not_reload_images", "old_anchor_data_upgraded", "undo_redo_
           "pan_by_dragging_empty_area", "band_select_items_and_elements", "multi_select_copy_paste_nudge_align", "number_dots_only_and_size", "place_outside_drawing", "card_style_anchor_and_bends",
           "save_failure_notice_and_retry", "equipment_quote_quantity", "equipment_add_edit_image_delete",
           "manage_restore_equipment_and_backup", "color_dialog", "elements_and_margin_wysiwyg", "drawing_replace_rescale",
-          "sync_document", "collection_dialog_without_collect_view", "hw_board_drag_undo_auto", "collect_tab_drag_undo_render", "legend_numbering_dialog", "workspace_companies_plans_drawings",
-          "workspace_fold_sections", "file_drag_and_drop",
+          "sync_document", "collection_dialog_without_collect_view", "collection_dialog_pickers", "hw_board_drag_undo_auto", "hw_parts_separate", "collect_tab_drag_undo_render", "collect_tab_moves_equipment", "legend_numbering_dialog", "workspace_companies_plans_drawings",
+          "workspace_fold_sections", "file_drag_and_drop", "quote_upload_rebuild",
           "equipment_number_edit", "upload_size_limit", "equipment_library_pick",
           "leader_merge", "leader_click_selects_item", "dwell_snap_align", "leader_shape_select", "stage_centered", "dialog_drag_by_header", "plan_review_dialog", "ppt_export"]
 DOC = "plan_v5.hwpx"            # 문서 반영 점검에 쓰는 문서(없으면 그 점검은 안내 문구만 확인한다)
@@ -83,10 +83,29 @@ def make_project(pdir: Path, with_doc: bool = True) -> Path:
     im.resize((DRAWING_SIZE[0] * 2, DRAWING_SIZE[1] * 2)).save(fx / "drawing2.png")
     if (SAMPLE / DOC).exists():                           # 사업계획서 등록 점검에 쓴다
         shutil.copy2(SAMPLE / DOC, fx / DOC)
+    _quote_fixtures(fx)
     (pdir / "layout.json").write_text(json.dumps(LAYOUT, ensure_ascii=False), encoding="utf-8")
     if with_doc and (SAMPLE / DOC).exists():
         seed_review(pdir)
     return fx
+
+
+def _quote_fixtures(fx: Path) -> None:
+    """견적서 창 점검용(quote_upload_rebuild): 견적서(머리글 없는 표지 시트 + 본견적 시트 품목 2개)와 설비규격(BPA_CATALOG)."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.active.title = "표지"
+    wb.active.append(["H/W 견적서"])
+    ws = wb.create_sheet("HW본견적")
+    ws.append(["순번", "모델명(품명)", "내용(사양)", "단가", "수량", "단위", "금액"])
+    ws.append([1, "산업용 PDA", "안드로이드", 500000, 1, "ea", 500000])
+    ws.append([2, "데이터 수집장치(Q-1)", "게이트웨이", 1000, 2, "ea", 2000])
+    ws.append(["합계"])
+    wb.save(fx / "quote_test.xlsx")
+    cat = openpyxl.Workbook()
+    cat.active.append(["구분", "설비명"])
+    cat.active.append(["키오스크", "산업용 PDA"])
+    cat.save(fx / "catalog.xlsx")
 
 
 def seed_review(pdir: Path, pid: str = "p1") -> None:
@@ -122,8 +141,9 @@ def run_checks(browser: str, tmp: Path, shot: str | None = None) -> dict:
     (lib / "데이터 수집장치").mkdir(parents=True)
     _Image.new("RGB", (60, 40), "#3060c0").save(lib / "데이터 수집장치" / "1.png")
     _Image.new("RGB", (60, 40), "#808080").save(lib / "PLC.png")
-    old_lib = os.environ.get("BPA_LIBRARY_DIR")
+    old_lib, old_cat = os.environ.get("BPA_LIBRARY_DIR"), os.environ.get("BPA_CATALOG")
     os.environ["BPA_LIBRARY_DIR"] = str(lib)
+    os.environ["BPA_CATALOG"] = str(fx / "catalog.xlsx")   # 견적서로 기준정보 다시 만들기 점검(master_edit.catalog_file)
     srv = serve(str(pdir), 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -135,10 +155,11 @@ def run_checks(browser: str, tmp: Path, shot: str | None = None) -> dict:
     finally:
         srv.shutdown()
         srv.server_close()
-        if old_lib is None:
-            os.environ.pop("BPA_LIBRARY_DIR", None)
-        else:
-            os.environ["BPA_LIBRARY_DIR"] = old_lib
+        for key, old in (("BPA_LIBRARY_DIR", old_lib), ("BPA_CATALOG", old_cat)):
+            if old is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = old
 
 
 @unittest.skipUnless(_node_ok() and _browsers() and (SAMPLE / "project_fixture.json").exists(),

@@ -4,6 +4,7 @@
 """
 import io
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -13,9 +14,9 @@ from PIL import Image
 
 from equipment import EXISTING_COLOR, MANUAL_SOURCE, NEW_COLORS, Equipment, Project, color_hex, is_red, project_colors
 from layout_server import App
-from master_edit import (MasterError, add_equipment, backup_master, collect_images, delete_equipment, group_choices,
-                         list_backups, list_removed, restore_backup, restore_equipment, set_equipment_image,
-                         update_equipment)
+from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, backup_master, collect_images, delete_equipment,
+                         group_choices, list_backups, list_quotes, list_removed, rebuild_master, remove_quote, restore_backup,
+                         restore_equipment, set_equipment_image, set_quote_sheet, update_equipment)
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 
@@ -369,6 +370,161 @@ class TestServerApp(_TempProject):
         self.assertFalse(app.set_colors("#FF0000", None)["ok"])
         self.assertFalse(app.set_colors("#2E75B6", None)["ok"])                     # 기존 색과 같음
         self.assertEqual(self.project().new_color, "#00B050")                      # 거부한 값은 저장하지 않는다
+
+
+def _quote(rows, sheets=("HW본견적",), cover=True) -> bytes:
+    """본견적 양식 견적서(엑셀). cover 면 머리글 없는 표지 시트를 앞에 둔다. sheets 마다 같은 품목을 넣는다."""
+    import openpyxl
+    wb = openpyxl.Workbook()
+    first = wb.active
+    if cover:
+        first.title = "표지"
+        first.append(["H/W 견적서"])
+    for i, name in enumerate(sheets):
+        ws = first if not cover and i == 0 else wb.create_sheet(name)
+        ws.title = name
+        ws.append(["순번", "모델명(품명)", "내용(사양)", "단가", "수량", "단위", "금액"])
+        for r in rows:
+            ws.append(r)
+        ws.append(["합계"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+class TestQuotes(_TempProject):
+    """화면만으로 작업하기 1단계(docs/web_only.md 4장): 견적서 올리기·시트·빼기, 견적서로 기준정보 다시 만들기(미리 보기, 적용)."""
+
+    def setUp(self):
+        super().setUp()
+        import openpyxl
+        cat = openpyxl.Workbook()
+        cat.active.append(["구분", "설비명"])
+        cat.active.append(["키오스크", "산업용 PDA"])
+        cat.save(self.dir / "catalog.xlsx")
+        self._old_cat = os.environ.get("BPA_CATALOG")
+        os.environ["BPA_CATALOG"] = str(self.dir / "catalog.xlsx")
+        ov = self.overrides()
+        ov["network"] = [{"id": "lan", "name": "LAN 배선 공사", "unit_price": 500}]
+        (self.dir / "overrides.json").write_text(json.dumps(ov, ensure_ascii=False), encoding="utf-8")
+        self.rows = [[1, "데이터 수집장치(Q-1)", "게이트웨이", 1200, 2, "ea", 2400], [2, "산업용 PDA", "안드로이드", 500000, 1, "ea", 500000]]
+
+    def tearDown(self):
+        if self._old_cat is None:
+            os.environ.pop("BPA_CATALOG", None)
+        else:
+            os.environ["BPA_CATALOG"] = self._old_cat
+        super().tearDown()
+
+    def test_add_picks_main_quote_sheet_and_registers_without_touching_master(self):
+        before = (self.dir / "project.json").read_bytes()
+        r = add_quote(self.dir, "견적.xlsx", _quote(self.rows, sheets=("비교견적_A사", "HW본견적_큐")))
+        self.assertEqual((r["sheet"], [s["sheet"] for s in r["sheets"]]), ("HW본견적_큐", ["비교견적_A사", "HW본견적_큐"]))  # 표지는 건너뛴다
+        self.assertEqual(self.overrides()["quotes"], [{"file": "견적.xlsx", "sheet": "HW본견적_큐"}])
+        self.assertEqual((self.dir / "project.json").read_bytes(), before)
+        rows = list_quotes(self.dir)
+        self.assertEqual((rows[0]["items"], rows[0]["error"]), (2, ""))
+
+    def test_add_rejects_other_files_and_leaves_nothing(self):
+        for name, body in (("견적.xls", b"x"), ("견적.txt", b"x"), ("견적.xlsx", _quote([], sheets=()))):
+            with self.subTest(name), self.assertRaises(MasterError):
+                add_quote(self.dir, name, body)
+        self.assertEqual(self.overrides()["quotes"], [])
+        self.assertEqual(sorted(p.name for p in self.dir.glob("*.xls*")), ["catalog.xlsx"])
+
+    def test_same_name_needs_replace_and_old_file_stays_in_backup(self):
+        add_quote(self.dir, "q.xlsx", _quote(self.rows))
+        old = (self.dir / "q.xlsx").read_bytes()
+        with self.assertRaises(QuoteExists):
+            add_quote(self.dir, "q.xlsx", _quote(self.rows[:1]))
+        add_quote(self.dir, "q.xlsx", _quote(self.rows[:1]), replace=True)
+        self.assertEqual(len(self.overrides()["quotes"]), 1)
+        saved = [p for p in (self.dir / "backup").rglob("q.xlsx")]
+        self.assertEqual([p.read_bytes() for p in saved], [old])
+        self.assertEqual(list_quotes(self.dir)[0]["items"], 1)
+
+    def test_sheet_change_and_remove(self):
+        add_quote(self.dir, "q.xlsx", _quote(self.rows, sheets=("비교견적", "HW본견적")))
+        set_quote_sheet(self.dir, "q.xlsx", "비교견적")
+        self.assertEqual(self.overrides()["quotes"][0]["sheet"], "비교견적")
+        with self.assertRaises(MasterError):
+            set_quote_sheet(self.dir, "q.xlsx", "표지")              # 견적 머리글이 없는 시트
+        remove_quote(self.dir, "q.xlsx")
+        self.assertEqual((self.overrides()["quotes"], (self.dir / "q.xlsx").exists()), ([], True))   # 파일은 둔다
+        with self.assertRaises(MasterError):
+            remove_quote(self.dir, "q.xlsx")
+
+    def test_rebuild_previews_then_applies_and_keeps_screen_quantities(self):
+        add_quote(self.dir, "q.xlsx", _quote(self.rows))
+        before = (self.dir / "project.json").read_bytes()
+        r = rebuild_master(self.dir)
+        self.assertFalse(r["applied"])
+        self.assertEqual((self.dir / "project.json").read_bytes(), before)       # 미리 보기는 파일을 바꾸지 않는다
+        self.assertIn("바뀜: 데이터 수집장치: 단가 1,000원 → 1,200원, 규격 (없음) → 게이트웨이", r["changes"])
+        self.assertIn("추가: 산업용 PDA (단가 500,000원, 견적 수량 1)", r["changes"])
+        self.assertTrue(any(n.startswith("[주의] 산업용 PDA") for n in r["notes"]), r["notes"])   # 공정별 수량을 아직 정하지 않음
+        r = rebuild_master(self.dir, apply=True)
+        self.assertTrue(r["applied"])
+        prj = self.project()
+        col, pda = prj.find("데이터 수집장치"), prj.find("산업용 PDA")
+        self.assertEqual((col.id, col.unit_price, col.qty_new, col.quote_qty), ("col", 1200, {"침지": 2}, 2))   # 수량은 화면 값
+        self.assertEqual((pda.group, pda.subgroup), ("IT 시스템", "키오스크"))           # 설비규격으로 분류
+        self.assertEqual([e.name for e in prj.nw_items], ["LAN 배선 공사"])
+        self.assertTrue(any(b["reason"] == "견적서로 다시 만들기" for b in list_backups(self.dir)))
+        self.assertEqual(rebuild_master(self.dir)["changes"], [])                # 다시 보면 바뀔 것이 없다
+
+    def test_rebuild_keeps_renamed_quote_equipment(self):
+        """화면에서 바꾼 명칭은 견적서로 다시 만들어도 유지된다. 견적서의 명칭을 화면 표기로 고친 뒤에도 같은 설비로 본다."""
+        add_quote(self.dir, "q.xlsx", _quote(self.rows))
+        rebuild_master(self.dir, apply=True)
+        update_equipment(self.dir, "col", {"name": "수집 게이트웨이", "qty_new": {"침지": 2}})
+        self.assertEqual(rebuild_master(self.dir)["changes"], [])
+        rebuild_master(self.dir, apply=True)
+        col = next(e for e in self.project().equipment if e.id == "col")
+        self.assertEqual((col.name, col.quote_name, col.qty_new, col.unit_price), ("수집 게이트웨이", "데이터 수집장치", {"침지": 2}, 1200))
+        self.assertEqual(App(self.dir).quote_quantities()["quote_qty"]["col"], 2)
+        from equipment import quote_fixes
+        self.assertEqual([m for m in quote_fixes(self.dir, self.project()) if "명칭" in m],
+                         ["q.xlsx / HW본견적 2행 '데이터 수집장치': 명칭 -> '수집 게이트웨이'"])
+        rows = [[1, "수집게이트웨이(Q-1)", "게이트웨이", 1200, 2, "ea", 2400], self.rows[1]]   # 견적서의 명칭을 고쳤다(띄어쓰기는 다르다)
+        add_quote(self.dir, "q.xlsx", _quote(rows), replace=True)
+        self.assertEqual(rebuild_master(self.dir)["changes"],                    # 설비가 빠졌다 다시 추가되지 않는다
+                         ["바뀜: 수집 게이트웨이: 견적서의 명칭 데이터 수집장치 → 수집게이트웨이"])
+        rebuild_master(self.dir, apply=True)
+        col = next(e for e in self.project().equipment if e.id == "col")
+        self.assertEqual((col.name, col.quote_name, col.qty_new), ("수집 게이트웨이", "수집게이트웨이", {"침지": 2}))
+        update_equipment(self.dir, "col", {"qty_new": {"침지": 2}})               # 저장하면 overrides 의 키가 새 견적서 명칭으로 옮겨진다
+        self.assertEqual([k for k in self.overrides()["equipment"] if "수집" in k], ["수집게이트웨이"])
+        self.assertEqual([m for m in quote_fixes(self.dir, self.project()) if "명칭" in m], [])
+
+    def test_rebuild_drops_placements_of_equipment_not_in_quotes(self):
+        add_quote(self.dir, "q.xlsx", _quote(self.rows[1:]))                     # 데이터 수집장치가 없는 견적서
+        r = rebuild_master(self.dir)
+        self.assertEqual((r["dropped"], "빠짐: 데이터 수집장치" in r["changes"]), (2, True))
+        self.assertEqual(len(json.loads((self.dir / "layout.json").read_text(encoding="utf-8"))["items"]), 2)
+        rebuild_master(self.dir, apply=True)
+        self.assertEqual(json.loads((self.dir / "layout.json").read_text(encoding="utf-8"))["items"], [])
+
+    def test_rebuild_refuses_without_catalog_or_quotes(self):
+        before = (self.dir / "project.json").read_bytes()
+        with self.assertRaisesRegex(MasterError, "등록한 견적서가 없습니다"):
+            rebuild_master(self.dir, apply=True)
+        add_quote(self.dir, "q.xlsx", _quote(self.rows))
+        os.environ["BPA_CATALOG"] = str(self.dir / "없는 설비규격.xlsx")
+        with self.assertRaisesRegex(MasterError, "설비규격 파일을 찾지 못해"):
+            rebuild_master(self.dir, apply=True)
+        self.assertEqual((self.dir / "project.json").read_bytes(), before)
+
+    def test_server_reports_existing_name_and_rebuild(self):
+        app = App(self.dir)
+        body = _quote(self.rows)
+        self.assertTrue(app.quote_action("add", "q.xlsx", body=body)["ok"])
+        r = app.quote_action("add", "q.xlsx", body=body)
+        self.assertEqual((r["ok"], r.get("exists")), (False, True))
+        self.assertEqual([q["file"] for q in app.quotes()["quotes"]], ["q.xlsx"])
+        self.assertTrue(app.rebuild_master(False)["changes"])
+        self.assertTrue(app.rebuild_master(True)["applied"])
+        self.assertEqual(app.quote_quantities()["quote_qty"]["col"], 2)
 
 
 class TestColors(unittest.TestCase):

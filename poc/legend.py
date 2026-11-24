@@ -42,7 +42,40 @@ LEGEND_DEFAULTS = {
     "badge": "kind",           # 번호 원의 색: kind(신규·기존 장비 색) | single(badge_color 한 가지)
     "badge_color": "#5B9BD5",  # badge 가 single 일 때의 번호 원 색
     "qty_space": False,        # 수량 표기에 띄어쓰기: 2(1) | 2 (1)
+    # 문서 범례에서 가져온 표의 자리와 비율(1단만, detect_legend_style). 없으면 기본 배치.
+    # {"box": [왼, 위, 오른, 아래](그림 대비 비율), "header_h": 머리줄 높이 비율, "cols": [열 경계 3개](표 너비 대비),
+    #  "rows": [줄 바탕색 1~2개(번갈아)], "line": 열 구분선 색}
+    "frame": None,
 }
+
+
+def _frame(v) -> dict | None:
+    """frame 값을 확인한다(잘못되면 ValueError). 색은 #RRGGBB, 빨간색은 거부한다."""
+    from equipment import color_hex
+    if v is None:
+        return None
+    bad = ValueError("범례 표의 자리 값이 올바르지 않습니다.")
+    if not isinstance(v, dict):
+        raise bad
+    box, head = v.get("box"), v.get("header_h")
+    nums = lambda xs: all(isinstance(x, (int, float)) and 0 <= x <= 1 for x in xs)     # noqa: E731
+    if not (isinstance(box, list) and len(box) == 4 and nums(box) and box[0] < box[2] and box[1] < box[3]
+            and isinstance(head, (int, float)) and 0 < head < box[3] - box[1]):
+        raise bad
+    out = {"box": [float(x) for x in box], "header_h": float(head)}
+    cols = v.get("cols")
+    if cols is not None:
+        if not (isinstance(cols, list) and len(cols) == 3 and nums(cols) and 0 < cols[0] < cols[1] < cols[2] < 1):
+            raise bad
+        out["cols"] = [float(x) for x in cols]
+    rows = v.get("rows")
+    if rows is not None:
+        if not (isinstance(rows, list) and 1 <= len(rows) <= 2):
+            raise bad
+        out["rows"] = [color_hex(str(c), "#D9D9D9") for c in rows]
+    if v.get("line") is not None:
+        out["line"] = color_hex(str(v["line"]), "#FFFFFF")
+    return out
 
 
 def default_in_legend(e) -> bool:
@@ -73,6 +106,8 @@ def normalize_legend_style(raw: dict | None) -> dict:
             v = color_hex(str(v), default)        # #RRGGBB 형식 확인, 빨간색 거부
         elif key == "qty_space":
             v = bool(v)
+        elif key == "frame":
+            v = _frame(v)
         if v != default:
             out[key] = v
     return out
@@ -112,10 +147,18 @@ def render_legend(prj: Project, out_path: str, new_color: str | None = None,
     ncol = style["columns"]
     per = -(-len(items) // ncol) if items else 0
     title_h, header_h = int(H * 0.14), int(H * 0.085)
-    row_h = (H - title_h - header_h) / max(per, 1)
-    gap = int(W * 0.03) if ncol == 2 else 0
-    part_w = (W - gap * (ncol - 1)) / ncol
+    ox, tw, bottom = 0, W, H                       # 표의 왼쪽, 너비, 아래(기본은 그림 전체)
     rel = [0, 0.12, 0.50, 0.65, 1.0] if ncol == 1 else [0, 0.15, 0.55, 0.70, 1.0]   # NO. | 구분 | 수량 | 이미지
+    fills = ROW_FILLS
+    fr = style.get("frame") if ncol == 1 else None
+    if fr:                                         # 문서 범례의 표 자리·비율·줄 색(2026-11-24 사용자 요청: 모양은 그대로, 내용만 내 설비)
+        ox, tw, bottom = fr["box"][0] * W, (fr["box"][2] - fr["box"][0]) * W, fr["box"][3] * H
+        title_h, header_h = int(fr["box"][1] * H), int(fr["header_h"] * H)
+        rel = [0, *fr["cols"], 1.0] if fr.get("cols") else rel
+        fills = fr.get("rows") or ROW_FILLS
+    row_h = (bottom - title_h - header_h) / max(per, 1)
+    gap = int(tw * 0.03) if ncol == 2 else 0
+    part_w = (tw - gap * (ncol - 1)) / ncol
 
     # 투명 배경은 한글 출력에서 글자 가장자리가 거칠어지므로 흰 배경으로 그린다(문서 바탕이 흰색).
     im = Image.new("RGBA", (W, H), (255, 255, 255, 255))
@@ -128,15 +171,16 @@ def render_legend(prj: Project, out_path: str, new_color: str | None = None,
     f_cell = ImageFont.truetype(FONT_B, max(12, int(min(row_h * 0.26, (24 if ncol == 1 else 18) * scale))))
     f_mark = ImageFont.truetype(FONT_B, int(title_h * 0.20))
 
-    d.text((4, title_h * 0.12), "범례", font=f_title, fill="#404040")
+    d.text((ox + 4 if fr else 4, title_h * 0.12), "범례", font=f_title, fill="#202020" if fr else "#404040")
     # 오른쪽 위 표시: ● 신규도입장비  ● 기존 장비
     r = int(title_h * 0.11)
     label_new, label_old = "신규도입장비", "기존 장비"
     w_new = d.textlength(label_new, font=f_mark)
     w_old = d.textlength(label_old, font=f_mark)
     box_w = int(w_new + w_old + 6 * r + 40)
-    bx0, by0, by1 = W - box_w - 4, int(title_h * 0.30), int(title_h * 0.72)
-    d.rectangle([bx0, by0, W - 4, by1], fill="#FFFFFF", outline="#7F7F7F", width=2)
+    right = ox + tw if fr else W - 4                # 표시 상자는 표의 오른쪽 끝에 맞춘다
+    bx0, by0, by1 = right - box_w, int(title_h * 0.30), int(title_h * 0.72)
+    d.rectangle([bx0, by0, right, by1], fill="#FFFFFF", outline="#7F7F7F", width=2)
     cy = (by0 + by1) / 2
     x = bx0 + 10
     for color, label, wl in ((new_hex, label_new, w_new), (old_hex, label_old, w_old)):
@@ -146,7 +190,7 @@ def render_legend(prj: Project, out_path: str, new_color: str | None = None,
         x += wl + 16
 
     for part in range(ncol):
-        x0 = part * (part_w + gap)
+        x0 = ox + part * (part_w + gap)
         cols = [x0 + part_w * f for f in rel]
         y = title_h
         d.rectangle([x0, y, x0 + part_w, y + header_h], fill=header_color)
@@ -155,8 +199,11 @@ def render_legend(prj: Project, out_path: str, new_color: str | None = None,
         y += header_h
         for n, e in list(enumerate(items, start=1))[part * per:(part + 1) * per]:
             y0, y1 = int(y), int(y + row_h)
-            d.rectangle([x0, y0, x0 + part_w, y1], fill=ROW_FILLS[(n - 1 - part * per) % 2])
+            d.rectangle([x0, y0, x0 + part_w, y1], fill=fills[(n - 1 - part * per) % len(fills)])
             d.line([x0, y1, x0 + part_w, y1], fill="#FFFFFF", width=2)
+            if fr and fr.get("line"):                  # 문서 범례의 열 구분선
+                for cx in cols[1:4]:
+                    d.line([cx, y0, cx, y1], fill=fr["line"], width=max(1, round(W / 750)))
             badge = style["badge_color"] if style["badge"] == "single" else (new_hex if e.new_total else old_hex)
             rad = min(row_h * 0.22, 20 * scale)
             bcx, cyy = (cols[0] + cols[1]) / 2, (y0 + y1) / 2
@@ -196,7 +243,12 @@ def detect_legend_style(png: bytes) -> dict:
     from equipment import is_red
 
     with Image.open(io.BytesIO(png)) as src:
-        im = src.convert("RGB")
+        rgba = src.convert("RGBA")
+    # 투명 바탕은 흰 바탕에 얹어 읽는다. 그냥 RGB 로 바꾸면 투명한 곳이 검정이 되어, 바탕 전체를 머리줄로 읽었다(풀잎라인 v5.0 범례
+    # 머리줄 초록을 #040404 로 읽음, 2026-11-24)
+    im = Image.new("RGB", rgba.size, "#FFFFFF")
+    im.paste(rgba, mask=rgba.getchannel("A"))
+    frame_src = im
     k = 400 / im.width if im.width > 400 else 1
     im = im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))))
     w, h = im.size
@@ -217,16 +269,88 @@ def detect_legend_style(png: bytes) -> dict:
     if best is None:
         return {}
     y, q, _ = best
-    runs, inside = 0, False
+    # 머리줄 칸 사이의 가는 흰 선(열 구분선)과 글자는 끊김으로 세지 않는다. 2단 표 사이처럼 그림 너비의 2% 넘게 비어야 다른 표로 본다
+    runs, last = 0, None
     for x in range(w):
-        hit = all(abs(a - b) <= 12 for a, b in zip(px[x, y], q))
-        if hit and not inside:
-            runs += 1
-        inside = hit
+        if all(abs(a - b) <= 12 for a, b in zip(px[x, y], q)):
+            if last is None or x - last > w * 0.02:
+                runs += 1
+            last = x
     color = "#%02X%02X%02X" % tuple(min(255, v + 4) for v in q)
     out = {"columns": 2 if runs >= 2 else 1}
     if not is_red(color):
         out["header"] = color
+        if out["columns"] == 1:
+            fr = _detect_frame(frame_src, q)
+            if fr:
+                out["frame"] = fr
+                # 머리줄 색은 줄이지 않은 그림에서 다시 읽는다(줄인 그림은 흰 글자와 섞여 옅어진다: #3D7A3D 를 #4C844C 로 읽음)
+                fw, fh = frame_src.size
+                yy = int((fr["box"][1] + fr["header_h"] / 2) * fh)
+                seen: dict = {}
+                for x in range(int(fr["box"][0] * fw), int(fr["box"][2] * fw)):
+                    c = frame_src.getpixel((x, yy))
+                    if all(abs(a - b) <= 24 for a, b in zip(c, q)):
+                        seen[c] = seen.get(c, 0) + 1
+                if seen:
+                    exact = "#%02X%02X%02X" % max(seen.items(), key=lambda kv: kv[1])[0]
+                    if not is_red(exact):
+                        out["header"] = exact
+    return out
+
+
+def _detect_frame(im, q) -> dict | None:
+    """1단 범례 그림에서 표의 자리(머리줄 위·아래, 좌우, 표 아래), 열 경계, 줄 바탕색, 열 구분선 색을 읽는다(_frame 형식).
+    q: 머리줄 색(8 단위로 묶은 값). 읽지 못하면 None."""
+    k = 800 / im.width if im.width > 800 else 1
+    im = im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))))
+    w, h = im.size
+    px = im.load()
+    near = lambda c, r, tol: all(abs(a - b) <= tol for a, b in zip(c, r))        # noqa: E731
+    hit = [sum(near(px[x, y], q, 16) for x in range(w)) for y in range(h)]
+    ys = [y for y in range(h) if hit[y] > w * 0.4]
+    if not ys:
+        return None
+    top = bot = ys[0]
+    while bot + 1 < h and hit[bot + 1] > w * 0.4:
+        bot += 1
+    xs = [x for x in range(w) if near(px[x, (top + bot) // 2], q, 16)]
+    x0, x1 = xs[0], xs[-1]
+    # 줄 바탕: 번호 칸 왼쪽 끝(번호 원 밖)을 위에서 아래로 훑어 옅은 회색을 차례로 모은다. 흰 줄(줄 사이)은 건너뛴다
+    sx = min(x1, x0 + max(2, (x1 - x0) // 100))
+    fills, bottom = [], bot
+    for y in range(bot + 1, h):
+        c = px[sx, y]
+        if max(c) - min(c) < 24 and 150 <= max(c) < 250:
+            bottom = y
+            qc = tuple(v // 4 * 4 for v in c)
+            if not any(near(f, qc, 6) for f in fills):
+                fills.append(qc)
+        elif bottom > bot and y - bottom > max(3, h * 0.02):
+            break
+    if bottom - bot < h * 0.1 or not fills:
+        return None
+    # 열 경계: 데이터 줄 전체에서 줄 바탕색이 아닌 화소가 끊기지 않고 이어지는 세로줄(글자·그림은 일부 줄에만 있다)
+    span = range(bot + 1, bottom + 1)
+    cand = []
+    for x in range(x0 + int((x1 - x0) * 0.02), x1 - int((x1 - x0) * 0.02)):
+        other = sum(not any(near(px[x, y], f, 10) for f in fills) for y in span)
+        if other > len(span) * 0.85:
+            cand.append(x)
+    groups = []
+    for x in cand:
+        if groups and x - groups[-1][-1] <= 2:
+            groups[-1].append(x)
+        else:
+            groups.append([x])
+    out = {"box": [round(x0 / w, 4), round(top / h, 4), round((x1 + 1) / w, 4), round((bottom + 1) / h, 4)],
+           "header_h": round((bot - top + 1) / h, 4),
+           "rows": ["#%02X%02X%02X" % f for f in fills[:2]]}
+    if len(groups) == 3:
+        mids = [(g[0] + g[-1]) / 2 for g in groups]
+        out["cols"] = [round((m - x0) / (x1 + 1 - x0), 4) for m in mids]
+        c = px[int(mids[0]), (bot + bottom) // 2]
+        out["line"] = "#%02X%02X%02X" % c
     return out
 
 

@@ -118,6 +118,35 @@ class TestLegendPicture(unittest.TestCase):
         self.assertTrue(all(abs(int(got["header"][i:i + 2], 16) - int("5B9BD5"[i - 1:i + 1], 16)) <= 12 for i in (1, 3, 5)), got)
         self.assertFalse(any(is_red("#%02X%02X%02X" % c) for c in set(im.resize((150, 130)).getdata())))
 
+    def test_detect_transparent_document_legend_takes_frame(self):
+        """문서 범례(투명 바탕, 초록 머리줄, 회색 줄 두 가지, 열 구분선)의 모양을 그대로 가져온다. 투명 바탕을 검정으로 읽어
+        머리줄을 #040404 로 잡던 문제의 회귀 시험(풀잎라인 v5.0, 2026-11-24)."""
+        from PIL import ImageDraw
+        im = Image.new("RGBA", (750, 646), (0, 0, 0, 0))
+        d = ImageDraw.Draw(im)
+        d.text((25, 20), "범례", fill="#000000")
+        d.rectangle([25, 108, 724, 159], fill="#3D7A3D")
+        for i in range(5):
+            y0 = 160 + i * 92
+            d.rectangle([25, y0, 724, y0 + 91], fill="#C8C8C8" if i % 2 == 0 else "#DCDCDC")
+            d.ellipse([60, y0 + 30, 90, y0 + 60], fill="#E00000")                   # 문서의 빨간 번호 원(가져오지 않는다)
+        for x in (120, 350, 438):
+            d.line([x, 108, x, 619], fill="#949494", width=1)
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        got = detect_legend_style(buf.getvalue())
+        self.assertEqual((got["columns"], got["header"]), (1, "#3D7A3D"))
+        fr = got["frame"]
+        self.assertEqual((fr["rows"], fr["line"]), (["#C8C8C8", "#DCDCDC"], "#949494"))
+        for a, b in zip(fr["cols"], ((120 - 25) / 700, (350 - 25) / 700, (438 - 25) / 700)):
+            self.assertAlmostEqual(a, b, delta=0.01)
+        self.assertAlmostEqual(fr["box"][1], 108 / 646, delta=0.01)
+        prj = _project()
+        prj.legend = {"header": got["header"], "frame": fr}
+        out = self.render(prj)
+        self.assertEqual(out.getpixel((700, 130)), (0x3D, 0x7A, 0x3D))                # 같은 자리에 같은 머리줄 색
+        self.assertFalse(any(is_red("#%02X%02X%02X" % c) for c in set(out.resize((150, 130)).getdata())))
+
     def test_style_defaults_and_bad_saved_value(self):
         prj = _project()
         prj.legend = {"columns": 3, "header": "#FF0000", "qty_space": True}
