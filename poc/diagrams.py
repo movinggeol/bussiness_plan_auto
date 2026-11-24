@@ -211,3 +211,22 @@ def apply_collect(doc, prj: Project, col: dict, layout: dict, project_dir, color
                             lambda size: render_collect(prj, col, layout, project_dir, color, None, drawing_id, skip),
                             "배치와 수집 구성으로 자동 생성한 데이터 집계 포인트입니다(양식 초안). 이 줄을 지우지 마십시오.", hit=hit,
                             grow=grow)
+
+
+# ---------- 2.8 표준연계: standard_diagram.py ----------
+STANDARD_TAG = "bpa:standard"
+
+
+def render_standard(prj: Project, col: dict, color: str | None = None):
+    """2.8 표준연계 그림(standard_diagram.render). OPC-UA 표준연계 그룹이 없으면 None."""
+    from standard_diagram import render
+    return render(prj, col, color)
+
+
+def apply_standard(doc, prj: Project, col: dict, color: str | None = None, heading: str | None = None, hit=None,
+                   grow: bool = False) -> str:
+    """양식 초안의 2.8 표준연계 그림을 그려 바꾼다(작성된 사업계획서에는 쓰지 않는다, 데이터 집계 포인트와 같은 기준)."""
+    from form_config import heading as form_heading
+    return _replace_picture(doc, STANDARD_TAG, heading or form_heading(doc, "standard"),
+                            lambda size: render_standard(prj, col, color),
+                            "수집 구성으로 자동 생성한 표준연계 그림입니다(양식 초안). 이 줄을 지우지 마십시오.", hit=hit, grow=grow)

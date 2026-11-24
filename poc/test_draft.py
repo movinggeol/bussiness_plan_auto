@@ -246,7 +246,7 @@ class TestDraft(unittest.TestCase):
         from sync_run import run_sync
         std = self.dir / "standard.hwpx"
         done = make_standard_form(FORM, std)
-        self.assertEqual(len(done), 4)                                        # 2.3, 범례 자리, 2.7.1, 2.1
+        self.assertEqual(len(done), 5)                                        # 2.3, 범례 자리, 2.7.1, 2.8, 2.1
         doc = HwpxDoc(str(std))
         lay, legend, hw = (doc.find_picture(t) for t in (LAYOUT_TAG, LEGEND_TAG, HW_TAG))
         self.assertTrue(lay and legend and hw)
@@ -284,6 +284,38 @@ class TestDraft(unittest.TestCase):
         self.assertIsNotNone(HwpxDoc(str(r["files"]["hwpx"])).find_picture(COLLECT_TAG))
         written = {it["key"] for it in plan(self.dir, PULIP / "plan_v5.hwpx", "p1")["items"]}
         self.assertNotIn("collect", written)                                  # 작성된 사업계획서에는 없다
+
+    def test_draft_draws_standard_link_only_for_blank_form(self):
+        """2.8 표준연계 그림은 OPC-UA 표준연계 그룹이 있을 때 양식 초안에서만 그린다(2026-11-24, 데이터 집계 포인트와 같은 기준)."""
+        from diagrams import STANDARD_TAG
+        from draft import make_standard_form
+        from sync_plan import plan
+        from sync_run import run_sync
+        shutil.copy2(PULIP / "collection_fixture.json", self.dir / "collection.json")
+        col = json.loads((self.dir / "collection.json").read_text(encoding="utf-8"))
+        std = self.dir / "standard.hwpx"
+        done = make_standard_form(FORM, std)
+        self.assertTrue(any(STANDARD_TAG in d for d in done))                   # 표준 초안 양식이 표시를 붙인다
+        keys = [it["key"] for it in plan(self.dir, std, "p1")["items"]]
+        self.assertEqual("standard" in keys, any(g.get("standard") == "OPC-UA" for g in col["groups"]))
+        for g in col["groups"]:                                               # 한 그룹을 표준연계 대상으로 둔다
+            g["standard"] = "OPC-UA" if g["id"] == "g1" else ""
+        (self.dir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+        items = {it["key"]: it for it in plan(self.dir, std, "p1")["items"]}
+        self.assertTrue(items["standard"]["check"])
+        r = run_sync(self.dir, std, self.dir / "out" / "s.hwpx", state_key="p1")
+        self.assertIn("standard", r["applied"])
+        self.assertTrue(any(n.startswith("표준연계 그림을 그렸습니다") for n in r["notes"]))
+        out = HwpxDoc(str(r["files"]["hwpx"]))
+        hit = out.find_picture(STANDARD_TAG)
+        self.assertIsNotNone(hit)
+        self.assertNotEqual(out.data[hit[2]], HwpxDoc(str(std)).data[hit[2]])  # 예시 그림이 바뀌었다
+        written = {it["key"] for it in plan(self.dir, PULIP / "plan_v5.hwpx", "p1")["items"]}
+        self.assertNotIn("standard", written)                                 # 작성된 사업계획서에는 없다
+        for g in col["groups"]:
+            g["standard"] = ""
+        (self.dir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+        self.assertNotIn("standard", [it["key"] for it in plan(self.dir, std, "p1")["items"]])   # 표준연계 그룹이 없으면 항목도 없다
 
     def test_draft_key_is_ignored_for_written_plan(self):
         from sync_run import run_sync

@@ -184,11 +184,12 @@ def make_standard_form(src, out, project_dir=None) -> list[str]:
 
     - 2.3 설치 위치도 예시 그림에 표시(bpa:layout)를 붙인다.
     - 그 바로 뒤에 범례 자리 그림을 넣고 표시(bpa:legend)를 붙인다(공고 양식 2.3 에는 범례 자리가 없다). 이미 있으면 그대로 둔다.
-    - 2.1 HW 구성도 예시 그림에 표시(bpa:hw)를, 데이터 집계 포인트 예시 그림에 표시(bpa:collect)를 붙인다.
+    - 2.1 HW 구성도 예시 그림에 표시(bpa:hw)를, 데이터 집계 포인트 예시 그림에 표시(bpa:collect)를, 표준연계 예시 그림에
+      표시(bpa:standard)를 붙인다(그림이 있는 양식만).
     표시가 있으면 반영할 때 그림 자리를 위치로 짐작하지 않고, 처음 바꾸는 그림 확인도 묻지 않는다.
     project_dir: 양식 설정(form.json)을 읽을 고객사 폴더(없으면 기본 양식 설정).
     """
-    from diagrams import COLLECT_TAG, HW_TAG
+    from diagrams import COLLECT_TAG, HW_TAG, STANDARD_TAG
     from form_config import heading, open_doc
     from hwpx_doc import set_picture_tag
     from layout import LAYOUT_TAG
@@ -219,6 +220,11 @@ def make_standard_form(src, out, project_dir=None) -> list[str]:
         if free:
             set_picture_tag(free[0][0], COLLECT_TAG, STANDARD_NOTE)
             done.append(f"데이터 집계 포인트 그림({free[0][2]})에 표시 {COLLECT_TAG}")
+    if doc.find_picture(STANDARD_TAG) is None:     # 표준연계(양식 초안에서만 그린다. 절에 그림이 없는 양식은 그대로 둔다)
+        free = untagged(doc.pictures_in_section(heading(doc, "standard")))
+        if free:
+            set_picture_tag(free[0][0], STANDARD_TAG, STANDARD_NOTE)
+            done.append(f"표준연계 그림({free[0][2]})에 표시 {STANDARD_TAG}")
     if doc.find_picture(HW_TAG) is None:
         free = untagged(doc.pictures_in_section(heading(doc, "hw")))
         if free:

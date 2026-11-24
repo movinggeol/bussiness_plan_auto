@@ -49,6 +49,65 @@ class TestLibrary(unittest.TestCase):
         with self.assertRaises(LibraryError):
             list_library("PLC", self.root / "없음")
 
+    def _deck(self) -> Path:
+        """시험용 아이콘 모음: 1쪽(제목 "아이콘")에 그림 둘과 이름표 둘, 2쪽(제목 없음)에 그림 하나."""
+        import zipfile
+        ns = ('xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+              'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+              'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
+
+        def pic(rid, x, y, crop=""):
+            return (f'<p:pic><p:nvPicPr><p:cNvPr id="1" name="p"/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/>{crop}</p:blipFill>'
+                    f'<p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="100" cy="100"/></a:xfrm></p:spPr></p:pic>')
+
+        def text(x, y, *lines):
+            body = "".join(f"<a:p><a:r><a:t>{s}</a:t></a:r></a:p>" for s in lines)
+            return (f'<p:sp><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="100" cy="30"/></a:xfrm></p:spPr>'
+                    f'<p:txBody>{body}</p:txBody></p:sp>')
+
+        def slide(inner):
+            return f'<p:sld {ns}><p:cSld><p:spTree>{inner}</p:spTree></p:cSld></p:sld>'
+
+        rels = ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                '<Relationship Id="rId1" Target="../media/a.png"/><Relationship Id="rId2" Target="../media/b.png"/></Relationships>')
+        buf = io.BytesIO()
+        Image.new("RGB", (40, 20), "#208040").save(buf, "PNG")
+        deck = Path(self._tmp.name) / "아이콘모음.pptx"            # 사진 폴더(images)에서 두 단계 위는 아니므로 환경변수로 가리킨다
+        with zipfile.ZipFile(deck, "w") as z:
+            z.writestr("ppt/slides/slide1.xml", slide(
+                text(500, 0, "아이콘") + pic("rId1", 0, 100) + text(0, 210, "클라우드 서버", "CLOUD SERVER")
+                + pic("rId2", 1000, 100, '<a:srcRect l="50000"/>') + text(1000, 210, "허브(데모센터)")))
+            z.writestr("ppt/slides/_rels/slide1.xml.rels", rels)
+            z.writestr("ppt/slides/slide2.xml", slide(pic("rId1", 0, 100) + text(0, 210, "화면 예시")))
+            z.writestr("ppt/slides/_rels/slide2.xml.rels", rels)
+            z.writestr("ppt/media/a.png", buf.getvalue())
+            z.writestr("ppt/media/b.png", buf.getvalue())
+        return deck
+
+    def test_icon_deck_pictures_follow_nearest_label(self):
+        """아이콘 모음(Figma "아이콘_모음"의 원본 PPT)의 그림도 라이브러리 목록에 나온다(2026-11-24)."""
+        old = os.environ.get("BPA_ICON_DECK")
+        os.environ["BPA_ICON_DECK"] = str(self._deck())
+        try:
+            items = list_library("Cloud Server", self.root)                     # 이름표의 어느 줄과 같아도 같은 이름
+            self.assertEqual((items[0]["path"], items[0]["label"], items[0]["match"]),
+                             ("아이콘모음/클라우드 서버/1-1.png", "클라우드 서버", "exact"))
+            self.assertEqual(len(items), 6 + 2)                                 # 제목 "아이콘"이 없는 쪽의 그림은 빼고
+            hub = [i for i in list_library("허브", self.root) if i["match"] == "exact"]
+            self.assertEqual([i["path"] for i in hub], ["아이콘모음/허브(데모센터)/1-2.png"])   # 괄호 설명은 떼고 견준다
+            with Image.open(io.BytesIO(read_library(hub[0]["path"], self.root))) as im:
+                self.assertEqual(im.size, (20, 20))                             # PowerPoint 에서 자른 범위만
+            with self.assertRaises(LibraryError):
+                read_library("아이콘모음/없음/9-9.png", self.root)
+            self.assertEqual(len(list_library("허브", self.root / "없음")), 2)   # 사진 폴더가 없어도 아이콘 모음은 쓴다
+            os.environ["BPA_ICON_DECK"] = ""                                    # 빈 값이면 쓰지 않는다
+            self.assertEqual(len(list_library("허브", self.root)), 6)
+        finally:
+            if old is None:
+                os.environ.pop("BPA_ICON_DECK", None)
+            else:
+                os.environ["BPA_ICON_DECK"] = old
+
     def test_server_lists_and_copies_into_project(self):
         from layout_server import App
         pdir = Path(self._tmp.name) / "고객사"

@@ -119,6 +119,22 @@ def _apply_collect_draft(doc, prj: Project, col: dict, pdir: Path, color, drawn_
     return _without_layout_section(notes, (heading(doc, "collect"),))
 
 
+def _apply_standard_draft(doc, prj: Project, col: dict, color, hit, notes, applied, say) -> list[str]:
+    """양식 초안의 2.8 표준연계 그림을 그린다(standard_diagram.py, 양식: 기획팀 라이브러리 표준연계.pptx).
+    OPC-UA 표준연계 그룹이 없으면 아무것도 하지 않는다(절을 빼라는 알림은 check_collection_doc 이 한다)."""
+    from diagrams import apply_standard
+    from standard_diagram import standard_groups
+    if not standard_groups(col):
+        return notes
+    if hit is None:
+        notes.append(f"[확인 필요] '{heading(doc, 'standard')}' 절에서 그림 자리를 찾지 못해 표준연계 그림을 그리지 않았습니다")
+        return notes
+    say("표준연계 그림을 그리는 중")
+    notes.append("표준연계 그림을 그렸습니다(양식 초안, " + apply_standard(doc, prj, col, color, hit=hit, grow=True) + ")")
+    applied.append("standard")
+    return _without_layout_section(notes, (heading(doc, "standard"),))
+
+
 def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path, color: str | None = None,
              existing_color: str | None = None, no_layout: bool = False, change_table: str | Path | None = None,
              pdf: bool = False, pdf_required: bool = True, progress=None, no_collect: bool = False,
@@ -227,6 +243,8 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
         notes = _without_layout_section(notes, redrawn)
     if draft and "collect" in sel and col.get("groups"):   # 데이터 집계 포인트: 양식 초안에서만 그린다(2026-11-23 결정)
         notes = _apply_collect_draft(doc, prj, col, pdir, color, drawn_lays, slots.get("collect"), notes, applied, say)
+    if draft and "standard" in sel:                         # 표준연계 그림: 양식 초안에서만 그린다(데이터 집계 포인트와 같은 기준)
+        notes = _apply_standard_draft(doc, prj, col, color, slots.get("standard"), notes, applied, say)
     say("결과 문서를 저장하는 중")
     out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(out))

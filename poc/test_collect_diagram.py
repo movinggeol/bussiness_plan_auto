@@ -136,6 +136,21 @@ class TestRenderAndFiles(Base):
         inside = im.getpixel((round(a["cx"]), round(a["cy"] - a["ry"] * 0.6)))
         self.assertNotEqual(inside, (255, 255, 255))                        # 영역 안은 옅게 칠해진다
 
+    def test_arrow_into_upper_system(self):
+        """데이터 집계포인트 양식(2026-11-24): 집계 선이 상위 시스템으로 들어가는 화살촉."""
+        from hw_diagram import arrow_head
+        prj, col, lay = _project(), _collection(), _layout()
+        geo = layout_collect(prj, col, lay, self.dir, {})
+        last = geo["uppers"][-1]
+        tip = (last["x"] + last["w"] / 2, last["y"] + last["h"])
+        trunk = [ln for ln in geo["lines"] if ln.get("arrow")]
+        self.assertEqual([(ln["arrow"], ln["pts"][0]) for ln in trunk], [("start", tip)])   # 마지막 상위 시스템 아래 끝이 촉
+        head = arrow_head(trunk[0]["pts"], "start")
+        self.assertEqual(head[0], tip)
+        self.assertTrue(all(y > tip[1] for _, y in head[1:]))                 # 촉은 위를 향한다
+        im = render(prj, col, lay, self.dir, offsets={})
+        self.assertNotEqual(im.getpixel((round(tip[0]), round(tip[1] + 14))), (255, 255, 255))   # 화살촉이 칠해진다
+
     def test_offsets_file_keeps_other_drawings(self):
         save_offsets(self.dir, "d1", {"upper": {"dx": 10.4, "dy": 0}, "area:g1": {"dx": 0, "dy": 0}})
         save_offsets(self.dir, "d2", {"area:g2": {"dx": 0, "dy": -5}})

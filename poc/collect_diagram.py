@@ -355,7 +355,7 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
             if t["wireless"]:
                 labels.append({"x": p[0] + 12, "y": bus_y + 10, "text": "무선", "color": c})
         xs = [p[0] for p in pts] + [ex]
-        lines.append({"pts": [(ex, ey), (ex, bus_y)], "color": trunk, "dash": True})
+        lines.append({"pts": [(ex, ey), (ex, bus_y)], "color": trunk, "dash": True, "arrow": "start"})   # 상위 시스템으로 들어가는 화살촉
         lines.append({"pts": [(min(xs), bus_y), (max(xs), bus_y)], "color": trunk, "dash": True})
         if col.get("upper_link"):
             labels.append({"x": ex, "y": bus_y, "text": col["upper_link"], "color": NET, "boxed": True})

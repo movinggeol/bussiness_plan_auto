@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -138,7 +139,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     """상자와 선의 좌표(너비 W 단위). {"w", "h", "boxes": [상자], "lines": [선], "labels": [글자], "unused": [쓰지 않은 위치 기록]}
 
     상자: {"id", "kind", "x", "y", "w", "h", "move": 옮길 수 있는지, "frame": 함께 옮겨지는 틀, …그릴 값}.
-    선: {"pts", "color", "dash": bool, "dot": 끝점 원}.
+    선: {"pts", "color", "dash": bool, "dot": 끝점 원, "arrow": "start"|"end"(그 끝에 화살촉, 데이터 집계 포인트가 쓴다)}.
     열 기준(collection.json 의 columns): group(기본, 수집 그룹마다 한 열, 사람 입력 그룹은 맨 아래 줄) |
     process(공정마다 한 열: 공정명 띠, 설치 위치, 그 공정의 집계 장치 사슬과 입력 장치를 한 틀에 넣는다, 담꽃 v3.1 2.1).
     열이 많아 MIN_COL_W 보다 좁아지면 여러 줄로 나눈다. 줄마다 위쪽에 집계 선이 지나고 왼쪽 여백의 세로선으로 잇는다.
@@ -553,6 +554,15 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     return {"w": W, "h": h, "boxes": boxes, "lines": lines_out, "labels": labels, "wraps": wraps, "unused": unused}
 
 
+def arrow_head(pts: list, end: str, size: float = 26.0) -> list[tuple]:
+    """선의 한쪽 끝(start: 첫 점, end: 끝 점)에 그릴 화살촉 삼각형의 세 점. 끝점이 뾰족한 쪽이다."""
+    (tx, ty), (fx, fy) = (pts[0], pts[1]) if end == "start" else (pts[-1], pts[-2])
+    n = math.hypot(tx - fx, ty - fy) or 1.0
+    ux, uy = (tx - fx) / n, (ty - fy) / n
+    bx, by = tx - ux * size, ty - uy * size
+    return [(tx, ty), (bx - uy * size * 0.5, by + ux * size * 0.5), (bx + uy * size * 0.5, by - ux * size * 0.5)]
+
+
 def draw_hw(prj: Project, col: dict, geo: dict, color: str | None = None) -> Image.Image:
     """layout_hw 의 좌표로 그린다(흰 바탕 RGB, 너비 W). 바깥 테두리는 두르지 않는다(양식 원본에 없다)."""
     im = Image.new("RGBA", (W, int(geo["h"])), (255, 255, 255, 255))
@@ -582,6 +592,8 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
         if ln.get("dot"):
             x, y = ln["dot"]
             d.ellipse([x - 9, y - 9, x + 9, y + 9], fill=ln["color"])
+        if ln.get("arrow"):
+            d.polygon(arrow_head(ln["pts"], ln["arrow"]), fill=ln["color"])
     for wb in geo.get("wraps") or []:                           # 집계 장치·PLC 묶음 상자(속은 비워 선이 보이게)
         _dashed_rect(d, [wb["x"], wb["y"], wb["x"] + wb["w"], wb["y"] + wb["h"]], kc(wb["color"]), lw, dash)
     for b in geo["boxes"]:

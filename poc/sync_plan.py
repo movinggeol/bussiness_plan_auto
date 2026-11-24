@@ -30,6 +30,7 @@ LABELS = {
     "legend": "범례 그림",
     "hw": "2.1 HW 구성도",
     "collect": "데이터 집계 포인트 그림(양식 초안)",
+    "standard": "표준연계 그림(양식 초안)",
     "text": "검토한 문장(설비 값)",
 }
 
@@ -42,13 +43,15 @@ def drawn(pdir: Path, lay: dict) -> bool:
 def item_keys(lays: list[tuple[dict, dict]], col: dict, doc=None) -> list[str]:
     """반영 항목 키(표시 순서): 표, 1.6 표, 범례, 도면별 2.3, 수집 구성이 있으면 2.1.
     doc 이 작성 전 공고 양식(draft.is_blank_form)이면 맨 앞에 양식 초안(draft)을 두고, 수집 구성이 있으면 맨 뒤에
-    데이터 집계 포인트 그림(collect, 양식 초안에서만 그린다, docs/collect_point_plan.md)을 둔다."""
+    데이터 집계 포인트 그림(collect, 양식 초안에서만 그린다, docs/collect_point_plan.md)을, OPC-UA 표준연계 그룹이 있으면
+    그 뒤에 표준연계 그림(standard, 양식 초안에서만 그린다, docs/collection.md 6.1)을 둔다."""
     from draft import DRAFT_KEY, is_blank_form
+    from standard_diagram import standard_groups
     blank = doc is not None and is_blank_form(doc)
     head = [DRAFT_KEY] if blank else []
     groups = bool(col.get("groups"))
     return (head + ["tables", "t16", "legend", *[f"layout:{m['id']}" for m, _ in lays]] + (["hw"] if groups else [])
-            + (["collect"] if blank and groups else []))
+            + (["collect"] if blank and groups else []) + (["standard"] if blank and standard_groups(col) else []))
 
 
 def picture_slots(doc, prj: Project, pdir: Path, lays: list[tuple[dict, dict]], col: dict) -> dict[str, tuple | None]:
@@ -76,6 +79,12 @@ def picture_slots(doc, prj: Project, pdir: Path, lays: list[tuple[dict, dict]], 
         from draft import is_blank_form
         if is_blank_form(doc):
             out["collect"] = doc.slot_picture(COLLECT_TAG, headings(col, doc)["collect"], 0, exclude=used)
+            if out["collect"]:
+                used.add(out["collect"][2])
+            from diagrams import STANDARD_TAG
+            from standard_diagram import standard_groups
+            if standard_groups(col):
+                out["standard"] = doc.slot_picture(STANDARD_TAG, headings(col, doc)["standard"], 0, exclude=used)
     return out
 
 
@@ -130,7 +139,7 @@ def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
             it.update(available=False, reason=unreadable_16(doc))
         elif k.startswith("layout:") and k not in slots:
             it.update(available=False, reason="도면 그림이나 놓인 설비가 없습니다")
-        elif k in ("legend", "hw", "collect") or k.startswith("layout:"):
+        elif k in ("legend", "hw", "collect", "standard") or k.startswith("layout:"):
             hit = slots.get(k)
             if hit is None:
                 it.update(available=False, reason="문서에서 바꿀 그림 자리를 찾지 못했습니다")
