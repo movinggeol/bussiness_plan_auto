@@ -9,6 +9,8 @@
   열 틀(frame:<그룹>)을 옮기면 그 열의 상자(집계 장치, PLC, 대상, 입력 장치)가 함께 옮겨진다. 선은 상자 위치에서 다시 잇는다.
   구조가 바뀌어 없어진 식별자의 기록은 쓰지 않는다(unused_offsets 로 알린다).
 - 그리기(draw_hw): 화면 미리 보기와 문서에 넣는 그림이 같은 함수로 그린다. 좌표 단위는 너비 2400 의 그림 픽셀이다.
+- 2026-11-24 Figma "HW구성도_양식" 반영: 집계 장치·PLC 묶음 상자(wraps), 공정 열의 사슬을 가로로 나란히, 입력 장치를 틀 안으로,
+  사진 든 상위 시스템 둥근 상자, 사무실 기기 상자 없음, 바깥 테두리. 설계는 docs/collection.md 4장.
 색: 신규·기존 장비 색(빨간색 금지, 예시의 빨간 점선 대신 신규 장비 색). 설계는 docs/hw_diagram_legend_plan.md 5장.
 """
 from __future__ import annotations
@@ -26,6 +28,9 @@ HW_LAYOUT_FILE = "hw_layout.json"
 INK, SUB, FRAME = "#1F1F1F", "#595959", "#404040"
 NET = "#1F4E79"               # 사무실·입력 장치 선(TCP-IP, 짙은 남색)
 MIN_COL_W = 420               # 열이 이보다 좁아지면 다음 줄로 나눈다(담꽃 v3.1 2.1 처럼 4열씩)
+UPPER_PIC_W = 170             # 사진이 있는 상위 시스템 상자의 사진 칸 너비
+WRAP_PAD = 12                 # 집계 장치·PLC 묶음 상자와 안쪽 상자 사이 여백
+BORDER = 12                   # 그림 바깥 테두리의 안쪽 들임
 
 
 def load_offsets(pdir) -> dict:
@@ -85,7 +90,8 @@ def _orth(a, b) -> list:
 def upper_boxes(prj: Project, col: dict, cx: float, y: float, gap: float = 50.0) -> list[dict]:
     """상위 시스템 상자(collection.json 의 upper, 위에서 아래로 쌓는다). 가운데 x 가 cx, 첫 상자의 위가 y.
 
-    사진이 있는 장치(VPN 라우터, 로고를 올린 MES 등)는 이름과 사진(device), 없으면 둥근 상자(upper). 데이터 집계 포인트도 쓴다."""
+    사진이 있는 망 장비(기준정보 N/W 항목, VPN 라우터 등)는 상자 없이 이름과 사진(device), 사진이 있는 나머지(로고를 올린 MES,
+    Edge PC 등)는 둥근 상자 안에 사진과 이름(upper, pic), 사진이 없으면 이름만 든 둥근 상자(upper). 데이터 집계 포인트도 쓴다."""
     from diagrams import _font, FONT_B
 
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
@@ -93,10 +99,14 @@ def upper_boxes(prj: Project, col: dict, cx: float, y: float, gap: float = 50.0)
     out = []
     for i, u in enumerate(col.get("upper") or []):
         pic = _pic(prj, col, u)
-        name = display_name(prj, u) if _any(prj, u) is None else _any(prj, u).name
-        if pic is not None:
+        e = _any(prj, u)
+        name = display_name(prj, u) if e is None else e.name
+        if pic is not None and e is not None and e.cost_type == "NW":   # 망 장비(VPN 라우터 등): 이름과 사진만(상자 없음)
             w, h = 240, 150
             b = {"id": f"upper:{i}", "kind": "device", "x": cx - w / 2, "y": y, "w": w, "h": h, "name": name, "pic": pic, "color": None}
+        elif pic is not None:                          # 사진·로고가 있는 상위 시스템(MES, Edge PC): 둥근 상자 왼쪽에 사진, 오른쪽에 이름
+            w = max(probe.textlength(name, font=f_box) + UPPER_PIC_W + 120, 400)
+            b = {"id": f"upper:{i}", "kind": "upper", "x": cx - w / 2, "y": y, "w": w, "h": 110, "name": name, "pic": pic}
         else:
             w = max(probe.textlength(name, font=f_box) + 140, 320)
             b = {"id": f"upper:{i}", "kind": "upper", "x": cx - w / 2, "y": y, "w": w, "h": 90, "name": name}
@@ -180,8 +190,19 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         loose = manual
     gap = 24
     per_row = max(1, int((fx1 - fx0 + gap) // (MIN_COL_W + gap)))
-    rows = [cols[i:i + per_row] for i in range(0, len(cols), per_row)] or [[]]
-    n = max(1, min(len(cols), per_row))
+
+    def units(c: dict) -> int:
+        """열이 차지하는 칸 수: 공정 열은 집계 장치 사슬마다 한 칸(가로로 나란히, Figma HW구성도_양식), 나머지는 한 칸."""
+        return max(1, len(c["auto"])) if by_process else 1
+
+    rows: list[list[dict]] = []                        # 한 줄의 칸 수가 per_row 를 넘지 않게 나눈다(한 열이 더 넓으면 그 열만 한 줄)
+    for c in cols:
+        if rows and rows[-1] and sum(units(x) for x in rows[-1]) + units(c) <= per_row:
+            rows[-1].append(c)
+        else:
+            rows.append([c])
+    rows = rows or [[]]
+    n = max(1, max(sum(units(c) for c in row) for row in rows))
     cw = min(640, (fx1 - fx0 - (n - 1) * gap) / n)              # 열이 적으면 너무 넓어지지 않게 하고 가운데로 모은다
     left_end = fx0
 
@@ -189,7 +210,15 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         k = max(1, k)
         return left_end + (fx1 - left_end - (k * cw + (k - 1) * gap)) / 2
 
-    fx0 = row_x0(len(rows[0]))
+    def col_xs(row: list[dict]) -> list[float]:
+        """줄 안 열들의 왼쪽 x(칸 수만큼 넓다)."""
+        x, out = row_x0(sum(units(c) for c in row)), []
+        for c in row:
+            out.append(x)
+            x += units(c) * (cw + gap)
+        return out
+
+    fx0 = row_x0(sum(units(c) for c in rows[0]))
 
     # 색 설명(오른쪽 위)
     add(id="legend", kind="legend", x=W - M - 470, y=M - 10, w=470, h=64)
@@ -210,21 +239,25 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             out += _wrap(probe, d, f_data, width)
         return out
 
-    def place_inputs(items: list[dict], x0: float, y: float, frame: str, row: int) -> float:
-        """입력 장치: 데이터 목록이 있는 첫 장치를 넓게, 나머지는 오른쪽에 쌓는다. 맨 아래 y 를 돌려준다."""
+    def place_inputs(items: list[dict], x0: float, y: float, frame: str, row: int, width: float | None = None) -> float:
+        """입력 장치: 데이터 목록이 있는 첫 장치를 넓게, 나머지는 오른쪽에 쌓는다. 맨 아래 y 를 돌려준다.
+
+        width: 놓을 너비(여러 칸 공정 열은 틀 안 너비). 첫 장치 하나뿐이면 한 칸 너비로 가운데에 둔다."""
+        bw = width or inner
         items = sorted(items, key=lambda it: not it["data"])
         first, rest = items[0], items[1:]
-        wide = inner * (0.56 if rest else 1.0)
+        wide = min(bw * 0.56, inner) if rest else inner
+        xl = x0 + 14 + ((bw - wide) / 2 if not rest else 0)
         lines = wrap(first["data"], wide - 20)
         h0 = 150 + 40 + len(lines) * lh + 20
-        add(id=first["id"], kind="input", x=x0 + 14, y=y, w=wide, h=h0, group=first["group"], ref=first["ref"],
+        add(id=first["id"], kind="input", x=xl, y=y, w=wide, h=h0, group=first["group"], ref=first["ref"],
             color=first["color"], lines=lines, title=first.get("title"), frame=frame, row=row)
         yy = y
         for it in rest:
-            w2 = inner - wide - 12
+            w2 = min(bw - wide - 12, inner)
             ls = wrap(it["data"], w2 - 20)
             h = (150 + 40 + len(ls) * lh + 20) if ls else 170
-            add(id=it["id"], kind="input", x=x0 + 14 + wide + 12, y=yy, w=w2, h=h, group=it["group"], ref=it["ref"],
+            add(id=it["id"], kind="input", x=xl + wide + 12, y=yy, w=w2, h=h, group=it["group"], ref=it["ref"],
                 color=it["color"], lines=ls, title=it.get("title"), frame=frame, row=row)
             yy += h + 12
         return max(y + h0, yy)
@@ -233,13 +266,22 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         return [{"id": f"group:{g['id']}/input:{j}", "group": g["id"], "ref": x["ref"], "data": x.get("data") or [],
                  "color": _kind(prj, x["ref"])} for j, x in enumerate(g.get("inputs") or [])]
 
+    def add_collector(g: dict, x: float, y: float, h: float, lines: list[str], fr: str, r: int) -> None:
+        """집계 장치 상자. PLC 가 있으면 둘을 감싸는 묶음 상자(wraps) 안에 들도록 WRAP_PAD 만큼 안쪽에 둔다."""
+        p = WRAP_PAD if g["plc"] else 0
+        add(id=f"group:{g['id']}/collector", kind="collector", x=x + 14 + p, y=y + p, w=inner - 2 * p, h=h, group=g["id"],
+            ref=g["collector"], color=g["kind"], lines=lines, frame=fr, row=r, wrapped=bool(g["plc"]))
+
     row_buses: list[float] = []                       # 줄마다 집계 선의 높이
     y_bus = bus_y
     in_bottom = bus_y
+    first_col = 0
     for r, row in enumerate(rows):
         x_start = row_x0(len(row))
+        xs_row = col_xs(row)
         frame_top = y_bus + 40
-        first_col = r * per_row
+        if r:
+            first_col += len(rows[r - 1])
         segs = [(name, max(a, first_col), min(b_, first_col + len(row) - 1), a) for name, a, b_ in spans
                 if a <= first_col + len(row) - 1 and b_ >= first_col]
         if segs:
@@ -251,7 +293,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             frame_top = line_y + 52 + 16
         row_buses.append(y_bus)
         if not by_process:
-            # 열: 집계 장치 → PLC → 대상 설비(줄 안에서 높이를 맞춘다), 입력 장치는 틀 아래
+            # 열: 집계 장치 → PLC → 대상 설비(줄 안에서 높이를 맞춘다), 그 아래 TCP-IP 선과 입력 장치(틀 안, Figma HW구성도_양식)
             col_h = 0.0
             data_lines = {}
             for c in row:
@@ -260,18 +302,17 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 col_h = max(col_h, len(data_lines[g["id"]]) * lh + 70, 210)
             any_plc = any(c["auto"][0]["plc"] for c in row)
             y_coll = frame_top + 20
-            y_plc = y_coll + col_h + 70 * s
+            y_plc = y_coll + col_h + 70 * s + (WRAP_PAD if any_plc else 0)
             y_tgt = (y_plc + plc_h + 70 * s) if any_plc else (y_coll + col_h + 70 * s)
             frame_bottom = (y_tgt + tgt_h + 24) if row else frame_top + 60
-            inputs_y = frame_bottom + 100 * s
-            in_bottom = inputs_y
+            inputs_y = y_tgt + tgt_h + 100 * s
+            frames, in_low = [], None
             for k, c in enumerate(row):
                 g = c["auto"][0]
                 gid, fr = g["id"], c["key"]
-                x0 = x_start + k * (cw + gap)
-                add(id=fr, kind="frame", x=x0, y=frame_top, w=cw, h=frame_bottom - frame_top, group=gid)
-                add(id=f"group:{gid}/collector", kind="collector", x=x0 + 14, y=y_coll, w=inner, h=col_h, group=gid,
-                    ref=g["collector"], color=g["kind"], lines=data_lines[gid], frame=fr, row=r)
+                x0 = xs_row[k]
+                frames.append(add(id=fr, kind="frame", x=x0, y=frame_top, w=cw, h=0, group=gid))
+                add_collector(g, x0, y_coll, col_h, data_lines[gid], fr, r)
                 if g["plc"]:
                     pw = min(inner * 0.8, 300)
                     add(id=f"group:{gid}/plc", kind="plc", x=x0 + cw / 2 - pw / 2, y=y_plc, w=pw, h=plc_h, group=gid, frame=fr)
@@ -295,45 +336,54 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                         add(id=it["id"], kind="input", x=x0 + 14 + wide + 12, y=yy, w=w2, h=170, group=gid, ref=it["ref"],
                             color=it["color"], lines=[], frame=fr, row=r)
                         yy += 182
-                    in_bottom = max(in_bottom, inputs_y + h0, yy)
-            row_bottom = in_bottom
+                    in_low = max(in_low or 0, inputs_y + h0, yy - 12)
+            if in_low is not None:                      # 입력 장치가 있는 줄은 틀이 입력 장치까지 내려온다(줄 안에서 높이를 맞춘다)
+                frame_bottom = in_low + 24
+            for b in frames:
+                b["h"] = frame_bottom - frame_top
+            row_bottom = in_bottom = frame_bottom
         else:
-            # 공정 열: 공정명 띠, 설치 위치, 집계 장치 사슬(여럿이면 아래로 쌓음)과 사람 입력 그룹 설비 사진, 입력 장치(줄 안에서 높이를 맞춘다)
+            # 공정 열: 공정명 띠, 설치 위치, 집계 장치 사슬(여럿이면 칸을 늘려 가로로 나란히)과 사람 입력 그룹 설비 사진,
+            # 입력 장치(줄 안에서 높이를 맞춘다)
             max_loc = max((len(_locations(c["auto"] + c["manual"])) for c in row), default=0)
             chain_y0 = frame_top + 14 + 52 + 16 + max_loc * 54
             frames, bottoms, pending = [], [], []
             for k, c in enumerate(row):
                 fr = c["key"]
-                x0 = x_start + k * (cw + gap)
-                frames.append(add(id=fr, kind="frame", x=x0, y=frame_top, w=cw, h=0, name=f"{c['title']} 공정 영역"))
-                add(id=f"{fr}/head", kind="phead", x=x0 + 14, y=frame_top + 14, w=inner, h=52, name=c["title"], frame=fr)
+                x0 = xs_row[k]
+                fw = units(c) * cw + (units(c) - 1) * gap
+                fi = fw - 28                            # 틀 안 너비
+                frames.append(add(id=fr, kind="frame", x=x0, y=frame_top, w=fw, h=0, name=f"{c['title']} 공정 영역"))
+                add(id=f"{fr}/head", kind="phead", x=x0 + 14, y=frame_top + 14, w=fi, h=52, name=c["title"], frame=fr)
                 for i, loc in enumerate(_locations(c["auto"] + c["manual"])):
-                    add(id=f"{fr}/loc:{i}", kind="loc", x=x0 + 14, y=frame_top + 14 + 52 + 16 + i * 54, w=inner, h=44,
+                    add(id=f"{fr}/loc:{i}", kind="loc", x=x0 + 14, y=frame_top + 14 + 52 + 16 + i * 54, w=fi, h=44,
                         name=loc, frame=fr)
-                y = chain_y0
-                for g in c["auto"]:
-                    gid = g["id"]
+                low = chain_y0
+                for j, g in enumerate(c["auto"]):       # 사슬마다 한 칸
+                    gid, ux, y = g["id"], x0 + j * (cw + gap), chain_y0
                     lines = wrap(g["data"], inner * 0.58 - 16)
                     ch = max(len(lines) * lh + 70, 210)
-                    add(id=f"group:{gid}/collector", kind="collector", x=x0 + 14, y=y, w=inner, h=ch, group=gid,
-                        ref=g["collector"], color=g["kind"], lines=lines, frame=fr, row=r)
+                    add_collector(g, ux, y, ch, lines, fr, r)
                     y += ch + 70 * s
                     if g["plc"]:
+                        y += WRAP_PAD
                         pw = min(inner * 0.8, 300)
-                        add(id=f"group:{gid}/plc", kind="plc", x=x0 + cw / 2 - pw / 2, y=y, w=pw, h=plc_h, group=gid, frame=fr)
+                        add(id=f"group:{gid}/plc", kind="plc", x=ux + cw / 2 - pw / 2, y=y, w=pw, h=plc_h, group=gid, frame=fr)
                         y += plc_h + 70 * s
                     tg = g["targets"]
                     if tg:
                         tw = (inner - (len(tg) - 1) * 12) / len(tg)
-                        for j, t in enumerate(tg):
-                            add(id=f"group:{gid}/target:{j}", kind="target", x=x0 + 14 + j * (tw + 12), y=y, w=tw, h=tgt_h,
+                        for jj, t in enumerate(tg):
+                            add(id=f"group:{gid}/target:{jj}", kind="target", x=ux + 14 + jj * (tw + 12), y=y, w=tw, h=tgt_h,
                                 group=gid, ref=t, color=_kind(prj, t), frame=fr)
                         y += tgt_h + 40 * s
+                    low = max(low, y)
+                y = low
                 ins = []
                 for g in c["manual"]:                   # 사람 입력 그룹: 사진이 있는 대상 설비(금속 검출기 등)는 사진 상자로, 나머지는 입력 장치 제목
                     pics = [t for t in g["targets"] if _pic(prj, col, t) is not None]
                     if pics:
-                        tw = (inner - (len(pics) - 1) * 12) / len(pics)
+                        tw = min(inner, (fi - (len(pics) - 1) * 12) / len(pics))
                         for j, t in enumerate(pics):
                             add(id=f"group:{g['id']}/target:{g['targets'].index(t)}", kind="target", x=x0 + 14 + j * (tw + 12),
                                 y=y, w=tw, h=tgt_h, group=g["id"], ref=t, color=_kind(prj, t), frame=fr)
@@ -345,12 +395,12 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 for g in c["auto"]:
                     ins += group_inputs(g)
                 bottoms.append(y)
-                pending.append((ins, x0, fr))
+                pending.append((ins, x0, fr, fi))
             inputs_y = max(bottoms + [chain_y0]) + 40 * s
             col_bottom = inputs_y
-            for ins, x0, fr in pending:
+            for ins, x0, fr, fi in pending:
                 if ins:
-                    col_bottom = max(col_bottom, place_inputs(ins, x0, inputs_y, fr, r))
+                    col_bottom = max(col_bottom, place_inputs(ins, x0, inputs_y, fr, r, fi))
             frame_bottom = col_bottom + 24
             for b in frames:
                 b["h"] = frame_bottom - frame_top
@@ -403,22 +453,19 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
 
     for a, b in zip(uppers, uppers[1:]):
         lines_out.append({"pts": _orth(bc(a, "bottom"), bc(b, "top")), "color": SUB, "dash": False})
-    # 집계 선: 줄마다 열의 첫 집계 장치로 내려간다. 공정 열에 집계 장치가 더 있으면 틀 왼쪽 안쪽으로 돌아 옆에서 잇는다
+    # 집계 선: 줄마다 집계 장치 사슬마다 내려간다(공정 열의 사슬은 칸마다 나란히 있다)
     chains = [g for c in cols for g in c["auto"]]
-    heads, side = [[] for _ in rows], [[] for _ in rows]
-    for r, row in enumerate(rows):
-        for c in row:
-            for j, g in enumerate(c["auto"]):
-                (heads if j == 0 else side)[r].append((g, get[f"group:{g['id']}/collector"], get[c["key"]]))
+    heads = [[(g, get[f"group:{g['id']}/collector"]) for c in row for g in c["auto"]] for row in rows]
+    wraps: list[dict] = []
     if chains:
         trunk = new_hex if any(g["kind"] == "new" for g in chains) else old_hex
         xc = fx0 - 12                                   # 다음 줄로 내려가는 세로선(왼쪽 여백)
-        later = [r for r in range(1, len(rows)) if heads[r] or side[r]]
+        later = [r for r in range(1, len(rows)) if heads[r]]
         ex = None
         for r in range(len(rows)):
             if r and r not in later:
                 continue
-            xs = [h["x"] + h["w"] / 2 for _, h, _ in heads[r]] + [fr["x"] + 7 for _, _, fr in side[r]]
+            xs = [h["x"] + h["w"] / 2 for _, h in heads[r]]
             if r == 0 and uppers:
                 ex, ey = bc(uppers[-1], "bottom")
                 lines_out.append({"pts": [(ex, ey), (ex, bus_y)], "color": trunk, "dash": True})
@@ -432,16 +479,13 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         if col.get("upper_link") and ex is not None:
             labels.append({"x": ex, "y": bus_y, "text": col["upper_link"], "color": NET, "boxed": True})
         for r in range(len(rows)):
-            for g, h, _ in heads[r]:
+            for g, h in heads[r]:
                 hx, hy = bc(h, "top")
-                lines_out.append({"pts": _orth((hx, row_buses[r]), (hx, hy)), "color": kc(g["kind"]), "dash": True,
+                hy0 = hy - WRAP_PAD if h.get("wrapped") else hy     # 묶음 상자가 있으면 그 위쪽에 닿는다
+                lines_out.append({"pts": _orth((hx, row_buses[r]), (hx, hy0)), "color": kc(g["kind"]), "dash": True,
                                   "dot": (hx, row_buses[r])})
                 if g["link"] == "무선":
                     labels.append({"x": hx + 14, "y": row_buses[r] + 22, "text": "무선", "color": kc(g["kind"])})
-            for g, h, fr in side[r]:
-                fxl, cy = fr["x"] + 7, h["y"] + min(h["h"] / 2, 60)
-                lines_out.append({"pts": [(fxl, row_buses[r]), (fxl, cy), (h["x"], cy)], "color": kc(g["kind"]), "dash": True,
-                                  "dot": (fxl, row_buses[r])})
         for g in chains:
             gid = g["id"]
             prev = get[f"group:{gid}/collector"]
@@ -451,13 +495,18 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 lines_out.append({"pts": _orth(a, b), "color": SUB, "dash": False})
                 if g.get("port"):
                     labels.append({"x": a[0] + 14, "y": (a[1] + b[1]) / 2 - 14, "text": g["port"], "color": SUB})
+                # 집계 장치와 PLC(아래 통신 표기까지)를 감싸는 묶음 상자: 신규·기존 색 점선(Figma HW구성도_양식)
+                tail = 44 if g.get("port_down") else WRAP_PAD
+                wx0, wx1 = min(prev["x"], plc["x"]) - WRAP_PAD, max(prev["x"] + prev["w"], plc["x"] + plc["w"]) + WRAP_PAD
+                wraps.append({"id": f"group:{gid}/unit", "x": wx0, "y": prev["y"] - WRAP_PAD, "w": wx1 - wx0,
+                              "h": plc["y"] + plc["h"] + tail - prev["y"] + WRAP_PAD, "color": g["kind"]})
                 prev = plc
             tgs = [get[k] for k in get if k.startswith(f"group:{gid}/target:")]
             for j, t in enumerate(tgs):
                 a, b = bc(prev, "bottom"), bc(t, "top")
                 lines_out.append({"pts": _orth(a, b), "color": SUB, "dash": False})
-                if j == 0 and plc is not None and g.get("port_down"):
-                    labels.append({"x": a[0] + 14, "y": (a[1] + b[1]) / 2 - 14, "text": g["port_down"], "color": SUB})
+                if j == 0 and plc is not None and g.get("port_down"):          # PLC 바로 아래(묶음 상자 안)
+                    labels.append({"x": a[0] + 14, "y": a[1] + 8, "text": g["port_down"], "color": SUB})
     # 입력 장치·사무실 기기: TCP-IP 선(줄마다 입력 장치 위를 지나 오른쪽 사무실 선에 잇는다)
     inputs = [b for b in boxes if b["kind"] == "input"]
     loose_in = [b for b in inputs if b.get("row") is None]
@@ -502,13 +551,14 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             my_ = b["y"] + b["h"] / 2
             lines_out.append({"pts": [(bus_x, my_), (b["x"], my_)], "color": NET, "dash": True, "dot": (bus_x, my_)})
     h = max([b["y"] + b["h"] for b in boxes] + [M]) + M
-    return {"w": W, "h": h, "boxes": boxes, "lines": lines_out, "labels": labels, "unused": unused}
+    return {"w": W, "h": h, "boxes": boxes, "lines": lines_out, "labels": labels, "wraps": wraps, "unused": unused}
 
 
 def draw_hw(prj: Project, col: dict, geo: dict, color: str | None = None) -> Image.Image:
-    """layout_hw 의 좌표로 그린다(흰 바탕 RGB, 너비 W)."""
+    """layout_hw 의 좌표로 그린다(흰 바탕 RGB, 너비 W). 바깥 테두리(Figma HW구성도_양식)를 두른다."""
     im = Image.new("RGBA", (W, int(geo["h"])), (255, 255, 255, 255))
     paint(im, prj, col, geo, color)
+    ImageDraw.Draw(im).rectangle([BORDER, BORDER, W - 1 - BORDER, int(geo["h"]) - 1 - BORDER], outline=FRAME, width=4)
     return im.convert("RGB")
 
 
@@ -534,6 +584,8 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
         if ln.get("dot"):
             x, y = ln["dot"]
             d.ellipse([x - 9, y - 9, x + 9, y + 9], fill=ln["color"])
+    for wb in geo.get("wraps") or []:                           # 집계 장치·PLC 묶음 상자(속은 비워 선이 보이게)
+        _dashed_rect(d, [wb["x"], wb["y"], wb["x"] + wb["w"], wb["y"] + wb["h"]], kc(wb["color"]), lw, dash)
     for b in geo["boxes"]:
         x0, y0, x1, y1 = b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]
         k = b["kind"]
@@ -546,14 +598,21 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                 x += 60 + d.textlength(": " + label, font=f_small) + 30
         elif k == "upper":
             d.rounded_rectangle([x0, y0, x1, y1], radius=int(b["h"] * 0.45), fill="#FFFFFF", outline="#7F7F7F", width=lw)
-            _center_text(d, (x0, y0, x1, y1), b["name"], f_box, INK)
+            if b.get("pic") is not None:                        # 왼쪽 사진(로고), 오른쪽 이름
+                _paste_fit(im, b["pic"], [x0 + 40, y0 + 10, x0 + 40 + UPPER_PIC_W, y1 - 10])
+                _center_text(d, (x0 + 40 + UPPER_PIC_W, y0, x1 - 30, y1), b["name"], f_box, INK)
+            else:
+                _center_text(d, (x0, y0, x1, y1), b["name"], f_box, INK)
         elif k == "device":
             d.rectangle([x0, y0, x1, y1], fill="#FFFFFF")
             _center_text(d, (x0, y0, x1, y0 + 40), b["name"], f_name, INK)
             _paste_fit(im, b["pic"], [x0 + 10, y0 + 44, x1 - 10, y1 - 6])
         elif k == "collector":
             d.rectangle([x0, y0, x1, y1], fill="#FFFFFF")
-            _dashed_rect(d, [x0, y0, x1, y1], kc(b["color"]), lw, dash)
+            if b.get("wrapped"):                                # 묶음 상자 안: 회색 점선(색은 묶음 상자가 나타낸다)
+                _dashed_rect(d, [x0, y0, x1, y1], FRAME, 3, 8)
+            else:
+                _dashed_rect(d, [x0, y0, x1, y1], kc(b["color"]), lw, dash)
             _center_text(d, (x0, y0 + 6, x1, y0 + 46), display_name(prj, b["ref"]), f_name, INK)
             pw = (x1 - x0) * 0.36
             _paste_fit(im, _pic(prj, col, b["ref"]), [x0 + 12, y0 + 54, x0 + 12 + pw, y1 - 12])
@@ -571,7 +630,7 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                 d.rectangle([x0, y0, x1, y1], fill="#F2F2F2", outline=FRAME, width=lw)
                 _center_text(d, (x0, y0, x1, y1), "PLC", f_box, INK)
         elif k in ("target", "input", "office"):
-            if k != "office" or b.get("color"):
+            if k != "office":                                   # 사무실 기기는 상자 없이 사진과 이름(Figma HW구성도_양식)
                 d.rectangle([x0, y0, x1, y1], fill="#FFFFFF")
                 _dashed_rect(d, [x0, y0, x1, y1], kc(b["color"]), lw, dash)
             e = _any(prj, b["ref"])

@@ -12,7 +12,9 @@ from PIL import Image
 
 from collection import normalize, validate
 from equipment import Equipment, Project, is_red
-from hw_diagram import geometry_for_screen, layout_hw, load_offsets, render, save_offsets
+from equipment import project_colors
+from hw_diagram import (BORDER, WRAP_PAD, draw_hw, geometry_for_screen, layout_hw, load_offsets, office_source, render,
+                        save_offsets, upper_boxes)
 
 
 def _project() -> Project:
@@ -66,7 +68,7 @@ class TestLayout(unittest.TestCase):
         self.assertEqual(moved["unused"], ["없는:상자"])
         head = _box(moved, "group:g1/collector")
         hx = head["x"] + head["w"] / 2
-        self.assertTrue(any(ln["pts"][-1] == (hx, head["y"]) for ln in moved["lines"]))   # 선이 옮긴 집계 장치에 닿는다
+        self.assertTrue(any(ln["pts"][-1] == (hx, head["y"] - WRAP_PAD) for ln in moved["lines"]))   # 선이 옮긴 집계 장치의 묶음 상자에 닿는다
 
     def test_render_no_red_and_offsets_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -112,15 +114,22 @@ class TestProcessColumns(unittest.TestCase):
         self.assertEqual([i for i in ids if i.startswith("pframe:") and "/" not in i], ["pframe:침지", "pframe:포장"])   # 공정 목록 순서
         self.assertEqual([_box(geo, i)["name"] for i in ids if "/loc:" in i and i.startswith("pframe:침지")], ["침지실", "세척실"])
         frame, c1, c2 = _box(geo, "pframe:침지"), _box(geo, "group:g1/collector"), _box(geo, "group:g2/collector")
-        self.assertEqual(c1["x"], c2["x"])                                      # 같은 공정의 집계 장치는 한 열에 쌓인다
-        self.assertGreater(c2["y"], _box(geo, "group:g1/target:0")["y"])
+        # 같은 공정의 집계 장치 사슬은 틀 안에 가로로 나란히(Figma HW구성도_양식: 공정마다 사슬이 아래로 길어지지 않게)
+        self.assertGreater(c2["x"], c1["x"] + c1["w"])
+        self.assertTrue(c1["wrapped"] and not c2["wrapped"])                    # g1 만 PLC 가 있다
+        self.assertAlmostEqual(c1["y"] - WRAP_PAD, c2["y"])                     # 같은 높이에서 시작(묶음 상자 여백만큼 안쪽)
+        self.assertGreater(frame["w"], 2 * _box(geo, "pframe:포장")["w"])     # 두 칸 너비
+        head = _box(geo, "pframe:침지/head")
+        self.assertAlmostEqual(head["w"], frame["w"] - 28)                      # 공정명 띠가 틀 너비 전체
         tablet, scanner = _box(geo, "manual:g3"), _box(geo, "group:g3/input:0")    # 사람 입력 그룹과 그 입력 장치도 열 안에
         for b in (tablet, scanner):
             self.assertTrue(frame["x"] <= b["x"] and b["x"] + b["w"] <= frame["x"] + frame["w"] and b["y"] + b["h"] <= frame["y"] + frame["h"], b["id"])
         self.assertEqual(tablet["y"], _box(geo, "manual:g4")["y"])             # 줄 안에서 입력 장치 높이를 맞춘다
         self.assertEqual(tablet["title"], "작업자")
-        # 두 번째 집계 장치는 틀 왼쪽 안쪽으로 돌아 옆에서 잇는다
-        self.assertTrue(any(ln["pts"][-1] == (c2["x"], c2["y"] + min(c2["h"] / 2, 60)) for ln in geo["lines"]))
+        # 사슬마다 집계 선에서 바로 내려온다(갈림점 표시)
+        for c in (c1, c2):
+            cx = c["x"] + c["w"] / 2
+            self.assertTrue(any(ln.get("dot") and ln["pts"][-1][0] == cx for ln in geo["lines"]), c["id"])
         moved = layout_hw(_project(), _process_collection(), offsets={"pframe:침지": {"dx": 40, "dy": 0}})
         for bid in ("pframe:침지/head", "pframe:침지/loc:0", "group:g2/collector", "manual:g3", "group:g3/input:0"):
             self.assertAlmostEqual(_box(moved, bid)["x"] - _box(geo, bid)["x"], 40, msg=bid)   # 공정 틀을 옮기면 열 전체가 옮겨진다
@@ -128,11 +137,11 @@ class TestProcessColumns(unittest.TestCase):
     def test_many_columns_wrap_into_rows(self):
         prj = _project()
         prj.processes = ["침지", "포장"] + [f"공정{i}" for i in range(6)]
-        geo = layout_hw(prj, _process_collection(n_extra=6))                     # 침지·포장 + 6 공정 = 8 열
+        geo = layout_hw(prj, _process_collection(n_extra=6))                     # 침지(사슬 둘, 2칸)·포장 + 6 공정 = 8 열, 9 칸
         frames = [b for b in geo["boxes"] if b["kind"] == "frame"]
         tops = sorted({round(b["y"]) for b in frames})
-        self.assertEqual(len(tops), 2)                                          # 4열씩 두 줄
-        self.assertEqual(sum(1 for b in frames if round(b["y"]) == tops[0]), 4)
+        self.assertEqual(len(tops), 3)                                          # 4칸씩 세 줄
+        self.assertEqual([b["id"] for b in frames if round(b["y"]) == tops[0]], ["pframe:침지", "pframe:포장", "pframe:공정0"])
         self.assertGreater(min(b["w"] for b in frames), 400)
         rows = sorted({round(ln["pts"][0][1]) for ln in geo["lines"] if ln["dash"] and len(ln["pts"]) == 2
                        and ln["pts"][0][1] == ln["pts"][1][1] and ln.get("dot") is None and ln["pts"][0][1] < tops[1]})
@@ -157,6 +166,68 @@ class TestProcessColumns(unittest.TestCase):
         self.assertNotIn("columns", normalize({"groups": []}))                   # 기본(수집 그룹별)은 적지 않는다
         col["groups"][0]["location"] = "가" * 61
         self.assertIn("60자 이내", " / ".join(validate(col, _project())))
+
+
+class TestFigmaTemplate(unittest.TestCase):
+    """Figma HW구성도_양식 반영(2026-11-24): 집계 장치·PLC 묶음 상자, 틀 안 입력 장치, 사진 든 상위 시스템, 사무실 기기, 바깥 테두리."""
+
+    def test_collector_and_plc_share_one_wrap_box(self):
+        geo = layout_hw(_project(), _collection())
+        wraps = {w["id"]: w for w in geo["wraps"]}
+        self.assertEqual(list(wraps), ["group:g1/unit"])                          # PLC 가 없는 g2 는 묶지 않는다
+        w, c, p = wraps["group:g1/unit"], _box(geo, "group:g1/collector"), _box(geo, "group:g1/plc")
+        for b in (c, p):
+            self.assertTrue(w["x"] < b["x"] and b["x"] + b["w"] < w["x"] + w["w"] and w["y"] < b["y"] and b["y"] + b["h"] < w["y"] + w["h"], b["id"])
+        port_down = next(lb for lb in geo["labels"] if lb["text"] == "RS232C")    # PLC 아래 통신 표기도 묶음 안
+        self.assertTrue(p["y"] + p["h"] < port_down["y"] < w["y"] + w["h"] - 20)
+        self.assertEqual(w["color"], "new")
+        self.assertTrue(c["wrapped"] and not _box(geo, "group:g2/collector")["wrapped"])
+        moved = layout_hw(_project(), _collection(), offsets={"frame:g1": {"dx": 30, "dy": 0}})
+        self.assertAlmostEqual(moved["wraps"][0]["x"] - w["x"], 30)               # 틀을 옮기면 묶음 상자도 따라간다
+
+    def test_group_inputs_sit_inside_frame_below_tcp_line(self):
+        geo = layout_hw(_project(), _collection())
+        frame, tgt, pop = _box(geo, "frame:g1"), _box(geo, "group:g1/target:0"), _box(geo, "group:g1/input:0")
+        self.assertLessEqual(pop["y"] + pop["h"], frame["y"] + frame["h"])       # 입력 장치가 틀 안 맨 아래
+        self.assertEqual(frame["h"], _box(geo, "frame:g2")["h"])                  # 줄 안의 틀 높이를 맞춘다
+        tcp = [ln for ln in geo["lines"] if ln["color"] == "#1F4E79" and len(ln["pts"]) == 2
+               and ln["pts"][0][1] == ln["pts"][1][1] and tgt["y"] + tgt["h"] < ln["pts"][0][1] < pop["y"]]
+        self.assertTrue(tcp)                                                      # TCP-IP 선이 설비와 입력 장치 사이로 틀을 지난다
+        self.assertLess(tcp[0]["pts"][0][1], frame["y"] + frame["h"])
+
+    def test_upper_with_picture_and_network_device(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pic = Path(tmp) / "p.png"
+            Image.new("RGB", (40, 30), "#808080").save(pic)
+            prj = _project()
+            prj.equipment += [Equipment("edge", "Edge PC", qty_new={"-": 1}, image=str(pic))]
+            prj.equipment[4].image = str(pic)                                    # VPN 라우터(N/W)
+            col = _collection()
+            ups = upper_boxes(prj, col, 1000, 50)
+            mes, vpn, edge = ups
+            self.assertEqual((mes["kind"], mes.get("pic")), ("upper", None))     # 사진 없음: 이름만 든 둥근 상자
+            self.assertEqual(vpn["kind"], "device")                               # 망 장비: 상자 없이 이름과 사진
+            self.assertEqual(edge["kind"], "upper")                               # 사진 있는 상위 시스템: 둥근 상자 안에 사진과 이름
+            self.assertEqual(Path(edge["pic"]), pic)
+            self.assertIs(office_source(ups), vpn)                                # 사무실 선은 VPN 라우터에서 나간다
+            render(prj, col, width=600)                                           # 그리기 오류 없음
+
+    def test_office_without_box_and_outer_border(self):
+        prj, col = _project(), _collection()
+        geo = layout_hw(prj, col)
+        im = draw_hw(prj, col, geo)
+        new_rgb = tuple(int(project_colors(prj)[0][i:i + 2], 16) for i in (1, 3, 5))
+        mon = _box(geo, "office:0")                                               # 관제 모니터(신규): 점선 상자 없이 이름만
+        crop = im.crop((int(mon["x"]), int(mon["y"]), int(mon["x"] + mon["w"]), int(mon["y"] + mon["h"])))
+        self.assertNotIn(new_rgb, set(crop.getdata()))
+        self.assertLess(sum(im.getpixel((BORDER + 1, im.height // 2))), 3 * 120)  # 바깥 테두리
+        self.assertEqual(im.getpixel((2, im.height // 2)), (255, 255, 255))
+
+    def test_ppt_export_with_process_columns(self):
+        """공정명 띠·설치 위치 상자에는 ref·color 가 없어 PPT 내보내기가 KeyError 로 멈췄다(2026-11-24 수정)."""
+        from diagram_ppt import add_hw_slide
+        from pptx_writer import Deck
+        add_hw_slide(Deck(), _project(), _process_collection())
 
 
 class TestServer(unittest.TestCase):

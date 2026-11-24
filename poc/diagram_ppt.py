@@ -210,7 +210,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     """2.1 HW 구성도(hw_diagram.draw_hw 와 같은 배치). 좌표 단위는 너비 2400 의 그림 픽셀이다."""
     from collection import display_name
     from diagrams import _qty_suffix
-    from hw_diagram import FRAME, INK, NET, W, _any, _pic, _tint, layout_hw, load_offsets
+    from hw_diagram import BORDER, FRAME, INK, NET, UPPER_PIC_W, W, _any, _pic, _tint, layout_hw, load_offsets
 
     new_hex, old_hex = project_colors(prj, color)
 
@@ -220,6 +220,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     geo = layout_hw(prj, col, 1.0, load_offsets(prj.base_dir))
     s = deck.slide(W, geo["h"], "2.1 HW 구성도")
     lw = 4
+    s.rect(BORDER, BORDER, W - 2 * BORDER, geo["h"] - 2 * BORDER, line=FRAME, line_w=lw, name="바깥 테두리")
     for b in geo["boxes"]:
         if b["kind"] == "frame":
             s.round_rect(b["x"], b["y"], b["w"], b["h"], line=FRAME, line_w=lw, radius=40, name="그룹 영역")
@@ -230,6 +231,8 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
         if ln.get("dot"):
             x, y = ln["dot"]
             s.ellipse(x - 9, y - 9, 18, 18, fill=ln["color"], name="연결점")
+    for wb in geo.get("wraps") or []:
+        s.rect(wb["x"], wb["y"], wb["w"], wb["h"], line=kc(wb["color"]), line_w=lw, dash=True, name="집계 장치·PLC 묶음")
     for b in geo["boxes"]:
         x0, y0, w, h = b["x"], b["y"], b["w"], b["h"]
         x1, y1 = x0 + w, y0 + h
@@ -247,8 +250,20 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
                 x += 60 + _tw(t, 24) + 30
             name = "범례"
         elif k == "upper":
-            s.round_rect(x0, y0, w, h, fill="#FFFFFF", line="#7F7F7F", line_w=lw, radius=h * 0.45, text=b["name"], size=40,
-                         bold=True, color=INK, name="상위 시스템")
+            if b.get("pic") is not None:              # 왼쪽 사진(로고), 오른쪽 이름
+                s.round_rect(x0, y0, w, h, fill="#FFFFFF", line="#7F7F7F", line_w=lw, radius=h * 0.45, name="상위 시스템")
+                s.picture(b["pic"], x0 + 40, y0 + 10, UPPER_PIC_W, h - 20, name="사진")
+                s.text(x0 + 40 + UPPER_PIC_W, y0, w - 70 - UPPER_PIC_W, h, b["name"], size=40, bold=True, color=INK, name="명칭")
+            else:
+                s.round_rect(x0, y0, w, h, fill="#FFFFFF", line="#7F7F7F", line_w=lw, radius=h * 0.45, text=b["name"], size=40,
+                             bold=True, color=INK, name="상위 시스템")
+            name = b["name"]
+        elif k == "phead":                            # 공정 열의 공정명 띠
+            s.rect(x0, y0, w, h, fill=_tint(new_hex), text=b["name"], size=40, bold=True, color=INK, name="공정명")
+            name = b["name"]
+        elif k == "loc":                              # 공정 열의 설치 위치
+            s.rect(x0, y0, w, h, fill="#FFFFFF", line="#8C8C8C", line_w=3, dash=True, text=b["name"], size=28, bold=True,
+                   color=INK, name="설치 위치")
             name = b["name"]
         elif k == "device":
             s.rect(x0, y0, w, h, fill="#FFFFFF", name="상자")
@@ -256,7 +271,8 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             s.picture(b.get("pic"), x0 + 10, y0 + 44, w - 20, h - 50, name="사진")
             name = b["name"]
         elif k == "collector":
-            s.rect(x0, y0, w, h, fill="#FFFFFF", line=kc(b["color"]), line_w=lw, dash=True, name="상자")
+            line = FRAME if b.get("wrapped") else kc(b["color"])    # 묶음 상자 안이면 회색 점선
+            s.rect(x0, y0, w, h, fill="#FFFFFF", line=line, line_w=3 if b.get("wrapped") else lw, dash=True, name="상자")
             name = display_name(prj, b["ref"])
             s.text(x0, y0 + 6, w, 40, name, size=28, bold=True, color=INK, name="명칭")
             pw = w * 0.36
@@ -274,8 +290,8 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             else:
                 s.rect(x0, y0, w, h, fill="#F2F2F2", line=FRAME, line_w=lw, text="PLC", size=40, bold=True, color=INK, name="PLC")
             name = "PLC"
-        else:                                         # target, input, office
-            if k != "office" or b.get("color"):
+        else:                                         # target, input, office(사무실 기기는 상자 없이 사진과 이름)
+            if k != "office":
                 s.rect(x0, y0, w, h, fill="#FFFFFF", line=kc(b["color"]), line_w=lw, dash=True, name="상자")
             e = _any(prj, b["ref"])
             name = (e.name if e else b["ref"]) + (_qty_suffix(e) if k == "target" else "")
