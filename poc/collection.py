@@ -10,12 +10,14 @@ collection.json (프로젝트 폴더에 둔다)
   "office_link": "TCP-IP",                        상위 시스템과 사무실 기기 사이 선의 표기
   "office": ["control_monitor", "PC - 생산량"],   사무실 기기(HW 구성도 오른쪽 열). 마스터 설비 식별자·명칭 또는 자유 글자
   "lines": [{"name": "두부라인_제조실", "groups": ["g1", "g2"]}],   라인 묶음(HW 구성도의 머리 띠). 그룹 순서가 열 순서다
+  "columns": "group",                             HW 구성도의 열 기준: group(수집 그룹마다, 기본) | process(공정마다, 담꽃 v3.1 2.1)
   "groups": [{                                    수집 그룹: 집계 장치 1대와 그 장치가 모으는 설비·데이터
      "id": "g1",                                  배치 자료(layout.json)의 items[].group 이 가리키는 식별자
      "collector": "data_collector",               집계 장치(마스터 H/W 설비 식별자)
      "kind": "new",                               집계 장치의 신규(new)·기존(existing)
      "link": "유선",                              유선 | 무선
      "process": "침지",                           공정(마스터 공정 목록 중 하나. 비워도 된다)
+     "location": "침지실",                        설치 위치(선택, 실 이름. 쉼표로 여럿). 공정별 열의 HW 구성도에 적는다
      "targets": ["bean_feeder", "침지조"],        데이터를 내는 설비. 마스터 설비 식별자·명칭 또는 자유 글자
      "plc": true, "port": "RS485",                PLC 를 거치는지, 집계 장치와 PLC 사이 통신 방식
      "port_down": "RS232C",                       PLC 와 대상 설비 사이 통신 방식
@@ -52,6 +54,7 @@ GATEWAY_BASIC = "cMT-SVR-200"    # 가점이 없을 때의 게이트웨이
 ID_RE = re.compile(r"[A-Za-z0-9_\-]{1,20}")
 TEXT_MAX, LIST_MAX, GROUPS_MAX, UPPER_MAX = 60, 40, 30, 6
 COLLECT_VALUES = ("자동", "반자동", "수동")     # 1.4 표의 데이터 수집 값
+COLUMNS = ("group", "process")                 # HW 구성도의 열 기준: 수집 그룹마다 | 공정마다
 
 # 문서에서 장을 찾는 글자(띄어쓰기 무시). 기본값과 사업별 값은 양식 설정(form_config)에 있고,
 # 고객사의 collection.json 의 headings 가 있으면 그 위에 덮어쓴다(이전 방식 유지).
@@ -113,13 +116,16 @@ def normalize(col: dict) -> dict:
     out["office"] = _texts(col.get("office"))
     out["lines"] = [{"name": _text(ln.get("name")), "groups": _texts(ln.get("groups"))}
                     for ln in col.get("lines") or [] if isinstance(ln, dict) and _text(ln.get("name"))]
+    if _text(col.get("columns")) == "process":    # 기본(수집 그룹마다)은 적지 않는다(이전 파일과 같게)
+        out["columns"] = "process"
     groups = []
     for g in col.get("groups") or []:
         if not isinstance(g, dict):
             continue
         groups.append({
             "id": _text(g.get("id")), "collector": _text(g.get("collector")), "kind": _text(g.get("kind"), "new"),
-            "link": _text(g.get("link"), "유선"), "process": _text(g.get("process")), "targets": _texts(g.get("targets")),
+            "link": _text(g.get("link"), "유선"), "process": _text(g.get("process")), "location": _text(g.get("location")),
+            "targets": _texts(g.get("targets")),
             "plc": bool(g.get("plc")), "port": _text(g.get("port")), "port_down": _text(g.get("port_down")),
             "inputs": [{"ref": _text(x), "data": []} if isinstance(x, str) else
                        {"ref": _text(x.get("ref")), "data": _lines(x.get("data"))}
@@ -189,7 +195,7 @@ def validate(col: dict, prj: Project) -> list[str]:
             errs.append(f"{tag}: 대상 설비와 데이터 항목은 각각 {LIST_MAX}개까지 둘 수 있습니다")
         if len(g["inputs"]) > 6 or any(len(x["data"]) > LIST_MAX for x in g["inputs"]):
             errs.append(f"{tag}: 입력 장치는 6개, 데이터 항목은 {LIST_MAX}개까지 둘 수 있습니다")
-        if any(len(t) > TEXT_MAX for t in g["targets"] + g["data"] + [g["port"], g["port_down"], g["data_type"], g["cycle"]]
+        if any(len(t) > TEXT_MAX for t in g["targets"] + g["data"] + [g["port"], g["port_down"], g["data_type"], g["cycle"], g["location"]]
                + [x["ref"] for x in g["inputs"]] + [d for x in g["inputs"] for d in x["data"]]):
             errs.append(f"{tag}: 글자는 항목마다 {TEXT_MAX}자 이내여야 합니다")
     return errs
@@ -562,7 +568,7 @@ def import_from_doc(doc: HwpxDoc, prj: Project, col: dict) -> tuple[list[dict], 
     if t is None:
         return [], [f"'{key}' 다음의 표를 찾지 못해 가져오지 못했습니다"]
     grid = _filled_grid(t)
-    names = {k: norm(pc.get(k, "")) for k in ("equipment", "device", "process", "data", "data_type", "cycle")}
+    names = {k: norm(pc.get(k, "")) for k in ("equipment", "device", "process", "data", "data_type", "cycle", "location")}
     head = next((i for i, row in enumerate(grid) if names["device"] and names["device"] in {norm(c) for c in row}), None)
     if head is None:
         return [], [f"표에서 '{pc['device']}' 머리글을 찾지 못해 가져오지 못했습니다"]
@@ -596,10 +602,15 @@ def import_from_doc(doc: HwpxDoc, prj: Project, col: dict) -> tuple[list[dict], 
         if g is None:
             manual = any(norm(h) in norm(dev.name) for h in MANUAL_HINTS) or "keyin" in norm(cell(row, "cycle")).lower()
             g = groups[k] = {"id": f"g{len(groups) + 1}", "collector": dev.id, "kind": kind_of(prj, dev.id),
-                             "link": "무선" if manual else "유선", "process": proc, "targets": [target] if target else [],
+                             "link": "무선" if manual else "유선", "process": proc, "location": "", "targets": [target] if target else [],
                              "plc": False, "port": "", "port_down": "", "inputs": [], "standard": "", "manual": manual,
                              "data": [], "data_type": cell(row, "data_type"), "cycle": cell(row, "cycle")}
         g["data"] += [x for x in data if x not in g["data"]]
+        for part in cell(row, "location").split(","):   # 설치 위치(양식에 열이 있을 때): 여러 행이면 겹치지 않게 쉼표로 잇는다
+            have = [x.strip() for x in g["location"].split(",") if x.strip()]
+            joined = ", ".join(have + [part.strip()])
+            if part.strip() and part.strip() not in have and len(joined) <= TEXT_MAX:
+                g["location"] = joined
     for proc, target, dev_text, data in pending:    # 기준정보에 없는 장치(센서 등): 같은 공정·대상 설비 그룹에 데이터만 합친다
         g = next((g for (p, tg, _), g in groups.items() if p == proc and tg == target and not g["manual"]), None)
         if g is None:

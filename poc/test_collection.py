@@ -341,6 +341,23 @@ class TestImportFromDoc(unittest.TestCase):
         self.assertIn("'온도 센서'의 데이터 항목을 g1(데이터 수집장치)에 합쳤습니다", notes)   # 기준정보에 없는 장치
         self.assertEqual(validate({**fx, "groups": groups, "lines": []}, prj), [])   # 그대로 저장할 수 있다
 
+    @unittest.skipUnless((SAMPLES / "담꽃" / "plans" / "p2.hwpx").exists(), "samples/담꽃 문서가 있어야 합니다")
+    def test_location_column_of_jeonbuk_table(self):
+        """전북지역특화형 2.5 표의 '위치' 열을 그룹의 설치 위치로 가져온다(공정별 열 HW 구성도, 2026-11-23).
+        칸 안에 쉼표가 있어도("원재료 냉장실, 냉동실") 같은 위치를 두 번 붙이지 않는다(회귀)."""
+        from collection import import_from_doc, validate
+        from form_config import attach, open_doc, preset_form
+        prj = Project.load(SAMPLES / "담꽃" / "project.json")
+        prj.processes = ["입고", "가열", "배합(믹싱)", "충진", "내포장", "금속 검출", "출하", "보관"]
+        doc = attach(open_doc(SAMPLES / "담꽃" / "plans" / "p2.hwpx", None), preset_form("전북지역특화형_2026"))
+        groups, _ = import_from_doc(doc, prj, normalize({}))
+        by = {(g["process"], g["collector"]): g["location"] for g in groups}
+        self.assertEqual(by[("가열", "eq_4")], "가열팥죽 제조실")
+        for g in groups:
+            parts = [x.strip() for x in g["location"].split(",") if x.strip()]
+            self.assertEqual(len(parts), len(set(parts)), g["location"])
+        self.assertEqual(validate({**normalize({}), "groups": groups}, prj), [])   # 그대로 저장할 수 있다(위치 60자 이내)
+
     @unittest.skipUnless((PULIP / "plan_v5.hwpx").exists(), "samples/pulip 문서가 있어야 합니다")
     def test_server_import_does_not_save(self):
         from layout_server import App

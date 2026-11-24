@@ -90,10 +90,12 @@ def _before_pdf(doc_path: Path, out: Path, pdf_convert, say) -> Path:
 
 
 def _apply_collect_draft(doc, prj: Project, col: dict, pdir: Path, color, drawn_lays, hit, notes, applied, say) -> list[str]:
-    """양식 초안의 데이터 집계 포인트 그림을 그린다(docs/collect_point_plan.md 방안 A). 도면이 여럿이면 수집 장치가 가장 많이
-    놓인 도면을 쓰고, 그 도면에 수집 장치가 없는 그룹은 그림 위쪽에 모아 그린 뒤 알린다. 바뀐 알림 목록을 돌려준다."""
+    """양식 초안의 데이터 집계 포인트 그림을 그린다(docs/collect_point_plan.md). 도면이 여럿이면 수집 장치가 가장 많이 놓인 도면을
+    그 도면 작업판의 "데이터 집계 포인트" 탭에서 옮긴 위치(collect_layout.json)로 그린다. 수집 장치를 어느 도면에도 놓지 않은 그룹은
+    그림 위쪽에 글자로 모으고, 다른 도면에 놓인 그룹은 넣지 않고 알린다. 바뀐 알림 목록을 돌려준다."""
+    from collect_diagram import collect_points, groups_elsewhere
     from collection import group_label
-    from diagrams import apply_collect, collect_points
+    from diagrams import apply_collect
     if hit is None:
         notes.append(f"[확인 필요] '{heading(doc, 'collect')}' 절에서 그림 자리를 찾지 못해 데이터 집계 포인트 그림을 그리지 않았습니다")
         return notes
@@ -101,13 +103,18 @@ def _apply_collect_draft(doc, prj: Project, col: dict, pdir: Path, color, drawn_
         notes.append("[확인 필요] 설비를 놓은 도면이 없어 데이터 집계 포인트 그림을 그리지 않았습니다")
         return notes
     meta, lay = max(drawn_lays, key=lambda ml: len(collect_points(prj, col, ml[1])[0]))
+    skip = groups_elsewhere(prj, col, lay, [ly for m, ly in drawn_lays if m["id"] != meta["id"]])
     say("데이터 집계 포인트 그림을 그리는 중")
     notes.append(f"데이터 집계 포인트 그림을 그렸습니다(양식 초안, '{meta['name']}' 도면, "
-                 + apply_collect(doc, prj, col, lay, pdir, color, hit=hit) + ")")
-    placed, unplaced = collect_points(prj, col, lay)
-    for n, g in enumerate(unplaced, start=len(placed) + 1):
-        notes.append(f"[확인 필요] 데이터 집계 포인트: 집계 {n}의 수집 장치가 '{meta['name']}' 도면에 없어 그림 위쪽에 모아 두었습니다"
-                     f"({group_label(prj, g)})")
+                 + apply_collect(doc, prj, col, lay, pdir, color, hit=hit, drawing_id=meta["id"], skip=skip) + ")")
+    _, unplaced = collect_points(prj, col, lay)
+    left = [group_label(prj, g) for g in unplaced if g["id"] not in skip]
+    away = [group_label(prj, g) for g in unplaced if g["id"] in skip]
+    if left:
+        notes.append("[확인 필요] 데이터 집계 포인트: 수집 장치를 도면에 놓지 않은 그룹을 그림 위쪽에 글자로 모아 두었습니다(" + "; ".join(left) + ")")
+    if away:
+        notes.append(f"[확인 필요] 데이터 집계 포인트: 수집 장치가 다른 도면에 있는 그룹은 '{meta['name']}' 도면 그림에 넣지 않았습니다("
+                     + "; ".join(away) + ")")
     applied.append("collect")
     return _without_layout_section(notes, (heading(doc, "collect"),))
 

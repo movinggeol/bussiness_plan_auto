@@ -1,7 +1,7 @@
 """수집 구성(collection.json)으로 그리는 그림.
 
-- 2.7.1 데이터 집계 포인트(render_collect): 양식 초안에서만 그린다(2026-11-23 결정). 작성된 사업계획서의 2.7.1 그림은
-  바꾸지 않는다(2026-11-18 결정). 설계 docs/collect_point_plan.md.
+- 데이터 집계 포인트(render_collect -> collect_diagram.py): 배치 화면 도면 작업판의 탭에서 위치를 조정하고, 문서에는 양식 초안에서만
+  넣는다(2026-11-23 결정). 작성된 사업계획서의 2.7.1 그림은 바꾸지 않는다(2026-11-18 결정). 설계 docs/collect_point_plan.md.
 - 2.1 HW 구성도(render_hw → hw_diagram.py): 라인 묶음 양식. 수집 그룹마다 한 열(집계 장치 → PLC → 대상 설비), 열 아래 입력 장치,
   사무실 기기는 오른쪽. 작성법 규칙: 데이터 수집장치가 위, 그 아래 PLC. 같은 기계 여러 대는 "x8" 표기. 사무실 기기는 오른쪽.
   수집 데이터 글자는 2.7.3 표와 같은 자료(collection.json 의 data)에서 나온다.
@@ -179,132 +179,28 @@ def apply_hw(doc, prj: Project, col: dict, color: str | None = None, heading: st
 
 
 
-# ---------- 2.7.1 데이터 집계 포인트(양식 초안에서만, 2026-11-23 결정, docs/collect_point_plan.md 방안 A) ----------
+# ---------- 데이터 집계 포인트(2.7.1, 전북 등 2.5): collect_diagram.py ----------
 COLLECT_TAG = "bpa:collect"
-COLLECT_LINE = "#1F4E79"         # 상위 시스템 줄과 모음선(짙은 남색, 빨간색 금지)
 
 
 def collect_points(prj: Project, col: dict, layout: dict) -> tuple[list[tuple], list[dict]]:
-    """수집 그룹마다 도면 위 자리: ([(그룹, 수집 장치 위치, [대상 설비 위치]), …], [배치에 없는 그룹]). 위치는 도면 좌표.
-
-    같은 수집 장치가 여러 대 놓였으면 그룹의 대상 설비 위치에 가장 가까운 것(같은 신규·기존 구분을 먼저)을 고른다.
-    수집 장치를 배치하지 않은 그룹은 위치가 없는 그룹으로 돌려준다(그림 위쪽 띠에 모아 그린다)."""
-    from layout import point_of
-    items = layout.get("items", [])
-    placed, unplaced = [], []
-    for g in col["groups"]:
-        c = resolve(prj, g["collector"])
-        cands = [it for it in items if c is not None and it["eq"] == c.id]
-        ids = {e.id for e in (resolve(prj, t) for t in g["targets"]) if e is not None}
-        targets = [point_of(it) for it in items if it["eq"] in ids]
-        if not cands:
-            unplaced.append(g)
-            continue
-        same = [it for it in cands if it.get("kind") == g["kind"]] or cands
-        if targets:
-            mx, my = sum(x for x, _ in targets) / len(targets), sum(y for _, y in targets) / len(targets)
-            best = min(same, key=lambda it: (point_of(it)[0] - mx) ** 2 + (point_of(it)[1] - my) ** 2)
-        else:
-            best = same[0]
-        placed.append((g, point_of(best), targets))
-    return placed, unplaced
+    """수집 그룹마다 도면 위 자리(collect_diagram.collect_points). 이전 이름을 그대로 쓰는 곳을 위해 둔다."""
+    from collect_diagram import collect_points as points
+    return points(prj, col, layout)
 
 
-def render_collect(prj: Project, col: dict, layout: dict, project_dir, color: str | None = None) -> Image.Image:
-    """데이터 집계 포인트 그림: 설치 위치도(layout.render_layout) 위쪽에 상위 시스템 줄을 붙이고, 수집 그룹마다 수집 장치와
-    대상 설비의 배치 위치를 점선 상자로 묶어 '집계 n'으로 표시한 뒤 상위 시스템까지 선을 잇는다. 신규·기존 색은 그룹의 구분을 따른다."""
-    from pathlib import Path
-
-    from layout import canvas_bounds, render_layout
-    new_hex, old_hex = project_colors(prj, color)
-    s = 3                                                   # render_layout 의 기본 배율
-    base = render_layout(prj, layout, project_dir, scale=s, color=color)
-    with Image.open(Path(project_dir) / layout["drawing"]) as src:
-        size = src.size
-    bx0, by0, _, _ = canvas_bounds(prj, layout, size, color)
-    k = base.width / 2400                                   # 글자·선 굵기 단위(그림 너비 2400 기준)
-    placed, unplaced = collect_points(prj, col, layout)
-    f_box, f_tag, f_small = _font(FONT_B, 40 * k), _font(FONT_B, 30 * k), _font(FONT_R, 26 * k)
-    box_w, box_h, gap = 300 * k, 90 * k, 70 * k
-    rows = 1 + (1 if unplaced else 0)
-    band = int((60 + 150 * rows + 60) * k)
-    im = Image.new("RGB", (base.width, band + base.height), "white")
-    im.paste(base, (0, band))
-    d = ImageDraw.Draw(im)
-    bus_y = band - 30 * k
-
-    # 상위 시스템 줄(왼쪽 -> 오른쪽), 마지막 상자에서 모음선으로 내려온다
-    uppers = col.get("upper") or []
-    total = len(uppers) * box_w + max(len(uppers) - 1, 0) * gap
-    x, y = (base.width - total) / 2, 40 * k
-    boxes = []
-    for name in uppers:
-        b = (x, y, x + box_w, y + box_h)
-        d.rounded_rectangle(b, radius=16 * k, fill="#FFFFFF", outline=FRAME, width=max(2, int(4 * k)))
-        _center_text(d, b, name, f_box, INK)
-        boxes.append(b)
-        x += box_w + gap
-    for a, b in zip(boxes, boxes[1:]):
-        d.line([(a[2], (a[1] + a[3]) / 2), (b[0], (b[1] + b[3]) / 2)], fill=COLLECT_LINE, width=max(2, int(4 * k)))
-    drop_x = (boxes[-1][0] + boxes[-1][2]) / 2 if boxes else base.width / 2
-    top_y = boxes[-1][3] if boxes else 40 * k
-
-    def at(px: float, py: float) -> tuple[float, float]:
-        return (px - bx0) * s, (py - by0) * s + band
-
-    drops = []
-    points: dict[tuple, list] = {}                          # 같은 수집 장치 위치를 쓰는 그룹은 집계 포인트 하나로 묶는다
-    for n, (g, cpt, tpts) in enumerate(placed, start=1):
-        points.setdefault(cpt, []).append((n, g, tpts))
-    r = 30 * k
-    for cpt, groups in points.items():
-        cx, cy = at(*cpt)
-        for n, g, tpts in groups:                           # 대상 설비 -> 수집 장치: 그룹 색의 가는 점선
-            hexc = new_hex if g["kind"] == "new" else old_hex
-            for p in tpts:
-                _polyline(d, [at(*p), (cx, cy)], hexc, max(2, int(3 * k)), True, max(4, int(10 * k)))
-        hexc = new_hex if any(g["kind"] == "new" for _, g, _ in groups) else old_hex
-        d.line([(cx, cy - r), (cx, bus_y)], fill=COLLECT_LINE, width=max(2, int(3 * k)))
-        d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=hexc, width=max(3, int(6 * k)))
-        stds = sorted({g["standard"] for _, g, _ in groups if g.get("standard")})
-        tag = "집계 " + "·".join(str(n) for n, _, _ in groups) + (f" · {', '.join(stds)}" if stds else "")
-        l, t, rr, bb = d.textbbox((0, 0), tag, font=f_tag)
-        tb = (cx + r * 0.7, cy - r - (bb - t) - 18 * k, cx + r * 0.7 + (rr - l) + 20 * k, cy - r)
-        d.rectangle(tb, fill=hexc)
-        _center_text(d, tb, tag, f_tag, "#FFFFFF")
-        drops.append(cx)
-    # 배치에 없는 그룹: 띠 아래쪽 줄에 글자 상자로 모은다
-    x = 40 * k
-    for n, g in enumerate(unplaced, start=len(placed) + 1):
-        hexc = new_hex if g["kind"] == "new" else old_hex
-        text = f"집계 {n}: {display_name(prj, g['collector'])}"
-        targets = ", ".join(display_name(prj, t) for t in g["targets"])
-        if targets:
-            text += f" ← {targets}"
-        l, t, r, b = d.textbbox((0, 0), text, font=f_small)
-        bb = (x, top_y + 50 * k, x + (r - l) + 30 * k, top_y + 50 * k + (b - t) + 26 * k)
-        _dashed_rect(d, bb, hexc, max(2, int(4 * k)), max(4, int(12 * k)))
-        _center_text(d, bb, text, f_small, INK)
-        cx = (bb[0] + bb[2]) / 2
-        _polyline(d, [(cx, bb[3]), (cx, bus_y)], hexc, max(2, int(4 * k)), True, max(4, int(12 * k)))
-        drops.append(cx)
-        x = bb[2] + 30 * k
-    if drops:                                               # 모음선: 각 묶음에서 올라온 선을 상위 시스템으로 모은다
-        lo, hi = min(drops + [drop_x]), max(drops + [drop_x])
-        d.line([(lo, bus_y), (hi, bus_y)], fill=COLLECT_LINE, width=max(2, int(4 * k)))
-        d.line([(drop_x, top_y), (drop_x, bus_y)], fill=COLLECT_LINE, width=max(2, int(4 * k)))
-        if col.get("upper_link"):
-            l, t, r, b = d.textbbox((0, 0), col["upper_link"], font=f_tag)
-            lb = (drop_x + 14 * k, top_y + 8 * k, drop_x + 14 * k + (r - l) + 20 * k, top_y + 8 * k + (b - t) + 14 * k)
-            d.rectangle(lb, fill="#FFFFFF", outline=COLLECT_LINE, width=max(1, int(3 * k)))
-            _center_text(d, lb, col["upper_link"], f_tag, COLLECT_LINE)
-    return im
+def render_collect(prj: Project, col: dict, layout: dict, project_dir, color: str | None = None, offsets: dict | None = None,
+                   drawing_id: str | None = None, skip=()) -> Image.Image:
+    """데이터 집계 포인트 그림(collect_diagram.render). offsets 가 없으면 collect_layout.json 의 drawing_id 도면 값을 쓴다."""
+    from collect_diagram import render
+    return render(prj, col, layout, project_dir, color, offsets, drawing_id, skip)
 
 
 def apply_collect(doc, prj: Project, col: dict, layout: dict, project_dir, color: str | None = None,
-                  heading: str | None = None, hit=None) -> str:
-    """양식 초안의 데이터 집계 포인트 그림을 그려 바꾼다(작성된 사업계획서에는 쓰지 않는다). 기존 그림 틀 비율을 지킨다."""
+                  heading: str | None = None, hit=None, drawing_id: str | None = None, skip=()) -> str:
+    """양식 초안의 데이터 집계 포인트 그림을 그려 바꾼다(작성된 사업계획서에는 쓰지 않는다). 기존 그림 틀 비율을 지킨다.
+    drawing_id: 그 도면에서 화면으로 옮긴 위치(collect_layout.json)를 쓴다. skip: 다른 도면에 놓인 그룹(그리지 않는다)."""
     from form_config import heading as form_heading
     return _replace_picture(doc, COLLECT_TAG, heading or form_heading(doc, "collect"),
-                            lambda size: render_collect(prj, col, layout, project_dir, color),
+                            lambda size: render_collect(prj, col, layout, project_dir, color, None, drawing_id, skip),
                             "배치와 수집 구성으로 자동 생성한 데이터 집계 포인트입니다(양식 초안). 이 줄을 지우지 마십시오.", hit=hit)

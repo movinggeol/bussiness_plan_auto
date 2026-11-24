@@ -88,7 +88,7 @@ python bpa.py form ../samples/gdr ../samples/gdr/plan_v5.hwpx
 python bpa.py images ../samples/pulip
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library
 ```
 
 ## 규칙
@@ -116,8 +116,8 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | 본문 문장 | 이전 모델 코드, 문장 속 이전 수량, 6.2 "설치 하드웨어" 목록을 고친다. 삭제된 설비의 언급과 그림을 고쳐야 하는 절은 알린다 |
 | 범례 | 마스터의 번호 순서·범례 포함·모양으로 다시 그린다. 그림 설명문의 표시(`bpa:legend`) → 원본 파일 이름 → 2.3 절 안 두 번째 그림 순서로 찾는다(절 밖의 그림은 고르지 않는다) |
 | 설치 위치도 | 도면마다 배치로 다시 그린다. 표시(`bpa:layout`, `bpa:layout#2` …) → 2.3 절 안의 그림(범례 제외)을 도면 순서대로 찾는다. 자리가 모자라면 알린다 |
-| 2.1 HW 구성도 | 수집 구성(`collection.json`)과 상자 위치 조정(`hw_layout.json`)으로 라인 묶음 양식을 다시 그린다. 그림 틀 비율에 맞춰 세로 간격을 늘린다. 표시(`bpa:hw`) → 2.1 절에서 범례·설치 위치도 자리를 뺀 첫 그림 |
-| 2.7.1 데이터 집계 포인트 | 작성된 사업계획서에서는 바꾸지 않는다(사용자 결정). 설비 구성이 바뀌면 그림을 고쳐야 하는 절로 알린다. 작성 전 양식(양식 초안)에서만 설치 위치도 위에 상위 시스템 줄과 수집 그룹별 집계 포인트를 그린다(2026-11-23, [docs/collect_point_plan.md](docs/collect_point_plan.md)) |
+| 2.1 HW 구성도 | 수집 구성(`collection.json`)과 상자 위치 조정(`hw_layout.json`)으로 라인 묶음 양식을 다시 그린다. 열은 수집 그룹별(풀잎라인) 또는 공정별(담꽃, `columns: process`)이고, 열이 많으면 여러 줄로 나눈다. 그림 틀 비율에 맞춰 세로 간격을 늘린다. 표시(`bpa:hw`) → 2.1 절에서 범례·설치 위치도 자리를 뺀 첫 그림 |
+| 2.7.1 데이터 집계 포인트 | 작성된 사업계획서에서는 바꾸지 않는다(사용자 결정). 설비 구성이 바뀌면 그림을 고쳐야 하는 절로 알린다. 작성 전 양식(양식 초안)에서만 설치 위치도 위에 집계 영역, 상위 시스템, 통신 방식(OPC-UA, TCP-IP)을 그린다. 도면 작업판의 "데이터 집계 포인트" 탭에서 옮긴 위치(`collect_layout.json`)를 쓴다([docs/collect_point_plan.md](docs/collect_point_plan.md) 7장) |
 | 1.6 표 행 삭제 | 기준정보에 없는 신규 도입 행은 이 도구가 다루다 지운 설비일 때만 지우고, 그 밖에는 알린다 |
 | 2.7.3 표, 1.4 표, 2.8 절 | 고치지 않고 수집 구성과 대조해 알린다(데이터 개요 등 서술은 양재혁 님 영역) |
 | 단가 0원 설비 | 신규 수량이 있는데 단가가 0원인 설비는 표에 0원으로 넣고 알린다(`check` 명령과 화면의 검증 결과에도 나온다) |
@@ -148,7 +148,11 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
   번호 원 색, 수량 띄어쓰기)을 정한다. 문서의 범례 그림에서 색과 단 수를 가져올 수 있다. 번호는 설비 목록 카드의 번호를 눌러
   바로 고칠 수도 있다. 번호를 정하지 않은 설비는 기준정보 순서로 번호를 받는다(신규·기존으로 나누지 않는다).
 - **HW 구성도(2.1)**: "데이터 수집 구성"(상위 시스템, 라인 묶음, 수집 그룹, PLC 통신, 입력 장치, 사무실 기기)으로 첨부 예시와 같은
-  라인 묶음 양식을 자동 배치하고, 작업판에서 상자를 끌어 옮긴다(옮긴 거리는 `hw_layout.json`).
+  라인 묶음 양식을 자동 배치하고, 작업판에서 상자를 끌어 옮긴다(옮긴 거리는 `hw_layout.json`). 열 기준은 수집 그룹별(풀잎라인)과
+  공정별(담꽃: 공정명 띠, 설치 위치, 그 공정의 장비·태블릿을 한 열에)이 있고, 열이 많으면 여러 줄로 나눈다.
+- **데이터 집계 포인트(탭)**: 도면 작업판의 "데이터 집계 포인트" 탭은 그 도면의 배치 위에 집계 영역(수집 그룹의 장비를 감싸는 반투명 타원),
+  상위 시스템, 통신 방식(OPC-UA, TCP-IP)을 그린다. 영역과 상위 시스템을 끌어 옮기고(도면별 `collect_layout.json`), 이미지 생성은
+  설치 위치도와 함께 만든다. 양식 초안의 2.7.1 그림이 이 그림이다([docs/collect_point_plan.md](docs/collect_point_plan.md) 7장).
 - **사업계획서 반영**: 버전을 고르면 반영할 수 있는 설비 항목(표, 1.6 표, 범례, 도면별 2.3, 2.1)을 모두 미리 골라 최신 기준정보로
   맞춘다. 표시가 없는 그림은 그림을 보여 주어 확인한 뒤 바꾼다. 도구가 다루지 않는 원본 내용은 없애거나 대체하지 않으며, 원본은 바꾸지 않고
   `out/`에 새 파일로 쓴다. 2.7.1 그림은 바꾸지 않는다. 고른 버전이 작성 전 공고 양식이면 "양식 초안" 항목이 맨 앞에 미리 골라진다.
@@ -186,11 +190,12 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `sync_plan.py` | 사업계획서 반영 계획(반영 항목, 그림 자리, 확인한 그림 기록 `sync_state.json`) |
 | `plan_review.py`, `review_prompt.md` | 설비 부분 찾기: Claude 호출(Claude Code CLI 또는 API)과 지침, 위치 찾기·캡처, 고친 결과 미리 보기, 새 버전 등록 |
 | `pptx_writer.py`, `diagram_ppt.py` | PPTX 직접 작성(도형·글자·선·그림·묶음), 설치 위치도·범례·HW 구성도를 도형으로 내보내기 |
-| `hw_diagram.py` | 2.1 HW 구성도(라인 묶음 양식) 자동 배치·위치 조정(`hw_layout.json`)·그리기 |
+| `hw_diagram.py` | 2.1 HW 구성도(라인 묶음 양식, 수집 그룹별·공정별 열) 자동 배치·위치 조정(`hw_layout.json`)·그리기 |
+| `collect_diagram.py` | 데이터 집계 포인트(2.7.1, 전북 등 2.5): 집계 영역·상위 시스템·통신 방식의 자동 배치, 도면별 위치 조정(`collect_layout.json`), 그리기 |
 | `layout.py`, `layout_server.py`, `layout_ui.html` | 설치 위치도 배치 자료·그림(설치 위치도·데이터 집계 보기), 로컬 서버, 화면 |
 | `workspace.py` | 업체·사업계획서 버전·도면 관리(작업 폴더, `drawings.json`, `plans.json`, `trash/`) |
 | `collection.py` | 수집 구성(`collection.json`) 읽기·쓰기·확인, 구성 점검(집계 장치 대수, 게이트웨이 규칙, 라인 묶음), 2.7.3·1.4·2.8 대조 |
-| `diagrams.py` | 그림 공용 함수, 2.1 HW 구성도 문서 교체(`apply_hw`, 그리기는 `hw_diagram.py`) |
+| `diagrams.py` | 그림 공용 함수, 2.1 HW 구성도·데이터 집계 포인트 문서 교체(`apply_hw`, `apply_collect`, 그리기는 `hw_diagram.py`, `collect_diagram.py`) |
 | `p0_*.py`, `p1_sync_demo.py`, `p1_legend_apply.py` | 기술 검증·시험용 스크립트 |
 | `ui_check.mjs`, `test_ui.py` | 배치 화면을 실제 브라우저(머리 없는 Chrome·Edge)에서 조작하는 점검 |
 | `test_*.py` | 단위·통합 테스트(통합 테스트는 `samples/pulip`이 있을 때만 실행). 마스터는 고정본 `project_fixture.json`을 쓴다 |

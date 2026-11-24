@@ -37,13 +37,18 @@
   .tgrp:not([hidden]) { display:contents; }
   [hidden] { display:none !important; }
   #boardName { font-weight:bold; font-size:13px; margin-right:4px; }
+  /* 도면 작업판의 탭(설치 위치도 | 데이터 집계 포인트): 붙은 단추 두 개, 고른 탭은 on */
+  .tabs { display:inline-flex; margin-right:6px; }
+  .tabs button { border-radius:0; }
+  .tabs button:first-child { border-radius:4px 0 0 4px; }
+  .tabs button:last-child { border-radius:0 4px 4px 0; margin-left:-1px; }
   /* 구성도(와 수집 그룹이 없을 때의 안내)를 가로·세로 가운데에 둔다. safe: 작업판보다 크면 위·왼쪽부터 끝까지 스크롤된다(설치 위치도의 #stage 와 같은 동작) */
   #hwStage { position:absolute; inset:0; overflow:auto; background:#fff; display:flex; flex-direction:column; justify-content:safe center; align-items:safe center; }
   #hwCanvas { position:relative; flex:none; }
   #hwImg, #hwSvg { position:absolute; left:0; top:0; width:100%; height:100%; user-select:none; }
-  #hwSvg rect.hb { fill:transparent; stroke:transparent; cursor:move; }
-  #hwSvg rect.hb:hover { stroke:#9aa0aa; stroke-dasharray:8 6; }
-  #hwSvg rect.hb.on { stroke:#2e75b6; stroke-width:4; stroke-dasharray:12 6; fill:rgba(46,117,182,0.06); }
+  #hwSvg .hb { fill:transparent; stroke:transparent; cursor:move; }
+  #hwSvg .hb:hover { stroke:#9aa0aa; stroke-dasharray:8 6; }
+  #hwSvg .hb.on { stroke:#2e75b6; stroke-width:4; stroke-dasharray:12 6; fill:rgba(46,117,182,0.06); }
   #hwEmpty { padding:24px; color:var(--sub); }
   #wsBox h2 { display:flex; align-items:center; justify-content:space-between; padding:5px 12px; }
   #wsBox h2 button, #wsBox h2 label.btn { height:26px; padding:0 10px; font-size:13px; font-weight:normal; }
@@ -275,6 +280,7 @@
   <section id="stageBox">
     <div id="tools">
       <span id="boardName"></span>
+      <span id="drTabs" class="tabs"><button id="tabLayout" class="on" title="도면 위 설비를 배치합니다">설치 위치도</button><button id="tabCollect" title="집계 영역과 통신 방식을 봅니다">데이터 집계 포인트</button></span>
       <span id="hwTools" class="tgrp" hidden>
       <button id="hwUndo" title="실행 취소 (Ctrl+Z)" disabled>실행 취소</button>
       <button id="hwRedo" title="다시 실행 (Ctrl+Y)" disabled>다시 실행</button>
@@ -303,7 +309,7 @@
         <option value="key">신규·기존 범례</option>
         <option value="list">설치 장비 목록</option>
       </select>
-      <button id="render" title="설치 위치도 그림을 만듭니다">이미지 생성</button>
+      <button id="render" title="설치 위치도와 집계 그림을 만듭니다">이미지 생성</button>
       <button class="pptBtn" title="도면·범례·구성도를 PPT로">PPT 내보내기</button>
       </span>
     </div>
@@ -491,6 +497,7 @@
       <label for="colOfficeFree">그 밖의 기기</label><input id="colOfficeFree" maxlength="300" placeholder="기준정보에 없는 기기, 쉼표로 구분 (예: PC - 생산량, Mobile)">
       <label for="colOfficeLink">사무실 선 표기</label><input id="colOfficeLink" maxlength="60" placeholder="예: TCP-IP">
       <label for="colLines">라인 묶음</label><textarea id="colLines" placeholder="한 줄에 라인 하나: 이름: 그룹, 그룹 (예: 두부라인_제조실: g1, g2)"></textarea>
+      <label for="colColumns">HW 구성도 열</label><select id="colColumns" title="2.1 HW 구성도의 열을 나누는 기준"><option value="group">수집 그룹별</option><option value="process">공정별(같은 공정을 한 열에)</option></select>
     </div>
     <h3>수집 그룹</h3>
     <ul id="colGroups" class="msg rows"></ul>
@@ -500,6 +507,7 @@
         <label for="cgKind">구분</label><select id="cgKind"><option value="new">신규</option><option value="existing">기존</option></select>
         <label for="cgLink">연결</label><select id="cgLink"><option value="유선">유선</option><option value="무선">무선</option></select>
         <label for="cgProcess">공정</label><select id="cgProcess"></select>
+        <label for="cgLocation">설치 위치</label><input id="cgLocation" maxlength="60" placeholder="실 이름, 쉼표로 구분 (예: 입고실). 공정별 열에 적습니다">
         <label>대상 설비</label><div class="ticks" id="cgTargets"></div>
         <label for="cgFree">그 밖의 대상</label><input id="cgFree" maxlength="300" placeholder="기준정보에 없는 설비, 쉼표로 구분 (예: 침지조)">
         <label>PLC</label><div class="ticks"><label><input type="checkbox" id="cgPlc"> PLC 를 거쳐 수집</label></div>
@@ -554,7 +562,7 @@
 "use strict";
 // 설치 위치도 배치 화면. 설계와 동작 규칙은 docs/layout_tool.md 에 적는다.
 const NS = "http://www.w3.org/2000/svg";
-const API_VERSION = 14;    // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
+const API_VERSION = 15;    // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
 const BASE = 46;           // 표시 크기의 기본값(layout.py 의 CARD). 도면 위 요소의 크기는 모두 (표시 크기 / BASE) 배율로 그린다
 const DOT_R = 13;          // 번호 점의 반지름(BASE 기준). layout.py 의 DOT_R 과 같다
 const ZOOM_MIN = 0.5, ZOOM_MAX = 8, ZOOM_STEP = 1.25;
@@ -572,7 +580,11 @@ let lastChange = { key: "", time: 0 };               // 방향키처럼 이어�
 let itemNodes = [], elNodes = [];                    // 도면 위 요소. 끄는 동안에는 다시 만들지 않고 위치만 바꾼다
 const fetching = new Set();                          // 받고 있는 그림(같은 그림을 두 번 받지 않는다)
 const EL_NAMES = { text: "글자", key: "신규·기존 범례", list: "설치 장비 목록" };
-let board = "layout";      // 가운데 작업판: layout(도면의 2.3 설치 위치도) | hw(2.1 HW 구성도). 왼쪽 패널에서 고른 항목을 따른다
+let board = "layout";      // 가운데 작업판: layout(도면의 2.3 설치 위치도) | collect(그 도면의 데이터 집계 포인트 탭) | hw(2.1 HW 구성도)
+// 서버가 그린 그림 위에 손잡이를 겹치는 작업판(HW 구성도, 데이터 집계 포인트)의 주소. 두 작업판이 같은 코드(loadHw·drawHw·saveHw)를 쓴다
+const SB = { hw: { api: "/api/hw", save: "/api/hw/layout", img: "/img/hw" },
+  collect: { api: "/api/collect", save: "/api/collect/layout", img: "/img/collect" } };
+function sbOn() { return board === "hw" || board === "collect"; }
 let clipboard = [], pasteCount = 0;                  // 복사한 설비 표시
 let quoteQty = {};         // 견적서의 설비별 수량 {식별자: 수량}
 const imgUrl = {};         // 받아 둔 그림(도면, 설비). 다시 그릴 때 서버에 다시 요청하지 않는다
@@ -768,7 +780,7 @@ async function load(resetHistory) {
   setZoom(resetHistory ? 1 : zoom);
   showChecks(S.checks);
   applyBoard();
-  if (board === "hw") loadHw();
+  if (sbOn()) loadHw();
   setStatus(S.company + " · 불러옴");
   return true;
 }
@@ -1469,9 +1481,9 @@ stage.addEventListener("wheel", (ev) => {
   const dy = ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaY;
   setZoom(zoom * Math.exp(-dy * 0.0015), ev.clientX, ev.clientY);
 }, { passive: false });
-$("zoomIn").addEventListener("click", () => board === "hw" ? setHwZoom(hwZoom * ZOOM_STEP) : setZoom(zoom * ZOOM_STEP));
-$("zoomOut").addEventListener("click", () => board === "hw" ? setHwZoom(hwZoom / ZOOM_STEP) : setZoom(zoom / ZOOM_STEP));
-$("zoomReset").addEventListener("click", () => board === "hw" ? setHwZoom(1) : setZoom(1));
+$("zoomIn").addEventListener("click", () => sbOn() ? setHwZoom(hwZoom * ZOOM_STEP) : setZoom(zoom * ZOOM_STEP));
+$("zoomOut").addEventListener("click", () => sbOn() ? setHwZoom(hwZoom / ZOOM_STEP) : setZoom(zoom / ZOOM_STEP));
+$("zoomReset").addEventListener("click", () => sbOn() ? setHwZoom(1) : setZoom(1));
 // 도면 영역의 크기가 바뀌면(창 크기 변경, 머리줄 줄 수 변화, 안내 띠 표시) 같은 배율로 다시 맞춘다.
 new ResizeObserver(() => { if (S) setZoom(zoom); }).observe($("stageWrap"));
 
@@ -1748,7 +1760,7 @@ svg.addEventListener("contextmenu", (ev) => { if (placing) { ev.preventDefault()
 const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 document.addEventListener("keydown", (ev) => {
   if (!S || document.querySelector("dialog[open]")) return;      // 창이 떠 있는 동안에는 도면 단축키를 쓰지 않는다
-  if (board === "hw") { if (!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) hwKey(ev); return; }
+  if (sbOn()) { if (!/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) hwKey(ev); return; }
   const act = document.activeElement, tag = act.tagName;
   // 글자를 쓰는 칸에 초점이 있을 때만 단축키를 쓰지 않는다. 파일 고르기·크기 조절 칸에 초점이 남아 있어도 단축키는 동작한다.
   if (tag === "TEXTAREA" || (tag === "INPUT" && !["range", "file", "checkbox", "radio", "button"].includes(act.type))) return;
@@ -1877,10 +1889,10 @@ $("colorApply").addEventListener("click", async () => {
   setStatus("색을 바꿨습니다");
 });
 
-$("render").addEventListener("click", async () => {      // 지금 도면의 설치 위치도 그림을 만든다(layout.png)
+$("render").addEventListener("click", async () => {      // 지금 도면의 설치 위치도(layout.png)와 데이터 집계 포인트(collect.png)를 함께 만든다
   if (!(await flushSave())) return;
   const data = await api("/api/render", { method: "POST" });
-  if (data.ok) { setStatus("그림을 만들었습니다: " + data.file); window.open("/img/layout?t=" + Date.now(), "_blank"); }
+  if (data.ok) { setStatus("그림을 만들었습니다: " + (data.files || [data.file]).join(", ")); window.open("/img/layout?t=" + Date.now(), "_blank"); }
 });
 // PPT 내보내기: 모든 도면의 설치 위치도, 범례, HW 구성도를 도형 단위로 고칠 수 있는 PPT 한 파일로 받는다.
 for (const b of document.querySelectorAll(".pptBtn")) b.addEventListener("click", async () => {
@@ -2488,7 +2500,7 @@ function drawColGroups() {
 }
 function openGroupForm(i) {
   cgIndex = i;
-  const g = i == null ? { id: "", collector: S.equipment[0] ? S.equipment[0].id : "", kind: "new", link: "유선", process: "", targets: [],
+  const g = i == null ? { id: "", collector: S.equipment[0] ? S.equipment[0].id : "", kind: "new", link: "유선", process: "", location: "", targets: [],
     plc: true, port: "", port_down: "", inputs: [], standard: "", manual: false, data: [], data_type: "", cycle: "" } : colEdit.groups[i];
   const sel = $("cgCollector");
   sel.innerHTML = "";
@@ -2500,6 +2512,7 @@ function openGroupForm(i) {
   pr.add(new Option("(정하지 않음)", ""));
   for (const p of S.processes) pr.add(new Option(p, p));
   pr.value = g.process;
+  $("cgLocation").value = g.location || "";
   tickList($("cgTargets"), g.targets.map(masterRef).filter(Boolean));
   $("cgFree").value = g.targets.filter((t) => !masterRef(t)).join(", ");
   $("cgPlc").checked = g.plc; $("cgPort").value = g.port; $("cgStandard").value = g.standard;
@@ -2515,7 +2528,7 @@ $("cgCancel").addEventListener("click", () => { $("colForm").hidden = true; });
 $("cgApply").addEventListener("click", () => {
   const targets = tickedIds($("cgTargets")).concat(splitList($("cgFree").value));
   const g = { collector: $("cgCollector").value, kind: $("cgKind").value, link: $("cgLink").value, process: $("cgProcess").value,
-    targets, plc: $("cgPlc").checked, port: $("cgPort").value.trim(), port_down: $("cgPortDown").value.trim(),
+    location: $("cgLocation").value.trim(), targets, plc: $("cgPlc").checked, port: $("cgPort").value.trim(), port_down: $("cgPortDown").value.trim(),
     inputs: $("cgInputs").value.split("\n").map((ln) => ln.trim()).filter(Boolean).map((ln) => {
       const [ref, rest] = ln.split(/:(.*)/s); return { ref: ref.trim(), data: splitList(rest || "") }; }),
     standard: $("cgStandard").value, manual: $("cgManual").checked,
@@ -2557,6 +2570,7 @@ function openCollection() {
   tickList($("colOffice"), colEdit.office.map(masterRef).filter(Boolean));
   $("colOfficeFree").value = colEdit.office.filter((t) => !masterRef(t)).join(", ");
   $("colLines").value = (colEdit.lines || []).map((ln) => ln.name + ": " + ln.groups.join(", ")).join("\n");
+  $("colColumns").value = colEdit.columns === "process" ? "process" : "group";
   $("colForm").hidden = true;
   $("colMsg").textContent = "";
   drawColGroups();
@@ -2591,6 +2605,7 @@ $("colSave").addEventListener("click", async () => {
   colEdit.upper_link = $("colUpperLink").value.trim();
   colEdit.office_link = $("colOfficeLink").value.trim();
   colEdit.office = tickedIds($("colOffice")).concat(splitList($("colOfficeFree").value));
+  colEdit.columns = $("colColumns").value;
   colEdit.lines = $("colLines").value.split("\n").map((ln) => ln.trim()).filter(Boolean).map((ln) => {
     const [name, rest] = ln.split(/:(.*)/s); return { name: name.trim(), groups: splitList(rest || "") }; });
   if (!(await flushSave())) { $("colMsg").textContent = OFFLINE; return; }
@@ -2598,7 +2613,7 @@ $("colSave").addEventListener("click", async () => {
   if (!data.ok) { $("colMsg").textContent = errorText(data); return; }
   await load(false);
   $("colDlg").close();
-  if (board === "hw") loadHw();
+  if (sbOn()) loadHw();
   setStatus("데이터 수집 구성을 저장했습니다");
 });
 $("colPicFile").addEventListener("change", async () => {
@@ -2934,35 +2949,45 @@ async function switchDrawing(id) {
   const r = await postJson("/api/select", { drawing: id });
   if (!r.ok) { showChecks(r.errors, true); return; }
   forgetImages(false);
+  if (board === "collect") { HW = null; hwSel = []; hwUndoStack = []; hwRedoStack = []; }   // 집계 탭은 도면마다 따로다
   await load(true);
 }
-// ---------- 가운데 작업판 전환과 2.1 HW 구성도 작업판 ----------
-// 왼쪽 "도면"을 누르면 그 도면의 설치 위치도(2.3), "HW 구성도"를 누르면 HW 구성도(2.1) 작업판이 된다.
-// HW 구성도: 서버가 자동 배치로 그린 그림(/img/hw) 위에 상자마다 투명한 손잡이(hwSvg)를 겹친다. 상자를 끌면 옮긴 거리를
-// hw_layout.json 에 저장하고 서버가 다시 그린다(선은 상자 자리에서 다시 잇는다). 화면과 문서에 넣는 그림이 같은 함수로 그려진다.
+// ---------- 가운데 작업판 전환과 서버 그림 작업판(2.1 HW 구성도, 데이터 집계 포인트 탭) ----------
+// 왼쪽 "도면"을 누르면 그 도면의 작업판(설치 위치도 탭, 데이터 집계 포인트 탭), "HW 구성도"를 누르면 HW 구성도(2.1) 작업판이 된다.
+// HW 구성도와 데이터 집계 포인트: 서버가 자동 배치로 그린 그림(SB[board].img) 위에 상자마다 투명한 손잡이(hwSvg)를 겹친다.
+// 상자를 끌면 옮긴 거리를 저장하고(hw_layout.json, collect_layout.json 의 그 도면) 서버가 다시 그린다. 화면과 문서에 넣는 그림이 같은 함수로 그려진다.
 let HW = null, hwSel = [], hwDrag = null, hwZoom = 1, hwUndoStack = [], hwRedoStack = [];
 function setBoard(b) {
+  if (b !== board && (b === "hw" || b === "collect")) { HW = null; hwSel = []; hwUndoStack = []; hwRedoStack = []; }
   board = b;
   applyBoard();
   renderWorkspace();
-  if (b === "hw") loadHw();
+  if (sbOn()) loadHw();
 }
 function applyBoard() {
-  const hw = board === "hw";
-  $("hwTools").hidden = !hw; $("layTools").hidden = hw;
-  $("hwStage").hidden = !hw; $("stage").hidden = hw;
-  $("checkHint").hidden = hw;
-  $("boardName").textContent = hw ? "HW 구성도(2.1)" : (S && S.drawing_name ? S.drawing_name + " · 설치 위치도(2.3)" : "설치 위치도(2.3)");
-  if (hw) { setPlacing(null); hwDrawSelection(); if (HW) drawHw(); } else { drawSelection(); if (S && S.drawing) sizeSvg(); }
+  const sb = sbOn(), hw = board === "hw";
+  $("hwTools").hidden = !sb; $("layTools").hidden = sb;
+  $("hwStage").hidden = !sb; $("stage").hidden = sb;
+  $("checkHint").hidden = sb;
+  $("drTabs").hidden = hw;
+  $("tabLayout").classList.toggle("on", board === "layout"); $("tabCollect").classList.toggle("on", board === "collect");
+  $("hwRender").title = hw ? "HW 구성도 그림을 만듭니다" : "설치 위치도와 집계 그림을 만듭니다";
+  $("boardName").textContent = hw ? "HW 구성도(2.1)" : (S && S.drawing_name ? S.drawing_name : "도면");
+  if (sb) { setPlacing(null); hwDrawSelection(); if (HW) drawHw(); } else { drawSelection(); if (S && S.drawing) sizeSvg(); }
 }
 async function loadHw() {
-  const r = await api("/api/hw", undefined, true);
+  const b = board;
+  const r = await api(SB[b].api, undefined, true);
+  if (board !== b) return;                           // 받는 사이 작업판을 바꿨다
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
   HW = r;
-  hwSel = hwSel.filter((id) => HW.boxes.some((b) => b.id === id));
-  $("hwEmpty").hidden = HW.has_groups;
-  $("hwEmpty").textContent = "수집 그룹이 없습니다. '데이터 수집 구성'에서 집계 장치와 대상 설비를 정하십시오.";
-  $("hwImg").src = "/img/hw?t=" + Date.now();
+  hwSel = hwSel.filter((id) => HW.boxes.some((x) => x.id === id));
+  const empty = b === "collect" && !HW.has_drawing ? "도면 그림이 없습니다. 도면 그림을 올려 주십시오."
+    : HW.has_groups ? "" : "수집 그룹이 없습니다. '데이터 수집 구성'에서 집계 장치와 대상 설비를 정하십시오.";
+  $("hwEmpty").hidden = !empty;
+  $("hwEmpty").textContent = empty;
+  if (b === "collect" && !HW.has_drawing) $("hwImg").removeAttribute("src");
+  else $("hwImg").src = SB[b].img + "?t=" + Date.now();
   drawHw();
 }
 function hwFit() { return Math.min(1, ($("hwStage").clientWidth - 20) / HW.w); }
@@ -2972,8 +2997,10 @@ function drawHw() {
   c.style.width = Math.round(HW.w * k) + "px"; c.style.height = Math.round(HW.h * k) + "px";
   sv.setAttribute("viewBox", "0 0 " + HW.w + " " + HW.h);
   sv.innerHTML = "";
-  for (const b of HW.boxes) {
-    const r = el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: "hb" + (hwSel.includes(b.id) ? " on" : ""), "data-hw": b.id }, sv);
+  for (const b of HW.boxes) {                        // 집계 영역은 타원 손잡이, 그 밖에는 사각형
+    const cls = "hb" + (hwSel.includes(b.id) ? " on" : "");
+    const r = b.kind === "area" ? el("ellipse", { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rx: b.w / 2, ry: b.h / 2, class: cls, "data-hw": b.id }, sv)
+      : el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: cls, "data-hw": b.id }, sv);
     const t = document.createElementNS("http://www.w3.org/2000/svg", "title");
     t.textContent = b.label;
     r.append(t);
@@ -2984,26 +3011,40 @@ function drawHw() {
   hwDrawSelection();
 }
 function hwDrawSelection() {
-  if (board !== "hw") return;
+  if (!sbOn()) return;
   const box = $("sel");
   box.innerHTML = "";
   const info = document.createElement("span");
   const picked = HW ? HW.boxes.filter((b) => hwSel.includes(b.id)) : [];
-  info.textContent = picked.length ? picked.map((b) => b.label).join(", ") + " 선택" : "HW 구성도에서 상자를 선택하십시오. 끌어서 옮깁니다.";
+  const where = board === "hw" ? "HW 구성도" : "데이터 집계 포인트";
+  info.textContent = picked.length ? picked.map((b) => b.label).join(", ") + " 선택" : where + "에서 상자를 선택하십시오. 끌어서 옮깁니다.";
   box.append(info);
+  if (board === "collect" && HW && !picked.length) {   // 그림에 들지 않는 그룹을 알린다(설비 위치는 설치 위치도 탭에서 정한다)
+    const notes = [];
+    if (HW.unplaced && HW.unplaced.length) notes.push("수집 장치를 도면에 놓지 않은 그룹 " + HW.unplaced.length + "개는 위쪽에 글자로 둡니다.");
+    if (HW.skipped && HW.skipped.length) notes.push("다른 도면에 놓인 그룹 " + HW.skipped.length + "개는 그 도면에서 봅니다.");
+    for (const n of notes) { const s = document.createElement("span"); s.textContent = n; box.append(s); }
+  }
 }
 function hwOffsets() { const o = {}; for (const b of HW.boxes) if (b.offset) o[b.id] = { dx: b.offset.dx, dy: b.offset.dy }; return o; }
 async function saveHw(offsets, undoable = true) {
+  const b = board;
   const before = hwOffsets();
-  const r = await postJson("/api/hw/layout", { boxes: offsets });
+  const r = await postJson(SB[b].save, { boxes: offsets });
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); drawHw(); return false; }
+  if (board !== b) return false;
   if (undoable) { hwUndoStack.push(before); hwRedoStack = []; }
   HW = r;
-  $("hwImg").src = "/img/hw?t=" + Date.now();
+  $("hwImg").src = SB[b].img + "?t=" + Date.now();
   drawHw();
   setStatus("저장됨");
   return true;
 }
+$("tabLayout").addEventListener("click", () => { if (board !== "layout") setBoard("layout"); });
+$("tabCollect").addEventListener("click", async () => {     // 배치를 먼저 저장해야 집계 그림이 지금 배치로 그려진다
+  if (board === "collect" || !(await flushSave())) return;
+  setBoard("collect");
+});
 function hwPoint(ev) {
   const sv = $("hwSvg"), q = sv.createSVGPoint();
   q.x = ev.clientX; q.y = ev.clientY;
@@ -3030,7 +3071,7 @@ $("hwSvg").addEventListener("pointermove", (ev) => {
   const p = hwPoint(ev), dx = p.x - hwDrag.start.x, dy = p.y - hwDrag.start.y;
   hwDrag.dx = dx; hwDrag.dy = dy;
   if (hwDrag.type === "move") {
-    for (const r of $("hwSvg").querySelectorAll("rect.hb")) if (hwDrag.ids.includes(r.dataset.hw)) r.setAttribute("transform", "translate(" + dx + " " + dy + ")");
+    for (const r of $("hwSvg").querySelectorAll(".hb")) if (hwDrag.ids.includes(r.dataset.hw)) r.setAttribute("transform", "translate(" + dx + " " + dy + ")");
   } else {
     let r = $("hwSvg").querySelector("#hwBand");
     if (!r) r = el("rect", { id: "hwBand", fill: "rgba(46,117,182,0.08)", stroke: "#2e75b6", "stroke-width": 3, "stroke-dasharray": "10 6", "pointer-events": "none" }, $("hwSvg"));
@@ -3072,13 +3113,14 @@ $("hwUndo").addEventListener("click", hwUndo);
 $("hwRedo").addEventListener("click", hwRedo);
 const HW_ZOOM_MIN = 0.5, HW_ZOOM_MAX = 4;
 function setHwZoom(z) { hwZoom = Math.min(HW_ZOOM_MAX, Math.max(HW_ZOOM_MIN, z)); drawHw(); }
-$("hwRender").addEventListener("click", async () => {
-  const r = await postJson("/api/hw/render", {});
+$("hwRender").addEventListener("click", async () => {  // 데이터 집계 포인트 탭은 설치 위치도와 함께 만든다(설치 위치도 탭의 이미지 생성과 같다)
+  const b = board;
+  const r = await postJson(b === "collect" ? "/api/render" : "/api/hw/render", {});
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
-  setStatus("그림을 만들었습니다: " + r.file);
-  window.open("/img/hw?t=" + Date.now(), "_blank");
+  setStatus("그림을 만들었습니다: " + (r.files ? r.files.join(", ") : r.file));
+  window.open(SB[b].img + "?t=" + Date.now(), "_blank");
 });
-new ResizeObserver(() => { if (board === "hw") drawHw(); }).observe($("stageWrap"));
+new ResizeObserver(() => { if (sbOn()) drawHw(); }).observe($("stageWrap"));
 function hwKey(ev) {                               // HW 구성도 작업판의 단축키
   if ((ev.ctrlKey || ev.metaKey) && ev.code === "KeyZ") { ev.preventDefault(); if (ev.shiftKey) hwRedo(); else hwUndo(); }
   else if ((ev.ctrlKey || ev.metaKey) && ev.code === "KeyY") { ev.preventDefault(); hwRedo(); }

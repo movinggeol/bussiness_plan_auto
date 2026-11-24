@@ -454,12 +454,13 @@ def element_boxes(prj: Project, layout: dict, drawing_width: int | None = None, 
 
 
 def render_layout(prj: Project, layout: dict, project_dir: str | Path, out_path: str | Path | None = None,
-                  scale: int = 3, color: str | None = None, show_zones: bool = False) -> Image.Image:
+                  scale: int = 3, color: str | None = None, show_zones: bool = False, underlay=None) -> Image.Image:
     """설치 위치도 그림을 만든다.
 
     scale 배로 키워 인쇄 품질을 확보한다(도면 좌표 x scale). 그림 영역은 canvas_bounds(도면과 여백, 그 밖에 놓인 것까지)다.
-    그리는 순서: 흰 바탕, 도면, (구역), 꾸밈 요소, 설비.
+    그리는 순서: 흰 바탕, 도면, (구역), (underlay), 꾸밈 요소, 설비.
     배치 화면에 보이는 것과 같은 모양이 나온다(선택 표시는 화면에만 있다. 구역은 show_zones 일 때만 그린다).
+    underlay(그림, at): 도면 위·설비 아래에 더 그릴 것(데이터 집계 영역, collect_diagram.py). at 은 도면 좌표 -> 그림 좌표.
     """
     new_hex, old_hex = project_colors(prj, color)
     with Image.open(Path(project_dir) / layout["drawing"]) as src:
@@ -488,6 +489,9 @@ def render_layout(prj: Project, layout: dict, project_dir: str | Path, out_path:
             box = [*at(z["x"], z["y"]), *at(z["x"] + z["w"], z["y"] + z["h"])]
             _dashed_rect(d, box, "#7F7F7F", px(1), px(6))
             d.text((box[0] + px(3), box[1] + px(2)), z["process"], font=f, fill="#404040")
+    if underlay is not None:
+        underlay(im, at)
+        d = ImageDraw.Draw(im)
     for el in elements_of(layout, base.width):       # 꾸밈 요소: 제목, 색 설명 상자, 설치 장비 목록
         _overlay(im, draw_element(prj, el, new_hex, old_hex, s, style), *at(el["x"], el["y"]))
     items = [(it, by_id[it["eq"]], new_hex if it["kind"] == "new" else old_hex) for it in layout.get("items", []) if it["eq"] in by_id]

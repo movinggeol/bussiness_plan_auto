@@ -26,7 +26,7 @@ CHECKS = ["drag_does_not_reload_images", "old_anchor_data_upgraded", "undo_redo_
           "pan_by_dragging_empty_area", "band_select_items_and_elements", "multi_select_copy_paste_nudge_align", "number_dots_only_and_size", "place_outside_drawing", "card_style_anchor_and_bends",
           "save_failure_notice_and_retry", "equipment_quote_quantity", "equipment_add_edit_image_delete",
           "manage_restore_equipment_and_backup", "color_dialog", "elements_and_margin_wysiwyg", "drawing_replace_rescale",
-          "sync_document", "collection_dialog_without_collect_view", "hw_board_drag_undo_auto", "legend_numbering_dialog", "workspace_companies_plans_drawings",
+          "sync_document", "collection_dialog_without_collect_view", "hw_board_drag_undo_auto", "collect_tab_drag_undo_render", "legend_numbering_dialog", "workspace_companies_plans_drawings",
           "workspace_fold_sections", "file_drag_and_drop",
           "equipment_number_edit", "upload_size_limit", "equipment_library_pick",
           "leader_merge", "leader_click_selects_item", "dwell_snap_align", "leader_shape_select", "stage_centered", "dialog_drag_by_header", "plan_review_dialog", "ppt_export"]

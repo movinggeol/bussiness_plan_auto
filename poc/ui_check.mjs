@@ -1075,6 +1075,37 @@ async function main() {
     if (await evaluate("document.getElementById('zoomReset').textContent") !== (await evaluate("Math.round(zoom * 100)")) + "%") throw new Error("설치 위치도 배율 표시");
   });
 
+  // 데이터 집계 포인트 탭(2026-11-23 사용자 요청): 도면 작업판에서 탭으로 바꾸면 그 도면의 배치 위에 집계 영역·상위 시스템·통신 방식이
+  // 그려진다. 영역을 끌면 그 도면의 위치 조정(collect_layout.json)에 남고, 실행 취소가 되며, 이미지 생성은 두 그림을 함께 만든다.
+  await check("collect_tab_drag_undo_render", async () => {
+    await evaluate(`S.layout.items = [{ eq: "data_collector", kind: "new", x: 584, y: 300 }, { eq: "texture_analyzer", kind: "new", x: 650, y: 300 }];
+      selected = null; changed(); 0`);
+    if (await evaluate("document.getElementById('drTabs').hidden || !document.getElementById('tabLayout').classList.contains('on')")) throw new Error("설치 위치도 탭");
+    await evaluate("document.getElementById('tabCollect').click(); 0");
+    await until("board === 'collect' && HW && HW.boxes.some((b) => b.id === 'area:g1') && document.getElementById('hwImg').naturalWidth > 0", "데이터 집계 포인트 탭");
+    if (!(await evaluate(`!document.getElementById('hwStage').hidden && document.getElementById('stage').hidden && document.getElementById('layTools').hidden
+      && !document.getElementById('hwTools').hidden && document.getElementById('tabCollect').classList.contains('on') && !document.getElementById('drTabs').hidden
+      && document.querySelector('#drList li.on') && document.getElementById('boardName').textContent === S.drawing_name`)))
+      throw new Error("탭 전환 상태");
+    if (!(await evaluate("HW.boxes.some((b) => b.id === 'upper') && !!document.querySelector('#hwSvg ellipse[data-hw=\"area:g1\"]')"))) throw new Error("상위 시스템·영역 손잡이");
+    await shot("_collect");
+    const c = await center('#hwSvg ellipse[data-hw="area:g1"]');
+    await dragMouse(c, [c[0] + 50, c[1] + 30]);
+    await until("(HW.boxes.find((b) => b.id === 'area:g1').offset || {}).dx > 0", "영역 옮기기 저장");
+    const saved = await (await fetch(new URL("/api/collect", url))).json();
+    if (!(saved.boxes.find((b) => b.id === "area:g1").offset.dy > 0)) throw new Error("저장된 위치 조정: " + JSON.stringify(saved.boxes));
+    await ctrlKey("KeyZ", "z", 90);
+    await until("!HW.boxes.find((b) => b.id === 'area:g1').offset", "실행 취소");
+    const r = await (await fetch(new URL("/api/render", url), { method: "POST" })).json();
+    if (!r.ok || JSON.stringify(r.files) !== '["layout.png","collect.png"]') throw new Error("두 그림 생성: " + JSON.stringify(r));
+    await evaluate("document.getElementById('tabLayout').click(); 0");
+    await until("board === 'layout' && !document.getElementById('stage').hidden && document.getElementById('hwStage').hidden", "설치 위치도 탭으로");
+    await evaluate(`document.querySelector('#hwList li').click(); 0`);
+    await until("board === 'hw' && document.getElementById('drTabs').hidden", "HW 구성도에서는 탭을 숨긴다");
+    await evaluate(`document.querySelector('#drList li').click(); 0`);
+    await until("board === 'layout'", "도면으로 돌아가기");
+  });
+
   // 범례 창: 번호 순서를 바꾸면 고객사 전체의 번호(목록·도면·범례)가 바뀌고, 도면에 배치된 설비는 범례에서 뺄 수 없다.
   await check("legend_numbering_dialog", async () => {
     await evaluate("document.getElementById('lgBtn').click(); 0");

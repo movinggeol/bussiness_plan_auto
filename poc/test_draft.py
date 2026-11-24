@@ -259,7 +259,7 @@ class TestDraft(unittest.TestCase):
         self.assertTrue(items["collect"]["check"])
         r = run_sync(self.dir, std, self.dir / "out" / "c.hwpx", state_key="p1")
         self.assertIn("collect", r["applied"])
-        self.assertTrue(any("집계 4의 수집 장치" in n for n in r["notes"]))    # 태블릿 PC 를 놓지 않은 그룹
+        self.assertTrue(any("도면에 놓지 않은 그룹" in n and "태블릿 PC" in n for n in r["notes"]))    # 태블릿 PC 를 놓지 않은 그룹
         self.assertIsNotNone(HwpxDoc(str(r["files"]["hwpx"])).find_picture(COLLECT_TAG))
         written = {it["key"] for it in plan(self.dir, PULIP / "plan_v5.hwpx", "p1")["items"]}
         self.assertNotIn("collect", written)                                  # 작성된 사업계획서에는 없다

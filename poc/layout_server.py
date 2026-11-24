@@ -6,8 +6,9 @@
 작업 폴더 아래의 업체 폴더(project.json 이 있는 하위 폴더)를 업체로 본다. 업체 폴더를 주면 그 상위 폴더를 작업 폴더로 하고
 그 업체를 먼저 연다. 서버는 지금 보고 있는 업체와 도면을 기억하고(Studio.current, App.drawing_id), 업체별 기능은 그 업체에 한다.
 업체 폴더의 파일: project.json(설비 마스터), overrides.json(보충 입력), drawings.json(도면 목록), layout.json·layouts/*.json(배치),
-drawing.*·drawings/*(도면), collection.json(수집 구성), images/(설비 그림), plans.json·plans/(사업계획서 버전),
-layout*.png(만든 그림), out/(문서 반영 결과), backup/(마스터 사본), trash/(지운 도면·사업계획서)
+drawing.*·drawings/*(도면), collection.json(수집 구성), hw_layout.json·collect_layout.json(HW 구성도·데이터 집계 포인트 위치 조정),
+images/(설비 그림), plans.json·plans/(사업계획서 버전), layout*.png·collect*.png·hw.png(만든 그림), out/(문서 반영 결과),
+backup/(마스터 사본), trash/(지운 도면·사업계획서). 데이터 집계 포인트는 docs/collect_point_plan.md 7장을 본다.
 주소 목록과 설계는 docs/layout_tool.md, 업체·도면·사업계획서는 docs/workspace.md, 수집 구성은 docs/collection.md 를 본다.
 """
 from __future__ import annotations
@@ -44,7 +45,7 @@ from master_edit import (MasterError, add_equipment, collect_images, delete_equi
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 14
+API_VERSION = 15
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -251,6 +252,55 @@ class App:
         buf = io.BytesIO()
         render_hw(self.project(), self.collection()).save(buf, "PNG")
         return buf.getvalue()
+
+    # ---- 데이터 집계 포인트 작업판(도면 작업판의 탭): 설치 위치도 + 집계 영역·상위 시스템·통신 방식(collect_diagram.py)
+    def _collect_args(self):
+        """지금 도면의 (기준정보, 수집 구성, 배치, 도면 id, 다른 도면에 놓인 그룹). 도면 그림이 없으면 배치가 None."""
+        from collect_diagram import groups_elsewhere
+        prj, col, meta, lay = self.project(), self.collection(), self.meta(), self.load()
+        f = self.drawing_file(lay)
+        if meta is None or f is None or not f.exists():
+            return prj, col, None, None, set()
+        others = [ly for m, ly in layouts(self.dir) if m["id"] != meta["id"]]
+        return prj, col, lay, meta["id"], groups_elsewhere(prj, col, lay, others)
+
+    def collect_geometry(self) -> dict:
+        """작업판 값: 그림 크기, 옮길 수 있는 상자(상위 시스템 묶음, 집계 영역, 도면에 없는 그룹), 도면에 없는·다른 도면의 그룹."""
+        from collect_diagram import geometry_for_screen
+        prj, col, lay, did, skip = self._collect_args()
+        if lay is None:
+            return {"ok": True, "has_groups": bool(col["groups"]), "has_drawing": False, "w": 1, "h": 1, "boxes": [], "unused": [],
+                    "areas": 0, "unplaced": [], "skipped": []}
+        return {"ok": True, "has_groups": bool(col["groups"]), "has_drawing": True, **geometry_for_screen(prj, col, lay, self.dir, did, skip)}
+
+    def save_collect_layout(self, data: dict) -> dict:
+        """지금 도면의 위치 조정을 통째로 저장한다. boxes: {식별자: {dx, dy}}. 지금 그림에 없는 식별자는 버린다."""
+        from collect_diagram import geometry_for_screen, save_offsets
+        boxes = data.get("boxes")
+        if not isinstance(boxes, dict) or not all(isinstance(v, dict) and all(isinstance(v.get(a), (int, float)) and abs(v[a]) <= 20000
+                                                                              for a in ("dx", "dy")) for v in boxes.values()):
+            return {"ok": False, "errors": ["상자 위치 값이 올바르지 않습니다."]}
+        prj, col, lay, did, skip = self._collect_args()
+        if lay is None:
+            return {"ok": False, "errors": ["도면 그림이 없습니다."]}
+        known = {b["id"] for b in geometry_for_screen(prj, col, lay, self.dir, did, skip)["boxes"]}
+        save_offsets(self.dir, did, {k: v for k, v in boxes.items() if k in known})
+        return self.collect_geometry()
+
+    def collect_png(self) -> bytes | None:
+        """지금 도면의 데이터 집계 포인트 그림(PNG, 파일로 저장하지 않는다). 도면 그림이 없으면 None."""
+        from collect_diagram import render as render_collect
+        prj, col, lay, did, skip = self._collect_args()
+        if lay is None:
+            return None
+        buf = io.BytesIO()
+        render_collect(prj, col, lay, self.dir, None, None, did, skip).save(buf, "PNG")
+        return buf.getvalue()
+
+    def collect_out_name(self) -> str:
+        """만든 데이터 집계 포인트 그림의 파일 이름: 첫 도면은 collect.png, 그 밖에는 collect_<id>.png."""
+        m = self.meta()
+        return "collect.png" if not m or m["layout"] == "layout.json" else f"collect_{m['id']}.png"
 
     def element_image(self, sig: str) -> bytes | None:
         """꾸밈 요소 그림(PNG, 투명 바탕). sig 는 state 의 element_boxes 가 알려 준 값이다. 없으면 None."""
@@ -520,13 +570,18 @@ class App:
         return {"ok": True, "file": Path(r["file"]).name, "slides": r["slides"]}
 
     def render(self) -> dict:
-        """지금 도면의 설치 위치도 그림(layout.png 또는 layout_<id>.png)을 만든다."""
+        """지금 도면의 설치 위치도 그림(layout.png 또는 layout_<id>.png)을 만든다. 수집 그룹이 있으면 데이터 집계 포인트 그림
+        (collect.png 또는 collect_<id>.png)도 함께 만든다(두 탭의 "이미지 생성"이 같다). files: 만든 파일 이름들."""
         prj, lay = self.project(), self.load()
         if self.drawing_file(lay) is None or not self.drawing_file(lay).exists():
             return {"ok": False, "errors": ["도면 그림이 없습니다."]}
         out = self.dir / self.out_name()
         render_layout(prj, lay, self.dir, out)
-        return {"ok": True, "file": str(out)}
+        files = [out.name]
+        if self.collection()["groups"]:
+            (self.dir / self.collect_out_name()).write_bytes(self.collect_png())
+            files.append(self.collect_out_name())
+        return {"ok": True, "file": str(out), "files": files}
 
     def upload_drawing(self, filename: str, body: bytes) -> dict:
         """지금 보는 도면의 그림을 바꾼다. 도면이 없으면 "도면 1"을 만든다."""
@@ -759,6 +814,14 @@ def make_handler(studio: Studio):
                     self._json(app.hw_geometry())
                 elif path == "/img/hw":                  # 2.1 HW 구성도 미리 보기(파일로 저장하지 않는다)
                     self._send(200, app.hw_png(), "image/png")
+                elif path == "/api/collect":             # 데이터 집계 포인트 작업판의 상자 자리(지금 도면)
+                    self._json(app.collect_geometry())
+                elif path == "/img/collect":             # 데이터 집계 포인트 미리 보기(지금 도면, 파일로 저장하지 않는다)
+                    png = app.collect_png()
+                    if png is None:
+                        self._json({"ok": False, "errors": ["도면 그림이 없습니다"]}, 404)
+                    else:
+                        self._send(200, png, "image/png")
                 elif path.startswith("/img/"):
                     parts = unquote(path).split("/")[2:]
                     f = app.image_path(parts[0], "/".join(parts[1:]))
@@ -814,6 +877,8 @@ def make_handler(studio: Studio):
                     self._json(app.save_hw_layout(data))
                 elif path == "/api/hw/render":
                     self._json(app.render_hw_file())
+                elif path == "/api/collect/layout":       # 데이터 집계 포인트 위치 조정(지금 도면, collect_layout.json)
+                    self._json(app.save_collect_layout(data))
                 elif path == "/api/legend":
                     self._json(app.save_legend(data))
                 elif path == "/api/legend/preview":         # 저장하지 않은 범례 설정의 미리 보기(PNG)

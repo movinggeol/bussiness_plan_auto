@@ -88,6 +88,77 @@ class TestLayout(unittest.TestCase):
         self.assertIn("없는 수집 그룹입니다(g9)", errs)
 
 
+def _process_collection(n_extra: int = 0) -> dict:
+    """공정별 열(담꽃 v3.1 2.1): 침지 열에 집계 장치 사슬 둘과 태블릿, 포장 열에 태블릿만. n_extra 만큼 사람 입력 그룹을 '기타'에 더한다."""
+    groups = [
+        {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "location": "침지실", "targets": ["feeder"], "plc": True,
+         "port": "RS485", "port_down": "RS232C", "data": ["가동 시간"]},
+        {"id": "g2", "collector": "col", "kind": "new", "process": "침지", "location": "침지실, 세척실", "targets": ["침지기"], "data": ["수온"]},
+        {"id": "g3", "collector": "pop", "kind": "new", "link": "무선", "process": "침지", "manual": True, "targets": ["작업자"],
+         "data": ["작업자", "투입량"], "inputs": [{"ref": "바코드 스캐너", "data": []}]},
+        {"id": "g4", "collector": "pop", "kind": "new", "link": "무선", "process": "포장", "manual": True, "targets": ["작업자"], "data": ["포장 수량"]},
+    ]
+    groups += [{"id": f"x{i}", "collector": "pop", "kind": "new", "link": "무선", "process": f"공정{i}", "manual": True,
+                "targets": [], "data": ["입력"]} for i in range(n_extra)]
+    return normalize({"upper": ["MES"], "office": ["mon"], "columns": "process", "groups": groups})
+
+
+class TestProcessColumns(unittest.TestCase):
+    """공정별 열(collection.json 의 columns = process, 2026-11-23 담꽃 v3.1 2.1)과 여러 줄 나눔."""
+
+    def test_process_columns_hold_chains_locations_and_inputs(self):
+        geo = layout_hw(_project(), _process_collection())
+        ids = [b["id"] for b in geo["boxes"]]
+        self.assertEqual([i for i in ids if i.startswith("pframe:") and "/" not in i], ["pframe:침지", "pframe:포장"])   # 공정 목록 순서
+        self.assertEqual([_box(geo, i)["name"] for i in ids if "/loc:" in i and i.startswith("pframe:침지")], ["침지실", "세척실"])
+        frame, c1, c2 = _box(geo, "pframe:침지"), _box(geo, "group:g1/collector"), _box(geo, "group:g2/collector")
+        self.assertEqual(c1["x"], c2["x"])                                      # 같은 공정의 집계 장치는 한 열에 쌓인다
+        self.assertGreater(c2["y"], _box(geo, "group:g1/target:0")["y"])
+        tablet, scanner = _box(geo, "manual:g3"), _box(geo, "group:g3/input:0")    # 사람 입력 그룹과 그 입력 장치도 열 안에
+        for b in (tablet, scanner):
+            self.assertTrue(frame["x"] <= b["x"] and b["x"] + b["w"] <= frame["x"] + frame["w"] and b["y"] + b["h"] <= frame["y"] + frame["h"], b["id"])
+        self.assertEqual(tablet["y"], _box(geo, "manual:g4")["y"])             # 줄 안에서 입력 장치 높이를 맞춘다
+        self.assertEqual(tablet["title"], "작업자")
+        # 두 번째 집계 장치는 틀 왼쪽 안쪽으로 돌아 옆에서 잇는다
+        self.assertTrue(any(ln["pts"][-1] == (c2["x"], c2["y"] + min(c2["h"] / 2, 60)) for ln in geo["lines"]))
+        moved = layout_hw(_project(), _process_collection(), offsets={"pframe:침지": {"dx": 40, "dy": 0}})
+        for bid in ("pframe:침지/head", "pframe:침지/loc:0", "group:g2/collector", "manual:g3", "group:g3/input:0"):
+            self.assertAlmostEqual(_box(moved, bid)["x"] - _box(geo, bid)["x"], 40, msg=bid)   # 공정 틀을 옮기면 열 전체가 옮겨진다
+
+    def test_many_columns_wrap_into_rows(self):
+        prj = _project()
+        prj.processes = ["침지", "포장"] + [f"공정{i}" for i in range(6)]
+        geo = layout_hw(prj, _process_collection(n_extra=6))                     # 침지·포장 + 6 공정 = 8 열
+        frames = [b for b in geo["boxes"] if b["kind"] == "frame"]
+        tops = sorted({round(b["y"]) for b in frames})
+        self.assertEqual(len(tops), 2)                                          # 4열씩 두 줄
+        self.assertEqual(sum(1 for b in frames if round(b["y"]) == tops[0]), 4)
+        self.assertGreater(min(b["w"] for b in frames), 400)
+        rows = sorted({round(ln["pts"][0][1]) for ln in geo["lines"] if ln["dash"] and len(ln["pts"]) == 2
+                       and ln["pts"][0][1] == ln["pts"][1][1] and ln.get("dot") is None and ln["pts"][0][1] < tops[1]})
+        self.assertTrue(rows)
+        im = render(prj, _process_collection(n_extra=6), width=1200)
+        small = im.resize((200, max(1, im.height // 6)))
+        self.assertFalse(any(is_red("#%02X%02X%02X" % c) for c in set(small.getdata())))
+
+    def test_group_columns_wrap_and_bus_reaches_second_row(self):
+        col = normalize({"upper": ["MES"], "groups": [
+            {"id": f"g{i}", "collector": "col", "kind": "new", "targets": ["feeder"], "data": ["가동"]} for i in range(6)]})
+        geo = layout_hw(_project(), col)
+        frames = [_box(geo, f"frame:g{i}") for i in range(6)]
+        self.assertEqual(len({round(f["y"]) for f in frames}), 2)               # 열이 좁아지지 않게 두 줄로 나눈다
+        second = _box(geo, "group:g5/collector")
+        hx = second["x"] + second["w"] / 2
+        self.assertTrue(any(ln["pts"][-1] == (hx, second["y"]) and ln.get("dot") for ln in geo["lines"]))   # 둘째 줄 집계 장치에도 선이 닿는다
+
+    def test_columns_and_location_are_kept_and_checked(self):
+        col = _process_collection()
+        self.assertEqual(col["columns"], "process")
+        self.assertNotIn("columns", normalize({"groups": []}))                   # 기본(수집 그룹별)은 적지 않는다
+        col["groups"][0]["location"] = "가" * 61
+        self.assertIn("60자 이내", " / ".join(validate(col, _project())))
+
+
 class TestServer(unittest.TestCase):
     def test_geometry_save_and_render_routes(self):
         from layout_server import App

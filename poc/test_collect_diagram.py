@@ -1,0 +1,173 @@
+"""데이터 집계 포인트(도면 작업판의 탭, collect_diagram.py) 테스트: 그룹과 설비 표시 짝짓기, 집계 영역 합치기, 위치 조정,
+다른 도면에 놓인 그룹, 그림(빨간색 없음), 서버 주소. 설계: docs/collect_point_plan.md.
+
+실행: python -m unittest test_collect_diagram   (poc 폴더에서)
+"""
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from collect_diagram import (assign, build_areas, collect_points, geometry_for_screen, groups_elsewhere, layout_collect,
+                             load_offsets, render, save_offsets)
+from collection import normalize
+from equipment import Equipment, Project, is_red
+
+
+def _project() -> Project:
+    return Project("테스트", "사업", ["침지", "포장"], [
+        Equipment("col", "데이터 수집장치", qty_new={"침지": 2}, qty_existing={"침지": 1}),
+        Equipment("feeder", "콩 자동 투입기", qty_new={"침지": 1}),
+        Equipment("tester", "식품 물성 측정기", qty_new={"침지": 1}),
+        Equipment("tab", "태블릿 PC", qty_new={"포장": 1}),
+        Equipment("mon", "관제 모니터", qty_new={"포장": 1}),
+    ])
+
+
+def _collection() -> dict:
+    return normalize({
+        "upper": ["AI Server", "MES", "Edge PC"], "office": ["mon", "PC - 생산량"],
+        "groups": [
+            {"id": "g1", "collector": "col", "kind": "existing", "targets": ["침지조"], "data": ["수온"]},
+            {"id": "g2", "collector": "col", "kind": "new", "targets": ["feeder"], "data": ["가동 시간"]},
+            {"id": "g3", "collector": "col", "kind": "new", "targets": ["tester"], "standard": "OPC-UA", "data": ["경도"]},
+            {"id": "g4", "collector": "tab", "kind": "new", "link": "무선", "manual": True, "targets": ["작업자"], "data": ["투입량"]},
+        ]})
+
+
+def _layout(**extra) -> dict:
+    """도면 800x500. 수집 장치 3대(신규 둘은 투입기·측정기 곁, 기존 하나는 떨어진 곳), 태블릿과 관제 모니터는 붙어 있다."""
+    items = [
+        {"eq": "col", "kind": "new", "x": 600, "y": 100}, {"eq": "feeder", "kind": "new", "x": 120, "y": 100},
+        {"eq": "col", "kind": "new", "x": 150, "y": 100}, {"eq": "tester", "kind": "new", "x": 630, "y": 100},
+        {"eq": "col", "kind": "existing", "x": 400, "y": 400},
+        {"eq": "tab", "kind": "new", "x": 700, "y": 420}, {"eq": "mon", "kind": "new", "x": 722, "y": 420},
+    ]
+    return {"drawing": "drawing.png", "zones": [], "items": items, **extra}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        Image.new("RGB", (800, 500), "white").save(self.dir / "drawing.png")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+
+class TestAssignAndAreas(Base):
+    def test_each_group_takes_its_own_nearest_collector(self):
+        members, unplaced, office = assign(_project(), _collection(), _layout())
+        self.assertEqual(members["g1"]["collector"], 4)                    # 기존 그룹은 기존 수집 장치
+        self.assertEqual(members["g2"], {"collector": 2, "targets": [1], "inputs": []})   # 투입기 곁의 신규 수집 장치
+        self.assertEqual(members["g3"], {"collector": 0, "targets": [3], "inputs": []})   # 남은 신규 수집 장치(측정기 곁)
+        self.assertEqual(members["g4"]["collector"], 5)
+        self.assertEqual((unplaced, office), ([], {"mon": [6]}))
+        placed, _ = collect_points(_project(), _collection(), _layout())
+        self.assertEqual([g["id"] for g, _, _ in placed], ["g1", "g2", "g3", "g4"])
+
+    def test_touching_marks_make_one_area(self):
+        prj, col, lay = _project(), _collection(), _layout()
+        members, _, office = assign(prj, col, lay)
+        areas = {a["key"]: a for a in build_areas(prj, col, lay, members, office, 46)}
+        self.assertEqual(set(areas), {"area:g1", "area:g2", "area:g3", "area:g4+o.mon"})   # 태블릿과 관제 모니터는 붙어 있어 하나
+        self.assertEqual((areas["area:g1"]["kind"], areas["area:g2"]["kind"]), ("existing", "new"))
+        self.assertTrue(areas["area:g2"]["bus"] and not areas["area:g2"]["net"])           # 유선 수집 그룹: 집계 선
+        self.assertTrue(areas["area:g4+o.mon"]["net"] and not areas["area:g4+o.mon"]["bus"])  # 사람 입력·사무실 기기: 사무실 선
+
+
+class TestGeometry(Base):
+    def test_handles_lines_and_labels(self):
+        geo = layout_collect(_project(), _collection(), _layout(), self.dir)
+        self.assertEqual(geo["w"], 2400)
+        self.assertEqual([h["id"] for h in geo["handles"]], ["upper", "area:g1", "area:g2", "area:g3", "area:g4+o.mon"])
+        texts = [lb["text"] for lb in geo["labels"]]
+        self.assertIn("OPC-UA", texts)                                      # 통신 방식 표기
+        self.assertIn("TCP-IP", texts)
+        area = next(a for a in geo["areas"] if a["key"] == "area:g2")
+        top = (area["cx"], area["cy"] - area["ry"])
+        self.assertTrue(any(ln["pts"][-1] == top and ln.get("dot") for ln in geo["lines"]))   # 집계 선이 영역에 닿는다
+        self.assertGreater(area["cy"] - area["ry"], geo["band"] - 1)        # 영역은 도면 쪽(띠 아래)에 있다
+
+    def test_offsets_move_boxes_and_unknown_ids_are_reported(self):
+        prj, col, lay = _project(), _collection(), _layout()
+        base = layout_collect(prj, col, lay, self.dir)
+        moved = layout_collect(prj, col, lay, self.dir, {"upper": {"dx": 300, "dy": 20}, "area:g2": {"dx": -15, "dy": 30},
+                                                         "area:없음": {"dx": 1, "dy": 1}})
+        h0, h1 = ({h["id"]: h for h in g["handles"]} for g in (base, moved))
+        self.assertEqual((h1["upper"]["x"] - h0["upper"]["x"], h1["upper"]["y"] - h0["upper"]["y"]), (300, 20))
+        self.assertEqual((h1["area:g2"]["x"] - h0["area:g2"]["x"], h1["area:g2"]["y"] - h0["area:g2"]["y"]), (-15, 30))
+        self.assertEqual(h1["area:g3"]["x"], h0["area:g3"]["x"])
+        self.assertEqual(moved["unused"], ["area:없음"])
+        ex = moved["uppers"][-1]["x"] + moved["uppers"][-1]["w"] / 2
+        self.assertTrue(any(ln["pts"][0][0] == ex and ln["dash"] for ln in moved["lines"]))   # 집계 선이 옮긴 상위 시스템에서 나온다
+
+    def test_unplaced_group_is_a_note_and_other_drawing_group_is_skipped(self):
+        prj, col = _project(), _collection()
+        lay = _layout()
+        lay["items"] = [it for it in lay["items"] if it["eq"] != "tab"]     # 태블릿을 이 도면에 놓지 않았다
+        geo = layout_collect(prj, col, lay, self.dir)
+        self.assertEqual([n["id"] for n in geo["notes"]], ["note:g4"])
+        other = {"drawing": "drawing.png", "items": [{"eq": "tab", "kind": "new", "x": 10, "y": 10}]}
+        self.assertEqual(groups_elsewhere(prj, col, lay, [other]), {"g4"})
+        skipped = layout_collect(prj, col, lay, self.dir, skip={"g4"})
+        self.assertEqual((skipped["notes"], skipped["skipped"]), ([], ["g4"]))
+
+    def test_title_element_is_not_drawn(self):
+        lay = _layout(elements=[{"type": "text", "x": 10, "y": -60, "size": 22, "text": "장비 설치 위치도"},
+                                {"type": "key", "x": 600, "y": -45, "size": 11}])
+        geo = layout_collect(_project(), _collection(), lay, self.dir)
+        self.assertEqual([e["type"] for e in geo["view"]["elements"]], ["key"])     # 제목은 설치 위치도의 것
+
+
+class TestRenderAndFiles(Base):
+    def test_render_has_no_red_and_tints_areas_under_marks(self):
+        prj, col, lay = _project(), _collection(), _layout()
+        im = render(prj, col, lay, self.dir, offsets={})
+        self.assertEqual((im.mode, im.width), ("RGB", 2400))
+        small = im.resize((240, max(1, im.height // 10)))
+        self.assertFalse(any(is_red("#%02X%02X%02X" % c) for c in set(small.getdata())))
+        geo = layout_collect(prj, col, lay, self.dir, {})
+        a = next(a for a in geo["areas"] if a["key"] == "area:g1")
+        inside = im.getpixel((round(a["cx"]), round(a["cy"] - a["ry"] * 0.6)))
+        self.assertNotEqual(inside, (255, 255, 255))                        # 영역 안은 옅게 칠해진다
+
+    def test_offsets_file_keeps_other_drawings(self):
+        save_offsets(self.dir, "d1", {"upper": {"dx": 10.4, "dy": 0}, "area:g1": {"dx": 0, "dy": 0}})
+        save_offsets(self.dir, "d2", {"area:g2": {"dx": 0, "dy": -5}})
+        self.assertEqual(load_offsets(self.dir, "d1"), {"upper": {"dx": 10, "dy": 0}})   # 0 인 값은 남기지 않는다
+        save_offsets(self.dir, "d2", {})
+        data = json.loads((self.dir / "collect_layout.json").read_text(encoding="utf-8"))
+        self.assertEqual(list(data["drawings"]), ["d1"])
+        self.assertEqual(load_offsets(self.dir, "없는 도면"), {})
+
+
+class TestServer(Base):
+    def test_collect_routes_and_bundled_images(self):
+        from layout_server import App
+        _project().save(self.dir / "project.json")
+        (self.dir / "collection.json").write_text(json.dumps(_collection(), ensure_ascii=False), encoding="utf-8")
+        (self.dir / "layout.json").write_text(json.dumps(_layout(), ensure_ascii=False), encoding="utf-8")
+        app = App(self.dir)
+        g = app.collect_geometry()
+        self.assertTrue(g["ok"] and g["has_groups"] and g["has_drawing"])
+        self.assertIn("area:g2", {b["id"] for b in g["boxes"]})
+        did = app.meta()["id"]
+        r = app.save_collect_layout({"boxes": {"area:g2": {"dx": 20, "dy": 0}, "모름": {"dx": 1, "dy": 1}}})
+        self.assertTrue(r["ok"])
+        self.assertEqual(load_offsets(self.dir, did), {"area:g2": {"dx": 20, "dy": 0}})
+        self.assertFalse(app.save_collect_layout({"boxes": {"upper": {"dx": "a", "dy": 0}}})["ok"])
+        with Image.open(io.BytesIO(app.collect_png())) as im:
+            self.assertEqual((im.format, im.width), ("PNG", 2400))
+        out = app.render()                                                   # 설치 위치도와 데이터 집계 포인트를 함께 만든다
+        self.assertEqual(out["files"], ["layout.png", "collect.png"])
+        self.assertTrue((self.dir / "collect.png").exists())
+        self.assertEqual(geometry_for_screen(_project(), _collection(), _layout(), self.dir, did)["boxes"][1]["offset"], None)
+
+
+if __name__ == "__main__":
+    unittest.main()

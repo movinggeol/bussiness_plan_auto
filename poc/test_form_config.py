@@ -40,7 +40,7 @@ class TestLoadForm(unittest.TestCase):
         self.assertEqual(form["headings"]["t44"], "N/W 구축비(D)")                 # 고객사 설정이 덮어씀
         self.assertEqual(form["headings"]["t22"], DEFAULT_FORM["headings"]["t22"])  # 나머지는 기본값
         self.assertEqual(form["plan_columns"], {"equipment": "", "device": "장비", "process": "공정", "data": "데이터 유형",
-                                                "data_type": "데이터 종류", "cycle": "데이터 전송 주기"})
+                                                "data_type": "데이터 종류", "cycle": "데이터 전송 주기", "location": "위치"})
         self.assertEqual(DEFAULT_FORM["plan_columns"]["device"], "디바이스")         # 기본값은 바뀌지 않는다
 
     def test_jeonbuk_has_no_existing_rows_in_t16(self):

@@ -19,7 +19,7 @@
 | 신규·기존 장비 색, 표시 방식(숫자원만 / 숫자+그림 카드와 위치점), 표시 크기 설정 | 2.8 표준 연계 그림 생성(대조만 한다, [collection.md](collection.md)) |
 | 제목, 색 설명 상자, 설치 장비 목록, 상위 시스템 상자를 요소로 놓기(도면 둘레의 기본 여백에도 놓는다) | 도면 그림 자체의 편집(선 지우기 등) |
 | 설치 위치도 그림(`layout.png`), 데이터 집계 포인트 그림(`collect.png`) 생성 | 원본 문서 수정. 문서 반영 결과는 항상 새 파일로 저장한다 |
-| 수집 구성 편집과 설비 표시의 수집 그룹 지정, 2.1 HW 구성도 미리 보기([collection.md](collection.md)) | |
+| 수집 구성 편집, 2.1 HW 구성도 작업판([collection.md](collection.md)), 도면 작업판의 데이터 집계 포인트 탭([collect_point_plan.md](collect_point_plan.md) 7장) | |
 | 문서 반영 실행(`bpa.py sync`와 같은 동작)과 결과 파일 내려받기 | 여러 사람의 동시 편집, 접속 인증 |
 | 마스터를 바꾸기 전 사본 남기기, 사본으로 되돌리기 | |
 
@@ -62,7 +62,7 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 |---|---|
 | 머리줄 | 고객사 전체에 걸친 작업만 둔다: 설비 색상, 사업계획서 반영, 데이터 관리, 저장 상태 |
 | 왼쪽 패널 | 고객사 목록, 그 아래 단계(왼쪽 세로줄로 묶음)로 사업계획서 버전, 도면(2.3), HW 구성도(2.1)([workspace.md](workspace.md) 4장). **도면을 누르면 그 도면의 설치 위치도, HW 구성도를 누르면 HW 구성도가 가운데 작업판에 나온다**. 고객사·사업계획서·도면 머리글을 누르면 목록을 접고 편다 |
-| 도구 줄(작업판 위) | 작업판 이름과 그 작업판에만 해당하는 도구. 설치 위치도: 실행 취소·다시 실행, 표시 형식(번호 표시, 번호+사진(지시선)), 표시 크기와 "자동", 도면 요소, 이미지 생성. HW 구성도: 실행 취소·다시 실행, 데이터 수집 구성, 선택 자동 정렬, 전체 자동 정렬, 이미지 생성([collection.md](collection.md) 3장). 확대·축소 단추는 두 작업판 모두 작업판 오른쪽 아래에 둔다(4.5) |
+| 도구 줄(작업판 위) | 작업판 이름(도면 이름 또는 "HW 구성도(2.1)")과 그 작업판에만 해당하는 도구. 도면 작업판은 이름 뒤에 **탭 두 개 "설치 위치도", "데이터 집계 포인트"**(2026-11-23)를 둔다. 설치 위치도 탭: 실행 취소·다시 실행, 표시 형식(번호 표시, 번호+사진(지시선)), 표시 크기와 "자동", 도면 요소, 이미지 생성. 데이터 집계 포인트 탭과 HW 구성도: 실행 취소·다시 실행, 데이터 수집 구성, 선택 자동 정렬, 전체 자동 정렬, 이미지 생성([collection.md](collection.md) 3장, [collect_point_plan.md](collect_point_plan.md) 7장). 두 탭의 이미지 생성은 설치 위치도와 데이터 집계 포인트 그림을 함께 만든다. 확대·축소 단추는 모든 작업판에서 작업판 오른쪽 아래에 둔다(4.5) |
 | 저장 실패 안내 띠 | 서버에 연결하지 못해 저장하지 못했을 때만 머리줄 아래에 나온다(4.10) |
 | 작업판(설치 위치도) | 흰 캔버스(도면과 그 둘레의 기본 여백, 4.5)에 도면 요소(제목, 신규·기존 범례, 설치 장비 목록), 설비 표시(번호 표시 형식은 번호 원, 번호+사진 형식은 사진·지시선·설치 지점, 4.7)를 그린다. 회색 점선 사각형이 그림에 들어가는 범위다 |
 | 설비 목록(오른쪽 위) | 범례 번호 순서로 설비마다 카드 하나. 카드는 사진, 번호(고객사 단위 설비 No., 눌러서 고친다, 4.13)와 명칭, `[신규 n/n]` 표, 그 아래 `[기존 n/n]` 표 순서다. 범례에서 뺀 설비는 표 대신 "범례에서 뺌", N/W 항목은 범례에 넣었을 때만 "N/W" 표시로 나온다. "범례" 단추가 범례 창(4.13)을 연다 |
@@ -134,6 +134,8 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
   (Chrome), `open` 속성이 빠지는 것을 `MutationObserver`로 보고 바로 지운다.
 
 데이터 집계(2.7.1) 보기와 보기 선택 칸은 없앴다(2026-11-18, [hw_diagram_legend_plan.md](hw_diagram_legend_plan.md) 7.1).
+2026-11-23 사용자 요청으로 도면 작업판의 "데이터 집계 포인트" 탭으로 다시 넣었다. 이전 보기와 달리 설비 배치는 설치 위치도 탭에서만 하고,
+이 탭은 서버가 그린 그림 위에서 집계 영역·상위 시스템·도면에 없는 그룹 상자를 옮긴다(HW 구성도 작업판과 같은 방식, [collect_point_plan.md](collect_point_plan.md) 7장).
 
 ## 4. 동작 규칙
 
@@ -508,6 +510,7 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 | `layout.png` | 만든 설치 위치도 그림 | 배치 화면(그림 생성) |
 | `collection.json` | 수집 구성(2.1 HW 구성도, 2.7.1 데이터 집계 포인트의 원천, [collection.md](collection.md)) | 배치 화면(수집 구성 창), 사람 |
 | `hw.png`, `hw_layout.json` | 만든 2.1 HW 구성도 그림, HW 구성도 상자 위치 조정([collection.md](collection.md) 2.2) | HW 구성도 작업판 |
+| `collect.png`, `collect_<id>.png`, `collect_layout.json` | 만든 데이터 집계 포인트 그림(도면마다), 도면별 위치 조정([collect_point_plan.md](collect_point_plan.md) 7.3) | 데이터 집계 포인트 탭, 이미지 생성 |
 | `sync_state.json` | 사업계획서 반영 기록(버전별로 확인한 그림) | 사업계획서 반영 |
 | `plans/` | 등록한 사업계획서 버전(원본, 바꾸지 않는다). 이전 판에서 폴더에 둔 `*.hwpx`도 읽는다 | 배치 화면(사업계획서 등록) |
 | `out/` | 문서 반영 결과(`_synced.hwpx`, `.pdf`, `_대비표.hwpx`, `_변경내역.txt`) | 배치 화면(문서 반영) |
@@ -620,11 +623,11 @@ backup/
 | GET | `/out/<파일 이름>` | | 문서 반영 결과 파일. `?download=1`이면 내려받게 한다. 폴더 구분 글자가 든 이름은 거부한다 |
 | POST | `/api/layout` | `{zones, items, card, style, elements, margin}` | 이전 판의 위치점을 지금 형식으로 바꾸고(`drop_anchors`) 형식 확인 후 `layout.json` 저장. 점검 결과(`checks`)와 요소의 크기·식별 값(`element_boxes`)을 돌려준다. `card`가 `null`이면 표시 크기를 "자동"으로 되돌린다  응답에 `bounds`도 담는다 |
 | POST | `/api/color` | `{new, existing}` | 색 확인 후 저장. 저장한 `#RRGGBB`를 돌려준다 |
-| POST | `/api/render` | | 지금 도면의 `layout.png`(또는 `layout_<id>.png`) 생성 |
+| POST | `/api/render` | | 지금 도면의 `layout.png`(또는 `layout_<id>.png`) 생성. 수집 그룹이 있으면 `collect.png`(또는 `collect_<id>.png`)도 만든다. `files`에 만든 파일 이름 |
 | POST | `/api/collection` | 수집 구성 | 확인 후 `collection.json` 저장(사본을 먼저 남긴다). [collection.md](collection.md) 8장 |
 | POST | `/api/collection/picture` | 파일 본문, 머리글 `X-Name`, `X-Filename` | 마스터에 없는 설비의 그림 저장 |
 | GET | `/img/hw` | | 2.1 HW 구성도 미리 보기(PNG) |
-| GET | `/img/collect`, `/img/free/<명칭>` | | 만든 데이터 집계 포인트 그림, 마스터에 없는 설비의 그림 |
+| GET | `/img/collect`, `/img/free/<명칭>` | | 지금 도면의 데이터 집계 포인트 그림(저장하지 않고 그린다), 마스터에 없는 설비의 그림 |
 | POST | `/api/drawing` | 파일 본문, 머리글 `X-Filename` | 도면 교체. `old`, `new`(이전·새 도면 크기 `{w, h}`)를 돌려준다 |
 | POST | `/api/equipment` | 설비 값 | 설비 추가. 새 식별자를 돌려준다 |
 | POST | `/api/equipment/<식별자>` | 설비 값 | 설비 수정(견적서 설비는 수량만 받는다) |
@@ -646,6 +649,7 @@ backup/
 | POST | `/api/legend` | `{numbering, in_legend, legend}` | 범례 설정 저장(`master_edit.set_legend`) |
 | POST | `/api/legend/preview` | 같은 값 | 저장하지 않은 설정의 범례 미리 보기(PNG) |
 | | `/api/hw`, `/api/hw/layout`, `/api/hw/render` | | HW 구성도 작업판([collection.md](collection.md) 8장) |
+| | `/api/collect`, `/api/collect/layout` | | 데이터 집계 포인트 탭(지금 도면, [collect_point_plan.md](collect_point_plan.md) 7.5) |
 | | `/api/workspace`, `/api/select`, `/api/companies…`, `/api/drawings…`, `/api/plans…` | | 업체·도면·사업계획서 관리. [workspace.md](workspace.md) 6장 |
 
 설비 값: `name, group, subgroup, model, unit_price, maker, spec, qty_new, qty_existing`. 올리는 파일은 500MB 이하다(`MAX_UPLOAD`. 사업계획서는 50MB 안팎이 많지만 그림이 많은 `.hwp`는 200MB를 넘는다). 한도는 `/api/state`의 `max_upload`로 화면에 알리고, 화면은 보내기 전에 크기를 확인해 "파일이 너무 큽니다(…MB). 500MB 이하만 올릴 수 있습니다."를 보인다. 서버는 한도를 넘는 요청의 본문을 읽지 않고 413을 돌려주므로, 화면이 확인하지 않으면 끊긴 연결로만 보인다.
@@ -667,6 +671,7 @@ backup/
 | `layout_server.py` | 로컬 서버(`http.server`). 주소를 `App`의 기능에 잇는다. 문서 반영은 따로 실행한다 |
 | `layout.py` | 배치 자료 읽기·쓰기·확인, 놓은 수 세기(`counts`)와 마스터 수량 점검(`check_layout`), 표시 크기(`card_size`), 여백(`margins`), 꾸밈 요소 그리기(`draw_element`, `element_boxes`), 카드 포함 여부(`has_card`), 그림에 들어가는 것의 상자(`content_boxes`)와 그림 영역(`canvas_bounds`), 설치 위치도 그림 생성(`render_layout`), 없앤 보기의 흔적 지우기(`drop_collect_view`), 문서의 그림 교체 |
 | `collection.py`, `diagrams.py`, `hw_diagram.py` | 데이터 수집 구성 자료·점검, 2.1 HW 구성도 자동 배치·위치 조정·그리기([collection.md](collection.md)) |
+| `collect_diagram.py` | 데이터 집계 포인트: 그룹과 설비 표시 짝짓기, 집계 영역, 자동 배치·도면별 위치 조정·그리기([collect_point_plan.md](collect_point_plan.md) 7장) |
 | `legend.py` | 범례 번호 순서(`legend_items`), 범례 포함, 범례 모양과 그림, 문서 범례 분석([hw_diagram_legend_plan.md](hw_diagram_legend_plan.md) 7.2) |
 | `sync_plan.py` | 사업계획서 반영 계획: 반영 항목, 그림 자리, 확인한 그림 기록(7.3) |
 | `master_edit.py` | 화면에서 하는 마스터 편집(추가·수정·삭제·되살리기·그림), 사본(`backup_master`, `list_backups`, `restore_backup`), 그림 모으기(`collect_images`), `overrides.json` 기록(`save_master`) |
@@ -826,6 +831,7 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | `band_select_items_and_elements` | 빈 곳을 끌어 설비 2개와 요소 1개를 고르고("설비 2개, 요소 1개 선택"), 하나를 끌면 모두 같은 거리만큼 옮겨지며, 실행 취소 한 번에 되돌아간다. Space+끌기로 화면 이동(`pan_by_dragging_empty_area`) |
 | `legend_numbering_dialog` | 범례 창의 미리 보기, 순서 바꾸기, 2단 모양, 문서 범례 보기, 저장 후 목록 순서와 번호, 도면에 배치된 설비를 범례에서 빼면 거부 |
 | `hw_board_drag_undo_auto` | [collection.md](collection.md) 10장. 구성도가 작업판의 가로·세로 가운데에 있고 확대하면 잘리지 않음(4.5) |
+| `collect_tab_drag_undo_render` | 데이터 집계 포인트 탭 전환(도구·작업판·탭 표시), 영역 손잡이 끌기 저장, 실행 취소, 두 그림 생성, HW 구성도에서 탭 숨김([collect_point_plan.md](collect_point_plan.md) 7.6) |
 | `file_drag_and_drop` | 왼쪽 사업계획서·도면 목록에 놓으면 등록·추가 창이 그 파일을 고른 채 열림, 다른 형식 알림, 창에 놓기, 놓을 수 없는 곳에서 브라우저가 파일을 열지 않음, 설비 정보 창에 놓은 그림 올리기(3.2) |
 | `leader_merge` | 겹치지 않으면 알림, 나란한 두 지시선(x 300·310)을 병합하면 한 줄(x 300)이 되고 점선 무늬가 도면 좌표에 맞춰지며 저장·실행 취소됨(4.7) |
 | `leader_click_selects_item` | 실제 마우스로 지시선(선 옆 2픽셀)을 누르면 그 설비를 고르고, Shift 로 다른 설비의 지시선을 눌러 더하며, 지시선을 끌면 카드만 옮겨짐(4.7) |
@@ -898,3 +904,4 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | 2026-11-23 | 마스터 재생성(`p1_build_master.build`): 화면에서 추가한 설비가 견적서에도 들어가면 두 번 넣던 문제 수정. 하나로 합치고 식별자는 화면 입력의 것을 쓴다(5.3 `added`) |
 | 2026-11-23 | 데이터 수집 구성 창에 "사업계획서에서 가져오기"(사업계획서 버전 고르기, [collection.md](collection.md) 3장). 판 번호 13. 서버를 다시 실행해야 함 |
 | 2026-11-23 | 설비 정보 창 "라이브러리에서 고르기"(4.8), 반영 창 대비표 선택 칸 설명(수정 전후 그림). 판 번호 14. 서버를 다시 실행해야 함 |
+| 2026-11-23 | 도면 작업판의 탭 "설치 위치도 / 데이터 집계 포인트"(3장), 두 탭의 이미지 생성이 두 그림을 함께 만듦, 데이터 수집 구성 창의 "HW 구성도 열"·"설치 위치". 판 번호 15(견적서 창과 같은 판). 서버를 다시 실행해야 함 |
