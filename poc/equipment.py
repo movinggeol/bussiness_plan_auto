@@ -63,6 +63,12 @@ class Equipment:
     cost_type: str = "HW"        # HW: 4.3 H/W 구입비 / NW: 4.4 N/W 구축비(2.2·1.6·범례에는 넣지 않는다)
     quote_qty: int | None = None  # 견적서의 수량(견적서에서 온 설비만). 공정별 신규 수량의 합과 같아야 한다
     in_legend: bool | None = None  # 범례(번호)에 넣는지. None 이면 기본값: H/W 설비는 넣고 N/W 항목은 넣지 않는다
+    quote_name: str = ""         # 견적서의 명칭. 화면에서 명칭(문서 표기)을 바꾼 견적서 설비만 적는다(비어 있으면 name 과 같다)
+
+    @property
+    def quote_label(self) -> str:
+        """견적서·overrides.json 과 맞출 때 쓰는 명칭(견적서의 표기)."""
+        return self.quote_name or self.name
 
     @property
     def new_total(self) -> int:
@@ -281,6 +287,7 @@ def quote_fixes(project_dir: str | Path, prj: "Project") -> list[str]:
 
     견적서 목록은 overrides.json 의 quotes 이고, 같은 설비가 뒤 견적서에 또 나오면 뒤 것을 본다(마스터를 만들 때와 같다).
     견적 수량은 신규 수량과 비교한다(기존 수량은 구입하지 않는다). N/W 항목은 견적서에서 오지 않으므로 보지 않는다.
+    화면에서 명칭을 바꾼 설비(quote_name)는 견적서의 명칭으로 찾고, 띄어쓰기 말고도 다르면 명칭을 고치라고 알린다.
     """
     pdir = Path(project_dir)
     try:
@@ -296,13 +303,17 @@ def quote_fixes(project_dir: str | Path, prj: "Project") -> list[str]:
             return [f"견적서를 읽지 못해 견적서와 대조하지 못했습니다({q.get('file')}): {type(e).__name__}: {e}"]
     out = []
     for e in prj.hw_items:
-        it = found.pop(norm(e.name), None)
+        it = found.pop(norm(e.quote_label), None)
+        if it is None and e.quote_name:              # 견적서의 명칭을 화면 표기로 이미 고친 경우
+            it = found.pop(norm(e.name), None)
         if it is None:
             if e.new_total:
                 out.append(f"'{e.name}'이(가) 견적서에 없습니다. 견적서에 행을 넣어야 합니다"
                            f"(신규 {e.new_total}개, 단가 {e.unit_price:,}원)")
             continue
         where = f"{it['source']} {it['row']}행 '{it['name']}'"
+        if norm(it["name"]) != norm(e.name):
+            out.append(f"{where}: 명칭 -> '{e.name}'")
         if it["qty"] != e.new_total:
             tail = ". 신규 수량이 없으므로 행을 빼야 합니다" if not e.new_total else ""
             out.append(f"{where}: 수량 {it['qty']} -> {e.new_total}{tail}")

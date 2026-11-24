@@ -82,6 +82,8 @@ class TestQuoteFixes(unittest.TestCase):
             ws.append([2, "측정기", "-", 500, 1, "EA", 500])                     # 4행: 단가가 다르다
             ws.append([3, "삭제기", "-", 10, 1, "EA", 10])                       # 5행: 기준정보에 없다
             ws.append([4, "보유기", "-", 70, 1, "EA", 70])                       # 6행: 신규 수량이 없다
+            ws.append([5, "바코드스캐너", "-", 30, 1, "EA", 30])                 # 7행: 화면에서 띄어쓰기만 바꿨다(알리지 않는다)
+            ws.append([6, "HMI 15인치", "-", 40, 1, "EA", 40])                   # 8행: 화면에서 명칭을 바꿨다
             ws.append(["합계"])
             wb.save(pdir / "q.xlsx")
             (pdir / "overrides.json").write_text(json.dumps({"quotes": [{"file": "q.xlsx", "sheet": "견적"}]}), encoding="utf-8")
@@ -90,6 +92,8 @@ class TestQuoteFixes(unittest.TestCase):
                 Equipment("b", "측정 기", unit_price=600, qty_new={"가": 1}),        # 띄어쓰기만 달라도 같은 설비
                 Equipment("c", "신규기", unit_price=90, qty_new={"가": 1}),
                 Equipment("d", "보유기", unit_price=70, qty_existing={"가": 1}),
+                Equipment("f", "바코드 스캐너", unit_price=30, qty_new={"가": 1}, quote_name="바코드스캐너"),
+                Equipment("g", "터치 패널", unit_price=40, qty_new={"가": 1}, quote_name="HMI 15인치"),
                 Equipment("e", "VPN", unit_price=5, qty_new={"가": 1}, cost_type="NW")])   # N/W 는 견적서와 대조하지 않는다
             got = quote_fixes(pdir, prj)
         self.assertEqual(got, [
@@ -97,6 +101,7 @@ class TestQuoteFixes(unittest.TestCase):
             "q.xlsx / 견적 4행 '측정기': 단가 500원 -> 600원",
             "'신규기'이(가) 견적서에 없습니다. 견적서에 행을 넣어야 합니다(신규 1개, 단가 90원)",
             "q.xlsx / 견적 6행 '보유기': 수량 1 -> 0. 신규 수량이 없으므로 행을 빼야 합니다",
+            "q.xlsx / 견적 8행 'HMI 15인치': 명칭 -> '터치 패널'",
             "q.xlsx / 견적 5행 '삭제기': 기준정보에 없는 설비입니다(삭제한 설비). 견적서에서 행을 빼야 합니다"])
 
     def test_no_quotes_no_notes(self):

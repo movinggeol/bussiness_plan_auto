@@ -4,6 +4,7 @@
 - overrides.json 의 quotes 를 순서대로 읽고, 같은 설비가 뒤 견적서에 또 나오면 뒤 값으로 덮어쓴다
   (예: 협약변경 견적서가 원가계산 견적서를 덮어씀).
 - 공정별 수량·기존 수량·그림·식별자는 견적서에 없으므로 overrides.json 에서 받는다.
+- 화면에서 바꾼 명칭(overrides.json 의 equipment 항목 name)이 있으면 그 명칭을 쓰고, 견적서의 명칭은 quote_name 에 적는다.
 - 배치 화면에서 삭제한 견적서 설비(overrides.json 의 removed)는 빼고, 화면에서 추가한 설비(added)는 넣는다.
 - 화면에서 추가한 설비가 나중에 견적서에도 들어가면(이름은 띄어쓰기 무시로 대조) 하나로 합친다. 모델·규격·단가는 견적서에서,
   식별자(배치가 참조한다)·공정별 수량·그림 등은 화면 입력에서 가져온다. 합친 설비는 견적서 설비가 되므로, 다음에 화면에서
@@ -26,6 +27,9 @@ def build(project_dir: Path, catalog_xlsx: str) -> Project:
         for it in import_quote(project_dir / q["file"], q.get("sheet")):
             merged[norm(it["name"])] = it
     extra = {norm(k): v for k, v in ov["equipment"].items()}
+    for v in ov["equipment"].values():                # 화면에서 바꾼 명칭으로 견적서를 고친 경우에도 같은 설비로 본다
+        if v.get("name"):
+            extra.setdefault(norm(v["name"]), v)
     removed = {norm(n) for n in ov.get("removed", [])}
     added = {norm(m["name"]): m for m in ov.get("added", [])}
     for key in added.keys() & merged.keys():          # 화면에서 추가한 뒤 견적서에도 넣은 설비: 화면 입력 값을 우선한다
@@ -41,11 +45,13 @@ def build(project_dir: Path, catalog_xlsx: str) -> Project:
         qty_new = x.get("qty_new") or {}
         if sum(qty_new.values()) != it["qty"]:
             print(f"[주의] {it['name']}: 견적 수량 {it['qty']} 과 공정별 신규 수량 합 {sum(qty_new.values())} 이 다릅니다")
+        name = x.get("name") or it["name"]            # 화면에서 바꾼 명칭(문서 표기)이 있으면 그것을 쓴다
         equipment.append(Equipment(
-            id=x.get("id", key), name=it["name"], group=x.get("group", group), subgroup=x.get("subgroup", sub),
+            id=x.get("id", key), name=name, group=x.get("group", group), subgroup=x.get("subgroup", sub),
             model=it["model"], spec=it["spec"], unit_price=it["unit_price"], qty_new=qty_new,
             qty_existing=x.get("qty_existing") or {}, image=x.get("image", ""), source=it["source"],
-            maker=x.get("maker", ""), quote_qty=it["qty"], in_legend=x.get("in_legend")))
+            maker=x.get("maker", ""), quote_qty=it["qty"], in_legend=x.get("in_legend"),
+            quote_name=it["name"] if name != it["name"] else ""))
     # 배치 화면에서 추가한 설비(견적서에 없음). 출처를 '화면 입력'으로 적어 화면에서 계속 고칠 수 있게 한다.
     for m in ov.get("added", []):
         if norm(m["name"]) in merged:                 # 견적서 품목과 합쳤다

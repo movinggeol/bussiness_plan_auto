@@ -701,13 +701,23 @@ async function main() {
     const cd = res.headers.get("content-disposition") || "";
     if (!res.ok || !cd.startsWith("attachment") || !cd.includes(encodeURIComponent("시험 설비") + ".png")) throw new Error("내려받기 응답: " + res.status + " " + cd);
     await click("#eqClose");
-    // 견적서에서 온 설비는 명칭이 잠겨 있고 수량은 바꿀 수 있다.
+    // 견적서에서 온 설비는 모델명·단가가 잠겨 있고 명칭(문서 표기)과 수량은 바꿀 수 있다. 견적서의 명칭은 따로 남는다.
     await click('#eqList .eq[data-eq="data_collector"] .nm');
-    if (!(await evaluate("document.getElementById('eqDlg').open && document.getElementById('eqName').disabled"))) throw new Error("견적서 설비의 명칭을 바꿀 수 있습니다");
+    if (!(await evaluate("document.getElementById('eqDlg').open && document.getElementById('eqModel').disabled && document.getElementById('eqPrice').disabled && !document.getElementById('eqName').disabled")))
+      throw new Error("견적서 설비의 잠금: 명칭만 열려 있어야 합니다");
     const proc = await evaluate("S.processes[0]");
+    const quoted = await evaluate("document.getElementById('eqName').value");
+    await setVal("#eqName", quoted + " 시험");
     await setVal('#eqQty input[data-kind="existing"]', "3");
     await click("#eqSave");
     await until(`!document.getElementById("eqDlg").open && S.equipment.find((e) => e.id === "data_collector").by_process.existing[${JSON.stringify(proc)}] === 3`, "수량 저장");
+    const renamed = await evaluate(`(() => { const e = S.equipment.find((x) => x.id === "data_collector"); return [e.name, e.quote_name]; })()`);
+    if (renamed[0] !== quoted + " 시험" || renamed[1] !== quoted) throw new Error("견적서 설비 명칭 바꾸기: " + JSON.stringify(renamed));
+    await click('#eqList .eq[data-eq="data_collector"] .nm');
+    if (!(await evaluate(`document.getElementById("eqSrc").textContent.includes("견적서의 명칭: " + ${JSON.stringify(quoted)})`))) throw new Error("견적서의 명칭을 보이지 않습니다");
+    await setVal("#eqName", quoted);                 // 견적서 표기로 되돌린다(뒤 점검은 원래 명칭을 쓴다)
+    await click("#eqSave");
+    await until(`!document.getElementById("eqDlg").open && S.equipment.find((e) => e.id === "data_collector").quote_name === ""`, "명칭 되돌리기");
     // 도면에 놓은 뒤 설비를 삭제하면 표시도 함께 사라진다.
     const at = await center("#stage");
     await evaluate(`(() => { const dt = new DataTransfer(); dt.setData("text/plain", JSON.stringify({ eq: "${id}", kind: "new" }));

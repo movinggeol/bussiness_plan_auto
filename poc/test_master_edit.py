@@ -77,14 +77,44 @@ class TestAddUpdate(_TempProject):
             with self.subTest(bad), self.assertRaises(MasterError):
                 add_equipment(self.dir, bad)
 
-    def test_quote_equipment_takes_quantity_only(self):
-        update_equipment(self.dir, "col", {"name": "다른 이름", "unit_price": 9, "qty_new": {"침지": 1, "포장": 2},
-                                           "qty_existing": {"포장": 1}})
+    def test_quote_equipment_takes_quantity_and_name_only(self):
+        update_equipment(self.dir, "col", {"name": "데이터 수집장치", "model": "X", "unit_price": 9,
+                                           "qty_new": {"침지": 1, "포장": 2}, "qty_existing": {"포장": 1}})
         e = self.project().find("데이터 수집장치")
-        self.assertEqual((e.name, e.unit_price, e.model), ("데이터 수집장치", 1000, "Q-1"))   # 견적서 값은 그대로
+        self.assertEqual((e.name, e.quote_name, e.unit_price, e.model), ("데이터 수집장치", "", 1000, "Q-1"))   # 견적서 값은 그대로
         self.assertEqual((e.qty_new, e.qty_existing), ({"침지": 1, "포장": 2}, {"포장": 1}))
         entry = self.overrides()["equipment"]["데이터 수집장치"]
         self.assertEqual((entry["qty_new"], entry["qty_existing"]), ({"침지": 1, "포장": 2}, {"포장": 1}))
+        self.assertNotIn("name", entry)
+
+    def test_quote_equipment_rename_keeps_quote_name(self):
+        """견적서 설비의 명칭을 문서가 쓰는 표기로 바꾼다(2026-11-24). 견적서의 명칭은 quote_name 과 overrides 의 키에 남는다."""
+        update_equipment(self.dir, "col", {"name": "데이터수집 장치", "qty_new": {"침지": 2}})
+        e = self.project().equipment[0]
+        self.assertEqual((e.id, e.name, e.quote_name), ("col", "데이터수집 장치", "데이터 수집장치"))
+        self.assertEqual(self.overrides()["equipment"], {"데이터 수집장치": {"id": "col", "name": "데이터수집 장치", "qty_new": {"침지": 2}}})
+        update_equipment(self.dir, "col", {"name": "수집기"})                 # 띄어쓰기 말고도 바꿀 수 있다. 견적서의 명칭은 처음 것
+        e = self.project().equipment[0]
+        self.assertEqual((e.name, e.quote_name), ("수집기", "데이터 수집장치"))
+        self.assertEqual(list(self.overrides()["equipment"]), ["데이터 수집장치"])
+        for taken in ("데이터수집장치", "수 집기"):                            # 견적서 명칭·바꾼 명칭 모두 다른 설비가 쓸 수 없다
+            with self.subTest(taken), self.assertRaises(MasterError):
+                add_equipment(self.dir, {"name": taken})
+        with self.assertRaises(MasterError):
+            update_equipment(self.dir, "col", {"name": " "})
+        update_equipment(self.dir, "col", {"name": "데이터 수집장치"})        # 견적서 표기로 되돌리면 기록을 지운다
+        self.assertEqual(self.project().equipment[0].quote_name, "")
+        self.assertNotIn("name", self.overrides()["equipment"]["데이터 수집장치"])
+
+    def test_renamed_quote_equipment_delete_and_restore_use_quote_name(self):
+        update_equipment(self.dir, "col", {"name": "수집기"})
+        delete_equipment(self.dir, "col")
+        self.assertEqual(self.overrides()["removed"], ["데이터 수집장치"])       # 다시 만들 때 견적서의 명칭으로 뺀다
+        removed = list_removed(self.dir)
+        self.assertEqual([(r["name"], r["restorable"]) for r in removed], [("수집기", True)])
+        e = restore_equipment(self.dir, removed[0]["trash_id"])
+        self.assertEqual((e.name, e.quote_name), ("수집기", "데이터 수집장치"))
+        self.assertNotIn("removed", self.overrides())
 
     def test_manual_equipment_takes_all_fields(self):
         e = add_equipment(self.dir, {"name": "스캐너"})
@@ -419,7 +449,8 @@ class TestRebuildKeepsScreenEdits(unittest.TestCase):
         e = found[0]
         self.assertEqual((e.id, e.qty_new, e.image, e.unit_price, e.model, e.quote_qty),
                          ("eq_1", {"입고": 1, "세척": 1}, "images/eq_1.png", 5000, "Q-CL-1", 2))
-        self.assertNotEqual(e.source, MANUAL_SOURCE)                        # 이제 견적서 설비(화면에서는 수량만 고친다)
+        self.assertNotEqual(e.source, MANUAL_SOURCE)                        # 이제 견적서 설비(화면에서는 수량과 명칭만 고친다)
+        self.assertEqual((e.name, e.quote_name), ("청소기", "청 소기"))       # 명칭은 화면에서 넣은 표기, 견적서의 표기는 따로 남긴다
         self.assertEqual([x.id for x in prj.equipment], ["feeder", "eq_1"])
 
 

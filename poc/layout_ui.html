@@ -562,7 +562,7 @@
 "use strict";
 // 설치 위치도 배치 화면. 설계와 동작 규칙은 docs/layout_tool.md 에 적는다.
 const NS = "http://www.w3.org/2000/svg";
-const API_VERSION = 15;    // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
+const API_VERSION = 16;   // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
 const BASE = 46;           // 표시 크기의 기본값(layout.py 의 CARD). 도면 위 요소의 크기는 모두 (표시 크기 / BASE) 배율로 그린다
 const DOT_R = 13;          // 번호 점의 반지름(BASE 기준). layout.py 의 DOT_R 과 같다
 const ZOOM_MIN = 0.5, ZOOM_MAX = 8, ZOOM_STEP = 1.25;
@@ -1952,7 +1952,7 @@ $("fitOk").addEventListener("click", () => {
 });
 
 // 설비 정보 창: 설비 추가·수정·삭제, 공정별 수량, 설비 그림 올리기·내려받기.
-// 견적서에서 온 설비는 수량과 그림만 바꿀 수 있다(나머지 값의 원천은 견적서).
+// 견적서에서 온 설비는 수량·그림·명칭(문서에 쓰는 표기)만 바꿀 수 있다(나머지 값의 원천은 견적서).
 let eqEdit = null;         // 창에서 보고 있는 설비 식별자. null 이면 새 설비
 const EQ_FIELDS = ["eqName", "eqGroup", "eqModel", "eqPrice", "eqMaker", "eqSpec"];
 function openEquipment(id) {
@@ -1969,11 +1969,12 @@ function openEquipment(id) {
   $("eqPrice").value = e ? e.unit_price : 0;
   $("eqMaker").value = e ? e.maker : "";
   $("eqSpec").value = e ? e.spec : "";
-  for (const f of EQ_FIELDS) $(f).disabled = !editable;
+  for (const f of EQ_FIELDS) $(f).disabled = !editable && !(f === "eqName" && !e.nw);
   $("eqSrc").textContent = !e ? "견적서에 없는 설비를 직접 추가합니다. H/W 구입비 항목으로 들어갑니다."
     : e.nw ? "N/W 구축비 항목(4.4)입니다. 값은 overrides.json 의 network 에서 고치고, 여기서는 그림만 올립니다."
     : e.manual ? "화면에서 추가한 설비입니다."
-    : "견적서에서 가져온 설비입니다. 명칭·모델명·단가·규격은 견적서를 고친 뒤 기준정보를 다시 만들어 바꿉니다.";
+    : "견적서에서 가져온 설비입니다. 명칭은 문서에 쓰는 표기로 고칠 수 있습니다. 모델명·단가·규격은 견적서를 고친 뒤 '견적서' 창에서 다시 만듭니다."
+      + (e.quote_name ? " 견적서의 명칭: " + e.quote_name : "");
   const body = $("eqQty").tBodies[0];
   body.innerHTML = "";
   for (const p of S.processes) {

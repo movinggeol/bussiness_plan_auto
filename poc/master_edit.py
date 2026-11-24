@@ -1,11 +1,12 @@
 """화면(설치 위치도 배치 도구)에서 설비 마스터를 고치는 기능: 설비 추가·수정·삭제, 설비 그림 올리기.
 
 원칙
-- 견적서에서 온 설비는 공정별 수량과 그림만 화면에서 바꾼다. 명칭·모델명·단가·규격은 견적서가 원천이므로
-  견적서를 고친 뒤 마스터를 다시 만든다(bpa.py master).
+- 견적서에서 온 설비는 공정별 수량·그림·명칭(문서에 쓰는 표기)을 화면에서 바꾼다. 모델명·단가·규격은 견적서가 원천이므로
+  견적서를 고친 뒤 마스터를 다시 만든다(화면의 견적서 창 rebuild_master, 또는 bpa.py master).
+  명칭을 바꾸면 견적서의 명칭을 quote_name 에 남겨, 다시 만들기·삭제·견적서 대조가 같은 설비를 찾게 한다(2026-11-24).
 - 화면에서 추가한 설비(source 가 MANUAL_SOURCE)는 모든 값을 화면에서 바꾼다.
 - 바꾼 내용은 project.json 과 overrides.json 양쪽에 적는다. overrides.json 에 적어 두어야 마스터를 다시 만들어도
-  화면에서 한 작업이 유지된다(added: 추가한 설비, removed: 삭제한 견적서 설비, equipment: 수량·그림).
+  화면에서 한 작업이 유지된다(added: 추가한 설비, removed: 삭제한 견적서 설비, equipment: 수량·그림·바꾼 명칭).
 - 설비 명칭은 띄어쓰기를 무시하고 같은 것으로 본다(중복 확인).
 - 마스터를 바꾸기 전에 project.json·overrides.json·layout.json·collection.json 사본을 backup/<시각>_<작업> 폴더에 남긴다.
 - 삭제한 설비의 값은 overrides.json 의 removed_detail 에 두어 화면에서 되살릴 수 있게 한다.
@@ -88,14 +89,23 @@ def _qty(raw, processes: list[str], label: str) -> dict[str, int]:
     return out
 
 
+def _name(prj: Project, e: Equipment, data: dict) -> str:
+    """입력한 명칭을 확인해 돌려준다. 다른 설비의 명칭·견적서 명칭과 같으면(띄어쓰기 무시) 받지 않는다."""
+    name = str(data.get("name", e.name)).strip()
+    if not name:
+        raise MasterError("설비 명칭을 입력하십시오.")
+    if any(o is not e and norm(name) in (norm(o.name), norm(o.quote_label)) for o in prj.equipment):
+        raise MasterError(f"같은 명칭의 설비가 이미 있습니다(띄어쓰기는 구분하지 않습니다): {name}")
+    return name
+
+
 def _apply(prj: Project, e: Equipment, data: dict, is_new: bool) -> None:
-    """입력 값을 설비에 넣는다. 견적서에서 온 설비는 수량만 받는다."""
+    """입력 값을 설비에 넣는다. 견적서에서 온 설비는 수량과 명칭(문서에 쓰는 표기)만 받는다."""
+    if not is_new and not is_manual(e) and "name" in data:
+        name, quoted = _name(prj, e, data), e.quote_label
+        e.name, e.quote_name = name, ("" if name == quoted else quoted)   # 견적서 표기로 되돌리면 quote_name 을 비운다
     if is_new or is_manual(e):
-        name = str(data.get("name", e.name)).strip()
-        if not name:
-            raise MasterError("설비 명칭을 입력하십시오.")
-        if any(o is not e and norm(o.name) == norm(name) for o in prj.equipment):
-            raise MasterError(f"같은 명칭의 설비가 이미 있습니다(띄어쓰기는 구분하지 않습니다): {name}")
+        name = _name(prj, e, data)
         group = str(data.get("group", e.group)).strip() or DEFAULT_GROUP
         subgroup = str(data.get("subgroup", e.subgroup)).strip()
         if group == IT_GROUP and subgroup not in IT_SUBGROUPS:
@@ -194,9 +204,15 @@ def save_master(pdir: Path, prj: Project, reason: str | None = None, edit=None) 
                 entry["in_legend"] = e.in_legend
             added.append(entry)
             continue
-        entry = by_key.get(norm(e.name))
-        if entry is None:
-            entry = entries.setdefault(e.name, {"id": e.id})
+        entry = by_key.get(norm(e.quote_label))      # 항목의 키는 견적서의 명칭이다
+        if entry is None:                            # 견적서의 명칭이 바뀌었으면(화면 표기로 고침) 이전 키의 항목을 옮긴다
+            old = next((k for k, v in entries.items() if v.get("name") and norm(v["name"]) == norm(e.name)), None)
+            entry = entries.pop(old) if old else {"id": e.id}
+            entries[e.quote_label] = entry
+        if e.quote_name:
+            entry["name"] = e.name
+        else:
+            entry.pop("name", None)
         entry["qty_new"] = dict(e.qty_new)
         if e.qty_existing:
             entry["qty_existing"] = dict(e.qty_existing)
@@ -282,7 +298,7 @@ def delete_equipment(pdir: Path, eq_id: str) -> int:
 
     def edit(ov: dict) -> None:
         if not is_manual(e):
-            ov["removed"] = sorted(set(ov.get("removed", [])) | {e.name})
+            ov["removed"] = sorted(set(ov.get("removed", [])) | {e.quote_label})   # 견적서의 명칭으로 적는다
         ov.setdefault("removed_detail", []).append(
             {"trash_id": f"{e.id}@{stamp}", "deleted_at": stamp, "placed": dropped, "equipment": asdict(e)})
 
@@ -302,7 +318,7 @@ def list_removed(pdir: Path) -> list[dict]:
     out = [{"trash_id": d["trash_id"], "name": d["equipment"]["name"], "deleted_at": d["deleted_at"],
             "manual": d["equipment"].get("source") == MANUAL_SOURCE, "restorable": True}
            for d in reversed(ov.get("removed_detail", []))]
-    known = {norm(x["name"]) for x in out}
+    known = {norm(d["equipment"].get(k) or "") for d in ov.get("removed_detail", []) for k in ("name", "quote_name")}
     out += [{"trash_id": "", "name": n, "deleted_at": "", "manual": False, "restorable": False}
             for n in ov.get("removed", []) if norm(n) not in known]
     return out
@@ -317,7 +333,7 @@ def restore_equipment(pdir: Path, trash_id: str) -> Equipment:
         raise MasterError("되살릴 설비의 값이 남아 있지 않습니다.")
     prj = _load(pdir)
     e = Equipment(**hit["equipment"])
-    if any(norm(o.name) == norm(e.name) for o in prj.equipment):
+    if any({norm(o.name), norm(o.quote_label)} & {norm(e.name), norm(e.quote_label)} for o in prj.equipment):
         raise MasterError(f"같은 명칭의 설비가 이미 있습니다: {e.name}")
     if any(o.id == e.id for o in prj.equipment):
         e.id = _next_id(prj)
@@ -326,7 +342,7 @@ def restore_equipment(pdir: Path, trash_id: str) -> Equipment:
 
     def edit(o: dict) -> None:
         o["removed_detail"] = [d for d in o.get("removed_detail", []) if d["trash_id"] != trash_id]
-        o["removed"] = [n for n in o.get("removed", []) if norm(n) != norm(e.name)]
+        o["removed"] = [n for n in o.get("removed", []) if norm(n) not in (norm(e.name), norm(e.quote_label))]
         for key in ("removed_detail", "removed"):
             if not o[key]:
                 o.pop(key)

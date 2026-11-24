@@ -45,7 +45,7 @@ from master_edit import (MasterError, add_equipment, collect_images, delete_equi
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 15
+API_VERSION = 16
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -147,7 +147,8 @@ class App:
                            "by_process": {"new": e.qty_new, "existing": e.qty_existing},
                            "group": e.group, "subgroup": e.subgroup, "model": e.model, "spec": e.spec,
                            "unit_price": e.unit_price, "maker": e.maker, "manual": is_manual(e),
-                           "quote_qty": e.quote_qty, "nw": e.cost_type != "HW", "in_legend": in_legend(e)}
+                           "quote_qty": e.quote_qty, "quote_name": e.quote_name,
+                           "nw": e.cost_type != "HW", "in_legend": in_legend(e)}
                           for e in legend_items(prj) + [x for x in prj.hw_items if x.id not in number]],
             # 범례 창: 모든 설비(N/W 포함)의 포함 여부, 지금 번호 순서, 모양
             "legend_all": [{"id": e.id, "name": e.name, "nw": e.cost_type != "HW", "in_legend": in_legend(e),
@@ -171,7 +172,7 @@ class App:
             self._quote_qty = found
         out = {}
         for e in prj.hw_items:
-            q = e.quote_qty if e.quote_qty is not None else (self._quote_qty or {}).get(norm(e.name))
+            q = e.quote_qty if e.quote_qty is not None else (self._quote_qty or {}).get(norm(e.quote_label))
             if q is not None and not is_manual(e):
                 out[e.id] = q
         return {"ok": True, "quote_qty": out}
