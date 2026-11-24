@@ -13,7 +13,7 @@ from PIL import Image
 from collection import normalize, validate
 from equipment import Equipment, Project, is_red
 from equipment import project_colors
-from hw_diagram import (BORDER, WRAP_PAD, draw_hw, geometry_for_screen, layout_hw, load_offsets, office_source, render,
+from hw_diagram import (WRAP_PAD, draw_hw, geometry_for_screen, layout_hw, load_offsets, office_source, render,
                         save_offsets, upper_boxes)
 
 
@@ -169,7 +169,7 @@ class TestProcessColumns(unittest.TestCase):
 
 
 class TestFigmaTemplate(unittest.TestCase):
-    """Figma HW구성도_양식 반영(2026-11-24): 집계 장치·PLC 묶음 상자, 틀 안 입력 장치, 사진 든 상위 시스템, 사무실 기기, 바깥 테두리."""
+    """Figma HW구성도_양식 반영(2026-11-24): 집계 장치·PLC 묶음 상자, 틀 안 입력 장치, 사진 든 상위 시스템, 사무실 기기."""
 
     def test_collector_and_plc_share_one_wrap_box(self):
         geo = layout_hw(_project(), _collection())
@@ -212,7 +212,8 @@ class TestFigmaTemplate(unittest.TestCase):
             self.assertIs(office_source(ups), vpn)                                # 사무실 선은 VPN 라우터에서 나간다
             render(prj, col, width=600)                                           # 그리기 오류 없음
 
-    def test_office_without_box_and_outer_border(self):
+    def test_office_without_box_and_no_outer_border(self):
+        """바깥 테두리는 두르지 않는다(양식 원본 PPT 에 없다. Figma 화면의 테두리는 섹션 외곽선이었다, 2026-11-24)."""
         prj, col = _project(), _collection()
         geo = layout_hw(prj, col)
         im = draw_hw(prj, col, geo)
@@ -220,8 +221,14 @@ class TestFigmaTemplate(unittest.TestCase):
         mon = _box(geo, "office:0")                                               # 관제 모니터(신규): 점선 상자 없이 이름만
         crop = im.crop((int(mon["x"]), int(mon["y"]), int(mon["x"] + mon["w"]), int(mon["y"] + mon["h"])))
         self.assertNotIn(new_rgb, set(crop.getdata()))
-        self.assertLess(sum(im.getpixel((BORDER + 1, im.height // 2))), 3 * 120)  # 바깥 테두리
-        self.assertEqual(im.getpixel((2, im.height // 2)), (255, 255, 255))
+        for x in range(0, 20):                                                    # 그림 가장자리에 테두리 선이 없다
+            self.assertEqual(im.getpixel((x, im.height // 2)), (255, 255, 255))
+            self.assertEqual(im.getpixel((im.width // 2, im.height - 1 - x)), (255, 255, 255))
+        from diagram_ppt import add_hw_slide
+        from pptx_writer import Deck
+        deck = Deck()
+        add_hw_slide(deck, prj, col)
+        self.assertNotIn("바깥 테두리", repr(deck.slides[-1].shapes))             # PPT 에도 테두리 도형이 없다
 
     def test_ppt_export_with_process_columns(self):
         """공정명 띠·설치 위치 상자에는 ref·color 가 없어 PPT 내보내기가 KeyError 로 멈췄다(2026-11-24 수정)."""

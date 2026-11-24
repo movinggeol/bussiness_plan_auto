@@ -10,7 +10,7 @@
   구조가 바뀌어 없어진 식별자의 기록은 쓰지 않는다(unused_offsets 로 알린다).
 - 그리기(draw_hw): 화면 미리 보기와 문서에 넣는 그림이 같은 함수로 그린다. 좌표 단위는 너비 2400 의 그림 픽셀이다.
 - 2026-11-24 Figma "HW구성도_양식" 반영: 집계 장치·PLC 묶음 상자(wraps), 공정 열의 사슬을 가로로 나란히, 입력 장치를 틀 안으로,
-  사진 든 상위 시스템 둥근 상자, 사무실 기기 상자 없음, 바깥 테두리. 설계는 docs/collection.md 4장.
+  사진 든 상위 시스템 둥근 상자, 사무실 기기 상자 없음. 설계는 docs/collection.md 4장.
 색: 신규·기존 장비 색(빨간색 금지, 예시의 빨간 점선 대신 신규 장비 색). 설계는 docs/hw_diagram_legend_plan.md 5장.
 """
 from __future__ import annotations
@@ -30,7 +30,6 @@ NET = "#1F4E79"               # 사무실·입력 장치 선(TCP-IP, 짙은 남�
 MIN_COL_W = 420               # 열이 이보다 좁아지면 다음 줄로 나눈다(담꽃 v3.1 2.1 처럼 4열씩)
 UPPER_PIC_W = 170             # 사진이 있는 상위 시스템 상자의 사진 칸 너비
 WRAP_PAD = 12                 # 집계 장치·PLC 묶음 상자와 안쪽 상자 사이 여백
-BORDER = 12                   # 그림 바깥 테두리의 안쪽 들임
 
 
 def load_offsets(pdir) -> dict:
@@ -555,10 +554,9 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
 
 
 def draw_hw(prj: Project, col: dict, geo: dict, color: str | None = None) -> Image.Image:
-    """layout_hw 의 좌표로 그린다(흰 바탕 RGB, 너비 W). 바깥 테두리(Figma HW구성도_양식)를 두른다."""
+    """layout_hw 의 좌표로 그린다(흰 바탕 RGB, 너비 W). 바깥 테두리는 두르지 않는다(양식 원본에 없다)."""
     im = Image.new("RGBA", (W, int(geo["h"])), (255, 255, 255, 255))
     paint(im, prj, col, geo, color)
-    ImageDraw.Draw(im).rectangle([BORDER, BORDER, W - 1 - BORDER, int(geo["h"]) - 1 - BORDER], outline=FRAME, width=4)
     return im.convert("RGB")
 
 

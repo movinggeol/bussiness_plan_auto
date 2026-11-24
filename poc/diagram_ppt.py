@@ -210,7 +210,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     """2.1 HW 구성도(hw_diagram.draw_hw 와 같은 배치). 좌표 단위는 너비 2400 의 그림 픽셀이다."""
     from collection import display_name
     from diagrams import _qty_suffix
-    from hw_diagram import BORDER, FRAME, INK, NET, UPPER_PIC_W, W, _any, _pic, _tint, layout_hw, load_offsets
+    from hw_diagram import FRAME, INK, NET, UPPER_PIC_W, W, _any, _pic, _tint, layout_hw, load_offsets
 
     new_hex, old_hex = project_colors(prj, color)
 
@@ -220,7 +220,6 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     geo = layout_hw(prj, col, 1.0, load_offsets(prj.base_dir))
     s = deck.slide(W, geo["h"], "2.1 HW 구성도")
     lw = 4
-    s.rect(BORDER, BORDER, W - 2 * BORDER, geo["h"] - 2 * BORDER, line=FRAME, line_w=lw, name="바깥 테두리")
     for b in geo["boxes"]:
         if b["kind"] == "frame":
             s.round_rect(b["x"], b["y"], b["w"], b["h"], line=FRAME, line_w=lw, radius=40, name="그룹 영역")
