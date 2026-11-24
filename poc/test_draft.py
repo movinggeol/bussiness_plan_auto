@@ -191,12 +191,18 @@ class TestDraft(unittest.TestCase):
         prj = self.prj()
         e = prj.find("콩 자동 투입기")
         e.qty_new, e.qty_existing = {}, {"침지": 1}                # 기존 수량만 있는 설비
+        from equipment import Equipment
+        prj.equipment.append(Equipment("scan", "바코드 스캐너", unit_price=130000, qty_new={"포장": 1}))   # 양식 예시 행과 같은 이름
         prj.save(self.dir / "project.json")
         r = run_sync(self.dir, FORM, self.dir / "out" / "draft.hwpx", state_key="p1")
         self.assertEqual(r["applied"][0], "draft")
         doc = HwpxDoc(str(r["files"]["hwpx"]))
         t = table22(doc)
         self.assertEqual(process_names(t), prj.processes + ["합계"])
+        # 양식의 예시 행("바코드스캐너")은 기준으로 삼지 않는다: 행 순서와 설비명 표기는 기준정보를 따른다(2026-11-23 상진 초안에서
+        # 예시 행과 이름이 같은 설비가 맨 앞에 오고 붙여 쓴 표기가 남았다)
+        self.assertEqual([c.text.strip() for c in sorted(t.cells(), key=lambda c: c.row) if c.col == 0 and c.row >= 3][:-1],
+                         [x.name for x in prj.hw_items])
         self.assertEqual(grid_errors(t), [])
         total = next(c.row for c in t.cells() if c.col == 0 and norm(c.text) == "계")
         self.assertEqual(t.cell(total, t.cols - 1).text, f"{prj.hw_total / 10000:,.0f}")   # 계산식 없는 '계' 칸을 채운다
@@ -209,6 +215,21 @@ class TestDraft(unittest.TestCase):
         self.assertEqual((t16.cell(k, 3).text, t16.cell(k, 8).text, names[k + 1]), ("O", "√", "기타"))
         t43 = doc.table_after("H/W 구입비(B)")
         self.assertEqual(t43.cell(t43.rows - 1, t43.cols - 1).text, f"{prj.hw_total // 1000:,}천원")
+        # 초안의 그림 틀은 양식의 예시 그림 크기를 따르지 않고 본문 너비로 키운다(2026-11-24 사용자 결정, HwpxDoc.grow_picture)
+        pic = doc.find_picture("bpa:layout")[0]
+        page = next(p for root in doc.sections.values() for p in root.iter("{%s}pagePr" % NS["hp"]))
+        m = page.find("hp:margin", NS)
+        text_w = int(page.get("width")) - int(m.get("left")) - int(m.get("right")) - int(m.get("gutter") or 0)
+        text_h = int(page.get("height")) - sum(int(m.get(k)) for k in ("top", "bottom", "header", "footer"))
+        w, h = (int(pic.find("hp:sz", NS).get(k)) for k in ("width", "height"))
+        self.assertTrue(w == text_w or h == int(text_h * 0.75), (w, h, text_w, text_h))
+        self.assertAlmostEqual(h / w, int(pic.find("hp:imgDim", NS).get("dimheight")) / int(pic.find("hp:imgDim", NS).get("dimwidth")), 2)
+        # 그린 그대로 넣되 화소 크기에는 상한이 있다: 도면 원본이 크면 그림이 13,000화소를 넘어 다시 반영할 때 열지 못했다(광스틸)
+        from layout import GROW_MAX, shrink_for_page
+        big = shrink_for_page(Image.new("RGBA", (6000, 9000), "white"))
+        self.assertEqual((big.mode, big.width <= GROW_MAX[0], big.height <= GROW_MAX[1]), ("RGB", True, True))
+        self.assertAlmostEqual(big.height / big.width, 1.5, 2)
+        self.assertEqual(shrink_for_page(Image.new("RGB", (800, 600), "white")).size, (800, 600))
         notes = "\n".join(r["notes"])
         self.assertNotIn("삭제된 설비", notes)                  # 양식 예시 설비를 지운 설비로 알리지 않는다
         self.assertIn("범례 그림 자리가 없어", notes)
@@ -268,6 +289,54 @@ class TestDraft(unittest.TestCase):
         from sync_run import run_sync
         r = run_sync(self.dir, PULIP / "plan_v5.hwpx", self.dir / "out" / "v5.hwpx", only=["draft", "tables"], state_key="p1")
         self.assertEqual(r["applied"], ["tables"])
+
+
+class TestSingleColumnForms(unittest.TestCase):
+    """충남 소기업형·경기도형 공고 양식(공정마다 한 칸, 사업비 총괄 표 구성이 다름)에서 초안 만들기.
+    2026-11-23 후암석재·해성메탈 시험: 작성 전 양식으로 알아보지 못했고, 공정 열을 바꾸지 못했고, 값이 한 칸씩 밀렸다."""
+
+    def draft(self, form_name: str, base: str):
+        from checker import check_all
+        from form_config import open_doc
+        from sync_run import run_sync
+        form = SAMPLES / "templates" / "forms" / form_name / "form.hwpx"
+        if not form.exists():
+            self.skipTest(f"{form_name} 공고 양식 사본이 없습니다")
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            (pdir / "form.json").write_text(json.dumps({"base": base}), encoding="utf-8")
+            from equipment import Equipment
+            prj = Project("시험", "사업", ["입고", "가공", "조립 (몸통)", "검사", "조립 (핸들)", "포장", "보관", "출고", "사무실"], [
+                Equipment("tab", "태블릿 PC", group="IT 시스템", subgroup="키오스크", unit_price=400000, spec="11인치",
+                          qty_new={"입고": 1, "가공": 2}),
+                Equipment("pc", "PC", qty_existing={"사무실": 1})])
+            prj.save(pdir / "project.json")
+            from draft import is_blank_form
+            self.assertTrue(is_blank_form(open_doc(form, pdir)))
+            r = run_sync(pdir, form, pdir / "out" / "draft.hwpx")
+            self.assertEqual(r["applied"][0], "draft")
+            doc = open_doc(r["files"]["hwpx"], pdir)
+            self.assertFalse(is_blank_form(doc))                 # 초안을 만든 뒤에는 작성된 문서다
+            from form_config import find_table
+            from table_layout import read_22
+            t = find_table(doc, "t22")
+            lay = read_22(t)
+            self.assertTrue(lay.ok, lay.reason)
+            self.assertEqual(list(lay.process_cols), [norm(p) for p in prj.processes])   # 공정 7개 -> 9개
+            self.assertEqual(grid_errors(t), [])
+            row = {c.col: c.text.strip() for c in t.cells() if c.row == lay.data_rows[0]}
+            self.assertEqual((row[lay.name_col], row[lay.process_cols["입고"]], row[lay.process_cols["가공"]],
+                              row[lay.total_cols["sum"]], row[lay.total_cols["new"]]), ("태블릿 PC", "1", "2", "3", "3"))
+            pc = {c.col: c.text.strip() for c in t.cells() if c.row == lay.data_rows[1]}
+            self.assertEqual((pc[lay.process_cols["사무실"]], pc[lay.total_cols["sum"]]), ("(1)", "1"))
+            self.assertEqual([str(f) for f in check_all(doc, prj) if f.kind != "규칙"], [])
+            return doc
+
+    def test_chungnam_form(self):
+        self.draft("충남소기업형_2026", "충남소기업형_2026")
+
+    def test_gyeonggi_form_without_price_columns(self):
+        self.draft("경기도형_2026", "경기도형_2026")
 
 
 if __name__ == "__main__":

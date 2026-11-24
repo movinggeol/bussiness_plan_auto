@@ -23,15 +23,24 @@ TOTAL_LABEL = "합계"          # 2.2 설치 수량의 마지막 열 쌍(공정�
 
 
 def is_blank_form(doc: HwpxDoc) -> bool:
-    """작성 전 양식인지: 4.1 총괄 표의 '총 사업비' 행 합계 칸에 숫자가 없다. 4.1 표가 없으면 False."""
+    """작성 전 양식인지: 4.1 총괄 표의 '총 사업비' 행 합계 칸에 숫자가 없다.
+
+    4.1 표가 없거나 구성이 다른 양식(충남 소기업형·경기도형의 사업비 총괄은 구분·금액·비율 표)은 4.3 H/W 구입비 표의 품명 칸이
+    모두 비어 있으면 작성 전 양식으로 본다(공고 양식의 4.3 은 구분만 적힌 빈 행이다). 전에는 이런 양식을 작성된 문서로 보아 초안을
+    만들지 못했다(2026-11-23 후암석재·해성메탈 양식 시험). 작성된 문서는 H/W 가 없어도 품명에 "해당없음"이나 "-"를 적는다."""
     t = find_table(doc, "t41")
-    if t is None:
-        return False
-    cells = t.cells()
+    cells = t.cells() if t is not None else []
     sum_col = next((c.col for c in cells if c.row == 0 and norm(c.text) == "합계"), None)
     tot_row = next((c.row for c in cells if c.col == 0 and norm(c.text).startswith("총사업비")), None)
     if sum_col is None or tot_row is None:
-        return False
+        t43 = find_table(doc, "t43")
+        if t43 is None:
+            return False
+        c43 = t43.cells()
+        name_col = next((c.col for c in c43 if c.row == 0 and norm(c.text).startswith("품명")), None)
+        total = next((c.row for c in c43 if norm(c.text).startswith("합계")), t43.rows)
+        return name_col is not None and total > 1 and not any(
+            c.text.strip() for c in c43 if c.col == name_col and 1 <= c.row < total)
     return not cell_number(t.cell(tot_row, sum_col).text)
 
 
@@ -79,6 +88,9 @@ def set_processes_22(doc: HwpxDoc, prj: Project, changes: list, notes: list[str]
     if not want:
         notes.append("[확인 필요] 기준정보에 공정이 없어 2.2 공정 열을 바꾸지 않았습니다. 고객사 정보에서 공정을 넣으십시오")
         return
+    from table_layout import PAIR, qty_style
+    if qty_style(t) != PAIR:                         # 공정마다 한 칸인 양식(충남 소기업형, 경기도형)
+        return _set_processes_single(t, want, changes, notes)
     procs, total = _pairs(t)
     if not procs:
         notes.append("[확인 필요] 2.2 표에서 공정 열(2칸 병합 머리글)을 찾지 못해 공정 열을 바꾸지 않았습니다")
@@ -104,6 +116,41 @@ def set_processes_22(doc: HwpxDoc, prj: Project, changes: list, notes: list[str]
     unit, rest = divmod(area, n)
     widths = col_widths(t)
     widths[first:first + n] = [unit] * (n - 1) + [unit + rest]
+    set_col_widths(t, widths)
+    if before != want:
+        changes.append(Change(SEC_22, "머리글", "공정 열", ", ".join(before), ", ".join(want)))
+
+
+def _set_processes_single(t, want: list[str], changes: list, notes: list[str]) -> None:
+    """공정마다 한 칸인 2.2 표(충남 소기업형, 경기도형 공고 양식)의 공정 열을 기준정보 공정으로 맞춘다.
+    공정 열이 더 많으면 뒤에서부터 지우고, 적으면 마지막 공정 열을 복제한다. 공정 열 전체 너비는 그대로 두고 같은 너비로 나눈다."""
+    from sync import Change, _set_tc
+    from table_layout import _covering, read_22
+
+    lay = read_22(t)
+    cols = sorted(lay.process_cols.values())
+    if not lay.ok or not cols or cols != list(range(cols[0], cols[0] + len(cols))):
+        notes.append("[확인 필요] 2.2 표의 공정 열을 읽지 못해 공정 열을 바꾸지 않았습니다" + (f"({lay.reason})" if lay.reason else ""))
+        return
+    leaf, first = lay.header_rows - 1, cols[0]
+    before = [" ".join(_covering(t.cells(), leaf, c).text.split()) for c in cols]
+    area = sum(col_widths(t)[first:first + len(cols)])
+    try:
+        if len(want) < len(cols):
+            delete_cols(t, first + len(want), len(cols) - len(want))
+        for k in range(len(cols), len(want)):
+            duplicate_cols(t, first + k - 1, 1)
+    except ValueError as e:
+        notes.append(f"[확인 필요] 2.2 공정 열을 바꾸지 못했습니다: {e}")
+        return
+    cells = t.cells()
+    for k, name in enumerate(want):
+        c = _covering(cells, leaf, first + k)
+        if c.text.strip() != name:
+            _set_tc(c.tc, name)
+    unit, rest = divmod(area, len(want))
+    widths = col_widths(t)
+    widths[first:first + len(want)] = [unit] * (len(want) - 1) + [unit + rest]
     set_col_widths(t, widths)
     if before != want:
         changes.append(Change(SEC_22, "머리글", "공정 열", ", ".join(before), ", ".join(want)))

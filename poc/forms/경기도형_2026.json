@@ -3,7 +3,10 @@
   "headings": {
     "t43": "H/W 구입비",
     "plan_table": "데이터 집계표",
-    "t41": "사업비 내역"
+    "t41": "사업비 내역",
+    "layout": "장비설치 위치",
+    "hw": "H/W구성도",
+    "collect": "Data 집계 포인트"
   },
   "t16_existing_rows": false,
   "units": {

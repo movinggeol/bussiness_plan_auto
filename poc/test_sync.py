@@ -58,6 +58,13 @@ class TestSpecForDoc(unittest.TestCase):
         e = Equipment("b", "콩 자동 투입기", model="Q-EC-IP-0002", spec="-전원: 220V")
         self.assertEqual(spec_for_doc(e), ["-전원: 220V", "- 모델명: Q-EC-IP-0002", "- 제조사: 주식회사 큐이노텍"])
 
+    def test_quote_padding_spaces_are_collapsed(self):
+        # 견적서 칸의 연속 공백을 그대로 쓰면 4.3 규격 칸 가운데에 큰 빈 공간이 생긴다(2026-11-24 토백이젓갈 스마트 캡핑기, 한글 PDF 확인).
+        # 견적서 문구는 한 칸으로 줄이고, 문서 문구(base)는 그대로 둔다
+        e = Equipment("c", "스마트 캡핑기", spec="-질소 치환 모듈 : 질소" + " " * 50 + "가스 노즐\n-스마트 제어반")
+        self.assertEqual(spec_for_doc(e), ["-질소 치환 모듈 : 질소 가스 노즐", "-스마트 제어반"])
+        self.assertEqual(spec_for_doc(e, base="타입 :  원헤드"), ["타입 :  원헤드"])
+
     def test_keeps_document_wording_and_fixes_supplier(self):
         e = Equipment("c", "데이터 수집장치", spec="- 게이트웨이 : cMT-G02X", maker="주식회사 큐이노텍")
         doc_spec = "-게이트웨이: cMT-G02X\n-\n제작공급사 : (주)큐이노텍"
@@ -114,6 +121,102 @@ class TestDiffRows(unittest.TestCase):
         self.assertEqual([(c.item, c.field) for c in out], [("라벨 프린터", "행 추가"), ("바코드 스캐너", "구분")])
 
 
+class TestOtherCompanies(unittest.TestCase):
+    """2026-11-23 다른 업체(상진, 대성정공, 서광테크, 광스틸, 토백이젓갈, 해성메탈, 후암석재) 반영 시험에서 찾아 고친 것."""
+
+    def test_rows_keep_document_order(self):
+        # 상진: 견적서 순서(Edge PC, 비전 검사기 …)로 행을 다시 만들어 문서의 행 순서(관제모니터, PC …)가 바뀌었다
+        from sync import _doc_order
+        items = [Equipment(i, n) for i, n in (("a", "Edge PC"), ("b", "비전 검사기"), ("c", "시험 설비"), ("d", "관제모니터"))]
+        old = {"관제모니터": {}, "PC": {}, "EdgePC": {}, "비전검사기": {}}          # 문서의 행(띄어쓰기 무시한 이름) 순서
+        self.assertEqual([e.name for e in _doc_order(items, old)], ["관제모니터", "Edge PC", "비전 검사기", "시험 설비"])
+        self.assertEqual([e.name for e in _doc_order(items, {})], [e.name for e in items])   # 양식 초안: 기준정보 순서
+
+    def test_maker_line_survives_spec_replacement(self):
+        # 상진 게이트웨이 변경: 새 견적서 규격에 제작공급사 줄이 없어, 견적서 문구로 바꾸면서 문서의 그 줄이 사라졌다
+        from sync import _kept_maker
+        old = "-게이트웨이 :cMT-FHDX-820\n-LS PLC-DN32S\n제작공급사 : (주)큐이노텍"
+        self.assertEqual(_kept_maker(old, ["- 게이트웨이 : cMT-G02X"]), ["제작공급사 : 주식회사 큐이노텍"])
+        self.assertEqual(_kept_maker(old, ["- 게이트웨이 : cMT-G02X", "- 제조사: 주식회사 큐이노텍"]), [])
+
+    def test_same_spec_ignores_labels_and_list_marks(self):
+        from checker import same_spec
+        doc = "BizOne-5200\n1D&2D(QR)\nUSB, Bluetooth"
+        self.assertTrue(same_spec(doc, "-모델명 : BizOne-5200\n- 사양 : 1D&2D(QR)\nUSB, Bluetooth"))      # 광스틸 바코드 스캐너
+        self.assertFalse(same_spec("BizOne-5200\n1D/2D(QR)", "-모델명 : BizOne-5200\n- 사양 : 1D&2D(QR)"))   # 글자가 다르면 다르다
+        numbered = "1) 정밀도: 0.01 m/m\n  2) 제어축: X축"
+        quote = "- 정밀도: 0.01 m/m\n- 제어축: X축"
+        self.assertTrue(same_spec(numbered, quote))                                                          # 광스틸 오토백게이지
+        # 도구가 모델명·제조사 줄을 붙인 뒤에도 판정이 같아야 다시 반영해도 바뀌지 않는다
+        self.assertTrue(same_spec(numbered + "\n- 모델명: Q-EC-OP-0005\n- 제조사: 주식회사 큐이노텍", quote))
+        self.assertFalse(same_spec("-게이트웨이 :cMT-FHDX-820", "- 게이트웨이 : cMT-G02X"))
+
+    def test_group_follows_document_unless_typo(self):
+        from name_match import group_from_doc, shares_word
+        self.assertTrue(group_from_doc("센서/", "자동화 설비/"))                                   # 대성정공: 문서의 구분을 둔다
+        self.assertTrue(group_from_doc("식별시스템\n(RFID, 바코드)/", "IT 시스템/식별시스템"))        # 토백이젓갈·광스틸·해성메탈
+        self.assertFalse(group_from_doc("식별시스템 (RFID, 바코드/", "식별시스템 (RFID, 바코드)/"))   # 메딕: 오타는 기준정보로 고친다
+        self.assertFalse(group_from_doc("IT\n시스템/디스플레이", "IT 시스템/디스플레이"))
+        # 광스틸: 붙여 쓴 "바코드스캐너"가 1.6 의 "RFID (바코드, QR코드)" 행과 같은 설비일 수 있는데 행을 또 넣었다
+        self.assertTrue(shares_word("바코드스캐너", "RFID\n(바코드, QR코드)"))
+        self.assertTrue(shares_word("무선 바코드 스캐너", "RFID(바코드, QR코드)"))
+        self.assertFalse(shares_word("관제모니터", "RFID (바코드, QR코드)"))
+
+    def test_table_names_follow_master_label(self):
+        # 표와 범례의 설비명은 같은 설비면 기준정보 표기로 통일한다(2026-11-24 사용자 결정). 칸 안의 줄바꿈은 띄어쓰기로 본다
+        from name_match import same_label, table_label
+        self.assertTrue(same_label("바코드\n스캐너", "바코드 스캐너"))
+        self.assertFalse(same_label("관제 모니터", "관제모니터"))
+        self.assertEqual(table_label("바코드\n스캐너", "바코드 스캐너"), "바코드\n스캐너")    # 표기가 같으면 문서의 줄바꿈을 둔다
+        self.assertEqual(table_label("관제 모니터", "관제모니터"), "관제모니터")
+        self.assertEqual(table_label(None, "관제모니터"), "관제모니터")
+
+    def test_draft_rows_follow_legend_numbers(self):
+        # 양식 초안의 2.2 행 순서는 범례 번호 순서다(2026-11-24 사용자 결정). 범례에 넣지 않는 설비는 뒤에 둔다
+        from sync import _draft_order
+        prj = Project("c", "b", ["가공"], [Equipment("a", "Edge PC", qty_new={"가공": 1}), Equipment("b", "관제모니터", qty_new={"가공": 1}),
+                                           Equipment("c", "PC", qty_existing={"가공": 1}),
+                                           Equipment("d", "케이블", qty_new={"가공": 1}, in_legend=False)], numbering=["b", "c"])
+        self.assertEqual([e.name for e in _draft_order(prj)], ["관제모니터", "PC", "Edge PC", "케이블"])
+
+    def test_duplicate_process_names_use_parent_heading(self):
+        # 광스틸 2.2: A동과 C동에 "포장기"가 있어 한 열이 가려졌다(수량을 읽지 못하고, 반영하면 지워진다)
+        from checker import process_cols
+        t = _table([(0, 0, 3, 1, "구분"), (0, 1, 1, 2, "A동"), (0, 3, 1, 4, "C동"),
+                    (1, 1, 1, 2, "포장기"), (1, 3, 1, 2, "출하"), (1, 5, 1, 2, "포장기"),
+                    (2, 1, 1, 1, "신규"), (2, 2, 1, 1, "기존"), (2, 3, 1, 1, "신규"), (2, 4, 1, 1, "기존"),
+                    (2, 5, 1, 1, "신규"), (2, 6, 1, 1, "기존")])
+        self.assertEqual(process_cols(t), {"A동>포장기": 1, "출하": 3, "C동>포장기": 5})
+
+    def test_qty_table_without_price_and_total_row(self):
+        # 경기도형 유형1 공고 양식과 해성메탈 V4.1 의 2.2: 단가·금액 열과 "계" 행이 없고 합계가 "소요량 | 기존 활용 | 신규 도입"이다
+        from sync import _sync_22_single
+        from table_layout import SINGLE, read_22
+        t = _table([(0, 0, 2, 1, "구분"), (0, 1, 2, 1, "입고"), (0, 2, 2, 1, "가공"), (0, 3, 1, 3, "합계"),
+                    (1, 3, 1, 1, "소요량"), (1, 4, 1, 1, "기존 활용"), (1, 5, 1, 1, "신규 도입"),
+                    (2, 0, 1, 1, "PC"), (2, 1, 1, 1, ""), (2, 2, 1, 1, "(1)"), (2, 3, 1, 1, "1"), (2, 4, 1, 1, "(1)"), (2, 5, 1, 1, ""),
+                    (3, 0, 1, 1, "태블릿 PC"), (3, 1, 1, 1, "1"), (3, 2, 1, 1, "1"), (3, 3, 1, 1, "2"), (3, 4, 1, 1, ""), (3, 5, 1, 1, "2")])
+        etree.SubElement(t.tbl, HP + "pos", treatAsChar="0")
+        t.tbl.set("pageBreak", "CELL")
+        lay = read_22(t)
+        self.assertTrue(lay.ok, lay.reason)
+        self.assertEqual((lay.qty_style, lay.price_col, lay.amount_col), (SINGLE, None, None))
+        self.assertEqual(lay.total_cols, {"sum": 3, "old": 4, "new": 5})
+        self.assertEqual(lay.data_rows, [2, 3])
+        prj = Project("c", "b", ["입고", "가공"], [
+            Equipment("t", "태블릿 PC", unit_price=400000, qty_new={"입고": 1, "가공": 2}),
+            Equipment("p", "PC", qty_existing={"가공": 1}),
+            Equipment("x", "시험 설비", unit_price=1000, qty_new={"입고": 1})])
+        changes = []
+        _sync_22_single(object(), prj, changes, t, lay)
+        rows = [[c.text for c in sorted((c for c in Table(t.tbl).cells() if c.row == r), key=lambda c: c.col)] for r in (2, 3, 4)]
+        self.assertEqual(rows, [["PC", "", "(1)", "1", "(1)", ""],            # 문서의 행 순서를 지키고 새 설비는 끝에
+                                ["태블릿 PC", "1", "2", "3", "", "3"],
+                                ["시험 설비", "1", "", "1", "", "1"]])
+        self.assertEqual([(c.item, c.field) for c in changes if c.item != "표 속성"],
+                         [("시험 설비", "행 추가"), ("태블릿 PC", "가공 수량"), ("태블릿 PC", "합계 수량"), ("태블릿 PC", "신규 수량")])
+
+
 @unittest.skipUnless((SAMPLES / "plan_v5.hwpx").exists() and (SAMPLES / "project_fixture.json").exists(),
                      "풀잎라인 샘플이 없어 통합 테스트를 건너뜁니다")
 class TestSyncPulip(unittest.TestCase):
@@ -133,9 +236,55 @@ class TestSyncPulip(unittest.TestCase):
 
     def test_no_change_master_only_fixes_rules(self):
         changes, _, findings, _ = self._run(Project.load(SAMPLES / "project_fixture.json"))
-        # 규격에 모델명·제조사 줄을 넣어 4.3 이 길어지므로 쪽 경계에서 나눌 수 있게 바꾼다(2026-11-23부터)
-        self.assertEqual(sorted({c.field for c in changes}), ["규격", "쪽 경계 나눔"])
+        # 규격에 모델명·제조사 줄을 넣어 4.3 이 길어지므로 쪽 경계에서 나눌 수 있게 바꾼다(2026-11-23부터).
+        # 표의 설비명은 기준정보 표기로 통일한다(2026-11-24): 문서 "관제 모니터"·"태블릿PC" -> "관제모니터"·"태블릿 PC"
+        self.assertEqual(sorted({c.field for c in changes}), ["규격", "명칭", "쪽 경계 나눔"])
+        self.assertTrue(all(c.before.replace(" ", "") == c.after.replace(" ", "") for c in changes if c.field == "명칭"))
         self.assertEqual(findings, [])
+
+    def test_master_order_and_group_do_not_rewrite_document(self):
+        # 기준정보의 설비 순서(견적서 순서)나 자동 분류한 구분이 문서와 달라도 문서의 행 순서·구분·"설치 하드웨어" 문장은 그대로 둔다
+        # (2026-11-23 상진·대성정공 등 다른 업체 시험). 되돌리면 2.2·4.3 의 행 순서가 뒤집히고 구분이 "센서"로 바뀐다
+        from hwpx_doc import HwpxDoc, para_text
+        d0 = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        names = lambda d, head, col: [c.text.strip() for c in sorted(d.table_after(head).cells(), key=lambda c: c.row)      # noqa: E731
+                                      if c.col == col and c.row >= 1 and c.text.strip()]
+        line = para_text(d0.find_paragraph("설치 하드웨어")[1])
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        prj.equipment.reverse()
+        next(e for e in prj.equipment if e.name == "관제모니터").group = "센서"
+        changes, _, findings, d = self._run(prj)
+        self.assertEqual(findings, [])
+        self.assertEqual(sorted({c.field for c in changes}), ["규격", "명칭", "쪽 경계 나눔"])   # 순서를 뒤집지 않았을 때와 같다
+        flat = lambda xs: [x.replace(" ", "") for x in xs]      # noqa: E731  (설비명 표기는 기준정보로 통일되므로 띄어쓰기는 빼고 견준다)
+        self.assertEqual(flat(names(d, "도입예정 장비 세부내역", 0)), flat(names(d0, "도입예정 장비 세부내역", 0)))
+        self.assertEqual(flat(names(d, "H/W 구입비(B)", 2)), flat(names(d0, "H/W 구입비(B)", 2)))
+        self.assertEqual(para_text(d.find_paragraph("설치 하드웨어")[1]), line)
+
+    def test_tables_use_master_names_but_sentences_keep_theirs(self):
+        # 표(1.6, 2.2, 4.3)의 설비명은 기준정보 표기로 통일하고, 본문 문장의 표기는 그대로 둔다(2026-11-24 사용자 결정).
+        # 도구가 쓰지 않는 표의 표기 차이는 고치지 않고 알린다
+        from checker import check_16, check_22, check_43, table_name_notes
+        from hwpx_doc import HwpxDoc, para_text
+        from name_match import same_label
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        d0 = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        before = [f for f in check_16(d0, prj) + check_22(d0, prj) + check_43(d0, prj) if f.field == "명칭"]
+        self.assertTrue(before)                                    # 반영 전: 표의 표기가 기준정보와 다른 곳을 알린다
+        self.assertTrue(all(f.doc.replace(" ", "") == f.expected.replace(" ", "") for f in before))
+        line = para_text(d0.find_paragraph("설치 하드웨어")[1])
+        changes, notes, findings, d = self._run(prj)
+        self.assertEqual(findings, [])
+        self.assertEqual(para_text(d.find_paragraph("설치 하드웨어")[1]), line)
+        masters = {e.name.replace(" ", ""): e.name for e in prj.hw_items}
+        for head, col in (("도입예정 장비 세부내역", 0), ("H/W 구입비(B)", 2), ("SW, HW 보유현황", 1)):
+            for c in d.table_after(head).cells():
+                key = c.text.replace(" ", "").replace("\n", "")
+                if c.col == col and key in masters:
+                    self.assertTrue(same_label(c.text, masters[key]), (head, c.text))
+        prj.find("데이터 수집장치").name = "데이터 수집 장치"       # 다른 담당자 표(수집 표 등)에 남은 이전 표기는 알리기만 한다
+        note = table_name_notes(d, prj)
+        self.assertTrue(note and all("기준정보 '데이터 수집 장치'" in n for n in note), note)
 
     def test_rounded_amount_is_not_reported_after_sync(self):
         # 1.6 은 백만원 소수 둘째 자리로 쓴다(135,000원 -> "0.14"). 대조가 반올림 전 값(0.135)과 비교해 반영 직후에도
@@ -184,6 +333,43 @@ class TestSyncPulip(unittest.TestCase):
         self.assertEqual(t42.cell(25, 3).text.strip(), "249,980,570")   # 고치지 않은 열의 합계(양재혁 님 영역)는 그대로
         self.assertFalse(any("총사업비가" in n for n in notes))
         self.assertTrue(any("할인 금액을" in n for n in notes))
+
+    def test_43_rows_copy_a_cell_with_full_borders(self):
+        # 후암석재 V2.0: 4.3 첫 행의 규격 칸만 테두리 없는 모양이라(선은 옆·아래 칸의 것), 첫 행을 본떠 만든 모든 행의 규격 칸 사이
+        # 가로줄이 사라졌다(2026-11-24 한글 PDF 확인). 열마다 테두리가 온전한 칸을 본뜬다
+        from hwpx_doc import NS, HwpxDoc
+        from sync import _border_sides, sync_all
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        hh = "{%s}" % NS["hh"]
+        bare = next((b.get("id") for b in d.header.iter(hh + "borderFill")
+                     if all((b.find(hh + s + "Border").get("type") or "NONE") == "NONE" for s in ("left", "right", "top", "bottom"))), None)
+        if bare is None:
+            self.skipTest("테두리 없는 칸 모양이 없는 문서")
+        t43 = d.table_after("H/W 구입비(B)")
+        first = t43.cell(1, 3)                                    # 첫 설비 행의 규격 칸을 테두리 없는 모양으로 바꾼다
+        self.assertEqual(_border_sides(d, first.tc), 4)
+        first.tc.set("borderFillIDRef", bare)
+        sync_all(d, Project.load(SAMPLES / "project_fixture.json"))
+        t43 = d.table_after("H/W 구입비(B)")
+        total = next(c.row for c in t43.cells() if c.text.replace(" ", "").startswith("합계"))
+        self.assertEqual([_border_sides(d, c.tc) for c in t43.cells() if c.col == 3 and 1 <= c.row < total], [4] * (total - 1))
+
+    def test_document_nw_rows_survive_master_without_nw(self):
+        # 기준정보에 N/W 항목이 없으면 문서의 4.4 행을 지우고 4.1 N/W 를 0 으로 썼다(2026-11-23 광스틸 "OPC UA 랜공사").
+        # 도구가 다루지 않는 내용이므로 그대로 두고 알린다. 대조도 한 건으로만 알린다
+        from checker import check_44
+        from p1_sync_demo import scenario
+        from sync import sync_all
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        scenario(prj)                                           # N/W 항목(LAN 배선 공사 1,500천원)을 넣는 시나리오
+        _, _, _, d = self._run(prj)
+        prj.equipment = [e for e in prj.equipment if e.cost_type != "NW"]
+        changes, notes = sync_all(d, prj)
+        t44 = d.table_after("N/W 구축비")
+        self.assertIn("1,500", t44.cell(t44.rows - 1, t44.cols - 1).text)
+        self.assertEqual([c for c in changes if c.section.startswith(("4.4", "4.1", "4.2"))], [])
+        self.assertTrue(any("4.4 N/W 구축비: 기준정보에 N/W 항목이 없어" in n for n in notes))
+        self.assertEqual([f.kind for f in check_44(d, prj)], ["문서에만 있음"])
 
     def test_existing_only_22_price_and_43(self):
         """기존 수량만 있는 설비는 4.3 구입비에 넣지 않고 2.2 추정단가는 0으로 쓰므로(2026-11-23 결정), 반영 직후 점검이 0건이다."""

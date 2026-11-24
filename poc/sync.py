@@ -20,15 +20,16 @@ from dataclasses import dataclass
 
 from lxml import etree
 
-from checker import _heading_of, _spec_diff, process_cols
-from equipment import Project, money, spec_core, spec_for_doc, zero_price_notes
+from checker import _heading_of, _spec_diff, process_cols, same_spec, unmanaged_nw_rows  # noqa: F401
+from equipment import SUPPLIER, _SUPPLIER_VARIANTS, Project, money, spec_core, spec_for_doc, zero_price_notes
 from form_config import find_table, form_of, heading
 from hwpx_doc import (HP, NS, HwpxDoc, Table, cell_number, delete_row, norm, para_text, recalc_table,
                       set_formula_expr, set_tc_lines)
 from legend import apply_legend
 from text_sync import build_delta, sync_text
 
-from name_match import GENERIC_16, alias_map, candidate_for, group_map, is_category, one_edit_apart  # noqa: E402,F401
+from name_match import (GENERIC_16, alias_map, candidate_for, group_from_doc, group_map, is_category,  # noqa: E402,F401
+                        one_edit_apart, same_label, table_label)
 
 # 변경 목록의 절 이름 -> 양식 설정(form_config)에서 그 절 제목을 찾는 이름
 SECTION_KEYS = {"1.6 SW·HW 보유현황": "t16", "2.2 도입예정 장비 세부내역": "t22", "4.3 H/W 구입비": "t43",
@@ -134,7 +135,7 @@ def _diff_rows(section: str, old: dict, new: dict, labels: dict, out: list[Chang
     for k in new:
         if k not in old:
             continue
-        if norm(old[k]["_name"]) != norm(new[k]["_name"]):    # 별칭으로 맞춘 행을 기준정보 이름으로 고침(name_match)
+        if not same_label(old[k]["_name"], new[k]["_name"]):   # 별칭 행, 띄어쓰기가 다른 행을 기준정보 이름으로 고침(name_match)
             out.append(Change(section, label_of(new[k]), "명칭", old[k]["_name"], new[k]["_name"]))
         for col, label in labels.items():
             a, b = old[k].get(col, ""), new[k].get(col, "")
@@ -144,6 +145,51 @@ def _diff_rows(section: str, old: dict, new: dict, labels: dict, out: list[Chang
 
 def _count(n: int) -> str:
     return str(n) if n else ""
+
+
+def _doc_order(items: list, old: dict) -> list:
+    """표의 행 순서: 문서에 이미 있는 설비는 문서의 행 순서대로, 새 설비는 그 뒤에 기준정보 순서로 둔다. old: {설비 이름 열쇠: 행}(문서 순서).
+
+    행을 기준정보(견적서) 순서로 다시 만들면 값이 그대로인 행도 자리가 바뀌는데 변경 내역에는 나오지 않는다. 상진 V6.0 에 게이트웨이
+    모델만 바꿔 반영했더니 2.2·4.3 의 행 순서가 실제 V7.0 과 달라졌다(2026-11-23 재현 시험). 도구가 다루지 않는 것은 바꾸지 않는다."""
+    pos = {k: i for i, k in enumerate(old)}
+    return sorted(items, key=lambda e: pos.get(norm(e.name), len(pos)))      # sorted 는 같은 값끼리의 순서를 지킨다
+
+
+def _border_sides(doc, tc) -> int:
+    """칸의 테두리 모양(borderFill)에서 선이 있는 변의 수(0~4). 모양을 찾지 못하면 4(온전한 것으로 본다)."""
+    try:
+        hh = NS["hh"]
+        bf = next((b for b in doc.header.iter("{%s}borderFill" % hh) if b.get("id") == tc.get("borderFillIDRef")), None)
+    except Exception:                          # 문서가 아닌 대역(시험)에서는 머리 정보가 없다
+        return 4
+    if bf is None:
+        return 4
+    sides = [bf.find("{%s}%sBorder" % (hh, s)) for s in ("left", "right", "top", "bottom")]
+    return sum(1 for s in sides if s is not None and (s.get("type") or "NONE") != "NONE")
+
+
+def _draft_order(prj: Project) -> list:
+    """양식 초안의 2.2 행 순서: 범례 번호 순서(legend.legend_items: 번호를 정한 설비가 먼저, 나머지는 기준정보 순서), 범례에 넣지
+    않는 설비는 그 뒤. 실제 사업계획서의 2.2 는 범례 번호 순서로 적는다(상진 V7.0, 2026-11-24 사용자 결정). 번호를 정하지 않았으면
+    기준정보 순서와 같다."""
+    from legend import legend_items
+    first = [e for e in legend_items(prj) if e.cost_type == "HW"]
+    ids = {e.id for e in first}
+    return first + [e for e in prj.hw_items if e.id not in ids]
+
+
+_MAKER_LINE = re.compile(r"^\s*-?\s*(제조사|제작공급사)\s*:")
+
+
+def _kept_maker(old_spec: str, new_lines: list[str]) -> list[str]:
+    """4.3 규격을 견적서 문구로 바꿀 때 이어 쓸 줄: 문서에 있던 제조사·제작공급사 줄(새 문구에 그런 줄이 없을 때만).
+
+    협약변경 견적서에는 제작공급사 줄이 빠진 것이 있어, 그대로 바꾸면 "모델명·제조사 포함 必" 규칙을 지키던 문서가 어기게 된다
+    (2026-11-23 상진 게이트웨이 변경: 실제 V7.0 은 "제작공급사 : (주)큐이노텍" 줄을 남겼다). 공급기업 표기는 규칙대로 고친다."""
+    if any(_MAKER_LINE.match(ln) for ln in new_lines):
+        return []
+    return [_SUPPLIER_VARIANTS.sub(SUPPLIER, ln.strip()) for ln in old_spec.splitlines() if _MAKER_LINE.match(ln)]
 
 
 def _fill_sum_row(t: Table, first: int, n: int) -> None:
@@ -193,7 +239,7 @@ def _allow_split(t: Table, sec: str, old: tuple[int, int], changes: list[Change]
 
 
 # ---------- 2.2 ----------
-def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table, lay):
+def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table, lay, draft: bool = False):
     """한 칸 + 괄호 표기 2.2 표(충남 소기업형, 경기도형) 반영(양식 일반화 5단계). 공정 칸 신규 2 -> "2", 기존 1 -> "(1)", 둘 다 -> "2(1)".
     "합계"(신규+기존)·"신규 도입"·"기존 활용" 열과 "계" 행도 채운다. 기존 활용 열은 문서의 표기를 따른다(메딕 "(1)", 지디알 "1").
     행은 두 칸 방식처럼 첫 설비 행을 원형으로 다시 만든다. 공정은 이름으로, 없으면 머리글 경로로 맞춘다."""
@@ -202,7 +248,11 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
     old_size = _table_size(t)
     cells = t.cells()
     first = lay.header_rows
-    total_row = next(c.row for c in cells if c.col == 0 and norm(c.text) == "계")
+    # "계" 행과 단가·금액 열은 없을 수 있다(경기도형 유형1 공고 양식, 해성메탈 V4.1). 없으면 설비 행만 다시 만든다
+    total_row = next((c.row for c in cells if c.col == 0 and norm(c.text) == "계"), None)
+    has_total = total_row is not None
+    if not has_total:
+        total_row = max(c.row + c.rowspan for c in cells)
     by_path = {norm(v): k for k, v in lay.process_paths.items()}
     proc = {}
     for p in prj.processes:
@@ -210,7 +260,8 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
         if k is not None:
             proc[p] = lay.process_cols[k]
     tot = lay.total_cols
-    labels = {lay.price_col: "추정단가(만원)", lay.amount_col: "추정금액(만원)",
+    money_cols = {c: label for c, label in ((lay.price_col, "추정단가(만원)"), (lay.amount_col, "추정금액(만원)")) if c is not None}
+    labels = {**money_cols,
               **{c: f"{p} 수량" for p, c in proc.items()},
               **{c: {"sum": "합계 수량", "new": "신규 수량", "old": "기존 수량"}[k] for k, c in tot.items()}}
     trs = _tr_map(t)
@@ -227,16 +278,20 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
     proto = copy.deepcopy(trs[first])
     for r in range(first, total_row):
         t.tbl.remove(trs[r])
-    total_tr = trs[total_row]
+    total_tr = trs[total_row] if has_total else None
     n = len(prj.hw_items)
     _shift_rows_after(t, total_row - 1, n - (total_row - first))
     new, sums = {}, {c: [0, 0] for c in [*proc.values()]}
-    for i, e in enumerate(prj.hw_items):
+    if draft:                                   # 양식 초안: 예시 행의 순서·표기를 따르지 않는다(sync_22)
+        spelled = {}
+    for i, e in enumerate(_draft_order(prj) if draft else _doc_order(prj.hw_items, old)):
         tr = copy.deepcopy(proto)
         nt, ot = e.new_total, e.existing_total
-        vals = {0: spelled.get(norm(e.name), e.name),
-                lay.price_col: money(e.unit_price, "만원", 1) if nt else "0",
-                lay.amount_col: money(e.amount, "만원", 1)}
+        vals = {0: table_label(spelled.get(norm(e.name)), e.name)}
+        if lay.price_col is not None:
+            vals[lay.price_col] = money(e.unit_price, "만원", 1) if nt else "0"
+        if lay.amount_col is not None:
+            vals[lay.amount_col] = money(e.amount, "만원", 1)
         for p, c in proc.items():
             q = (e.qty_new.get(p, 0), e.qty_existing.get(p, 0))
             vals[c] = qty_label(*q)
@@ -252,18 +307,28 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
             col = int(tc.find("hp:cellAddr", NS).get("colAddr"))
             _set_addr(tc, first + i)
             _set_tc(tc, vals.get(col, ""))
-        total_tr.addprevious(tr)
+        if total_tr is not None:
+            total_tr.addprevious(tr)
+        else:
+            t.tbl.append(tr)
         new[norm(e.name)] = {**vals, "_name": vals[0]}
     t.tbl.set("rowCnt", str(max(c.row + c.rowspan for c in t.cells())))
+    pcols = sorted(proc.values())
     for c in t.cells():
-        if c.row == first + n and c.formula is not None:
+        if has_total and c.row == first + n and c.formula is not None:
             set_formula_expr(c, f"=SUM(?{first + 1}:?{first + n})")
+        elif draft and c.formula is not None and c.col == tot.get("sum") and first <= c.row < first + n and pcols \
+                and pcols == list(range(pcols[0], pcols[0] + len(pcols))) and pcols[-1] < 26:
+            # 양식 초안: 공정 열 수가 바뀌면 양식의 합계 계산식("=SUM(B?:H?)", 공정 7개 기준)이 맞지 않는다. 공정 열 범위로 다시 쓴다
+            set_formula_expr(c, f"=SUM({chr(65 + pcols[0])}?:{chr(65 + pcols[-1])}?)")
     recalc_table(t)
     # "계" 행에서 계산식이 없는 칸: 공정 칸은 한 칸 표기로, 합계·신규·기존·단가·금액은 숫자 합으로
     nt_all, ot_all = sum(e.new_total for e in prj.hw_items), sum(e.existing_total for e in prj.hw_items)
-    want = {**{c: qty_label(*s) for c, s in sums.items()},
-            lay.price_col: money(sum(e.unit_price for e in prj.hw_items if e.new_total), "만원", 1),
-            lay.amount_col: money(sum(e.amount for e in prj.hw_items), "만원", 1)}
+    want = {c: qty_label(*s) for c, s in sums.items()}
+    if lay.price_col is not None:
+        want[lay.price_col] = money(sum(e.unit_price for e in prj.hw_items if e.new_total), "만원", 1)
+    if lay.amount_col is not None:
+        want[lay.amount_col] = money(sum(e.amount for e in prj.hw_items), "만원", 1)
     if "sum" in tot:
         want[tot["sum"]] = str(nt_all + ot_all)
     if "new" in tot:
@@ -271,20 +336,25 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
     if "old" in tot:
         want[tot["old"]] = f"({ot_all})" if paren_old and ot_all else str(ot_all)
     for c in t.cells():
-        if c.row == first + n and c.formula is None and c.col in want:
+        if has_total and c.row == first + n and c.formula is None and c.col in want:
             _set_tc(c.tc, want[c.col])
     _diff_rows(sec, old, new, labels, changes)
     _allow_split(t, sec, old_size, changes)
     return old, new, tot.get("new", tot.get("sum"))
 
 
-def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change]):
+def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = False):
+    """draft(양식 초안): 양식의 예시 행은 기준으로 삼지 않는다. 행 순서와 설비명 표기는 기준정보를 따른다(예시 행 "바코드스캐너"가
+    기준정보 설비와 이름이 같아 맨 앞에 오고 붙여 쓴 표기가 남았다, 2026-11-23 상진 초안)."""
     sec = "2.2 도입예정 장비 세부내역"
     t = find_table(doc, "t22")
     from table_layout import PAIR, read_22
     lay = read_22(t)
-    if lay.ok and lay.qty_style != PAIR:        # 한 칸 + 괄호 표기 양식(5단계)
-        return _sync_22_single(doc, prj, changes, t, lay)
+    # 한 칸 + 괄호 표기 양식(5단계). 표기 방식만 보고 고른다: 양식 초안은 공정 열을 바꾼 직후라 예시 행의 합계가 맞지 않아
+    # 자기 검증(lay.ok)이 실패하는데, 그때 두 칸 방식으로 쓰면 값이 한 칸씩 밀린다(2026-11-23 충남 양식 초안).
+    # 작성된 문서는 읽지 못하면 여기까지 오지 않는다(table_layout.unsupported), 초안은 _sync_tables 가 열 구성을 먼저 확인한다
+    if lay.qty_style != PAIR:
+        return _sync_22_single(doc, prj, changes, t, lay, draft)
     old_size = _table_size(t)
     cells = t.cells()
     first = max(c.row + c.rowspan for c in cells if c.row == 0)          # 머리글 다음 행
@@ -316,20 +386,29 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change]):
     total_tr = trs[total_row]
     _shift_rows_after(t, total_row - 1, len(prj.hw_items) - (total_row - first))
 
+    # 수량이 없는 칸의 표기는 문서를 따른다. 빈 칸으로 두는 문서가 많지만 "0"을 적는 문서도 있다(광스틸 V5.0: 설비를 하나 바꿨는데
+    # '0' -> '' 변경이 240건 나왔다, 2026-11-23)
+    qty_cols = {c for c0 in proc.values() for c in (c0, c0 + 1)}
+    marks = [v for row in old.values() for c, v in row.items() if c in qty_cols and v in ("", "0")]
+    zero = "0" if marks and marks.count("0") * 2 > len(marks) else ""
+    count = lambda n: str(n) if n else zero      # noqa: E731
+    if draft:
+        spelled = {}
+
     new = {}
-    for i, e in enumerate(prj.hw_items):
+    for i, e in enumerate(_draft_order(prj) if draft else _doc_order(prj.hw_items, old)):
         tr = copy.deepcopy(proto)
         has_new = e.new_total > 0
-        vals = {0: spelled.get(norm(e.name), e.name),
+        vals = {0: table_label(spelled.get(norm(e.name)), e.name),
                 price_col: money(e.unit_price, "만원", 1) if has_new else "0",
                 amount_col: money(e.amount, "만원", 1)}
         for p in prj.processes:
             c0 = proc.get(norm(p))
             if c0 is not None:
-                vals[c0], vals[c0 + 1] = _count(e.qty_new.get(p, 0)), _count(e.qty_existing.get(p, 0))
+                vals[c0], vals[c0 + 1] = count(e.qty_new.get(p, 0)), count(e.qty_existing.get(p, 0))
         c0 = proc.get(norm("합계"))
         if c0 is not None:
-            vals[c0], vals[c0 + 1] = _count(e.new_total), _count(e.existing_total)
+            vals[c0], vals[c0 + 1] = count(e.new_total), count(e.existing_total)
         for tc in tr.findall("hp:tc", NS):
             col = int(tc.find("hp:cellAddr", NS).get("colAddr"))
             _set_addr(tc, first + i)
@@ -349,7 +428,8 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change]):
 
 
 # ---------- 4.3 ----------
-def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
+def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = False):
+    """draft(양식 초안): 양식의 예시 행에서 순서·설비명 표기·구분을 가져오지 않는다(sync_22 와 같다)."""
     sec = "4.3 H/W 구입비"
     t = find_table(doc, "t43")
     old_size = _table_size(t)
@@ -363,10 +443,12 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
     body = [c for c in cells if first <= c.row < total_row]
 
     # 원형(서식) 셀: 데이터 열, 2칸 구분(세부 구분 없음), 1칸 구분, 세부 구분
+    # 열마다 본뜰 칸: 테두리 선이 가장 온전한 칸(같으면 위 행). 첫 행 칸을 그대로 쓰면, 첫 행의 규격 칸만 테두리 없는 모양인 문서에서
+    # (선은 옆·아래 칸의 것) 모든 행의 규격 칸이 테두리 없이 만들어져 행 사이 선이 사라진다(2026-11-24 후암석재 V2.0, 한글 PDF 확인)
     data_proto = {}
     for c in sorted(body, key=lambda c: c.row):
-        if c.col >= group_cols:
-            data_proto.setdefault(c.col, c.tc)
+        if c.col >= group_cols and (c.col not in data_proto or _border_sides(doc, c.tc) > _border_sides(doc, data_proto[c.col])):
+            data_proto[c.col] = c.tc
     g2 = next((c.tc for c in body if c.col == 0 and c.colspan == 2), None)
     g1 = next((c.tc for c in body if c.col == 0 and c.colspan == 1), None)
     sp = next((c.tc for c in body if c.col == 1), None)
@@ -388,9 +470,10 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
     for r in range(first, total_row):
         name = t.cell(r, col["품명"]).text.strip()
         g0, g1c = t.cell(r, 0), t.cell(r, 1)
-        old[amap.get(norm(name), norm(name))] = {"_name": name, "구분": norm(g0.text) + ("" if g1c.tc is g0.tc or group_cols == 1
-                                                                                         else "/" + norm(g1c.text)),
-                           **{k: t.cell(r, c).text for k, c in col.items()}}
+        no_sub = g1c.tc is g0.tc or group_cols == 1
+        old[amap.get(norm(name), norm(name))] = {"_name": name, "구분": norm(g0.text) + ("" if no_sub else "/" + norm(g1c.text)),
+                                                 "_g": g0.text.strip(), "_s": "" if no_sub else g1c.text.strip(),
+                                                 **{k: t.cell(r, c).text for k, c in col.items()}}
         if norm(name) not in amap:
             spelled[norm(name)] = name
 
@@ -399,6 +482,10 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
         t.tbl.remove(trs[r])
     total_tr = trs[total_row]
     items = [e for e in prj.hw_items if e.new_total > 0]
+    if draft:
+        spelled = {}
+    else:
+        items = _doc_order(items, old)
     _shift_rows_after(t, total_row - 1, len(items) - (total_row - first))
 
     # 소계(와 단가) 칸 끝에 단위 글자를 붙인 문서(경기도형 "890,000원")는 그 표기를 따른다
@@ -408,17 +495,29 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
         return m[0].group(1) if vals and all(m) else ""
     price_tail, sub_tail = tail("단가"), tail("소계")
 
-    # 구분 -> 세부 구분 순서로 묶는다(처음 나온 순서 유지). 구분이 한 칸인 양식은 세부 구분이 있으면 그것을 구분으로 쓴다
+    # 설비마다 (구분, 세부 구분). 기본은 기준정보이고(구분이 한 칸인 양식은 세부 구분이 있으면 그것을 구분으로 쓴다), 문서에 이미
+    # 행이 있고 분류 자체가 다르면 문서의 구분을 따른다(오타 수준의 차이만 기준정보로 고친다, name_match.group_from_doc)
+    place = {}
+    for e in items:
+        mg, ms = (e.group if group_cols > 1 or not e.subgroup else e.subgroup), (e.subgroup if group_cols > 1 else "")
+        prev = None if draft else old.get(norm(e.name))
+        if prev is not None and group_from_doc(f"{prev['_g']}/{prev['_s']}", f"{mg}/{ms}"):
+            mg, ms = prev["_g"], prev["_s"]
+        place[e.id] = (mg, ms)
+    sub_of = lambda e: norm(place[e.id][1])      # noqa: E731
+    # 구분 -> 세부 구분 순서로 묶는다(처음 나온 순서 유지)
     groups: dict[str, list] = {}
     for e in items:
-        groups.setdefault(e.group if group_cols > 1 or not e.subgroup else e.subgroup, []).append(e)
+        groups.setdefault(norm(place[e.id][0]), []).append(e)
     for g, es in groups.items():
-        order = list(dict.fromkeys(e.subgroup for e in es))
-        groups[g] = sorted(es, key=lambda e: order.index(e.subgroup))
+        order = list(dict.fromkeys(sub_of(e) for e in es))
+        groups[g] = sorted(es, key=lambda e: order.index(sub_of(e)))
 
     new, row = {}, first
     for g, es in groups.items():
-        has_sub = group_cols > 1 and any(e.subgroup for e in es)
+        has_sub = group_cols > 1 and any(sub_of(e) for e in es)
+        # 문서(양식)에 같은 구분이 설명을 붙여 적혀 있으면("식별시스템 (RFID, 바코드)") 그 표기를 쓴다
+        g_lines = group_text.get(g) or next((v for k, v in group_text.items() if k.startswith(g + "(")), [place[es[0].id][0]])
         for k, e in enumerate(es):
             tr = etree.Element(HP + "tr")
             if k == 0 and group_cols == 1:
@@ -426,33 +525,35 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
                 _set_addr(gtc, row, 0)
                 _set_span(gtc, len(es), 1)
                 _set_size(gtc, height=row_h * len(es))
-                _set_tc(gtc, group_text.get(norm(g), [g]))
+                _set_tc(gtc, g_lines)
                 tr.append(gtc)
             elif k == 0:
                 gtc = copy.deepcopy(g1 if has_sub else g2)
                 _set_addr(gtc, row, 0)
                 _set_span(gtc, len(es), 1 if has_sub else 2)
                 _set_size(gtc, height=row_h * len(es))
-                _set_tc(gtc, group_text.get(norm(g), [g]))
+                _set_tc(gtc, g_lines)
                 tr.append(gtc)
-            if has_sub and (k == 0 or es[k - 1].subgroup != e.subgroup):
+            if has_sub and (k == 0 or sub_of(es[k - 1]) != sub_of(e)):
                 run = 1
-                while k + run < len(es) and es[k + run].subgroup == e.subgroup:
+                while k + run < len(es) and sub_of(es[k + run]) == sub_of(e):
                     run += 1
                 stc = copy.deepcopy(sp)
                 _set_addr(stc, row, 1)
                 _set_span(stc, run, 1)
                 _set_size(stc, height=row_h * run)
-                _set_tc(stc, sub_text.get(norm(e.subgroup), [e.subgroup]))
+                _set_tc(stc, sub_text.get(sub_of(e), [place[e.id][1]]))
                 tr.append(stc)
             # 핵심 규격이 마스터와 같으면 문서 문구를 살리고 규칙(모델명·제조사·공급기업 표기)만 고친다.
             # 마스터 규격이 비어 있으면(화면에서 규격 없이 넣은 설비) 문서 규격을 지우지 않는다(2026-11-23 담꽃 반영 시험에서 지워짐)
             prev = old.get(norm(e.name))
-            if prev is not None and (not e.spec.strip() or _spec_diff(spec_core(prev["규격"]), spec_core(e.spec)) is None):
+            if prev is not None and (not e.spec.strip() or same_spec(prev["규격"], e.spec)):
                 spec_lines = spec_for_doc(e, base=prev["규격"])
             else:
                 spec_lines = spec_for_doc(e)
-            vals = {col["품명"]: spelled.get(norm(e.name), e.name),
+                if prev is not None:
+                    spec_lines = spec_lines + _kept_maker(prev["규격"], spec_lines)
+            vals = {col["품명"]: table_label(spelled.get(norm(e.name)), e.name),
                     col["규격"]: spec_lines,
                     col["단가"]: money(e.unit_price, unit, 1) + price_tail,
                     col["수량"]: f"{e.new_total}개",
@@ -464,7 +565,7 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change]):
                 tr.append(dtc)
             total_tr.addprevious(tr)
             new[norm(e.name)] = {"_name": vals[col["품명"]],
-                                 "구분": norm(g) + ("/" + norm(e.subgroup) if has_sub else ""),
+                                 "구분": g + ("/" + sub_of(e) if has_sub else ""),
                                  **{k2: "\n".join(v) if isinstance(v := vals[c2], list) else v
                                     for k2, c2 in col.items()}}
             row += 1
@@ -525,6 +626,7 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
     grouped = {e.id for es in groups.values() for e in es}
     want = {norm(e.name): e for e in prj.hw_items if e.new_total > 0 and e.id not in grouped}
     owned = {norm(e.name) for e in prj.hw_items if not e.new_total and e.existing_total}   # 기존 수량만 있는 설비
+    by_key = {norm(e.name): e for e in prj.hw_items if e.id not in grouped}
     seen = set()
     loose = {}                                 # 기준정보에 없지만 남는 행 중 신규 도입·금액이 있는 행: 이름 -> 금액
     present = {amap.get(norm(t.cell(r, 1).text), norm(t.cell(r, 1).text)) for r in range(b0, b1 + 1)}
@@ -546,10 +648,14 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
         if k not in want and k not in owned and any(one_edit_apart(name, e.name) for e in unmatched):
             loose[name] = cell_number(t.cell(r, amt_col).text)   # 오타 수준으로 같은 이름: 고치지 않고 후보로 둔다
             continue
+        m = by_key.get(k)
+        if m is not None and k not in want and not same_label(name, m.name):   # 기존 설비 행도 기준정보 표기로 통일한다
+            setv(r, 1, m.name, m.name, "명칭")
+            name = m.name
         if k in want:
             e = want[k]
             seen.add(k)
-            if norm(name) != k:                # 별칭으로 맞춘 행
+            if not same_label(name, e.name):   # 별칭으로 맞춘 행, 띄어쓰기가 다른 행: 표의 설비명은 기준정보 표기로 통일한다
                 setv(r, 1, e.name, e.name, "명칭")
                 name = e.name
             setv(r, new_col, "√", name, "신규 도입")
@@ -733,7 +839,8 @@ def _adjust_discount(doc: HwpxDoc, reduce_won: int, changes: list[Change], notes
 
 
 # ---------- 4.1 ----------
-def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str]) -> None:
+def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str], keep_nw: bool = False) -> None:
+    """keep_nw: N/W 구축비 행을 문서 값 그대로 둔다(기준정보에 N/W 항목이 없어 4.4 를 고치지 않은 경우, checker.unmanaged_nw_rows)."""
     sec = "4.1 총괄"
     t = find_table(doc, "t41")
     cells = t.cells()
@@ -767,7 +874,7 @@ def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str])
     delta = 0                                   # H/W·N/W 합계가 늘어난 금액(원)
     for key, total in (("H/W구입비", prj.hw_total), ("N/W구축비", prj.nw_total)):
         row = row_of(key)
-        if row is None:
+        if row is None or (keep_nw and key == "N/W구축비"):
             continue
         delta += total - int(round(cell_number(t.cell(row, sum_col).text) * 1000))
         set_row(row, total)
@@ -873,14 +980,29 @@ def _sync_tables(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[
                                  ("t41", "4.1 총괄")) if find_table(doc, k) is None}
     for s in missing.values():
         notes.append(f"[확인 필요] {s}: 문서에서 표를 찾지 못해 반영하지 않았습니다(양식 설정의 절 제목을 확인하십시오)")
-    old22, new22, total_col = sync_22(doc, prj, changes) if "t22" not in missing else ({}, {}, None)
-    old43, new43 = sync_43(doc, prj, changes) if "t43" not in missing else ({}, {})
+    if draft and "t22" not in missing:          # 초안: 한 칸 표기 양식인데 공정·합계 열을 찾지 못하면 2.2 를 쓰지 않는다
+        from table_layout import PAIR, read_22
+        lay = read_22(find_table(doc, "t22"))
+        if lay.qty_style != PAIR and (not lay.process_cols or not ({"new", "sum"} & set(lay.total_cols))):
+            notes.append(f"[확인 필요] 2.2 도입예정 장비 세부내역: 이 양식의 표 구조를 읽지 못해 반영하지 않았습니다({lay.reason})")
+            missing["t22"] = "2.2 도입예정 장비 세부내역"
+    old22, new22, total_col = sync_22(doc, prj, changes, draft) if "t22" not in missing else ({}, {}, None)
+    old43, new43 = sync_43(doc, prj, changes, draft) if "t43" not in missing else ({}, {})
+    keep_nw = False
     if "t44" not in missing:
-        sync_44(doc, prj, changes)
+        rows = [] if draft else unmanaged_nw_rows(doc, prj)
+        if rows:
+            # 기준정보에 N/W 항목이 없는데 문서에는 있다: 도구가 다루지 않는 내용이므로 지우지 않는다. 전에는 행을 지우고 4.1 N/W 를 0 으로
+            # 써서 사업비 배분까지 바뀌었다(2026-11-23 광스틸 "OPC UA 랜공사" 3,600천원). 화면에는 아직 N/W 입력이 없다
+            keep_nw = True
+            notes.append(f"[확인 필요] 4.4 N/W 구축비: 기준정보에 N/W 항목이 없어 문서의 행({', '.join(rows)})과 4.1 N/W 구축비를 "
+                         "그대로 두었습니다. 고치려면 기준정보에 N/W 항목을 넣거나(overrides.json 의 network) 한글에서 직접 고치십시오")
+        else:
+            sync_44(doc, prj, changes)
     if "t41" not in missing:
         head41 = {norm(c.text) for c in find_table(doc, "t41").cells() if c.row == 0}
         if {"정부지원금", "합계"} <= head41:
-            sync_41(doc, prj, changes, notes)
+            sync_41(doc, prj, changes, notes, keep_nw=keep_nw)
         else:            # 충남·경기도형의 사업비 총괄은 구분·금액·비율 표다(5단계): 총사업비 유지 조정을 하지 않는다
             notes.append(f"[확인 필요] 4.1 총괄(사업비): 이 양식의 표 구성이 달라 반영하지 않았습니다. H/W 구입비 "
                          f"{money(prj.hw_total, '원')}원에 맞춰 사업비 총괄·비율·S/W 개발비를 직접 확인하십시오")
@@ -891,6 +1013,8 @@ def _sync_tables(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[
         notes.append("[확인 필요] 양식 초안: 본문 문장은 양식 예시 그대로 두었습니다. 설비 서술은 작성 담당과 확인하십시오")
     else:
         sync_text(doc, prj, build_delta(old22, new22, total_col, old43, new43), changes, notes, Change)
+        from checker import table_name_notes      # 다른 담당자 표의 설비명 표기: 고치지 않고 알린다
+        notes += ["[확인 필요] " + m.removeprefix("[명칭] ") for m in table_name_notes(doc, prj)]
 
 
 def sync_all(doc: HwpxDoc, prj: Project, color: str | None = None, parts=PARTS, legend_found=None,
@@ -919,6 +1043,6 @@ def sync_all(doc: HwpxDoc, prj: Project, color: str | None = None, parts=PARTS, 
         else:
             _sync_tables(doc, prj, changes, notes, draft)
     if "legend" in parts:
-        ref = apply_legend(doc, prj, color, legend_found)
+        ref = apply_legend(doc, prj, color, legend_found, grow=draft)
         notes.append(f"범례 그림을 다시 그렸습니다({ref})")
     return changes, notes

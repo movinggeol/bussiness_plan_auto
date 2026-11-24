@@ -202,6 +202,29 @@ class TestMisc(unittest.TestCase):
         self.assertEqual(FOOTER_RE.search("- 64 -\n4.3 H/W 구입비(B)\n구 분").group(1), "64")
         self.assertIsNone(FOOTER_RE.search("단가 - 64 - 원"))
 
+    def test_pdf_copy_prints_one_page_per_sheet(self):
+        """모아 찍기로 저장된 문서(PrintMethod 4)는 PDF 가 한 장에 두 쪽씩 나와 쪽 번호·절 그림이 어긋났다(2026-11-23 상진).
+        PDF 를 만들 때 한 쪽씩 찍는 사본을 쓴다. 다른 파일과 순서·압축 방식은 그대로 둔다."""
+        import tempfile
+        import zipfile
+        from hwp_auto import single_page_copy
+        item = '<config:config-item name="PrintMethod" type="short">{}</config:config-item>'
+        with tempfile.TemporaryDirectory() as tmp:
+            for method, want in (("4", True), ("3", True), ("0", False)):
+                src, dst = Path(tmp) / f"s{method}.hwpx", Path(tmp) / f"d{method}.hwpx"
+                with zipfile.ZipFile(src, "w") as z:
+                    z.writestr(zipfile.ZipInfo("mimetype"), "application/hwp+zip")
+                    z.writestr("settings.xml", "<x>" + item.format(method) + "</x>", compress_type=zipfile.ZIP_DEFLATED)
+                    z.writestr("Contents/section0.xml", "<sec/>", compress_type=zipfile.ZIP_DEFLATED)
+                self.assertEqual(single_page_copy(src, dst), want)
+                self.assertEqual(dst.exists(), want)
+                if want:
+                    with zipfile.ZipFile(dst) as z:
+                        self.assertEqual([i.filename for i in z.infolist()], ["mimetype", "settings.xml", "Contents/section0.xml"])
+                        self.assertEqual(z.infolist()[0].compress_type, zipfile.ZIP_STORED)
+                        self.assertIn(item.format("0"), z.read("settings.xml").decode())
+                        self.assertEqual(z.read("Contents/section0.xml"), b"<sec/>")
+
     def test_picture_tag(self):
         pic = etree.Element(HP + "pic", nsmap={"hp": NS["hp"]})
         set_picture_tag(pic, "bpa:legend", "설명")
@@ -240,6 +263,25 @@ class TestPulipText(unittest.TestCase):
         self.assertTrue(para_text(p).strip().endswith("설치 하드웨어 : 콩 자동 투입기 외"))
         self.assertTrue(any(c.field == "설비 목록(본문)" for c in changes))
         self.assertTrue(any("삭제된 설비 '식품 물성 측정기'" in n for n in notes))   # 문장은 고치지 않고 알린다
+
+    def test_install_hardware_line_only_gets_added_and_removed_equipment(self):
+        """설비를 넣으면 문장 끝에만 붙이고, 넣고 뺀 것이 없으면 사람이 쓴 문장을 그대로 둔다. 전에는 목록을 통째로 다시 써서
+        상진 V6.0 의 "압출기 및 AI 비전 검사기 외"가 설비 변경 없이 "비전 검사기 외"로 바뀌었다(2026-11-23 다른 업체 시험)."""
+        from equipment import Equipment
+        from hwpx_doc import HwpxDoc
+        from sync import sync_all
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        prj.equipment.reverse()                                   # 기준정보 순서가 달라도 문장은 그대로
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        before = para_text(d.find_paragraph("설치 하드웨어")[1])
+        changes, _ = sync_all(d, prj)
+        self.assertEqual(para_text(d.find_paragraph("설치 하드웨어")[1]), before)
+        self.assertFalse(any(c.field == "설비 목록(본문)" for c in changes))
+        prj.equipment.append(Equipment("x", "시험 설비", unit_price=1_000_000, qty_new={prj.processes[0]: 1}))
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        sync_all(d, prj)
+        self.assertTrue(para_text(d.find_paragraph("설치 하드웨어")[1]).strip().endswith(
+            "설치 하드웨어 : 콩 자동 투입기, 식품 물성 측정기, 시험 설비 외"))
 
     def test_text_change_sections_get_page_headings(self):
         """대비표 쪽 번호: 본문 문장을 고친 절(예: □ 유지관리 및 하자보수 대상)도 찾을 제목에 들어간다."""

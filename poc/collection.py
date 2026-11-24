@@ -72,8 +72,17 @@ def empty_collection() -> dict:
 
 
 def headings(col: dict, doc=None) -> dict[str, str]:
-    """수집 관련 절 제목: 문서의 양식 설정(doc 이 없으면 기본값) 위에 collection.json 의 headings."""
-    base = {k: form_of(doc)["headings"][k] for k in HEADING_KEYS}
+    """수집 관련 절 제목: 문서의 양식 설정(doc 이 없으면 기본값) 위에 collection.json 의 headings.
+    양식 설정의 제목이 목록이면(같은 사업 양식인데 문서마다 제목이 다른 경우) 문서에 있는 첫 제목을, 없으면 목록의 첫째를 쓴다."""
+    def one(v):
+        if not isinstance(v, list):
+            return v
+        if doc is not None:
+            for h in v:
+                if doc.find_paragraph(h)[1] is not None:
+                    return h
+        return v[0]
+    base = {k: one(form_of(doc)["headings"][k]) for k in HEADING_KEYS}
     return {**base, **(col.get("headings") or {})}
 
 

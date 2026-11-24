@@ -193,6 +193,10 @@ def spec_for_doc(e: "Equipment", base: str | None = None) -> list[str]:
     - 공급기업 표기는 '주식회사 큐이노텍'.
     """
     src = e.spec if base is None else base
+    if base is None:
+        # 견적서 칸의 연속 공백(줄을 맞추려고 넣은 빈칸)은 한 칸으로 줄인다. 그대로 쓰면 규격 칸 가운데에 큰 빈 공간이 생긴다
+        # (2026-11-24 토백이젓갈 스마트 캡핑기 "질소 치환 모듈 : 질소" 뒤 공백 50여 칸, 한글 PDF 로 확인). 문서 문구(base)는 그대로 둔다
+        src = "\n".join(re.sub(r"[ \t ]{2,}", " ", ln) for ln in src.splitlines())
     lines = [_SUPPLIER_VARIANTS.sub(SUPPLIER, ln.strip()) for ln in src.splitlines() if ln.strip(" -")]
     body = "".join(lines).replace(" ", "")
     if e.model and e.model.replace(" ", "") not in body:

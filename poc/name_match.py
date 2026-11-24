@@ -18,6 +18,19 @@ from hwpx_doc import norm
 GENERIC_16 = ("제어시스템", "센서류", "RFID", "머신비전", "로봇")     # 1.6 양식의 분류 행(설비 행이 아니다)
 
 
+def same_label(a: str, b: str) -> bool:
+    """두 설비명의 표기가 같은가(낱말 사이 띄어쓰기까지 같다). 칸 안에서 줄을 바꾼 것("바코드\\n스캐너")은 띄어쓰기로 본다.
+
+    표와 범례에서는 같은 설비의 명칭을 기준정보 표기로 통일한다(2026-11-24 사용자 결정). 본문 문장은 표기가 달라도 되므로
+    띄어쓰기만 무시해 같은 설비로 보고 알리거나 고치지 않는다."""
+    return " ".join(a.split()) == " ".join(b.split())
+
+
+def table_label(doc_text: str | None, master_name: str) -> str:
+    """표에 쓸 설비명: 문서 표기가 기준정보와 같으면 문서 글자(줄바꿈 유지), 다르면 기준정보 이름."""
+    return doc_text if doc_text is not None and same_label(doc_text, master_name) else master_name
+
+
 def is_category(name: str) -> bool:
     return any(norm(name).startswith(norm(g)) for g in GENERIC_16)
 
@@ -79,9 +92,24 @@ def _words(name: str) -> set[str]:
 
 
 def shares_word(master_name: str, row_name: str) -> bool:
-    """기준정보 설비명의 낱말(두 글자 이상)이 문서 행 이름에 들어 있는가. 예: "무선 바코드 스캐너"와 "RFID(바코드, QR코드)"."""
-    row = norm(row_name)
-    return any(norm(w) in row for w in _words(master_name))
+    """기준정보 설비명의 낱말(두 글자 이상)이 문서 행 이름에 들어 있는가. 예: "무선 바코드 스캐너"와 "RFID(바코드, QR코드)".
+    설비명을 붙여 쓴 경우("바코드스캐너", 광스틸 견적서)는 낱말로 나뉘지 않으므로, 행 이름의 낱말이 설비명에 들어 있는지도 본다.
+    분류 이름 자체(RFID, 센서류 등)는 낱말로 치지 않는다."""
+    row, name = norm(row_name), norm(master_name)
+    if any(norm(w) in row for w in _words(master_name)):
+        return True
+    return any(norm(w) in name for w in _words(row_name) if not is_category(w))
+
+
+def group_from_doc(doc_group: str, master_group: str) -> bool:
+    """4.3 구분을 문서 것으로 둘지. 문서와 기준정보의 구분(띄어쓰기 무시, "구분/세부 구분")이 오타 수준(한 글자)으로 다르면 기준정보로
+    고치고(메딕 "식별시스템 (RFID, 바코드" 닫는 괄호 빠짐), 분류 자체가 다르면 문서를 따른다.
+
+    기준정보의 구분은 설비규격 분류표에서 자동으로 붙인 값이라(없으면 "자동화 설비") 사람이 쓴 문서의 구분보다 믿기 어렵다.
+    2026-11-23 다른 업체 시험: 대성정공 "센서" -> "자동화 설비", 토백이젓갈·광스틸·해성메탈 "식별시스템 (RFID, 바코드)" ->
+    "IT 시스템/식별시스템", 광스틸 관제모니터 "IT 시스템/디스플레이" -> "자동화 설비"로 바꿨다."""
+    a, b = norm(doc_group), norm(master_group)
+    return bool(a) and a != b and not one_edit_apart(a, b)
 
 
 def candidate_for(master_name: str, doc_rows: list[str], category_rows: list[str] = ()) -> str | None:

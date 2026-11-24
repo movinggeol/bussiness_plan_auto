@@ -147,14 +147,14 @@ def render_hw_fit(prj: Project, col: dict, ratio: float | None, color: str | Non
 
 
 # ---------- 문서의 그림 교체 ----------
-def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0, hit=None) -> str:
+def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0, hit=None, grow: bool = False) -> str:
     """표시(tag)가 있는 그림, 없으면 heading 절의 자동 생성 표시가 없는 첫 그림을 바꾼다. 기존 그림의 픽셀 크기(비율)를 유지한다.
 
     make(size): 기존 그림의 (너비, 높이)를 받아 새 그림을 돌려준다(틀 비율에 맞춰 그릴 수 있게).
     slot: 도면이 여러 개일 때 몇 번째 도면의 그림인지(0부터, HwpxDoc.slot_picture).
     """
     from hwpx_doc import set_picture_tag
-    from layout import fit_into
+    from layout import fit_into, shrink_for_page
 
     hit = hit or doc.slot_picture(tag, heading, slot)
     if hit is None:
@@ -163,19 +163,25 @@ def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0
     with Image.open(io.BytesIO(doc.data[href])) as old:
         size, fmt = old.size, (old.format or "PNG")
     buf = io.BytesIO()
-    fit_into(make(size), size).save(buf, format=fmt)
+    # grow(양식 초안): 틀 비율에 맞추지 않고 그린 그대로 넣은 뒤 틀을 본문 너비로 키운다(HwpxDoc.grow_picture)
+    new = shrink_for_page(make(None)) if grow else fit_into(make(size), size)
+    new.save(buf, format=fmt)
     doc.replace_bin(href, buf.getvalue())
     set_picture_tag(pic, tag, note)
+    if grow and doc.grow_picture(pic, new.size) is not None:
+        size = new.size
     return f"{ref} {href} {size[0]}x{size[1]}, 찾은 방법: {how}"
 
 
-def apply_hw(doc, prj: Project, col: dict, color: str | None = None, heading: str = "HW 구성도", hit=None) -> str:
+def apply_hw(doc, prj: Project, col: dict, color: str | None = None, heading: str = "HW 구성도", hit=None,
+             grow: bool = False) -> str:
     """문서의 2.1 HW 구성도 그림을 수집 구성으로 다시 그려 바꾼다(그림 틀 비율에 맞춰 세로 간격을 늘린다).
 
     hit: 미리 정한 자리(문서 반영 계획에서 정한 그림). 없으면 여기서 찾는다.
     """
-    return _replace_picture(doc, HW_TAG, heading, lambda size: render_hw_fit(prj, col, size[1] / size[0], color),
-                            "수집 구성(collection.json)으로 자동 생성한 HW 구성도입니다. 이 줄을 지우지 마십시오.", hit=hit)
+    return _replace_picture(doc, HW_TAG, heading,
+                            lambda size: render_hw_fit(prj, col, size[1] / size[0] if size else None, color),
+                            "수집 구성(collection.json)으로 자동 생성한 HW 구성도입니다. 이 줄을 지우지 마십시오.", hit=hit, grow=grow)
 
 
 
@@ -197,10 +203,11 @@ def render_collect(prj: Project, col: dict, layout: dict, project_dir, color: st
 
 
 def apply_collect(doc, prj: Project, col: dict, layout: dict, project_dir, color: str | None = None,
-                  heading: str | None = None, hit=None, drawing_id: str | None = None, skip=()) -> str:
+                  heading: str | None = None, hit=None, drawing_id: str | None = None, skip=(), grow: bool = False) -> str:
     """양식 초안의 데이터 집계 포인트 그림을 그려 바꾼다(작성된 사업계획서에는 쓰지 않는다). 기존 그림 틀 비율을 지킨다.
     drawing_id: 그 도면에서 화면으로 옮긴 위치(collect_layout.json)를 쓴다. skip: 다른 도면에 놓인 그룹(그리지 않는다)."""
     from form_config import heading as form_heading
     return _replace_picture(doc, COLLECT_TAG, heading or form_heading(doc, "collect"),
                             lambda size: render_collect(prj, col, layout, project_dir, color, None, drawing_id, skip),
-                            "배치와 수집 구성으로 자동 생성한 데이터 집계 포인트입니다(양식 초안). 이 줄을 지우지 마십시오.", hit=hit)
+                            "배치와 수집 구성으로 자동 생성한 데이터 집계 포인트입니다(양식 초안). 이 줄을 지우지 마십시오.", hit=hit,
+                            grow=grow)

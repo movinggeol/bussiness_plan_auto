@@ -34,6 +34,36 @@ def _ids(prj: Project) -> list[str]:
     return [e.id for e in legend_items(prj)]
 
 
+class TestLegendScale(unittest.TestCase):
+    def test_text_grows_with_picture_size(self):
+        # 문서의 범례 그림이 크면(토백이젓갈 1482, 서광테크 3850 화소) 글자 크기 상한이 고정값이라 글자가 아주 작게 그려졌다
+        # (2026-11-24 한글 PDF 확인). 그림을 4배로 키우면 설비명 칸의 글자 화소도 넓이에 비례해(16배 안팎) 늘어야 한다
+        def ink(scale: int) -> int:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "legend.png"
+                render_legend(_project(), str(out), size=(750 * scale, 646 * scale))
+                with Image.open(out) as im:
+                    box = im.convert("L").crop((int(750 * scale * 0.14), int(646 * scale * 0.24), int(750 * scale * 0.48), 646 * scale))
+                    return sum(1 for v in box.getdata() if v < 80)
+        small, big = ink(1), ink(4)
+        self.assertGreater(small, 0)
+        self.assertGreater(big / small, 10, (small, big))
+
+
+    def test_long_name_stays_in_its_column(self):
+        # 2단 범례에서 긴 설비명("스마트 대용량 충진기")이 번호 칸으로 넘쳐 번호 원과 겹쳤다(2026-11-24 토백이젓갈, 한글 PDF 확인)
+        prj = _project()
+        prj.find("데이터 수집장치").name = "스마트 대용량 충진기 스마트 대용량 충진기"
+        prj.legend = {"columns": 2}
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "legend.png"
+            render_legend(prj, str(out), size=(750, 646))
+            with Image.open(out) as im:
+                part_w = (750 - int(750 * 0.03)) / 2
+                box = im.convert("RGB").crop((0, int(646 * 0.24), int(part_w * 0.15) - 2, 646))     # 왼쪽 표의 NO. 칸(번호 원은 보라·파랑)
+                self.assertLess(sum(1 for r, g, b in box.getdata() if max(r, g, b) < 40), 5)     # 고치기 전에는 글자 획이 수백 화소 들어왔다
+
+
 class TestNumbering(unittest.TestCase):
     def test_default_order_is_master_order_without_new_first(self):
         # 신규·기존을 나누지 않고 기준정보 순서다(2026-11-20 사용자 결정). 기존만 있는 pc 가 신규 tab 보다 앞이다.

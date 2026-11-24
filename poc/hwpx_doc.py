@@ -336,6 +336,17 @@ def cell_number(text: str) -> float:
     return float(m.group().replace(",", "")) if m else 0.0
 
 
+NUMBER_CELL_RE = re.compile(r"-?\d[\d,]*(?:\.\d+)?[^\d]{0,3}")
+
+
+def is_number_cell(text: str) -> bool:
+    """칸 전체가 숫자(뒤에 '개', '천원', '%' 같은 짧은 단위 허용)인가. 방향 인자(LEFT·ABOVE 등)는 이런 칸만 계산에 넣는다.
+
+    한글은 방향 인자에서 글자 칸을 건너뛴다. 광스틸 V5.0 의 4.3 소계 "=PRODUCT(LEFT)"는 왼쪽의 구분·품명·규격 칸을 빼고
+    단가 × 수량("2개")만 곱한 91,320 인데, 글자 칸을 0 으로 넣으면 0 이 된다(2026-11-23)."""
+    return bool(NUMBER_CELL_RE.fullmatch("".join(text.split())))
+
+
 def col_index(letters: str) -> int:
     n = 0
     for ch in letters:
@@ -356,7 +367,10 @@ def eval_formula(expr: str, value_at, cur_row: int, cur_col: int, size: tuple[in
     지원: 셀 참조(A1, ?3 처럼 ?는 현재 열/행), 범위(A1:B3), 함수 SUM·AVG·AVERAGE·PRODUCT·MIN·MAX,
     함수 인자의 방향(ABOVE·BELOW·LEFT·RIGHT: 같은 열의 위·아래 또는 같은 행의 왼쪽·오른쪽 칸 전부, 정부일반형 양식이 쓴다),
     사칙연산과 괄호. value_at(row, col) 은 0부터 세는 위치의 숫자를 돌려준다. size(행 수, 열 수)는 방향 인자에 필요하다.
+    value_at 이 None 을 돌려준 칸(숫자가 아닌 칸, is_number_cell)은 방향 인자에서는 빼고 셀 참조·범위에서는 0 으로 본다.
     """
+    raw_at = value_at
+    value_at = lambda r, c: raw_at(r, c) or 0.0      # noqa: E731
     src = expr.strip().lstrip("=")
     toks = re.findall(r"ABOVE|BELOW|LEFT|RIGHT|[A-Z]+\(|[A-Z?]+[0-9?]+(?::[A-Z?]+[0-9?]+)?|\d+(?:\.\d+)?|[-+*/(),]",
                       src.upper())
@@ -385,7 +399,7 @@ def eval_formula(expr: str, value_at, cur_row: int, cur_col: int, size: tuple[in
                  "BELOW": [(r, cur_col) for r in range(cur_row + 1, rows)],
                  "LEFT": [(cur_row, c) for c in range(cur_col)],
                  "RIGHT": [(cur_row, c) for c in range(cur_col + 1, cols)]}[tok]
-        return [value_at(r, c) for r, c in cells]
+        return [v for v in (raw_at(r, c) for r, c in cells) if v is not None]
 
     def peek():
         return toks[pos] if pos < len(toks) else None
@@ -483,6 +497,8 @@ def recalc_table(table: "Table", apply: bool = True, cols: set[int] | None = Non
     for c in cells:
         vals[(c.row, c.col)] = cell_number(c.text)
     fcells = [c for c in cells if c.formula is not None]
+    # 숫자가 아닌 칸(글자, 빈 칸): 방향 인자(LEFT·ABOVE 등)에서 뺀다. 계산식 칸은 결과가 숫자이므로 넣는다
+    not_number = {(c.row, c.col) for c in cells if c.formula is None and not is_number_cell(c.text)}
     results: dict[tuple[int, int], float] = {}
     self_ref: set[tuple[int, int]] = set()
     for _ in range(10):
@@ -497,6 +513,8 @@ def recalc_table(table: "Table", apply: bool = True, cols: set[int] | None = Non
             def at(r, k, key=key, hit=hit):
                 if (r, k) == key:
                     hit.append(True)
+                if (r, k) in not_number or (r, k) not in vals:     # 글자 칸, 병합된 칸이 덮은 자리
+                    return None
                 return vals.get((r, k), 0.0)
             v = eval_formula(prm.get("Formula") or "", at, c.row, c.col, (table.rows, table.cols))
             if hit:                                  # 자기 칸을 참조: 저장된 값을 그대로 둔다
@@ -959,6 +977,42 @@ class HwpxDoc:
         self._shape_picture(new_pic, ref, payload, (width, int(width * ratio)), tag, note)
         sub.append(new_p)
         return new_pic
+
+    def grow_picture(self, pic, px_size: tuple[int, int], max_height: float = 0.75) -> tuple[int, int] | None:
+        """그림 틀을 본문 너비에 맞춰 키운다(세로는 그림 비율, 본문 높이의 max_height 배까지). 바꾼 크기(HWPUNIT)를 돌려준다.
+
+        양식 초안에서 쓴다. 공고 양식의 예시 그림 틀은 작아서, 그 크기를 따르면 설치 위치도·HW 구성도가 실제 제출본보다 작고
+        글자를 읽기 어렵다(2026-11-24 사용자 결정, docs/company_tests.md). px_size: 새 그림 파일의 화소 크기.
+        표 칸 안의 그림이거나 쪽 설정을 찾지 못하면 바꾸지 않고 None."""
+        if next(pic.iterancestors(HP + "tc"), None) is not None:
+            return None
+        page = pic.getroottree().getroot().find(".//hp:pagePr", NS)
+        if page is None:
+            page = next((p for root in self.sections.values() for p in root.iter(HP + "pagePr")), None)
+        margin = page.find("hp:margin", NS) if page is not None else None
+        if margin is None:
+            return None
+        num = lambda el, k: int(el.get(k) or 0)      # noqa: E731
+        text_w = num(page, "width") - num(margin, "left") - num(margin, "right") - num(margin, "gutter")
+        text_h = num(page, "height") - sum(num(margin, k) for k in ("top", "bottom", "header", "footer"))
+        px_w, px_h = px_size
+        if text_w <= 0 or text_h <= 0 or px_w <= 0 or px_h <= 0:
+            return None
+        w = text_w
+        h = int(w * px_h / px_w)
+        if h > text_h * max_height:
+            h = int(text_h * max_height)
+            w = int(h * px_w / px_h)
+        for tag_name in ("hp:orgSz", "hp:curSz", "hp:sz"):
+            pic.find(tag_name, NS).attrib.update(dict(width=str(w), height=str(h)))
+        for m in pic.find("hp:renderingInfo", NS):
+            m.attrib.update(dict(e1="1", e2="0", e3="0", e4="0", e5="1", e6="0"))
+        for k, (x, y) in enumerate(((0, 0), (w, 0), (w, h), (0, h))):
+            pic.find(f"hp:imgRect/hc:pt{k}", NS).attrib.update(dict(x=str(x), y=str(y)))
+        pic.find("hp:imgClip", NS).attrib.update(dict(left="0", top="0", right=str(px_w * 75), bottom=str(px_h * 75)))
+        pic.find("hp:imgDim", NS).attrib.update(dict(dimwidth=str(px_w * 75), dimheight=str(px_h * 75)))
+        drop_lineseg(next(pic.iterancestors(HP + "p")))
+        return w, h
 
     def replace_bin(self, href: str, payload: bytes) -> None:
         if href not in self.data:

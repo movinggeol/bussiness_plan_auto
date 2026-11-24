@@ -108,12 +108,29 @@ def sync_text(doc: HwpxDoc, prj: Project, delta: dict, changes: list, notes: lis
     auto = [e.name for e in prj.hw_items if e.new_total and norm(e.group) == norm("자동화 설비")]
     others = [e for e in prj.hw_items if e.new_total and e.name not in auto]
     listed = auto or [e.name for e in others[:1]]
-    if listed:
-        want = ", ".join(listed) + (" 외" if len(listed) < len(auto) + len(others) else "")
+    # 이번 반영에서 뺀 설비는 문장에서 빼고, 넣은 자동화 설비는 끝에 붙인다. 나머지(순서, 띄어쓰기, 사람이 적은 다른 설비, "외")는
+    # 그대로 둔다. 넣고 뺀 설비가 없으면 문장을 고치지 않는다. 전에는 목록을 통째로 다시 써서, 설비 변경이 없는 상진 V6.0 의
+    # "압출기 및 AI 비전 검사기 외"를 "비전 검사기 외"로 바꾸고, 광스틸은 순서와 설비가 함께 바뀌었다(2026-11-23 시험)
+    auto_keys = {norm(n) for n in auto}
+    added_auto = [n for n in delta["added"] if norm(n) in auto_keys]
+    if listed and (delta["removed"] or added_auto):
         pat = re.compile(r"(설치\s*하드웨어\s*:\s*)(.+?)\s*$")
         for p in paras:
             m = pat.search(para_text(p))
-            if m and norm(m.group(2)) != norm(want):
+            if not m:
+                continue
+            line = m.group(2)
+            tail = re.search(r"\s*외$", line)
+            parts = [x.strip() for x in re.split(r"\s*,\s*|\s+및\s+", line[:tail.start()] if tail else line) if x.strip()]
+            kept = [x for x in parts if not any(re.search(name_pattern(n), x) for n in delta["removed"])]
+            more = [n for n in added_auto if not any(re.search(name_pattern(n), x) for x in kept)]
+            if len(kept) == len(parts):           # 뺀 것이 없으면 사람이 쓴 문장("A 및 B")을 그대로 두고 뒤에만 붙인다
+                want = (line[:tail.start()] if tail else line) + "".join(f", {n}" for n in more) + (" 외" if tail else "")
+            elif kept + more:
+                want = ", ".join(kept + more) + (" 외" if tail else "")
+            else:                                 # 문장의 설비가 모두 빠졌다: 지금의 자동화 설비 목록으로 쓴다
+                want = ", ".join(listed) + (" 외" if len(listed) < len(auto) + len(others) else "")
+            if norm(line) != norm(want):
                 for before, after in replace_in_paragraph(p, pat, lambda mm: mm.group(1) + want):
                     changes.append(Change(where(p), "설치 하드웨어", "설비 목록(본문)", before.strip(), after.strip()))
 

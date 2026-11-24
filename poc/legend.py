@@ -122,7 +122,10 @@ def render_legend(prj: Project, out_path: str, new_color: str | None = None,
     d = ImageDraw.Draw(im)
     f_title = ImageFont.truetype(FONT_B, int(title_h * 0.62))
     f_head = ImageFont.truetype(FONT_B, int(header_h * (0.42 if ncol == 1 else 0.36)))
-    f_cell = ImageFont.truetype(FONT_B, max(12, int(min(row_h * 0.26, 24 if ncol == 1 else 18))))
+    # 글자·번호 원의 상한은 그림 너비에 비례한다(기준 너비 750). 고정값이면 문서의 범례 그림이 클 때(토백이젓갈 1482, 서광테크 3850 화소)
+    # 글자가 그림에 비해 아주 작게 그려져 읽을 수 없다(2026-11-24 한글 PDF 확인)
+    scale = W / 750
+    f_cell = ImageFont.truetype(FONT_B, max(12, int(min(row_h * 0.26, (24 if ncol == 1 else 18) * scale))))
     f_mark = ImageFont.truetype(FONT_B, int(title_h * 0.20))
 
     d.text((4, title_h * 0.12), "범례", font=f_title, fill="#404040")
@@ -155,12 +158,17 @@ def render_legend(prj: Project, out_path: str, new_color: str | None = None,
             d.rectangle([x0, y0, x0 + part_w, y1], fill=ROW_FILLS[(n - 1 - part * per) % 2])
             d.line([x0, y1, x0 + part_w, y1], fill="#FFFFFF", width=2)
             badge = style["badge_color"] if style["badge"] == "single" else (new_hex if e.new_total else old_hex)
-            rad = min(row_h * 0.22, 20)
+            rad = min(row_h * 0.22, 20 * scale)
             bcx, cyy = (cols[0] + cols[1]) / 2, (y0 + y1) / 2
             d.ellipse([bcx - rad, cyy - rad, bcx + rad, cyy + rad], fill=badge)
             _center_text(d, (bcx - rad, cyy - rad, bcx + rad, cyy + rad), str(n),
                          ImageFont.truetype(FONT_B, int(rad * 1.1)), _ink_on(badge))
-            _center_text(d, (cols[1], y0, cols[2], y1), e.name, f_cell, "#000000")
+            # 긴 설비명은 칸 너비에 들어갈 때까지 글자를 줄인다(2단 범례에서 "스마트 대용량 충진기"가 번호 원과 겹쳤다, 2026-11-24)
+            f_name, size = f_cell, f_cell.size
+            while d.textlength(e.name, font=f_name) > (cols[2] - cols[1]) * 0.96 and size > 8:
+                size -= 1
+                f_name = ImageFont.truetype(FONT_B, size)
+            _center_text(d, (cols[1], y0, cols[2], y1), e.name, f_name, "#000000")
             _center_text(d, (cols[2], y0, cols[3], y1), e.qty_label(style["qty_space"]), f_cell, "#000000")
             if e.image:
                 try:
@@ -248,7 +256,7 @@ def find_legend_picture(doc, heading: str | None = None, index: int = 1):
     return None
 
 
-def apply_legend(doc, prj: Project, color: str | None = None, found=None) -> str:
+def apply_legend(doc, prj: Project, color: str | None = None, found=None, grow: bool = False) -> str:
     """문서의 범례 그림을 마스터로 다시 그려 교체하고 표시를 남긴다.
 
     원래 그림의 픽셀 크기를 유지해 문서 안 표시 비율을 지킨다. 찾지 못하면 ValueError.
@@ -271,4 +279,6 @@ def apply_legend(doc, prj: Project, color: str | None = None, found=None) -> str
         render_legend(prj, str(png), new_color=color, size=size)
         doc.replace_bin(href, png.read_bytes())
     set_picture_tag(pic, LEGEND_TAG, "설비 마스터로 자동 생성한 범례 그림입니다. 이 줄을 지우지 마십시오.")
+    if grow:                                    # 양식 초안: 그림 틀을 본문 너비로 키운다(HwpxDoc.grow_picture)
+        doc.grow_picture(pic, size)
     return f"{ref} {href} {size[0]}x{size[1]}, 찾은 방법: {how}"

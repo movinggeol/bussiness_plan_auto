@@ -36,7 +36,9 @@ class TestLoadForm(unittest.TestCase):
         self.write({"base": "정부일반형_2026", "headings": {"t44": "N/W 구축비(D)"}})
         form = load_form(self.dir)
         self.assertEqual(form["name"], "정부일반형 2026")
-        self.assertEqual(form["headings"]["plan_table"], "데이터 집계 포인트")      # 사업별 설정
+        # 사업별 설정. 수집 표 제목은 목록이다: 들풀은 "2.5 데이터 집계 포인트" 아래 "<데이터집계표>", 광스틸은 2.5 절 밖에 "<데이터 집계표>"가
+        # 있어 "데이터 집계 포인트"로 찾으면 다른 표를 잡았다(양식 판별이 경기도형으로 잘못 골랐다, 2026-11-23 광스틸 V5.0)
+        self.assertEqual(form["headings"]["plan_table"], ["데이터 집계표", "데이터 집계 포인트"])
         self.assertEqual(form["headings"]["t44"], "N/W 구축비(D)")                 # 고객사 설정이 덮어씀
         self.assertEqual(form["headings"]["t22"], DEFAULT_FORM["headings"]["t22"])  # 나머지는 기본값
         self.assertEqual(form["plan_columns"], {"equipment": "", "device": "장비", "process": "공정", "data": "데이터 유형",

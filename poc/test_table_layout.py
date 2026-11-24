@@ -91,7 +91,9 @@ class TestSingleStyle(unittest.TestCase):
         lay = read_22(t)
         self.assertEqual((lay.qty_style, lay.ok, len(lay.data_rows)), (SINGLE, True, 6))
         self.assertEqual(lay.total_cols, {"new": 7, "old": 8})
-        self.assertEqual(check_22(doc, Project.load(self.dir / "project.json")), [])
+        # 남는 것은 설비명 표기 한 건이다: 표의 설비명은 기준정보 표기로 통일한다(문서 "태블릿 PC", 견적서 "태블릿PC", 2026-11-24)
+        found = check_22(doc, Project.load(self.dir / "project.json"))
+        self.assertEqual([(f.item, f.field, f.doc) for f in found], [("태블릿PC", "명칭", "태블릿 PC")])
 
     def test_whole_check_with_form_preset(self):
         # 사업별 설정(충남소기업형_2026): 4.3 제목 "H/W 구입비", 1.6 에 기존 장비 행 없음. 4.3 구분이 한 칸, 4.4 "해당 없음"이 품명 칸.
@@ -102,8 +104,13 @@ class TestSingleStyle(unittest.TestCase):
         (self.dir / "form.json").write_text(json.dumps({"base": "충남소기업형_2026"}), encoding="utf-8")
         found = doc_findings(open_doc(MEDIC / "plan_v2.hwpx", self.dir), Project.load(self.dir / "project.json"), self.dir)
         found = [f for f in found if not f.startswith("[그림]")]          # 그림 속 글자 점검(M6)은 이 시험의 대상이 아니다
-        self.assertEqual(len(found), 2, found)
-        self.assertTrue(all("4.3 H/W 구입비" in f and "| 구분:" in f and "바코드/" in f for f in found), found)
+        # 2026-11-24: 표의 설비명 표기 차이도 알린다(2.2·4.3 의 "태블릿 PC", 도구가 쓰지 않는 수집 표는 [명칭] 알림 한 건)
+        typo = [f for f in found if "| 구분:" in f]
+        self.assertEqual(len(typo), 2, found)
+        self.assertTrue(all("4.3 H/W 구입비" in f and "바코드/" in f for f in typo), found)
+        self.assertEqual(sorted(f.split(" | ")[0] for f in found if "| 명칭:" in f), ["[불일치] 2.2 도입예정 장비 세부내역", "[불일치] 4.3 H/W 구입비"])
+        self.assertEqual(sum(f.startswith("[명칭]") for f in found), 1, found)
+        self.assertEqual(len(found), 5, found)
 
     def test_review_check_groups_are_selectable(self):
         # 5단계부터 이 양식도 반영하므로 찾기 창의 도구 대조 묶음을 고를 수 있다(남은 차이: 4.3 구분 오타 2건 -> 표 묶음)
@@ -224,7 +231,10 @@ class TestThreeLevelHeader(unittest.TestCase):
         self.assertEqual(sum(f.startswith("[명칭 후보]") and "| 데이터 수집장치 |" in f for f in found), 3)   # 1.6·2.2·4.3
         self.assertEqual(sum(f.startswith("[명칭 후보] 1.6") and "RFID" in f for f in found), 2)          # 스캐너·프린터
         self.assertNotIn("[문서에만 있음]", text)
-        self.assertEqual(len(found), 9, text)
+        # 2026-11-24: 표의 설비명 표기 차이 3건이 더 나온다(2.2 "관제 모니터", 도구가 쓰지 않는 표 두 곳의 "태블릿PC")
+        self.assertIn("[불일치] 2.2 도입예정 장비 세부내역 | 관제모니터 | 명칭: 문서='관제 모니터'", text)
+        self.assertEqual(sum(f.startswith("[명칭]") and "태블릿PC" in f for f in found), 2)
+        self.assertEqual(len(found), 12, text)
 
     def test_aliases_and_grouped_rows(self):
         # 고객사 form.json 에 별칭과 묶은 행을 적으면 같은 설비로 대조한다. 남는 것: 명칭 차이(반영하면 기준정보 이름으로 고친다)와,
@@ -337,7 +347,7 @@ class TestFormOptions(unittest.TestCase):
             (d / "form.json").write_text(json.dumps({"base": "경기도형_2026"}), encoding="utf-8")
             form = load_form(d)
             self.assertEqual((form["units"]["t43"], form["units"]["t22"], form["t16_existing_rows"]), ("원", "만원", False))
-            self.assertEqual(load_form(None)["t16_existing_rows"], True)
+            self.assertEqual(load_form(None)["t16_existing_rows"], False)      # 기본값: 기대하지 않는다(2026-11-24 결정)
             self.assertEqual(DEFAULT_FORM["units"]["t43"], "천원")                    # 기본값은 바뀌지 않는다
             for bad in ({"t16_existing_rows": "아니요"}, {"units": {"t99": "원"}}):
                 (d / "form.json").write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8")

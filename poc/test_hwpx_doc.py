@@ -47,6 +47,18 @@ class TestEvalFormula(unittest.TestCase):
         self.assertEqual(eval_formula("=MAX(A1:A3)", grid_lookup(g), 0, 0), 8)
         self.assertEqual(eval_formula("=PRODUCT(A1,A2)", grid_lookup(g), 0, 0), 24)
 
+    def test_direction_skips_text_cells(self):
+        # 광스틸 V5.0 의 4.3 소계 "=PRODUCT(LEFT)": 왼쪽의 구분·품명·규격 칸(글자)은 빼고 단가 × 수량("2개")만 곱한다.
+        # 글자 칸을 0 으로 넣으면 0 이 되어, 대조는 거짓 차이를 내고 반영은 소계를 0 으로 썼다(2026-11-23)
+        from hwpx_doc import is_number_cell
+        row = ["자동화 설비", "오토프론트게이지", "1) 정밀도: 0.01 m/m", "45,660", "2개", ""]
+        at = lambda r, c: cell_number(row[c]) if is_number_cell(row[c]) else None      # noqa: E731
+        self.assertEqual(eval_formula("=PRODUCT(LEFT)", at, 0, 5, (1, 6)), 91320)
+        self.assertEqual(eval_formula("=SUM(LEFT)", at, 0, 5, (1, 6)), 45662)
+        self.assertEqual(eval_formula("=A1+D1", at, 0, 5, (1, 6)), 45660)             # 셀 참조에서는 글자 칸을 0 으로 본다
+        self.assertEqual([is_number_cell(x) for x in ("45,660", "2개", "62,280천원", "-1.5%", "", "65“ UHD TV", "1) 정밀도", "합계")],
+                         [True, True, True, True, False, False, False, False])
+
     def test_direction_arguments(self):
         """한글의 방향 인자(정부일반형 양식의 =SUM(ABOVE)): 같은 열의 위·아래, 같은 행의 왼쪽·오른쪽 칸 전부."""
         g = [["단가", "1"], ["2", "3"], ["4", "5"], ["", ""]]

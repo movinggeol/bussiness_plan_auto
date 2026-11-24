@@ -540,6 +540,19 @@ def render_layout(prj: Project, layout: dict, project_dir: str | Path, out_path:
     return out
 
 
+GROW_MAX = (2000, 2800)        # 양식 초안에서 그린 그대로 넣는 그림의 화소 상한(가로, 세로). A4 본문 너비에 300dpi 안팎
+
+
+def shrink_for_page(im: Image.Image) -> Image.Image:
+    """양식 초안에 그린 그대로 넣는 그림을 쪽에 맞는 화소 크기로 줄인다(비율 유지, 흰 바탕 RGB).
+    도면 원본이 크면(광스틸 4,509화소) 그린 그림이 13,527x17,178 화소가 되어 문서가 커지고, 다시 반영할 때 그림을 열지 못해
+    멈췄다(PIL DecompressionBombError, 2026-11-24)."""
+    im = im.convert("RGB")
+    if im.width > GROW_MAX[0] or im.height > GROW_MAX[1]:
+        im.thumbnail(GROW_MAX, Image.LANCZOS)
+    return im
+
+
 def fit_into(im: Image.Image, size: tuple[int, int]) -> Image.Image:
     """그림을 size 안에 비율을 지켜 넣고 남는 곳은 흰색으로 채운다(문서의 기존 그림 틀 비율 유지)."""
     k = min(size[0] / im.width, size[1] / im.height)
@@ -550,7 +563,7 @@ def fit_into(im: Image.Image, size: tuple[int, int]) -> Image.Image:
 
 
 def apply_layout(doc, prj: Project, layout: dict, project_dir: str | Path, color: str | None = None,
-                 heading: str | None = None, slot: int = 0, hit=None) -> str:
+                 heading: str | None = None, slot: int = 0, hit=None, grow: bool = False) -> str:
     """문서의 설치 위치도 그림을 배치 자료로 다시 그려 교체하고 표시를 남긴다.
 
     slot: 몇 번째 도면인지(0부터). 도면마다 그림 하나씩 쓴다(HwpxDoc.slot_picture): 표시(bpa:layout, 두 번째부터 bpa:layout#2 …)
@@ -567,9 +580,13 @@ def apply_layout(doc, prj: Project, layout: dict, project_dir: str | Path, color
     pic, ref, href, tag, how = hit
     with Image.open(io.BytesIO(doc.data[href])) as old:
         size, fmt = old.size, (old.format or "PNG")
-    new = fit_into(render_layout(prj, layout, project_dir, color=color), size)
+    # grow(양식 초안): 양식의 예시 그림 틀에 맞추지 않고 그린 그대로 넣은 뒤 틀을 본문 너비로 키운다(HwpxDoc.grow_picture)
+    drawn = render_layout(prj, layout, project_dir, color=color)
+    new = shrink_for_page(drawn) if grow else fit_into(drawn, size)
     buf = io.BytesIO()
     new.save(buf, format=fmt)
     doc.replace_bin(href, buf.getvalue())
     set_picture_tag(pic, tag, "배치 자료로 자동 생성한 설치 위치도입니다. 이 줄을 지우지 마십시오.")
+    if grow and doc.grow_picture(pic, new.size) is not None:
+        size = new.size
     return f"{ref} {href} {size[0]}x{size[1]}, 찾은 방법: {how}"

@@ -39,7 +39,7 @@ def _deletable_16(pdir: Path) -> set[str]:
 
 
 def _apply_collection(doc, prj: Project, pdir: Path, color: str | None, notes: list[str], say, redraw_hw: bool = True,
-                      hit=None) -> tuple[str, ...]:
+                      hit=None, grow: bool = False) -> tuple[str, ...]:
     """수집 구성(collection.json)으로 2.1 HW 구성도를 다시 그리고(redraw_hw) 2.7.3·1.4·2.8 을 대조한다.
 
     2.7.1 데이터 집계 포인트 그림은 바꾸지 않는다(2026-11-18 사용자 결정). hit: 미리 정한 2.1 그림 자리.
@@ -58,7 +58,7 @@ def _apply_collection(doc, prj: Project, pdir: Path, color: str | None, notes: l
     if redraw_hw:
         say("HW 구성도를 다시 그리는 중")
         try:
-            notes.append("HW 구성도 그림을 다시 그렸습니다(" + apply_hw(doc, prj, col, color, heading=h["hw"], hit=hit) + ")")
+            notes.append("HW 구성도 그림을 다시 그렸습니다(" + apply_hw(doc, prj, col, color, heading=h["hw"], hit=hit, grow=grow) + ")")
             redrawn.append(h["hw"])
             notes.extend(renamed_notes(prj, col))       # 표기 통일(collection.json 의 renamed)로 바뀐 이름을 알린다
         except ValueError as e:
@@ -106,7 +106,7 @@ def _apply_collect_draft(doc, prj: Project, col: dict, pdir: Path, color, drawn_
     skip = groups_elsewhere(prj, col, lay, [ly for m, ly in drawn_lays if m["id"] != meta["id"]])
     say("데이터 집계 포인트 그림을 그리는 중")
     notes.append(f"데이터 집계 포인트 그림을 그렸습니다(양식 초안, '{meta['name']}' 도면, "
-                 + apply_collect(doc, prj, col, lay, pdir, color, hit=hit, drawing_id=meta["id"], skip=skip) + ")")
+                 + apply_collect(doc, prj, col, lay, pdir, color, hit=hit, drawing_id=meta["id"], skip=skip, grow=True) + ")")
     _, unplaced = collect_points(prj, col, lay)
     left = [group_label(prj, g) for g in unplaced if g["id"] not in skip]
     away = [group_label(prj, g) for g in unplaced if g["id"] in skip]
@@ -214,10 +214,14 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
                 notes.append(f"[확인 필요] '{meta['name']}' 도면의 설치 위치도를 넣지 못했습니다: '{heading(doc, "layout")}' 절에 "
                              f"{k + 1}번째 도면을 넣을 그림이 없습니다. 도면마다 그림 하나씩 쓰므로, 한글에서 2.3 절에 그림을 하나 더 넣은 뒤 다시 반영하십시오")
                 continue
-            notes.append(f"설치 위치도 그림을 다시 그렸습니다('{meta['name']}' 도면, " + apply_layout(doc, prj, lay, pdir, color, slot=k, hit=hit) + ")")
+            notes.append(f"설치 위치도 그림을 다시 그렸습니다('{meta['name']}' 도면, " + apply_layout(doc, prj, lay, pdir, color, slot=k, hit=hit, grow=draft) + ")")
             applied.append(key)
         notes = _without_layout_section(notes)
-    redrawn = _apply_collection(doc, prj, pdir, color, notes, say, redraw_hw="hw" in sel, hit=slots.get("hw"))
+    if "legend" in applied and not any(k.startswith("layout:") for k in applied):
+        # 범례만 다시 그리면 번호가 기준정보 순서로 바뀌어, 그대로 둔 설치 위치도 그림의 번호와 어긋날 수 있다(2026-11-23 상진 시험)
+        notes.append("[확인 필요] 범례 그림만 다시 그렸습니다. 설치 위치도 그림은 그대로이므로 범례의 번호가 설치 위치도의 번호와 "
+                     "같은지 확인하십시오(다르면 범례 창에서 번호 순서를 맞추거나, 도면에 설비를 놓아 설치 위치도도 다시 그립니다)")
+    redrawn = _apply_collection(doc, prj, pdir, color, notes, say, redraw_hw="hw" in sel, hit=slots.get("hw"), grow=draft)
     if redrawn:
         applied.append("hw")
         notes = _without_layout_section(notes, redrawn)

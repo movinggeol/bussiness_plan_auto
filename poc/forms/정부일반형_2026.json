@@ -1,7 +1,7 @@
 {
   "name": "정부일반형 2026",
   "headings": {
-    "plan_table": "데이터 집계 포인트"
+    "plan_table": ["데이터 집계표", "데이터 집계 포인트"]
   },
   "plan_columns": {
     "equipment": "",

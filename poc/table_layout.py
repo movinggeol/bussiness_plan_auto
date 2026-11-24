@@ -169,7 +169,7 @@ def _read_single(t: Table) -> Layout22:
             lay.price_col = col
         elif "금액" in name:
             lay.amount_col = col
-        elif name == "합계":
+        elif name in ("합계", "소요량"):          # 경기도형 공고 양식: "합계" 아래 "소요량 | 기존 활용 | 신규 도입"
             lay.total_cols["sum"] = col
         elif name.startswith("신규"):
             lay.total_cols["new"] = col
@@ -178,8 +178,9 @@ def _read_single(t: Table) -> Layout22:
         elif name:
             lay.process_cols[name] = col
             lay.process_paths[name] = " > ".join(" ".join(h.text.split()) for h in path[1:]) or " ".join(leaf.text.split())
-    if lay.price_col is None or lay.amount_col is None or not lay.process_cols or not ({"new", "sum"} & set(lay.total_cols)):
-        lay.problems.append("단가·금액·공정·신규(또는 합계) 열을 모두 찾지 못했습니다")
+    # 단가·금액 열은 없어도 된다(경기도형 유형1 공고 양식과 해성메탈 V4.1 의 2.2 는 수량만 적는다, 2026-11-23). 있으면 대조·반영한다
+    if not lay.process_cols or not ({"new", "sum"} & set(lay.total_cols)):
+        lay.problems.append("공정·신규(또는 합계) 열을 찾지 못했습니다")
         return lay
     end = next((c.row for c in cells if c.col == 0 and norm(c.text) == "계"), max(c.row + c.rowspan for c in cells))
     names = {c.row: c.text.strip() for c in cells if c.col == 0}

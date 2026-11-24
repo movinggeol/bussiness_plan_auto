@@ -946,11 +946,12 @@ async function main() {
     const rows = await evaluate(`[...document.querySelectorAll("#rvList li")].map((li) => { const c = li.querySelector("input");
       return [c.value, c.checked, c.disabled, li.textContent.includes("PDF 23쪽")]; })`);
     if (JSON.stringify(rows[0]) !== '["f1",true,false,true]' || !rows[1][2]) throw new Error("찾은 곳: " + JSON.stringify(rows));
-    // 도구 대조(check): 시험 자료는 4.3 표 차이(고를 수 있음)와 공급기업 표기 참고(고칠 수 없음) 두 묶음이다
-    await until("document.querySelectorAll('#rvCheck > li').length === 2", "도구 대조");
+    // 도구 대조(check): 시험 자료는 1.6 표의 설비명 표기 차이(표·범례의 명칭 통일, 2026-11-24), 4.3 표 차이(둘 다 고를 수 있음),
+    // 공급기업 표기 참고(고칠 수 없음) 세 묶음이다
+    await until("document.querySelectorAll('#rvCheck > li').length === 3", "도구 대조");
     const groups = await evaluate(`[...document.querySelectorAll("#rvCheck > li")].map((li) => { const c = li.querySelector("input");
       return [c.value, c.checked, c.disabled, li.querySelectorAll(".only").length > 0]; })`);
-    if (JSON.stringify(groups) !== '[["chk:tables",true,false,true],["chk:none",false,true,false]]')
+    if (JSON.stringify(groups) !== '[["chk:t16",true,false,true],["chk:tables",true,false,true],["chk:none",false,true,false]]')
       throw new Error("도구 대조: " + JSON.stringify(groups));
     if (!(await evaluate("document.getElementById('rvForm').textContent")).includes("양식: 제조AI특화 2026")) throw new Error("양식 판별 줄");
     await evaluate("document.getElementById('rvCheck').scrollIntoView(); 0");
