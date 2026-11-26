@@ -160,6 +160,10 @@ class TestChangePictures(unittest.TestCase):
                 self.assertLess(min(band.getdata()), 100)                             # 띠에 글자(어두운 점)가 있다
             notes = [c for _, _, _, c in doc.pictures() if c.startswith(CAPTURE_TAG)]
             self.assertIn("64p 4.3 H/W 구입비 · 수정 전", notes[0])
+            # 행을 쪽 경계에서 나누지 않는다: 양식 값("CELL")이면 한 행의 그림이 다음 쪽으로 밀려 다음 행의 글자와 함께
+            # 보였다(2026-11-26 사용자 지적, 한글 PDF 로 "TABLE"이면 행 단위로 넘어가는 것을 확인)
+            tbl = next(next(iter(doc.sections.values())).iter(HP + "tbl"))
+            self.assertEqual(tbl.get("pageBreak"), "TABLE")
 
     def test_caption_band(self):
         import io
@@ -324,7 +328,7 @@ class TestPulipText(unittest.TestCase):
         self.assertEqual(check_44(d, prj), [])
         t41 = d.table_after("4.1 총괄")
         self.assertEqual(t41.cell(5, 4).text.strip(), "1,500")              # N/W 구축비(D) 행
-        self.assertIn("381,000", t41.cell(t41.rows - 1, 4).text)            # 총사업비는 고정(4.2 할인으로 맞춤)
+        self.assertIn("381,000", t41.cell(t41.rows - 1, 4).text)            # 총사업비는 고정(S/W 개발비로 맞춤)
 
 
 if __name__ == "__main__":

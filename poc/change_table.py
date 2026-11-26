@@ -20,6 +20,7 @@ CAPTURE_DPI = 110
 LAYOUT_FIELDS = ("쪽 경계 나눔",)          # 내용 변경이 아니므로 대비표에 넣지 않는다
 TODO_TEXT = "(변경 사유: 나중에 작성)"
 BODY_ROW_HEIGHT = 6000                   # 최소 높이(내용에 따라 한글이 늘린다)
+PAGE_BREAK = "TABLE"                     # 표의 쪽 경계 처리: 행 단위로 다음 쪽에 넘긴다(한 행의 글자와 그림을 같은 쪽에)
 
 
 def _line_diff(before: str, after: str) -> tuple[list[str], list[str]]:
@@ -157,6 +158,9 @@ def build_change_table(template: str, out_path: str, changes, company: str, busi
         elif txt.startswith("○공급기업명"):
             set_para_text(p, f"○ 공급기업명 : {supplier}")
     t = Table(next(root.iter(HP + "tbl")))
+    # 쪽 경계에서 행을 나누지 않는다(한글 "셀 단위로 나눔", HWPX pageBreak="TABLE"). 양식 값("CELL")은 행 안에서 나뉘어
+    # 한 행의 글자는 앞 쪽에, 그 행의 그림은 다음 쪽에 실려 다음 행의 글자와 함께 보였다(2026-11-26 사용자 지적)
+    t.tbl.set("pageBreak", PAGE_BREAK)
     body_first = 1
     while t.rows - body_first > max(len(rows), 1):
         delete_row(t, t.rows - 1)
