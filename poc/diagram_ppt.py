@@ -348,12 +348,12 @@ def add_collect_slide(deck: Deck, prj: Project, col: dict, layout: dict, pdir: P
     집계 영역·상위 시스템·그룹 상자에는 다시 읽을 표시(box:<collect_layout.json 식별자>)를 붙인다."""
     import math
 
-    from collect_diagram import layout_collect, load_offsets
+    from collect_diagram import layout_collect, load_offsets, load_zones
     from hw_diagram import INK, UPPER_PIC_W, W, _tint, link_fill, link_pill, part_boxes
     from layout import render_layout
 
     new_hex, old_hex = project_colors(prj, color)
-    geo = layout_collect(prj, col, layout, pdir, load_offsets(pdir, did), color, skip)
+    geo = layout_collect(prj, col, layout, pdir, load_offsets(pdir, did), color, skip, load_zones(pdir, did))
     s = deck.slide(geo["w"], geo["h"], title)
     band, ox = geo["band"], geo.get("ox", 0)
     bx0, _, bx1, _ = geo["bounds"]
@@ -414,7 +414,7 @@ def export_pptx(project_dir: str | Path, out_path: str | Path, color: str | None
     남긴다. drawing_ids: 내보낼 도면(없으면 모두). 돌려주는 값: {"file": 경로, "slides": [슬라이드 이름], "export_id"}.
     내보낼 것이 없으면 ValueError.
     """
-    from collect_diagram import groups_elsewhere
+    from collect_diagram import groups_elsewhere, has_zones
     from collect_diagram import load_offsets as collect_offsets
     from collection import load_collection
     from hw_diagram import load_offsets as hw_offsets
@@ -449,7 +449,7 @@ def export_pptx(project_dir: str | Path, out_path: str | Path, color: str | None
     if legend_items(prj):
         add_legend_slide(deck, prj, color)
         names.append("범례")
-    if col.get("groups"):
+    if col.get("groups") or has_zones(pdir):        # 집계 원만 만든 고객사도 집계 슬라이드를 낸다(2026-11-26)
         for meta, lay in all_layouts:
             if drawing_ids is not None and meta["id"] not in drawing_ids:
                 continue
@@ -462,10 +462,11 @@ def export_pptx(project_dir: str | Path, out_path: str | Path, color: str | None
                                   groups_elsewhere(prj, col, lay, others), color)
             remember(s, key, {"offsets": collect_offsets(pdir, meta["id"])})
             names.append(f"2.7.1 데이터 집계 포인트: {meta['name']}")
-        tagged("hw")
-        s = add_hw_slide(deck, prj, col, color)
-        remember(s, "hw", {"offsets": hw_offsets(pdir)})
-        names.append("2.1 HW 구성도")
+        if col.get("groups"):
+            tagged("hw")
+            s = add_hw_slide(deck, prj, col, color)
+            remember(s, "hw", {"offsets": hw_offsets(pdir)})
+            names.append("2.1 HW 구성도")
         deck.tag_prefix = ""
     if not deck.slides:
         raise ValueError("내보낼 도면이 없습니다. 도면을 올리거나 설비를 등록하십시오.")

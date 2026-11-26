@@ -97,7 +97,7 @@ def _apply_collect_picture(doc, prj: Project, col: dict, pdir: Path, color, draw
     그림 위쪽에 글자로 모으고, 다른 도면에 놓인 그룹은 넣지 않고 알린다. 바뀐 알림 목록을 돌려준다.
     draft(양식 초안)면 그린 그대로 넣고 틀을 본문 너비로 키우고, 작성된 사업계획서면 기존 그림 틀 비율에 맞춰 넣는다
     (2026-11-25 사용자 요청으로 작성된 사업계획서에도 반영한다)."""
-    from collect_diagram import collect_points, groups_elsewhere
+    from collect_diagram import collect_points, groups_elsewhere, load_zones, zone_count
     from collection import group_label
     from diagrams import apply_collect
     if hit is None:
@@ -106,12 +106,15 @@ def _apply_collect_picture(doc, prj: Project, col: dict, pdir: Path, color, draw
     if not drawn_lays:
         notes.append("[확인 필요] 설비를 놓은 도면이 없어 데이터 집계 포인트 그림을 그리지 않았습니다")
         return notes
-    meta, lay = max(drawn_lays, key=lambda ml: len(collect_points(prj, col, ml[1])[0]))
+    # 집계 원을 만든 도면은 원의 수로, 아니면 수집 장치가 놓인 그룹 수로 고른다(같으면 원을 만든 도면)
+    meta, lay = max(drawn_lays, key=lambda ml: (zone_count(prj, pdir, ml[0]["id"], ml[1]), len(collect_points(prj, col, ml[1])[0])))
     skip = groups_elsewhere(prj, col, lay, [ly for m, ly in drawn_lays if m["id"] != meta["id"]])
     say("데이터 집계 포인트 그림을 그리는 중")
     notes.append(f"데이터 집계 포인트 그림을 그렸습니다({'양식 초안, ' if draft else ''}'{meta['name']}' 도면, "
                  + apply_collect(doc, prj, col, lay, pdir, color, hit=hit, drawing_id=meta["id"], skip=skip, grow=draft) + ")")
     _, unplaced = collect_points(prj, col, lay)
+    if load_zones(pdir, meta["id"]) is not None:    # 집계 원 도면: 수집 그룹은 그리지 않으므로 글자로 모은 그룹이 없다
+        unplaced = []
     left = [group_label(prj, g) for g in unplaced if g["id"] not in skip]
     away = [group_label(prj, g) for g in unplaced if g["id"] in skip]
     if left:
@@ -229,6 +232,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     "tables"를 반영하면 H/W 견적서(엑셀)에서 고칠 곳(equipment.quote_fixes)을 알림에 넣는다.
     색이 잘못됐거나 마스터가 없으면 ValueError.
     """
+    from collect_diagram import has_zones
     from collection import load_collection
     from layout import apply_layout, check_layout
     from equipment import quote_fixes
@@ -251,7 +255,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     budget_before = budget_summary(doc)
     lays = layouts(pdir)                            # 모든 도면(도면 순서). 수량은 합쳐서 비교하고 그림은 도면마다 하나씩 넣는다
     col = load_collection(pdir)
-    sel = set(item_keys(lays, col, doc)) if only is None else set(only)
+    sel = set(item_keys(lays, col, doc, pdir)) if only is None else set(only)
     if no_layout:
         sel = {k for k in sel if not k.startswith("layout:")}
     if no_collect:
@@ -289,7 +293,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
         notes.append(f"[확인 필요] 범례 그림 자리가 없어 범례를 넣지 못했습니다. 한글에서 '{heading(doc, "layout")}' 절의 설치 위치도 "
                      "아래에 그림을 하나 넣은 뒤 다시 반영하십시오")
     if draft:
-        keep_pic = "" if col.get("groups") and "collect" in sel else f" '{heading(doc, 'collect')}' 그림도 바꾸지 않았습니다"
+        keep_pic = "" if (col.get("groups") or has_zones(pdir)) and "collect" in sel else f" '{heading(doc, 'collect')}' 그림도 바꾸지 않았습니다"
         notes.append(f"[확인 필요] 양식 초안: 수집 표('{heading(doc, 'plan_table')}' 등)의 예시 행은 바꾸지 않았습니다.{keep_pic}")
     if "tables" in parts:                           # 4.3 을 고쳤으면 H/W 견적서(엑셀)에서 고칠 곳도 알린다(엑셀은 고치지 않는다)
         notes += [f"[확인 필요] HW 견적서(엑셀): {m}" for m in quote_fixes(pdir, prj)]
@@ -322,7 +326,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     if redrawn:
         applied.append("hw")
         notes = _without_layout_section(notes, redrawn)
-    if "collect" in sel and col.get("groups"):   # 데이터 집계 포인트: 작성된 사업계획서에도 그린다(2026-11-25 사용자 요청)
+    if "collect" in sel and (col.get("groups") or has_zones(pdir)):   # 데이터 집계 포인트: 작성된 사업계획서에도 그린다(2026-11-25, 집계 원 2026-11-26)
         notes = _apply_collect_picture(doc, prj, col, pdir, color, drawn_lays, slots.get("collect"), notes, applied, say, draft)
     if "standard" in sel:                         # 표준연계 그림: 작성된 사업계획서에도 그린다(2026-11-25 사용자 요청)
         notes = _apply_standard_picture(doc, prj, col, color, slots.get("standard"), notes, applied, say, draft)

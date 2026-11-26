@@ -42,19 +42,22 @@ def drawn(pdir: Path, lay: dict) -> bool:
     return bool(lay.get("items")) and bool(lay.get("drawing")) and (Path(pdir) / lay["drawing"]).exists()
 
 
-def item_keys(lays: list[tuple[dict, dict]], col: dict, doc=None) -> list[str]:
+def item_keys(lays: list[tuple[dict, dict]], col: dict, doc=None, pdir=None) -> list[str]:
     """반영 항목 키(표시 순서): 표, 1.6 표, 범례, 도면별 2.3, 수집 구성이 있으면 2.1 과 데이터 집계 포인트 그림(collect),
     OPC-UA 표준연계 그룹이 있으면 표준연계 그림(standard, docs/collection.md 6.1).
     doc 이 작성 전 공고 양식(draft.is_blank_form)이면 맨 앞에 양식 초안(draft)을 둔다.
     데이터 집계 포인트·표준연계 그림은 2026-11-25 사용자 요청으로 작성된 사업계획서에도 반영한다(전에는 양식 초안에서만 그렸다.
-    사용자가 데이터 집계 포인트 탭과 수집 구성에서 작업한 것이 반영되지 않았다, docs/collect_point_plan.md)."""
+    사용자가 데이터 집계 포인트 탭과 수집 구성에서 작업한 것이 반영되지 않았다, docs/collect_point_plan.md).
+    수집 그룹이 없어도 도면에 집계 원을 만들었으면(pdir, collect_diagram.has_zones) 데이터 집계 포인트를 넣는다(2026-11-26)."""
+    from collect_diagram import has_zones
     from draft import DRAFT_KEY, is_blank_form
     from standard_diagram import standard_groups
     blank = doc is not None and is_blank_form(doc)
     head = [DRAFT_KEY] if blank else []
     groups = bool(col.get("groups"))
-    return (head + ["tables", "t16", "legend", *[f"layout:{m['id']}" for m, _ in lays]] + (["hw", "collect"] if groups else [])
-            + (["standard"] if standard_groups(col) else []))
+    collect = groups or (pdir is not None and has_zones(pdir))
+    return (head + ["tables", "t16", "legend", *[f"layout:{m['id']}" for m, _ in lays]] + (["hw"] if groups else [])
+            + (["collect"] if collect else []) + (["standard"] if standard_groups(col) else []))
 
 
 def picture_slots(doc, prj: Project, pdir: Path, lays: list[tuple[dict, dict]], col: dict) -> dict[str, tuple | None]:
@@ -74,10 +77,12 @@ def picture_slots(doc, prj: Project, pdir: Path, lays: list[tuple[dict, dict]], 
         out[f"layout:{meta['id']}"] = hit
         if hit:
             used.add(hit[2])
-    if col.get("groups"):
-        out["hw"] = doc.slot_picture(HW_TAG, headings(col, doc)["hw"], 0, exclude=used)
-        if out["hw"]:
-            used.add(out["hw"][2])
+    from collect_diagram import has_zones
+    if col.get("groups") or has_zones(pdir):
+        if col.get("groups"):
+            out["hw"] = doc.slot_picture(HW_TAG, headings(col, doc)["hw"], 0, exclude=used)
+            if out["hw"]:
+                used.add(out["hw"][2])
         from diagrams import COLLECT_TAG, STANDARD_TAG
         from standard_diagram import standard_groups
         out["collect"] = doc.slot_picture(COLLECT_TAG, headings(col, doc)["collect"], 0, exclude=used)
@@ -163,7 +168,7 @@ def plan(pdir: Path, doc_path: str | Path, key: str, check: bool = True) -> dict
     slots = picture_slots(doc, prj, pdir, lays, col)
     gone = absent(doc)
     names = {f"layout:{m['id']}": m["name"] for m, _ in lays}
-    keys = item_keys(lays, col, doc)
+    keys = item_keys(lays, col, doc, pdir)
     items = []
     for k in [*keys, *([] if "hw" in keys else ["hw"])]:
         label = LABELS.get(k) or f"2.3 설치 위치도: {names[k]}"

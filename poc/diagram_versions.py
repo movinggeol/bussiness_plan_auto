@@ -54,7 +54,7 @@ def _folder(pdir, key: str) -> Path:
 
 def current_state(pdir, key: str) -> dict:
     """그림의 지금 자료 {파일 이름: JSON 값}. 파일이 없으면 그 값은 None."""
-    from collect_diagram import load_offsets
+    from collect_diagram import load_offsets, load_zones
     from workspace import find_drawing
     pdir = Path(pdir)
     kind, did = _check_key(pdir, key)
@@ -63,7 +63,8 @@ def current_state(pdir, key: str) -> dict:
         p = pdir / rel
         return {"layout": json.loads(p.read_text(encoding="utf-8")) if p.exists() else None}
     if kind == "collect":
-        return {"collect": {"boxes": load_offsets(pdir, did)}}
+        zones = load_zones(pdir, did)                  # 집계 원은 만든 도면만 적는다(그 전 버전과 같은 상태로 보이게)
+        return {"collect": {"boxes": load_offsets(pdir, did), **({"zones": zones} if zones is not None else {})}}
     out = {}
     for name in ("hw_layout.json", "collection.json"):
         p = pdir / name
@@ -72,7 +73,7 @@ def current_state(pdir, key: str) -> dict:
 
 
 def _write_state(pdir, key: str, state: dict) -> None:
-    from collect_diagram import save_offsets
+    from collect_diagram import save_offsets, save_zones
     from workspace import find_drawing
     pdir = Path(pdir)
     kind, did = _check_key(pdir, key)
@@ -81,7 +82,10 @@ def _write_state(pdir, key: str, state: dict) -> None:
             atomic_write(pdir / find_drawing(pdir, did)["layout"], json.dumps(state["layout"], ensure_ascii=False, indent=2))
         return
     if kind == "collect":
-        save_offsets(pdir, did, (state.get("collect") or {}).get("boxes") or {})
+        c = state.get("collect") or {}
+        save_offsets(pdir, did, c.get("boxes") or {})
+        if "zones" in c:                              # 집계 원(2026-11-26). 그 전 버전에는 없으므로 지금 값을 둔다
+            save_zones(pdir, did, c["zones"])
         return
     for name in ("hw_layout.json", "collection.json"):
         p = pdir / name

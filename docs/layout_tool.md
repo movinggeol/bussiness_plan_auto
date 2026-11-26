@@ -157,6 +157,10 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 끄는 동안 표시가 바로 따라오고(지시선 방식이면 지시선·위치점도 함께) 놓으면 곧바로 새 자리에 그린다. 집계 영역·선은 저장 뒤 서버가 다시 그린다(같은 날 사용자 요청: 설치 위치도처럼 자연스럽고 빠르게).
 경계선(점선)은 그림 영역과 설비 표시를 모두 감싸며, 설비를 그림 밖으로 끌면 끄는 동안 그만큼 넓어진다(서버의 `canvas_bounds`와 같은 규칙, 여백 8u). 설치 위치도 탭과 같은 배치(`layout.json`)를 고치므로 두 탭에 함께 보이고, 실행 취소도 된다.
 탭을 누르면 배치를 먼저 저장하고, 왼쪽에서 다른 도면을 누르면 그 도면의 같은 탭을 보인다. 이전 판의 `items[].group`, `system` 요소, `only`는 지금처럼 읽을 때 지운다.
+집계 원(2026-11-26 사용자 요청: 원 만드는 방식이 너무 복잡하다, [collect_point_plan.md](collect_point_plan.md) 8장): 설비를 누르거나 빈 곳에서
+범위를 끌어 고르고 작은 도구줄의 "원 만들기"를 누른 뒤 연결할 상위 시스템을 고른다. 원을 누르면 고르고, 그때 설비를 누르면 그 원에 넣거나 뺀다.
+도구줄은 "연결: …", "크기 자동", "원 삭제"이고, 테두리의 점을 끌어 크기를 바꾼다. 신규·기존과 유선·무선은 고르지 않는다(색은 든 설비로 정한다).
+설비를 눌러도 끌지 않았으면 옮기지 않는다. 오른쪽 설비 목록의 "원 밖 n대"는 아직 원에 들지 않은 대수다.
 
 ## 4. 동작 규칙
 
@@ -777,7 +781,7 @@ backup/
 | POST | `/api/legend` | `{numbering, in_legend, legend}` | 범례 설정 저장(`master_edit.set_legend`) |
 | POST | `/api/legend/preview` | 같은 값 | 저장하지 않은 설정의 범례 미리 보기(PNG) |
 | | `/api/hw`, `/api/hw/layout`, `/api/hw/render`, `/api/collection/edit` | | HW 구성도 작업판(구성·위치 다듬기 모드, [collection.md](collection.md) 3장·8장) |
-| | `/api/collect`, `/api/collect/layout` | | 데이터 집계 포인트 탭(지금 도면, [collect_point_plan.md](collect_point_plan.md) 7.5) |
+| | `/api/collect`, `/api/collect/layout`, `/api/collect/zones` | | 데이터 집계 포인트 탭(지금 도면, [collect_point_plan.md](collect_point_plan.md) 7.5, 집계 원 8.4) |
 | | `/api/workspace`, `/api/select`, `/api/companies…`, `/api/drawings…`, `/api/plans…` | | 업체·도면·사업계획서 관리. [workspace.md](workspace.md) 6장 |
 
 설비 값: `name, group, subgroup, model, unit_price, maker, spec, qty_new, qty_existing`. 올리는 파일은 500MB 이하다(`MAX_UPLOAD`. 사업계획서는 50MB 안팎이 많지만 그림이 많은 `.hwp`는 200MB를 넘는다). 한도는 `/api/state`의 `max_upload`로 화면에 알리고, 화면은 보내기 전에 크기를 확인해 "파일이 너무 큽니다(…MB). 500MB 이하만 올릴 수 있습니다."를 보인다. 서버는 한도를 넘는 요청의 본문을 읽지 않고 413을 돌려주므로, 화면이 확인하지 않으면 끊긴 연결로만 보인다.
@@ -963,7 +967,7 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | `hw_parts_separate` | HW 구성도: 사진 손잡이를 한 번 누르면 상자, 두 번 누르면 사진만 골라 옮기고 상자는 그대로. 집계 선 표기 띠를 끌어 옮긴다. 상위 시스템 상자를 두 번 누르면 이름·사진 창이 열리고, 이름을 바꿔도 올린 사진이 따라간다 |
 | `hw_board_drag_undo_auto` | [collection.md](collection.md) 10장. 구성도가 작업판의 가로·세로 가운데에 있고 확대하면 잘리지 않음(4.5) |
 | `collect_tab_moves_equipment` | 데이터 집계 포인트 탭에서 설비 손잡이를 끌면 설치 위치도 배치가 바뀌어 저장되고 손잡이가 새 자리에 오며, 실행 취소로 되돌아온다. 카드 방식이면 카드·설치 지점·지시선 손잡이가 있고 카드만 옮길 수 있다 |
-| `collect_tab_area_pick` | HW 구성도·집계 포인트 작업판의 좁은 설비 목록, 집계 포인트 탭에서 설비를 누르면 도구줄이 뜨고 "어느 영역에도 넣지 않음"을 고르면 `items[].area` 가 저장되며 실행 취소로 되돌아온다. 통신 표기를 누르면 고르기 창 |
+| `collect_tab_zone_circle` | HW 구성도·집계 포인트 작업판의 좁은 설비 목록, 집계 포인트 탭에서 설비 둘을 눌러 고르고 "원 만들기"·연결(Edge PC)로 원을 만들면 배치 `items[].area`(`@z1`)와 원 목록(`zones`)이 저장된다. 테두리 점으로 크기, 연결 빼기, 실행 취소 세 번으로 자동 영역까지 되돌아온다. 통신 표기를 누르면 고르기 창(2026-11-26, 전의 `collect_tab_area_pick`) |
 | `collection_dialog_highlight` | 데이터 수집 구성 창에서 그룹의 대상 설비를 고치면 미리 보기에 강조가 생기고 "그룹 반영" 뒤 없어진다 |
 | `collect_tab_drag_undo_render` | 데이터 집계 포인트 탭 전환(도구·작업판·탭 표시), 영역 손잡이 끌기 저장, 실행 취소, 두 그림 생성, HW 구성도에서 탭 숨김([collect_point_plan.md](collect_point_plan.md) 7.6) |
 | `quote_upload_rebuild` | 화면에서 등록한 새 고객사에 견적서를 올리면 표지 시트를 건너뛰고 본견적 시트가 목록에 나오고, 바뀔 내용(추가 2건)을 본 뒤 적용하면 설비 2개가 생긴다. 미리 보기에서는 기준정보가 바뀌지 않는다. 같은 이름을 다시 올리면 바꿔 쓸지 묻고, 바뀐 것이 없으면 적용할 수 없다(4.14) |

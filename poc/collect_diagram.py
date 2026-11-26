@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -59,16 +60,98 @@ def load_offsets(pdir, drawing_id: str | None) -> dict:
             if isinstance(v, dict) and all(isinstance(v.get(a), (int, float)) for a in ("dx", "dy"))}
 
 
-def save_offsets(pdir, drawing_id: str, offsets: dict) -> None:
-    """도면 하나의 위치 조정을 통째로 바꾼다(0 인 값은 남기지 않는다). 다른 도면의 값은 그대로 둔다."""
+def _write_drawing(pdir, drawing_id: str, key: str, value) -> None:
+    """도면 하나의 값(boxes 또는 zones)만 바꾼다. 비었으면(None, 빈 boxes) 그 값을 지우고, 다른 값과 다른 도면은 그대로 둔다."""
     data = _read(pdir)
     drawings = data.get("drawings") if isinstance(data.get("drawings"), dict) else {}
-    clean = {k: {"dx": round(v["dx"]), "dy": round(v["dy"])} for k, v in offsets.items() if round(v["dx"]) or round(v["dy"])}
-    if clean:
-        drawings[drawing_id] = {"boxes": clean}
+    entry = drawings.get(drawing_id) if isinstance(drawings.get(drawing_id), dict) else {}
+    if value is None or (key == "boxes" and not value):
+        entry.pop(key, None)
+    else:
+        entry[key] = value
+    if entry:
+        drawings[drawing_id] = entry
     else:
         drawings.pop(drawing_id, None)
     atomic_write(Path(pdir) / COLLECT_LAYOUT_FILE, json.dumps({"drawings": drawings}, ensure_ascii=False, indent=2))
+
+
+def save_offsets(pdir, drawing_id: str, offsets: dict) -> None:
+    """도면 하나의 위치 조정을 통째로 바꾼다(0 인 값은 남기지 않는다). 집계 원(zones)과 다른 도면의 값은 그대로 둔다."""
+    clean = {k: {"dx": round(v["dx"]), "dy": round(v["dy"])} for k, v in offsets.items() if round(v["dx"]) or round(v["dy"])}
+    _write_drawing(pdir, drawing_id, "boxes", clean)
+
+
+# ---------- 집계 원(직접 만든 집계 영역, 2026-11-26 사용자 요청) ----------
+# 도면에서 설비를 눌러 고르고 "원 만들기"로 그 설비를 모두 감싸는 원을 만든 뒤 연결할 상위 시스템을 고른다. 크기는 끌어 바꾼다.
+# 신규·기존과 유선·무선은 고르지 않는다(색은 든 설비의 구분으로 정한다). 수집 그룹(collection.json)과 따로 두며 2.1 에는 쓰지 않는다.
+# - 원 목록: collect_layout.json 의 drawings[도면 id].zones = [{"id": "z1", "to": "Edge PC", "rx"?: 250, "ry"?: 180}]
+#   to: 연결할 상위 시스템(collection.json 의 upper 이름, "" 이면 잇지 않음). rx·ry: 사람이 정한 반지름(그림 너비 2400 기준, 없으면 자동).
+# - 든 설비: 설치 위치도 배치 items[].area = "@z1". 설비를 지우거나 옮겨도 표시를 따라간다.
+# - zones 가 있으면(빈 목록 포함) 그 도면은 이 원만 그린다(수집 그룹에서 거리로 고르는 자동 영역, 도면에 없는 그룹 글자는 그리지 않는다).
+#   처음 원을 만들 때 화면이 지금의 자동 영역을 원 목록으로 옮겨 그림이 그대로 이어지게 한다(geometry_for_screen 의 auto_zones).
+ZONE_MARK = "@"
+ZONE_ID = re.compile(r"^z\d{1,4}$")
+ZONES_MAX = 60
+ZONE_R = (20, 6000)                 # 사람이 정한 반지름의 범위(그림 너비 2400 기준)
+
+
+def load_zones(pdir, drawing_id: str | None) -> list[dict] | None:
+    """도면 하나의 집계 원 목록. 만든 적이 없으면 None(수집 그룹의 자동 영역을 그린다)."""
+    entry = ((_read(pdir).get("drawings") or {}).get(drawing_id or "") or {})
+    zones = entry.get("zones") if isinstance(entry, dict) else None
+    if not isinstance(zones, list):
+        return None
+    try:
+        return check_zones(zones)
+    except ValueError:
+        return None
+
+
+def check_zones(zones) -> list[dict]:
+    """집계 원 목록을 검사해 깨끗한 값으로 돌려준다. 틀리면 ValueError(화면에 보일 문장)."""
+    if not isinstance(zones, list) or len(zones) > ZONES_MAX:
+        raise ValueError(f"집계 원 목록이 올바르지 않습니다(최대 {ZONES_MAX}개).")
+    out, seen = [], set()
+    for z in zones:
+        if not isinstance(z, dict) or not isinstance(z.get("id"), str) or not ZONE_ID.match(z["id"]) or z["id"] in seen:
+            raise ValueError("집계 원의 식별자가 올바르지 않습니다.")
+        to = z.get("to", "")
+        if not isinstance(to, str) or len(to) > 60:
+            raise ValueError("집계 원의 연결 대상이 올바르지 않습니다.")
+        seen.add(z["id"])
+        c = {"id": z["id"], "to": to}
+        for k in ("rx", "ry"):
+            v = z.get(k)
+            if v is None:
+                continue
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not ZONE_R[0] <= v <= ZONE_R[1]:
+                raise ValueError("집계 원의 크기가 올바르지 않습니다.")
+            c[k] = round(v)
+        out.append(c)
+    return out
+
+
+def save_zones(pdir, drawing_id: str, zones: list[dict] | None) -> None:
+    """도면 하나의 집계 원 목록을 통째로 바꾼다. None 이면 지워 수집 그룹의 자동 영역으로 돌아간다."""
+    _write_drawing(pdir, drawing_id, "zones", None if zones is None else check_zones(zones))
+
+
+def zone_count(prj: Project, pdir, drawing_id: str, layout: dict) -> int:
+    """그 도면에 그려지는 집계 원의 수(든 설비가 범례에 있는 원). 원을 만든 적이 없으면 0."""
+    from legend import legend_items
+    zones = load_zones(pdir, drawing_id)
+    if not zones:
+        return 0
+    visible = {e.id for e in legend_items(prj)}
+    marks = {it.get("area") for it in layout.get("items", []) if it.get("eq") in visible}
+    return sum(ZONE_MARK + z["id"] in marks for z in zones)
+
+
+def has_zones(pdir) -> bool:
+    """어느 도면이든 집계 원을 하나라도 만들었는가(문서 반영 항목에 데이터 집계 포인트를 넣는다)."""
+    drawings = _read(pdir).get("drawings") or {}
+    return any(isinstance(e, dict) and isinstance(e.get("zones"), list) and e["zones"] for e in drawings.values())
 
 
 # ---------- 그룹과 도면 위 설비 표시 ----------
@@ -225,10 +308,64 @@ def build_areas(prj: Project, col: dict, layout: dict, members: dict, office: di
         offs = sorted(set(u["office"]))
         new = any(g["kind"] == "new" for g in gs) or any((resolve(prj, e).new_total if resolve(prj, e) else 0) for e in offs)
         areas.append({"key": "area:" + "+".join(sorted(u["groups"]) + [f"o.{e}" for e in offs]), "groups": sorted(u["groups"]),
-                      "office": offs, "box": u["box"], "kind": "new" if new else "existing",
+                      "office": offs, "box": u["box"], "kind": "new" if new else "existing", "idx": sorted(set(u["idx"])),
                       "bus": any(not g["manual"] for g in gs), "net": any(g["manual"] for g in gs) or bool(offs),
                       "wireless": any(not g["manual"] and g["link"] == "무선" for g in gs)})
     return areas
+
+
+def zone_areas(prj: Project, layout: dict, zones: list[dict], card: float) -> list[dict]:
+    """집계 원(도면 좌표): 원마다 든 설비 표시(items[].area == "@<id>")의 설치 지점을 감싼다. 든 설비가 없는 원은 그리지 않는다.
+    색은 든 설비에 신규가 하나라도 있으면 신규다. 맞닿아도 합치지 않는다(사람이 정한 묶음)."""
+    from legend import legend_items
+    visible = {e.id for e in legend_items(prj)}
+    items = layout.get("items", [])
+    names = {e.id: e.name for e in prj.equipment}
+    areas = []
+    for n, z in enumerate(zones, 1):
+        idx = [i for i, it in enumerate(items) if it.get("area") == ZONE_MARK + z["id"] and it.get("eq") in visible]
+        if not idx:
+            continue
+        bs = [_item_box(layout, items[i], card) for i in idx]
+        eqs = list(dict.fromkeys(names.get(items[i]["eq"], items[i]["eq"]) for i in idx))
+        areas.append({"key": f"area:{ZONE_MARK}{z['id']}", "zone": z["id"], "to": z.get("to", ""), "groups": [], "office": [],
+                      "idx": idx, "box": (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)),
+                      "kind": "new" if any(items[i].get("kind") == "new" for i in idx) else "existing",
+                      "size": (z.get("rx"), z.get("ry")),
+                      "label": f"집계 원 {n}: " + ", ".join(eqs) + (f" → {z['to']}" if z.get("to") else "")})
+    return areas
+
+
+def _upper_index(col: dict, name: str) -> int | None:
+    """연결 대상 이름의 상위 시스템 순번(띄어쓰기 무시). 없으면 None."""
+    key = re.sub(r"\s+", "", name or "")
+    for i, u in enumerate(col.get("upper") or []):
+        if re.sub(r"\s+", "", u) == key:
+            return i
+    return None
+
+
+def auto_zones(prj: Project, col: dict, areas: list[dict]) -> list[dict]:
+    """지금 그리는 자동 영역(build_areas, 수집 그룹에서 거리로 고른 것)을 집계 원 목록으로 옮긴 값: [{"id", "to", "items": [표시 번호], "key"}].
+    처음 원을 만들 때 화면이 이 값으로 시작해 그림이 그대로 이어진다. 연결은 집계 선 영역이면 마지막 상위 시스템,
+    사무실 선만 있는 영역이면 사무실 선이 나가는 상위 시스템(office_source)이다."""
+    names = list(col.get("upper") or [])
+    src_name = ""
+    if names:                                          # office_source 와 같은 기준(사진이 있는 망 장비, 없으면 두 번째)
+        k = next((i for i, u in enumerate(names) if _any_nw(prj, col, u)), 1 if len(names) > 1 else 0)
+        src_name = names[k]
+    out = []
+    for n, a in enumerate(areas, 1):
+        to = (names[-1] if a["bus"] else src_name) if names else ""
+        out.append({"id": f"z{n}", "to": to or "", "items": a["idx"], "key": a["key"]})   # key: 화면이 누른 영역을 이 원으로 안다
+    return out
+
+
+def _any_nw(prj: Project, col: dict, ref: str) -> bool:
+    """office_source 와 같은 기준: 사진이 있는 망 장비(기준정보 N/W 항목)인가."""
+    from hw_diagram import _any, _pic
+    e = _any(prj, ref)
+    return e is not None and e.cost_type == "NW" and _pic(prj, col, ref) is not None
 
 
 def area_label(prj: Project, col: dict, area: dict) -> str:
@@ -245,8 +382,9 @@ def area_label(prj: Project, col: dict, area: dict) -> str:
 
 # ---------- 자동 배치와 위치 조정 ----------
 def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: dict | None = None,
-                   color: str | None = None, skip=()) -> dict:
+                   color: str | None = None, skip=(), zones: list[dict] | None = None) -> dict:
     """상자와 선의 좌표(너비 W 단위). skip: 그리지 않을 그룹(다른 도면에 놓인 그룹, groups_elsewhere).
+    zones: 그 도면의 집계 원 목록(load_zones). 있으면 원만 그리고 원마다 고른 상위 시스템으로 선을 잇는다(_zone_lines).
 
     돌려주는 값: {"w", "h", "band": 위쪽 띠 높이, "f": 도면 좌표 -> 그림 좌표 배율, "bounds": 그림 영역(도면 좌표), "view": 그리는 배치,
                  "areas": [영역(그림 좌표의 cx, cy, rx, ry 포함)], "uppers", "notes", "handles": [옮길 수 있는 상자],
@@ -261,10 +399,16 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
     f = W / max(1, bx1 - bx0)
     base_h = max(1, round((by1 - by0) * f))
     card = card_size(lay, size[0])
-    members, unplaced, office = assign(prj, col, lay)
-    skipped = [g["id"] for g in unplaced if g["id"] in set(skip)]
-    unplaced = [g for g in unplaced if g["id"] not in set(skip)]
-    areas = build_areas(prj, col, lay, members, office, card)
+    direct = zones is not None
+    if direct:                                         # 집계 원: 사람이 고른 설비와 연결만 쓴다
+        unplaced, skipped, auto = [], [], None
+        areas = zone_areas(prj, lay, zones, card)
+    else:
+        members, unplaced, office = assign(prj, col, lay)
+        skipped = [g["id"] for g in unplaced if g["id"] in set(skip)]
+        unplaced = [g for g in unplaced if g["id"] not in set(skip)]
+        areas = build_areas(prj, col, lay, members, office, card)
+        auto = auto_zones(prj, col, areas)
 
     # 위쪽 띠: 상위 시스템 묶음, 집계 선, (도면에 놓지 않은 그룹 줄)
     uppers = upper_boxes(prj, col, W / 2, M + 10)
@@ -297,7 +441,11 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
         a["cx"], a["cy"] = at((x0 + x1) / 2, (y0 + y1) / 2)
         a["rx"] = ((x1 - x0) / 2 * AREA_GROW + pad) * f
         a["ry"] = ((y1 - y0) / 2 * AREA_GROW + pad) * f
-        a["label"] = area_label(prj, col, a)
+        if direct:                                     # 사람이 정한 크기(끌어 바꾼 반지름)
+            srx, sry = a["size"]
+            a["rx"], a["ry"] = srx or a["rx"], sry or a["ry"]
+        else:
+            a["label"] = area_label(prj, col, a)
 
     # 위치 조정
     offsets = offsets or {}
@@ -342,8 +490,8 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
     for a, b in zip(uppers, uppers[1:]):
         lines.append({"pts": [bc(a, "bottom"), bc(b, "top")], "color": SUB, "dash": False})
     if not uppers:
-        return _geo(W, band + base_h, band, f, [bx0, by0, bx1, by1], lay, areas, uppers, notes, handles, lines, labels, unused,
-                    unplaced, skipped)
+        return {**_geo(W, band + base_h, band, f, [bx0, by0, bx1, by1], lay, areas, uppers, notes, handles, lines, labels, unused,
+                       unplaced, skipped), "direct": direct, "auto_zones": auto}
     ex, ey = bc(uppers[-1], "bottom")
     bus_y = ey + 60
     net_y = bus_y + 36
@@ -355,6 +503,11 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
             k = math.sqrt(max(0.0, 1 - dx * dx))
             return (x, t["cy"] - t["ry"] * k) if t["cy"] > line_y else (x, t["cy"] + t["ry"] * k)
         return (t["x"] + t["w"] / 2 + dx * t["w"] / 2, t["y"])
+
+    if direct:
+        _zone_lines(col, areas, uppers, bus_y, net_y, attach, kc, lines, labels)
+        return {**_geo(W, band + base_h, band, f, [bx0, by0, bx1, by1], lay, areas, uppers, notes, handles, lines, labels, unused,
+                       unplaced, skipped), "direct": direct, "auto_zones": auto}
 
     # 선이 닿는 대상: tone 은 신규·기존 색 구분
     targets = [{"kind": "area", "tone": a["kind"], "cx": a["cx"], "cy": a["cy"], "rx": a["rx"], "ry": a["ry"],
@@ -390,8 +543,53 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
             lines.append({"pts": [(p[0], net_y), p], "color": NET, "dash": True, "dot": (p[0], net_y)})
         if col.get("office_link"):
             labels.append({"id": "link:office", "x": (sx + xr) / 2, "y": sy, "text": col["office_link"], "color": NET, "boxed": True})
-    return _geo(W, band + base_h, band, f, [bx0, by0, bx1, by1], lay, areas, uppers, notes, handles, lines, labels, unused,
-                unplaced, skipped)
+    return {**_geo(W, band + base_h, band, f, [bx0, by0, bx1, by1], lay, areas, uppers, notes, handles, lines, labels, unused,
+                   unplaced, skipped), "direct": direct, "auto_zones": auto}
+
+
+def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, net_y: float, attach, kc, lines: list, labels: list) -> None:
+    """집계 원의 선: 원마다 고른 상위 시스템으로 잇는다(Figma 데이터 집계포인트 양식처럼 원에서 점선으로 올라가 선에 닿는다).
+    - 마지막 상위 시스템(집계 서버)으로 잇는 원: 그 아래 집계 선(upper_link 표기, 상위 시스템 쪽 화살촉, 원의 신규·기존 색)
+    - 그 밖의 상위 시스템으로 잇는 원: 그 상자 오른쪽에서 나와 내려오는 선(office_link 표기, 사무실 선 색). 대상마다 높이를 달리한다
+    - 상위 시스템 목록에 없는 이름이면 마지막 상위 시스템으로 본다. 연결 대상이 "" 이면 잇지 않는다."""
+    last = len(uppers) - 1
+    by_t: dict[int, list[dict]] = {}
+    for a in areas:
+        if not a.get("to"):
+            continue
+        t = _upper_index(col, a["to"])
+        by_t.setdefault(last if t is None or t > last else t, []).append(a)
+    ex, ey = uppers[last]["x"] + uppers[last]["w"] / 2, uppers[last]["y"] + uppers[last]["h"]
+    targets = [{"kind": "area", "tone": a["kind"], "cx": a["cx"], "cy": a["cy"], "rx": a["rx"], "ry": a["ry"]} for a in by_t.get(last, [])]
+    if targets:
+        trunk = kc("new" if any(t["tone"] == "new" for t in targets) else "existing")
+        pts = []
+        for t in targets:
+            p = attach(t, bus_y)
+            pts.append(p)
+            lines.append({"pts": [(p[0], bus_y), p], "color": kc(t["tone"]), "dash": True, "dot": (p[0], bus_y)})
+        xs = [p[0] for p in pts] + [ex]
+        lines.append({"pts": [(ex, ey), (ex, bus_y)], "color": trunk, "dash": True, "arrow": "start"})
+        lines.append({"pts": [(min(xs), bus_y), (max(xs), bus_y)], "color": trunk, "dash": True})
+        if col.get("upper_link"):
+            labels.append({"id": "link:upper", "x": ex + 18, "y": bus_y, "text": col["upper_link"], "color": NET, "boxed": True,
+                           "align": "left"})
+    for k, t in enumerate(sorted(i for i in by_t if i != last)):
+        src = uppers[t]
+        sx, sy = src["x"] + src["w"], src["y"] + src["h"] / 2
+        level = net_y + 40 * k
+        tg = [{"kind": "area", "cx": a["cx"], "cy": a["cy"], "rx": a["rx"], "ry": a["ry"]} for a in by_t[t]]
+        pts = [attach(x, level) for x in tg]
+        xr = max([p[0] for p in pts] + [sx + 120 + 40 * k])
+        lines.append({"pts": [(sx, sy), (xr, sy), (xr, level)], "color": NET, "dash": True})
+        lines.append({"pts": [(min(p[0] for p in pts), level), (xr, level)], "color": NET, "dash": True})
+        for p in pts:
+            lines.append({"pts": [(p[0], level), p], "color": NET, "dash": True, "dot": (p[0], level)})
+        if col.get("office_link"):
+            lb = {"x": (sx + xr) / 2, "y": sy, "text": col["office_link"], "color": NET, "boxed": True}
+            if k == 0:
+                lb["id"] = "link:office"
+            labels.append(lb)
 
 
 def _geo(w, h, band, f, bounds, view, areas, uppers, notes, handles, lines, labels, unused, unplaced, skipped) -> dict:
@@ -482,7 +680,8 @@ def render(prj: Project, col: dict, layout: dict, project_dir, color: str | None
     draw_items 가 거짓이면 설비 표시를 빼고 그린다(화면 작업판: 설비는 화면이 그린다)."""
     if offsets is None:
         offsets = load_offsets(project_dir, drawing_id)
-    return draw_collect(prj, col, layout_collect(prj, col, layout, project_dir, offsets, color, skip), project_dir, color,
+    zones = load_zones(project_dir, drawing_id) if drawing_id else None
+    return draw_collect(prj, col, layout_collect(prj, col, layout, project_dir, offsets, color, skip, zones), project_dir, color,
                         draw_items)
 
 
@@ -493,7 +692,8 @@ def geometry_for_screen(prj: Project, col: dict, layout: dict, project_dir, draw
     from diagrams import FONT_B, _font
     from hw_diagram import link_pill
     offsets = load_offsets(project_dir, drawing_id)
-    geo = layout_collect(prj, col, layout, project_dir, offsets, None, skip)
+    zones = load_zones(project_dir, drawing_id)
+    geo = layout_collect(prj, col, layout, project_dir, offsets, None, skip, zones)
     boxes = [{"id": h["id"], "kind": h["kind"], "x": round(h["x"], 1), "y": round(h["y"], 1), "w": round(h["w"], 1),
               "h": round(h["h"], 1), "label": h["label"], "offset": offsets.get(h["id"]),
               "sig": f'{h["label"]}|{round(h["w"])}x{round(h["h"])}'} for h in geo["handles"]]   # 바뀐 상자 찾기(데이터 수집 구성 창)
@@ -503,9 +703,12 @@ def geometry_for_screen(prj: Project, col: dict, layout: dict, project_dir, draw
             x0, y0, x1, y1 = link_pill(lb, probe.textlength(lb["text"], font=_font(FONT_B, 28)))
             boxes.append({"id": lb["id"], "kind": "link", "x": round(x0, 1), "y": round(y0, 1), "w": round(x1 - x0, 1),
                           "h": round(y1 - y0, 1), "label": ("집계 선 표기 " if lb["id"] == "link:upper" else "사무실 선 표기 ") + lb["text"]})
-    members, _, office = assign(prj, col, geo["view"])
-    item_group = {str(i): gid for gid, m in members.items() for i in [m["collector"], *m["targets"], *m["inputs"]]}
-    item_group.update({str(i): "office" for idx in office.values() for i in idx})
+    if geo["direct"]:                              # 집계 원: 표시마다 든 원("@z1")
+        item_group = {str(i): ZONE_MARK + a["zone"] for a in geo["areas"] for i in a["idx"]}
+    else:
+        members, _, office = assign(prj, col, geo["view"])
+        item_group = {str(i): gid for gid, m in members.items() for i in [m["collector"], *m["targets"], *m["inputs"]]}
+        item_group.update({str(i): "office" for idx in office.values() for i in idx})
     by_id = {g["id"]: g for g in col.get("groups", [])}
     # map: 설치 위치도 좌표(도면 픽셀) -> 이 그림 좌표. 그림 x = (x - x0) * f, y = (y - y0) * f + band.
     # 그림을 왼쪽으로 넓혔으면(_geo 의 ox) 도면 그림이 그만큼 오른쪽에 있으므로 x0 를 줄여 맞춘다
@@ -513,5 +716,7 @@ def geometry_for_screen(prj: Project, col: dict, layout: dict, project_dir, draw
     bx0, by0 = geo["bounds"][0], geo["bounds"][1]
     return {"w": geo["w"], "h": geo["h"], "map": {"x0": bx0 - geo["ox"] / geo["f"], "y0": by0, "f": geo["f"], "band": geo["band"]},
             "boxes": boxes, "unused": geo["unused"], "areas": len(geo["areas"]), "item_group": item_group,
+            # 집계 원(2026-11-26): 원 목록(없으면 None), 처음 원을 만들 때 옮겨 쓸 자동 영역, 연결할 수 있는 상위 시스템
+            "zones": zones, "auto_zones": geo["auto_zones"], "uppers": list(col.get("upper") or []),
             "unplaced": [group_label(prj, g) for g in geo["unplaced"]],
             "skipped": [group_label(prj, by_id[gid]) for gid in geo["skipped"] if gid in by_id]}

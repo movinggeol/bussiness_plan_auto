@@ -47,7 +47,7 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, cat
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 23
+API_VERSION = 24
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -403,6 +403,21 @@ class App:
             return {"ok": False, "errors": ["도면 그림이 없습니다."]}
         known = {b["id"] for b in geometry_for_screen(prj, col, lay, self.dir, did, skip)["boxes"] if b["kind"] != "link"}   # 표기 띠는 옮기지 않는다
         save_offsets(self.dir, did, {k: v for k, v in boxes.items() if k in known})
+        return self.collect_geometry()
+
+    def save_collect_zones(self, data: dict) -> dict:
+        """지금 도면의 집계 원 목록을 통째로 저장한다. zones: [{id, to, rx?, ry?}] 또는 null(원을 지우고 수집 그룹의 자동 영역으로).
+        원에 든 설비는 설치 위치도 배치 items[].area("@<id>")이므로 화면이 배치를 먼저 저장한다. 작업판 값을 돌려준다."""
+        from collect_diagram import save_zones
+        if not isinstance(data, dict) or "zones" not in data:
+            return {"ok": False, "errors": ["집계 원 목록이 없습니다."]}
+        prj, col, lay, did, skip = self._collect_args()
+        if lay is None:
+            return {"ok": False, "errors": ["도면 그림이 없습니다."]}
+        try:
+            save_zones(self.dir, did, data["zones"])
+        except ValueError as e:
+            return {"ok": False, "errors": [str(e)]}
         return self.collect_geometry()
 
     def collect_png(self, draw_items: bool = True) -> bytes | None:
@@ -1322,6 +1337,8 @@ def make_handler(studio: Studio):
                     self._json(app.render_hw_file())
                 elif path == "/api/collect/layout":       # 데이터 집계 포인트 위치 조정(지금 도면, collect_layout.json)
                     self._json(app.save_collect_layout(data))
+                elif path == "/api/collect/zones":        # 집계 원 목록(지금 도면, collect_layout.json 의 zones)
+                    self._json(app.save_collect_zones(data))
                 elif path == "/api/legend":
                     self._json(app.save_legend(data))
                 elif path == "/api/legend/preview":         # 저장하지 않은 범례 설정의 미리 보기(PNG)

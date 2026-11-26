@@ -310,5 +310,123 @@ class TestServer(Base):
             self.assertEqual(im.format, "PNG")
 
 
+class TestZones(Base):
+    """집계 원(2026-11-26 사용자 요청: 설비를 눌러 고른 원 + 연결할 상위 시스템 + 크기 조절. 신규·기존과 유선·무선은 고르지 않는다)."""
+
+    def _lay(self):
+        lay = _layout()
+        for i in (1, 3):                    # 투입기·측정기 -> 원 z1
+            lay["items"][i]["area"] = "@z1"
+        for i in (5, 6):                    # 태블릿·관제 모니터 -> 원 z2
+            lay["items"][i]["area"] = "@z2"
+        lay["items"][4]["area"] = "@z9"     # 목록에 없는 원: 그리지 않는다
+        return lay
+
+    def test_zones_replace_group_areas_and_lines_go_to_chosen_upper(self):
+        prj, col = _project(), _collection()
+        zones = [{"id": "z1", "to": "Edge PC"}, {"id": "z2", "to": "MES"}]
+        geo = layout_collect(prj, col, self._lay(), self.dir, {}, zones=zones)
+        self.assertTrue(geo["direct"])
+        self.assertEqual([a["key"] for a in geo["areas"]], ["area:@z1", "area:@z2"])
+        self.assertEqual(geo["notes"], [])                                  # 수집 그룹 글자 상자는 그리지 않는다
+        self.assertEqual([sorted(a["idx"]) for a in geo["areas"]], [[1, 3], [5, 6]])
+        self.assertEqual({a["kind"] for a in geo["areas"]}, {"new"})       # 든 설비가 신규라 신규 색
+        z1, z2 = geo["areas"]
+        top1 = (z1["cx"], z1["cy"] - z1["ry"])
+        bus = [ln for ln in geo["lines"] if ln.get("dot") and ln["pts"][-1] == top1]
+        self.assertEqual(len(bus), 1)                                       # z1 은 마지막 상위 시스템(Edge PC)의 집계 선
+        mes = geo["uppers"][1]
+        side = (mes["x"] + mes["w"], mes["y"] + mes["h"] / 2)
+        self.assertTrue(any(ln["pts"][0] == side for ln in geo["lines"]))   # z2 는 MES 오른쪽에서 나온 선
+        top2 = (z2["cx"], z2["cy"] - z2["ry"])
+        self.assertTrue(any(ln.get("dot") and ln["pts"][-1] == top2 for ln in geo["lines"]))
+        self.assertEqual(sum(1 for ln in geo["lines"] if ln.get("arrow")), 1)
+        self.assertNotIn("무선", [lb["text"] for lb in geo["labels"]])      # 유선·무선은 고르지 않는다
+
+    def test_existing_only_zone_is_existing_and_unconnected_zone_has_no_line(self):
+        prj, col = _project(), _collection()
+        lay = self._lay()
+        lay["items"][4]["area"] = "@z3"                                     # 기존 수집 장치 하나
+        geo = layout_collect(prj, col, lay, self.dir, {}, zones=[{"id": "z3", "to": ""}])
+        self.assertEqual([(a["key"], a["kind"]) for a in geo["areas"]], [("area:@z3", "existing")])
+        self.assertFalse([ln for ln in geo["lines"] if ln.get("dot")])     # 잇지 않은 원은 선이 없다
+
+    def test_chosen_size_and_unknown_upper(self):
+        prj, col = _project(), _collection()
+        auto = layout_collect(prj, col, self._lay(), self.dir, {}, zones=[{"id": "z1", "to": "없는 시스템"}])
+        sized = layout_collect(prj, col, self._lay(), self.dir, {}, zones=[{"id": "z1", "to": "없는 시스템", "rx": 300, "ry": 120}])
+        a0, a1 = auto["areas"][0], sized["areas"][0]
+        self.assertEqual((a1["rx"], a1["ry"]), (300, 120))
+        self.assertEqual((a1["cx"], a1["cy"]), (a0["cx"], a0["cy"]))        # 크기만 바뀌고 가운데는 그대로
+        self.assertEqual(sum(1 for ln in auto["lines"] if ln.get("arrow")), 1)   # 목록에 없는 이름은 마지막 상위 시스템으로
+
+    def test_empty_zone_list_draws_nothing_but_uppers(self):
+        geo = layout_collect(_project(), _collection(), _layout(), self.dir, {}, zones=[])
+        self.assertEqual((geo["areas"], geo["notes"]), ([], []))
+
+    def test_auto_zones_carry_the_current_group_areas(self):
+        """처음 원을 만들 때 지금 자동 영역을 원 목록으로 옮겨 그림이 이어지게 한다."""
+        prj, col = _project(), _collection()
+        geo = layout_collect(prj, col, _layout(), self.dir, {})
+        self.assertFalse(geo["direct"])
+        auto = geo["auto_zones"]
+        self.assertEqual([z["items"] for z in auto], [a["idx"] for a in geo["areas"]])
+        self.assertEqual(auto[0]["to"], "Edge PC")                          # 집계 선 영역은 마지막 상위 시스템
+        self.assertEqual(auto[-1]["to"], "MES")                             # 사람 입력·사무실 기기 영역은 사무실 선 상위 시스템
+        lay = _layout()
+        for z in auto:
+            for i in z["items"]:
+                lay["items"][i]["area"] = "@" + z["id"]
+        again = layout_collect(prj, col, lay, self.dir, {}, zones=[{"id": z["id"], "to": z["to"]} for z in auto])
+        self.assertEqual([sorted(a["idx"]) for a in again["areas"]], [sorted(z["items"]) for z in auto])
+
+    def test_zone_file_and_offsets_keep_each_other(self):
+        from collect_diagram import check_zones, has_zones, load_zones, save_zones
+        self.assertIsNone(load_zones(self.dir, "d1"))
+        self.assertFalse(has_zones(self.dir))
+        save_offsets(self.dir, "d1", {"upper": {"dx": 5, "dy": 0}})
+        save_zones(self.dir, "d1", [{"id": "z1", "to": "MES", "rx": 200.4}])
+        save_offsets(self.dir, "d1", {"area:@z1": {"dx": 3, "dy": 4}})       # 위치 조정을 저장해도 원 목록은 남는다
+        self.assertEqual(load_zones(self.dir, "d1"), [{"id": "z1", "to": "MES", "rx": 200}])
+        self.assertEqual(load_offsets(self.dir, "d1"), {"area:@z1": {"dx": 3, "dy": 4}})
+        self.assertTrue(has_zones(self.dir))
+        save_offsets(self.dir, "d1", {})
+        self.assertEqual(load_zones(self.dir, "d1"), [{"id": "z1", "to": "MES", "rx": 200}])
+        save_zones(self.dir, "d1", None)                                     # 지우면 수집 그룹의 자동 영역으로
+        self.assertIsNone(load_zones(self.dir, "d1"))
+        self.assertFalse((self.dir / "collect_layout.json").read_text(encoding="utf-8").count("d1"))
+        for bad in ([{"id": "g1", "to": ""}], [{"id": "z1"}, {"id": "z1"}], [{"id": "z1", "rx": 5}], [{"id": "z1", "to": 3}], "z1"):
+            with self.assertRaises(ValueError):
+                check_zones(bad)
+
+    def test_server_route_screen_values_and_document_items(self):
+        from layout_server import App
+        from sync_plan import item_keys
+        from workspace import layouts
+        _project().save(self.dir / "project.json")
+        col = _collection()
+        col["groups"] = []                                                   # 수집 그룹이 없어도 원만으로 집계 그림을 넣는다
+        (self.dir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+        (self.dir / "layout.json").write_text(json.dumps(self._lay(), ensure_ascii=False), encoding="utf-8")
+        app = App(self.dir)
+        g = app.collect_geometry()
+        self.assertIsNone(g["zones"])
+        self.assertEqual(g["uppers"], ["AI Server", "MES", "Edge PC"])
+        self.assertNotIn("collect", item_keys(layouts(self.dir), col, None, self.dir))
+        r = app.save_collect_zones({"zones": [{"id": "z1", "to": "Edge PC", "rx": 260, "ry": 160}]})
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["zones"], [{"id": "z1", "to": "Edge PC", "rx": 260, "ry": 160}])
+        self.assertEqual({k: v for k, v in r["item_group"].items()}, {"1": "@z1", "3": "@z1"})
+        area = next(b for b in r["boxes"] if b["id"] == "area:@z1")
+        self.assertEqual((area["kind"], area["w"], area["h"]), ("area", 520, 320))
+        self.assertIn("collect", item_keys(layouts(self.dir), col, None, self.dir))
+        self.assertFalse(app.save_collect_zones({"zones": [{"id": "나쁨"}]})["ok"])
+        self.assertFalse(app.save_collect_zones({})["ok"])
+        with Image.open(io.BytesIO(app.collect_png())) as im:
+            self.assertEqual(im.format, "PNG")
+        self.assertTrue(app.save_collect_zones({"zones": None})["ok"])
+        self.assertIsNone(app.collect_geometry()["zones"])
+
+
 if __name__ == "__main__":
     unittest.main()
