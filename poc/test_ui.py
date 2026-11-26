@@ -21,13 +21,13 @@ BROWSERS = {"Chrome": [r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
             "Edge": [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
                      r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"]}
 CHECKS = ["drag_does_not_reload_images", "old_anchor_data_upgraded", "undo_redo_keys",
-          "undo_redo_buttons_and_delete", "equipment_list_on_right", "left_drawer_fold", "equipment_cards", "equipment_table_locations", "equipment_table_typing_keys_wheel",
+          "undo_redo_buttons_and_delete", "equipment_list_on_right", "left_drawer_fold", "equipment_cards", "equipment_table_locations", "equipment_table_typing_keys_wheel", "progress_bar", "straight_leader_rebends", "drag_reorder_by_grip",
           "place_by_room_names", "drop_from_list",
           "click_to_place_from_list", "real_mouse_drag_from_list", "selected_equipment_marked_in_list", "zoom_wheel_and_buttons",
           "pan_by_dragging_empty_area", "band_select_items_and_elements", "multi_select_copy_paste_nudge_align", "photo_style_cards_at_position", "number_dots_only_and_size", "place_on_background", "place_outside_drawing", "card_style_anchor_and_bends",
           "save_failure_notice_and_retry", "equipment_quote_quantity", "equipment_add_edit_image_delete",
           "manage_restore_equipment_and_backup", "color_dialog", "elements_and_margin_wysiwyg", "drawing_replace_rescale",
-          "sync_document", "collection_dialog_without_collect_view", "collection_dialog_pickers", "hw_board_drag_undo_auto", "hw_parts_separate", "hw_build_mode_slots", "collect_tab_drag_undo_render", "collect_tab_moves_equipment", "collect_tab_area_pick", "collection_dialog_highlight", "legend_numbering_dialog", "workspace_companies_plans_drawings",
+          "sync_document", "collection_dialog_without_collect_view", "collection_dialog_pickers", "hw_board_drag_undo_auto", "hw_parts_separate", "hw_build_mode_slots", "collect_tab_drag_undo_render", "collect_tab_moves_equipment", "collect_tab_zone_circle", "collection_dialog_highlight", "company_business_forms", "legend_numbering_dialog", "workspace_companies_plans_drawings",
           "workspace_fold_sections", "file_drag_and_drop", "quote_upload_rebuild",
           "equipment_number_edit", "upload_size_limit", "equipment_library_pick",
           "leader_merge", "leader_click_selects_item", "dwell_snap_align", "leader_shape_select", "stage_centered", "dialog_drag_by_header", "plan_review_dialog", "ppt_export", "ppt_reimport_and_versions", "plan_import_dialog"]
@@ -158,6 +158,12 @@ def run_checks(browser: str, tmp: Path, shot: str | None = None) -> dict:
     _Image.new("RGB", (60, 40), "#3060c0").save(lib / "데이터 수집장치" / "1.png")
     _Image.new("RGB", (60, 40), "#808080").save(lib / "PLC.png")
     old_lib, old_cat = os.environ.get("BPA_LIBRARY_DIR"), os.environ.get("BPA_CATALOG")
+    old_biz = {k: os.environ.get(k) for k in ("BPA_BIZ_DIR", "BPA_BIZ_YEARS")}
+    from test_biz_forms import make_nas                   # 고객사 등록 창의 사업명 고르기: 실제 NAS 대신 같은 구조의 임시 폴더
+    make_nas(tmp / "nas")
+    os.environ["BPA_BIZ_DIR"], os.environ["BPA_BIZ_YEARS"] = str(tmp / "nas"), "2026,2027"
+    import biz_forms
+    biz_forms._cache.clear()
     os.environ["BPA_LIBRARY_DIR"] = str(lib)
     os.environ["BPA_CATALOG"] = str(fx / "catalog.xlsx")   # 견적서로 기준정보 다시 만들기 점검(master_edit.catalog_file)
     srv = serve(str(pdir), 0)
@@ -171,7 +177,8 @@ def run_checks(browser: str, tmp: Path, shot: str | None = None) -> dict:
     finally:
         srv.shutdown()
         srv.server_close()
-        for key, old in (("BPA_LIBRARY_DIR", old_lib), ("BPA_CATALOG", old_cat)):
+        biz_forms._cache.clear()
+        for key, old in (("BPA_LIBRARY_DIR", old_lib), ("BPA_CATALOG", old_cat), *old_biz.items()):
             if old is None:
                 os.environ.pop(key, None)
             else:
