@@ -1,0 +1,32 @@
+{
+  "name": "자율형공장 2027",
+  "absent": [
+    "t16",
+    "hw",
+    "standard"
+  ],
+  "headings": {
+    "t22": "시설·장비 구축·도입계획",
+    "layout": "주요 장비 설치 위치",
+    "collect": "데이터 집계포인트",
+    "plan_table": "데이터 집계포인트",
+    "goal_table": "주요 공정별 자율화",
+    "t41": "사업비 총괄",
+    "t42": "S/W 구입·개발비",
+    "t43": "H/W 구입비",
+    "t44": "N/W 구축비"
+  },
+  "units": {
+    "t43": "원",
+    "t44": "원"
+  },
+  "plan_columns": {
+    "equipment": "수집 공정 (설비)",
+    "device": "",
+    "process": "",
+    "data": "수집데이터",
+    "data_type": "",
+    "cycle": "수집방식 및 주기",
+    "location": ""
+  }
+}

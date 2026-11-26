@@ -1,0 +1,27 @@
+{
+  "name": "정부일반형 2027",
+  "cover": [
+    "업종특화",
+    "지역성장",
+    "지역전략"
+  ],
+  "headings": {
+    "t43": [
+      "H/W 구입비(C)",
+      "H/W 구입비(B)"
+    ],
+    "plan_table": [
+      "데이터 집계표",
+      "데이터 집계 포인트"
+    ]
+  },
+  "plan_columns": {
+    "equipment": "",
+    "device": "장비",
+    "process": "공정",
+    "data": "데이터 유형",
+    "data_type": "데이터 종류",
+    "cycle": "데이터 전송 주기",
+    "location": "위치"
+  }
+}
