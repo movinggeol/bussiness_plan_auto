@@ -438,13 +438,36 @@ class App:
         return None
 
     # ---- 도면에서 장소 찾기와 자동 배치(room_find.py, 2026-11-25 사용자 결정 docs/location_table.md)
+    # 오래 걸리는 작업의 진행률(2026-11-26 사용자 요청, job_progress.py): 시작할 때 시각과 보통 걸리는 시간을 두고, 상태를 물을 때 % 를 붙인다
+    def _job_start(self, kind: str) -> dict:
+        from job_progress import expected_seconds
+        return {"kind": kind, "t0": time.monotonic(), "expect": expected_seconds(self.dir, kind)}
+
+    def _job_done(self, job: dict) -> None:
+        from job_progress import record
+        if job.get("t0"):
+            record(self.dir, job["kind"], time.monotonic() - job["t0"])
+
+    @staticmethod
+    def _job_view(job: dict) -> dict:
+        """화면에 줄 작업 상태: 실행 중이면 경과 초(elapsed)와 진행률(pct), 끝났으면 pct 100."""
+        from job_progress import estimate
+        out = {k: v for k, v in job.items() if k not in ("t0", "expect")}
+        if job.get("state") == "running" and job.get("t0"):
+            el = time.monotonic() - job["t0"]
+            out["elapsed"] = int(el)
+            out["pct"] = estimate(job.get("kind", ""), el, job.get("expect", 120), job.get("step", ""))
+        elif job.get("state") == "done":
+            out["pct"] = 100
+        return out
+
     def rooms_status(self) -> dict:
         """진행 상태와, 지금 도면에서 찾아 둔 장소·설치 위치 맞춤. {"state", "step", "error", "found", "names", "mapping"}"""
         from room_find import cached_rooms, match_rooms
         drawing = self.drawing_file()
         found = cached_rooms(self.dir, drawing) if drawing is not None and drawing.exists() else None
         names = self.project().columns
-        return {"ok": True, **self._rooms, "has_drawing": drawing is not None and drawing.exists(), "found": found,
+        return {"ok": True, **self._job_view(self._rooms), "has_drawing": drawing is not None and drawing.exists(), "found": found,
                 "names": names, "mapping": match_rooms(names, found["rooms"]) if found else {}}
 
     def rooms_find(self) -> dict:
@@ -456,12 +479,13 @@ class App:
         with self._rooms_lock:
             if self._rooms["state"] == "running":
                 return {"ok": False, "errors": ["도면을 읽는 중입니다. 끝난 뒤 다시 하십시오."]}
-            self._rooms = {"state": "running", "step": "시작하는 중", "error": ""}
+            self._rooms = {"state": "running", "step": "시작하는 중", "error": "", **self._job_start("rooms")}
 
         def work() -> None:
             from room_find import RoomError, find_rooms
             try:
                 find_rooms(self.dir, drawing, names, runner=self.rooms_runner, progress=lambda t: self._rooms.update(step=t))
+                self._job_done(self._rooms)
                 self._rooms = {"state": "done", "step": "", "error": ""}
             except RoomError as e:
                 self._rooms = {"state": "error", "step": "", "error": str(e)}
@@ -709,7 +733,7 @@ class App:
         with self._sync_lock:
             if self._sync["state"] == "running":
                 return {"ok": False, "errors": ["문서 반영이 이미 실행 중입니다."]}
-            self._sync = {"state": "running", "step": "시작하는 중", "result": None, "error": ""}
+            self._sync = {"state": "running", "step": "시작하는 중", "result": None, "error": "", **self._job_start("sync")}
 
         def work() -> None:
             from sync_run import run_sync
@@ -723,6 +747,7 @@ class App:
                 result = {"changes": r["changes"], "notes": r["notes"], "applied": r["applied"], "budget": r["budget"],
                           "files": {k: (v.name if v else None) for k, v in r["files"].items()},
                           "doc": doc, "version": plan["version"], "at": time.strftime("%m-%d %H:%M")}
+                self._job_done(self._sync)
                 self._sync.update(state="done", step="끝났습니다", result=result)
             except Exception as e:     # 화면에 원인을 보여 준다
                 self._sync.update(state="error", step="", error=f"{type(e).__name__}: {e}")
@@ -731,7 +756,7 @@ class App:
         return {"ok": True}
 
     def sync_status(self) -> dict:
-        return {"ok": True, **self._sync}
+        return {"ok": True, **self._job_view(self._sync)}
 
     def out_file(self, name: str) -> Path | None:
         p = self.dir / OUT_DIR / name
@@ -758,9 +783,7 @@ class App:
                 view["preview"] = {**pv, "pairs": [{**p, "before": base + f"b_{p['id']}.png", "after": base + f"a_{p['id']}.png"}
                                                    for p in pv["pairs"]]}
         job = dict(self._review) if self._review.get("doc") == doc else {"state": "idle", "step": "", "error": ""}
-        if job.get("state") == "running" and job.get("t0"):
-            job["elapsed"] = int(time.monotonic() - job["t0"])        # 화면에 경과 시간을 보인다
-        job.pop("t0", None)
+        job = self._job_view(job)                                      # 화면에 경과 시간과 진행률을 보인다
         chk = cached[1]
         return {"ok": True, "review": view, "job": job,
                 "check": {"items": mark_claude(chk["items"], rev["findings"] if rev else []), "note": chk["note"],
@@ -777,7 +800,7 @@ class App:
             if self._review["state"] == "running":
                 return {"ok": False, "errors": ["설비 부분 찾기가 이미 실행 중입니다."]}
             self._review = {"state": "running", "step": "시작하는 중", "doc": doc, "action": action, "error": "",
-                            "t0": time.monotonic()}
+                            **self._job_start(action)}
 
         def work() -> None:
             step = lambda text: self._review.update(step=text)     # noqa: E731
@@ -786,6 +809,7 @@ class App:
                     analyze(self.dir, doc, progress=step)
                 else:
                     preview(self.dir, doc, ids or [], progress=step)
+                self._job_done(self._review)
                 self._review.update(state="done", step="끝났습니다")
             except ReviewError as e:
                 self._review.update(state="error", step="", error=str(e))
@@ -856,13 +880,14 @@ class App:
         with self._pptx_lock:
             if self._pptx["state"] == "running":
                 return {"ok": False, "errors": ["Claude 가 읽는 중입니다. 끝난 뒤 다시 하십시오."]}
-            self._pptx = {"state": "running", "step": "시작하는 중", "error": "", "import_id": iid, "key": key}
+            self._pptx = {"state": "running", "step": "시작하는 중", "error": "", "import_id": iid, "key": key, **self._job_start("pptx")}
 
         def work() -> None:
             from ppt_import import ImportError_, claude_proposals
             try:
                 run = self.pptx_runner or claude_proposals
                 imp["claude"][key] = run(imp["path"], fig, progress=lambda t: self._pptx.update(step=t))
+                self._job_done(self._pptx)
                 self._pptx = {**self._pptx, "state": "done", "step": ""}
             except ImportError_ as e:
                 self._pptx = {**self._pptx, "state": "error", "step": "", "error": str(e)}
@@ -874,7 +899,7 @@ class App:
 
     def pptx_status(self, iid: str) -> dict:
         imp = self._imports.get(iid)
-        return {"ok": True, **self._pptx, "proposals": (imp or {}).get("claude", {})}
+        return {"ok": True, **self._job_view(self._pptx), "proposals": (imp or {}).get("claude", {})}
 
     def pptx_apply(self, iid: str, picks, extra) -> dict:
         """고른 바꿀 것과 Claude 제안(extra: 제안 id 목록)을 반영하고 그림마다 새 버전을 만든다."""

@@ -101,7 +101,7 @@ python bpa.py form-setup "../samples/templates/forms/2027/2027년 자율형공�
 python bpa.py images ../samples/pulip
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress
 ```
 
 ## 규칙
@@ -233,6 +233,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `plan_review.py`, `review_prompt.md` | 설비 부분 찾기: Claude 호출(Claude Code CLI 또는 API)과 지침, 위치 찾기·캡처, 고친 결과 미리 보기, 새 버전 등록 |
 | `biz_forms.py` | 고객사 등록 창의 사업명: NAS 사업 폴더(`\\RoemKY\work_210608\00_스마트사업\<연도>_스마트사업`, 읽기만, 올해부터)에서 사업명과 사업계획서 양식(.hwp·.hwpx)을 찾아 고르고 내려받게 한다. 위치는 환경변수 `BPA_BIZ_DIR`, 연도는 `BPA_BIZ_YEARS`(쉼표)로 바꾼다([docs/workspace.md](docs/workspace.md) 4.1) |
 | `room_find.py`, `card_arrange.py` | 장소로 놓기: 도면에서 장소 이름·자리 찾기(Claude Code CLI, 누를 때만), 설치 위치와 맞추기, 방 영역 찾기, 설치 위치대로 다시 놓을 자리(`rooms.json`), 카드 정돈(도면 밖 변마다 한 줄, 곧은 지시선, 벽을 덜 지나는 꺾임)([docs/location_table.md](docs/location_table.md)) |
+| `job_progress.py` | 오래 걸리는 작업(설비 부분 찾기, 고친 결과 보기, 사업계획서 반영, 장소 찾기, PPT Claude 읽기)의 진행률 어림: 경과 시간 / 최근 걸린 시간(`out/job_times.json`), 끝나기 전 95% 까지. 화면은 진행 문구 아래 막대와 % 로 보인다 |
 | `pptx_writer.py`, `diagram_ppt.py` | PPTX 직접 작성(도형·글자·선·그림·묶음, 다시 읽을 표시), 설치 위치도·범례·데이터 집계 포인트·HW 구성도를 도형으로 내보내기 |
 | `ppt_import.py`, `ppt_auto.ps1`, `diagram_versions.py` | 고친 PPT 다시 읽기·비교·반영, Claude로 새 도형 읽기(슬라이드 그림은 PowerPoint로), 그림 버전 |
 | `hw_diagram.py` | 2.1 HW 구성도(라인 묶음 양식, 수집 그룹별·공정별 열) 자동 배치·위치 조정(`hw_layout.json`)·그리기 |
