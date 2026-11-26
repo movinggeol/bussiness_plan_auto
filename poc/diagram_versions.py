@@ -5,7 +5,8 @@
 - 저장 위치: 고객사 폴더 versions/<그림 키를 파일 이름으로 바꾼 것>/ 의 index.json([{v, time, source, note}])과 v<번호>/ 사본.
 - 그림 키: "layout:<도면 id>"(그 도면의 배치 파일), "collect:<도면 id>"(collect_layout.json 의 그 도면 항목),
   "hw"(hw_layout.json 과 collection.json).
-- 버전을 만드는 때: PPT 반영, 화면의 "버전 저장", 되돌리기. 마지막 버전과 내용이 같으면 새로 만들지 않는다.
+- 버전을 만드는 때: PPT 반영, 화면의 "지금 상태 저장". 이미 있는 버전과 내용이 같으면 새로 만들지 않는다.
+  되돌리기는 버전을 만들지 않는다(2026-11-26 사용자 요청: 되돌리기를 누를 때마다 바뀐 것 없이 버전이 늘었다).
 """
 from __future__ import annotations
 
@@ -108,15 +109,26 @@ def _load(pdir, key: str, v: int) -> dict:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def same_version(pdir, key: str, state: dict | None = None) -> dict | None:
+    """지금 자료(또는 state)와 내용이 같은 버전(가장 새것) {v, time, source, note}. 없으면 None(저장하지 않은 변경이 있다)."""
+    state = current_state(pdir, key) if state is None else state
+    for it in list_versions(pdir, key):
+        if _load(pdir, key, it["v"]) == state:
+            return it
+    return None
+
+
 def save_version(pdir, key: str, source: str = "수동", note: str = "", state: dict | None = None) -> dict:
-    """지금 자료(또는 state)를 새 버전으로 남긴다. 마지막 버전과 같으면 새로 만들지 않고 그 버전을 돌려준다(created=False)."""
+    """지금 자료(또는 state)를 새 버전으로 남긴다. 이미 있는 버전과 같으면 새로 만들지 않고 그 버전을 돌려준다(created=False).
+    (2026-11-26: 전에는 마지막 버전과만 견줘, 되돌린 뒤 저장하면 같은 내용의 버전이 또 생겼다)"""
     if source not in SOURCES:
         raise VersionError(f"알 수 없는 출처입니다: {source}")
     note = str(note or "").strip()[:NOTE_MAX]
     state = current_state(pdir, key) if state is None else state
     items = list_versions(pdir, key)
-    if items and _load(pdir, key, items[0]["v"]) == state:
-        return {**items[0], "created": False}
+    same = same_version(pdir, key, state)
+    if same:
+        return {**same, "created": False}
     v = (items[0]["v"] if items else 0) + 1
     folder = _folder(pdir, key)
     (folder / f"v{v}").mkdir(parents=True, exist_ok=True)
@@ -127,8 +139,9 @@ def save_version(pdir, key: str, source: str = "수동", note: str = "", state: 
 
 
 def restore_version(pdir, key: str, v: int) -> dict:
-    """버전 v 로 되돌린다. 지금 상태가 마지막 버전과 다르면 먼저 "되돌리기 전"으로 남긴다. 되돌린 뒤의 버전을 돌려준다."""
+    """버전 v 의 자료를 지금 자료로 쓴다. 버전은 만들지 않는다(2026-11-26 사용자 요청: 버전은 "지금 상태 저장"으로만 만든다).
+    저장하지 않은 지금 상태는 남지 않으므로 화면이 먼저 확인을 받는다(same_version 이 None 이면). 되돌린 버전 {v, …}을 돌려준다.
+    "되돌리기 전"·"되돌림" 출처는 이전에 만든 버전을 읽으려고 SOURCES 에 남겨 둔다."""
     target = _load(pdir, key, int(v))
-    save_version(pdir, key, "되돌리기 전")
     _write_state(pdir, key, target)
-    return save_version(pdir, key, "되돌림", f"v{int(v)}로 되돌림")
+    return next(it for it in list_versions(pdir, key) if it["v"] == int(v))

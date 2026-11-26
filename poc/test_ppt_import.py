@@ -227,8 +227,9 @@ class TestRoundTrip(unittest.TestCase):
         v = app.versions("layout:d1")
         self.assertEqual([x["source"] for x in v["versions"]], ["PPT 반영", "PPT 반영 전"])
         self.assertEqual(v["versions"][0]["note"], "고친 도면.pptx")
+        self.assertEqual(v["current"], 2)                                             # 지금 상태와 같은 버전
         back = app.version_action("restore", {"key": "layout:d1", "v": 1})
-        self.assertEqual(back["version"]["source"], "되돌림")
+        self.assertEqual((back["version"]["v"], back["current"], len(back["versions"])), (1, 1, 2))   # 되돌려도 버전은 그대로
 
 
 class TestVersions(unittest.TestCase):
@@ -251,19 +252,26 @@ class TestVersions(unittest.TestCase):
     def x(self):
         return json.loads((self.dir / "layout.json").read_text(encoding="utf-8"))["items"][0]["x"]
 
-    def test_save_skips_same_and_restore_keeps_current(self):
-        from diagram_versions import list_versions, restore_version, save_version
+    def test_save_skips_same_and_restore_makes_no_version(self):
+        """버전은 저장할 때만 만든다. 되돌리기는 버전을 만들지 않고, 이미 있는 버전과 같은 상태는 다시 저장하지 않는다
+        (2026-11-26 사용자 요청: 되돌리기만 눌러도 바뀐 것 없이 버전이 늘었다)."""
+        from diagram_versions import list_versions, restore_version, same_version, save_version
         v1 = save_version(self.dir, "layout:d1", "수동", "처음")
         self.assertTrue(v1["created"])
         self.assertFalse(save_version(self.dir, "layout:d1")["created"])            # 바뀐 것이 없으면 새로 만들지 않는다
         self.write(55)
-        back = restore_version(self.dir, "layout:d1", 1)
-        self.assertEqual(self.x(), 10)
-        self.assertEqual([(v["v"], v["source"]) for v in list_versions(self.dir, "layout:d1")],
-                         [(3, "되돌림"), (2, "되돌리기 전"), (1, "수동")])
-        self.assertEqual(back["note"], "v1로 되돌림")
-        restore_version(self.dir, "layout:d1", 2)                                   # 되돌리기 전 상태로 다시 갈 수 있다
-        self.assertEqual(self.x(), 55)
+        self.assertIsNone(same_version(self.dir, "layout:d1"))                       # 저장하지 않은 변경
+        self.assertTrue(save_version(self.dir, "layout:d1", "수동", "둘째")["created"])
+        for _ in range(3):                                                           # 여러 번 되돌려도 버전은 그대로 둘
+            back = restore_version(self.dir, "layout:d1", 1)
+            self.assertEqual((self.x(), back["v"]), (10, 1))
+            restore_version(self.dir, "layout:d1", 2)
+            self.assertEqual(self.x(), 55)
+        restore_version(self.dir, "layout:d1", 1)
+        self.assertEqual([(v["v"], v["source"]) for v in list_versions(self.dir, "layout:d1")], [(2, "수동"), (1, "수동")])
+        self.assertEqual(same_version(self.dir, "layout:d1")["v"], 1)
+        again = save_version(self.dir, "layout:d1")                                  # 되돌린 v1 과 같으면 새로 만들지 않는다
+        self.assertEqual((again["created"], again["v"]), (False, 1))
 
     def test_hw_version_holds_collection_and_offsets(self):
         from diagram_versions import current_state, restore_version, save_version

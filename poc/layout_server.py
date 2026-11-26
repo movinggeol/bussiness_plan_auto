@@ -869,14 +869,17 @@ class App:
         return {"ok": True, "versions": made}
 
     def versions(self, key: str) -> dict:
-        from diagram_versions import VersionError, figure_label, list_versions
+        from diagram_versions import VersionError, figure_label, list_versions, same_version
         try:
-            return {"ok": True, "key": key, "label": figure_label(self.dir, key), "versions": list_versions(self.dir, key)}
+            # current: 지금 상태와 내용이 같은 버전 번호. 없으면 None(저장하지 않은 변경이 있다, 화면이 되돌리기 전에 확인을 받는다)
+            same = same_version(self.dir, key)
+            return {"ok": True, "key": key, "label": figure_label(self.dir, key), "versions": list_versions(self.dir, key),
+                    "current": same["v"] if same else None}
         except VersionError as e:
             return {"ok": False, "errors": [str(e)]}
 
     def version_action(self, action: str, data: dict) -> dict:
-        """save {key, note}: 지금 상태를 버전으로 남긴다. restore {key, v}: 그 버전으로 되돌린다."""
+        """save {key, note}: 지금 상태를 버전으로 남긴다. restore {key, v}: 그 버전으로 되돌린다(버전은 만들지 않는다)."""
         from diagram_versions import VersionError, restore_version, save_version
         key = str(data.get("key", ""))
         try:
