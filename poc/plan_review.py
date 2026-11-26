@@ -123,8 +123,9 @@ def plan_pdf(pdir: Path, pid: str, convert=None) -> Path:
 
 
 def load_env(path: Path | None = None) -> None:
-    """저장소 맨 위의 .env(이름=값 줄)를 환경변수로 읽는다. 이미 설정된 환경변수는 바꾸지 않는다."""
-    p = Path(path or ENV_FILE)
+    """저장소 맨 위의 .env(이름=값 줄)를 환경변수로 읽는다. 이미 설정된 환경변수는 바꾸지 않는다.
+    실행 파일로 쓸 때는 실행기가 BPA_ENV_FILE 로 사용자 설정 파일(settings.env)을 알려 준다(docs/local_exe.md 6.2절)."""
+    p = Path(path or os.environ.get("BPA_ENV_FILE") or ENV_FILE)
     if not p.is_file():
         return
     for line in p.read_text(encoding="utf-8").splitlines():

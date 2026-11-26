@@ -1,6 +1,6 @@
 # 각자 PC에서 실행 파일로 쓰기 설계안
 
-작성일: 2026-11-26 / 상태: 설계안(5장의 결정 대기, 구현하지 않음)
+작성일: 2026-11-26 / 상태: 1차 구현(실행기·빌드·작업 폴더 설정, 8장 표의 "상태"). 끝내기·준비 상태·판 올리기는 아직 하지 않음
 관련: [qmes_integration.md](qmes_integration.md)(서버에 붙이는 안, 이 문서와 비교하는 안), [plan_review.md](plan_review.md) 6장(CLI 방식),
 [web_only.md](web_only.md) 7장(바로 가기), [workspace.md](workspace.md)(작업 폴더), [layout_tool.md](layout_tool.md)(화면).
 
@@ -35,8 +35,8 @@ Python 설치나 명령 입력 없이, 받은 폴더를 복사하고 실행 파�
 설비편집\                          배포 폴더(NAS 배포본을 PC로 복사, 예: %LOCALAPPDATA%\설비편집)
   설비편집.exe                     실행기(6장)
   version.txt                      판 번호와 만든 날짜
-  python\                          Python 내장형 배포본(embeddable, 개발 PC와 같은 3.14) + 패키지
-    Lib\site-packages\             lxml, Pillow, PyMuPDF, openpyxl
+  python\                          개발 PC에 설치된 Python 3.14 사본(표준 라이브러리, python314._pth 로 격리) + 패키지
+    Lib\site-packages\             lxml, Pillow, PyMuPDF, openpyxl(+et_xmlfile)
   app\poc\                         poc 의 실행 파일(시험 파일 제외): *.py, layout_ui.html, hwp_com.ps1, ocr_win.ps1,
                                    review_prompt.md, forms\, assets\
   app\samples\templates\           수정전후 대비표 양식, 공고 양식 사본(도입기업 자료는 넣지 않는다)
@@ -51,8 +51,8 @@ Python 설치나 명령 입력 없이, 받은 폴더를 복사하고 실행 파�
 - `app\poc`와 `app\samples\templates`의 상대 위치는 지금 저장소와 같게 둔다. 그래서 `layout_server`의 대비표 양식 찾기
   (`Path(__file__).parent.parent / "samples" / "templates"`), `form_config.FORMS_DIR`, `hwp_auto.SCRIPT`는 고치지 않아도 된다.
 - `anthropic` 패키지(약 32MB)는 넣지 않는다. 각자 실행은 CLI 방식만 쓰고, `plan_review`는 API 방식일 때만 이 패키지를 읽는다.
-- 크기: 패키지 약 90MB(PyMuPDF 54MB, Pillow 16MB, lxml 9MB 등, 이 PC 기준 측정), 공고 양식 사본 90MB, Python 약 15MB(추정).
-  모두 약 200MB다. 공고 양식을 필요한 것만 넣으면 줄어든다.
+- 크기: 1차 빌드(2026-11-26) 결과 배포 폴더 219MB, 압축 파일 143MB. 그중 공고 양식 사본이 90MB이므로,
+  공고 양식을 필요한 것만 넣으면 줄어든다(`--no-templates`로 빼고 만들 수 있다).
 - `samples/pulip`, `out/`, 시험 파일, `.env`는 넣지 않는다(도입기업 자료와 비밀값).
 
 ## 4. PC마다 필요한 준비
@@ -79,7 +79,7 @@ Python 설치나 명령 입력 없이, 받은 폴더를 복사하고 실행 파�
 
 | 안 | 내용 | 장점 | 단점 |
 |---|---|---|---|
-| **가. 내장형 Python + 작은 실행기(추천)** | python.org의 Windows 내장형(embeddable) 배포본에 패키지를 넣고, 실행기는 Windows 기본 C# 컴파일러(`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`, 이 PC에 있음)로 만든다 | 개발 PC에 새 도구를 설치하지 않는다(CLAUDE.md "새 패키지 설치 없이"). 코드는 `.py` 그대로라 판 올리기 때 `app\`만 바꾸면 된다. 실행기가 작아 백신 오탐이 적다 | 내장형 Python 압축 파일(공식 배포본)을 한 번 받아야 한다(사전 승인). 폴더가 한 파일로 묶이지 않는다 |
+| **가. Python 사본 + 작은 실행기(추천, 1차 구현)** | 개발 PC에 설치된 Python을 복사해 `._pth`로 격리하고 패키지를 넣는다. 실행기는 Windows 기본 C# 컴파일러(`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`, 이 PC에 있음)로 만든다. 처음 안은 python.org 내장형(embeddable) 배포본이었으나, 내려받지 않고 만들 수 있게 설치본 복사로 바꿨다(2026-11-26) | 개발 PC에 새 도구를 설치하지 않고 아무것도 내려받지 않는다(CLAUDE.md "새 패키지 설치 없이"). 코드는 `.py` 그대로라 판 올리기 때 `app\`만 바꾸면 된다. 실행기가 작아 백신 오탐이 적다 | 개발 PC의 Python 판이 그대로 배포된다(판을 바꾸면 패키지도 함께 맞춘다). 폴더가 한 파일로 묶이지 않는다 |
 | 나. PyInstaller | `pyinstaller --onedir`로 Python과 코드를 묶는다 | 널리 쓰는 방법이다. 명령 하나로 만든다 | 개발 PC에 PyInstaller 설치가 필요하다(사전 승인). 판 올리기 때 전체를 다시 묶는다. PyInstaller로 만든 실행 파일은 백신 오탐 사례가 많다. `__file__` 기준 경로가 묶음 안 경로로 바뀌어 확인이 필요하다 |
 
 두 안 모두 서명하지 않은 실행 파일은 처음 실행할 때 Windows SmartScreen 경고가 뜬다. 회사 코드 서명 인증서가 있으면 서명하고, 없으면 배포 안내에
@@ -101,8 +101,14 @@ Python 설치나 명령 입력 없이, 받은 폴더를 복사하고 실행 파�
 3. 처음 실행이면 준비 확인: 한글 COM 등록(`HKEY_CLASSES_ROOT\HWPFrame.HwpObject`), 보안 승인 모듈, Claude Code 위치. 빠진 것은 화면의
    "준비 상태"에 보인다(실행을 막지 않는다).
 4. 8765부터 비어 있는 포트를 고른다.
-5. 창 없이 서버를 띄운다: `python\pythonw.exe app\poc\bpa.py layout <작업 폴더> --port <포트>`. 표준 출력은 `logs\`에 남긴다.
-6. 서버가 답하면(`/api/state`) 기본 브라우저로 `http://127.0.0.1:<포트>`를 연다. 20초 안에 답하지 않으면 기록 위치를 알리는 오류 창을 보인다.
+5. 창 없이 서버를 띄운다: `python\python.exe app\poc\bpa.py layout --port <포트>`를 숨긴 콘솔로 실행한다(`pythonw.exe`를 쓰면
+   한글 변환·PowerShell·Claude Code를 부를 때마다 콘솔 창이 깜박이므로 쓰지 않는다). 작업 폴더는 `BPA_WORKSPACE`, 설정 파일은
+   `BPA_ENV_FILE`, 기록 파일은 `BPA_LOG_FILE`(`logs\server-YYYYMMDD.log`) 환경변수로 넘긴다.
+6. 서버가 답하면(`/api/workspace`, 고객사가 없어도 답한다) `run.json`에 포트와 프로세스 번호를 적고 기본 브라우저로
+   `http://127.0.0.1:<포트>`를 연다. 20초 안에 답하지 않거나 서버가 먼저 끝나면 기록 위치(와 끝부분)를 알리는 오류 창을 보인다.
+7. 두 번 눌러 동시에 실행되면 뒤의 실행기는 앞의 실행기가 끝날 때까지 기다렸다가 같은 서버를 연다(이름 붙은 Mutex).
+
+1차 구현에서는 2·3번(판 확인, 준비 확인)을 하지 않는다.
 
 ### 6.2 설정
 
@@ -113,8 +119,11 @@ Python 설치나 명령 입력 없이, 받은 폴더를 복사하고 실행 파�
 | `BPA_WORKSPACE` | `%USERPROFILE%\Documents\사업계획서 설비` | 작업 폴더 |
 | `ANTHROPIC_MODEL` | 비움(코드 기본값) | 설비 찾기 모델 |
 | `CLAUDE_CLI` | 비움(자동으로 찾는다) | Claude Code 경로 |
-| `BPA_LIBRARY_DIR` | 비움(NAS 기본 위치) | 라이브러리 사진 폴더 |
-| `BPA_UPDATE_DIR` | NAS 배포 폴더 | 판 확인 위치 |
+| `BPA_UPDATE_DIR` | NAS 배포 폴더 | 판 확인 위치(판 올리기를 만들 때 넣는다) |
+
+NAS 경로(라이브러리 사진 `library.LIBRARY_DIR`, 설비규격 `master_edit.CATALOG_FILE`)는 개발 PC와 같은 경로를 그대로 쓴다(2026-11-26 사용자 지시).
+그래서 라이브러리 위치 설정(처음 안의 `BPA_LIBRARY_DIR`)은 두지 않는다. 실행기가 처음 만드는 설정 파일에는 `BPA_WORKSPACE`와
+주석 처리한 `ANTHROPIC_MODEL`·`CLAUDE_CLI`만 넣는다.
 
 API 키는 배포하지 않는다. `REVIEW_BACKEND`는 넣지 않으며 CLI 방식(기본)만 쓴다.
 
@@ -127,26 +136,38 @@ API 키는 배포하지 않는다. `REVIEW_BACKEND`는 넣지 않으며 CLI 방�
 
 ## 7. 만드는 방법(개발 PC)
 
-`poc/build/build_dist.ps1`(새 파일, ASCII 문자만, PowerShell 5.1 호환) 한 번으로 배포 폴더와 압축 파일을 만든다.
+`poc` 폴더에서 `python build/build_dist.py` 한 번으로 배포 폴더와 압축 파일을 만든다(약 30초). 처음 안의 PowerShell 스크립트
+대신 Python으로 만들었다(한글 경로와 파일 목록 처리가 쉽다). 선택: `--no-templates`(공고 양식 빼기), `--no-zip`, `--build N`(같은 날 두 번째 빌드).
 
-1. 내장형 Python 압축 파일을 `build\cache\`에서 풀고, `python314._pth`에 `import site`와 `..\app\poc`를 넣는다.
-2. `python -m pip install --target python\Lib\site-packages lxml Pillow PyMuPDF openpyxl`(개발 PC와 같은 판, `pip freeze`로 판을 맞춘다).
-3. `poc`에서 시험 파일·`__pycache__`를 뺀 실행 파일과 자료를 `app\poc`로, `samples\templates`를 `app\samples\templates`로 복사한다.
-4. `csc.exe /target:winexe /out:설비편집.exe launcher.cs`로 실행기를 만든다(`poc/build/launcher.cs`, 새 파일).
-5. `version.txt`를 쓰고 압축한다. 빌드 결과는 `out\dist\`에 둔다(`out/`은 산출물 폴더이므로 저장소에 넣지 않는다).
-6. 만든 배포 폴더를 Python이 없는 PC(또는 Python 경로를 뺀 계정)에서 실행해 확인한다(9장).
+1. 빌드를 돌린 Python(`sys.base_prefix`)의 `python.exe`, `pythonw.exe`, DLL, `DLLs\`, `Lib\`(시험·IDLE·tkinter·ensurepip·site-packages 제외)를
+   `python\`로 복사하고, `python314._pth`에 `Lib`, `DLLs`, `Lib\site-packages`, `..\app\poc`를 적는다. `._pth`가 있으면 Python은
+   PYTHONPATH·레지스트리·사용자 패키지를 보지 않고 이 경로만 쓴다(`import site`를 넣지 않으므로 사용자 site-packages도 읽지 않는다).
+2. lxml, Pillow, PyMuPDF, openpyxl, et_xmlfile을 설치된 배포판의 파일 목록(`importlib.metadata`)대로 `python\Lib\site-packages`로 복사한다.
+   내려받지 않으므로 개발 PC와 같은 판이 들어간다. `anthropic`은 넣지 않는다.
+3. `poc`에서 시험 파일(`test_*`, `ui_check.mjs`)과 `build\`를 뺀 `*.py`, `*.ps1`, `layout_ui.html`, `review_prompt.md`, `forms\`, `assets\`를
+   `app\poc`로, `samples\templates`를 `app\samples\templates`로 복사한다. 지금 작업 폴더의 파일을 그대로 넣으므로, 배포할 때는 커밋을
+   마친 상태에서 만든다.
+4. `csc.exe /target:winexe /codepage:65001 /out:설비편집.exe launcher.cs`로 실행기를 만든다(`poc/build/launcher.cs`).
+5. `version.txt`(날짜 기반 판 번호, Python·패키지 판)를 쓴다.
+6. 배포 폴더의 Python을 `PYTHON*` 환경변수를 뺀 상태로 실행해 패키지와 `layout_server`·`bpa`를 읽는지, `sys.path`가 배포 폴더 밖을
+   가리키지 않는지 확인한다. 실패하면 빌드를 멈춘다.
+7. 압축한다. 결과는 `out\dist\설비편집\`과 `out\dist\설비편집-<판>.zip`(`out/`은 산출물 폴더이므로 저장소에 넣지 않는다).
+8. 만든 배포 폴더를 Python이 없는 PC(또는 Python 경로를 뺀 계정)에서 실행해 확인한다(9장).
 
 ## 8. 바꿀 코드(이 저장소)
 
-| 파일 | 내용 |
-|---|---|
-| `plan_review.load_env` | 설정 파일 위치를 `BPA_ENV_FILE`(실행기가 `settings.env`를 준다)로 바꿀 수 있게 한다. 없으면 지금처럼 저장소 맨 위 `.env` |
-| `bpa.py layout` | 작업 폴더를 인자 대신 `BPA_WORKSPACE`로도 받는다. 폴더가 없으면 빈 작업 폴더로 만든다 |
-| `layout_server` | `POST /api/shutdown`(5.3절, 실행 중인 작업이 있으면 거부), 화면 알림과 자동 종료, `run.json` 기록과 정리, "준비 상태"(한글 COM, 보안 모듈, Claude Code, NAS 라이브러리) 응답. 준비 상태는 서버 안의 `/health`와 같은 함수로 만든다 |
-| `layout_ui.html` | "프로그램 끝내기", "준비 상태" 창, 1분마다 알림. 5.1 가안이면 "고객사 내보내기·가져오기" |
-| `poc/build/` | `build_dist.ps1`, `launcher.cs` |
-| 시험 | `test_ui`(끝내기·준비 상태 창), 새 서버 시험(끝내기 거부 조건, 자동 종료, `BPA_ENV_FILE`). README 테스트 명령에 추가한다 |
-| 문서 | README "사전 준비"에 실행 파일 방식을 더하고, 배포 안내(받는 곳, 처음 실행, SmartScreen, 판 올리기)를 이 문서 부록으로 둔다 |
+| 파일 | 내용 | 상태 |
+|---|---|---|
+| `plan_review.load_env` | 설정 파일 위치를 `BPA_ENV_FILE`(실행기가 `settings.env`를 준다)로 바꿀 수 있게 한다. 없으면 지금처럼 저장소 맨 위 `.env` | 완료 |
+| `bpa.py layout` | 작업 폴더를 인자 대신 `BPA_WORKSPACE`로도 받는다. 인자를 빼고 환경변수로 받았을 때만 폴더가 없으면 만든다(인자로 준 폴더가 없으면 지금처럼 오류). `BPA_LOG_FILE`이 있으면 출력과 오류를 그 파일에 남긴다 | 완료 |
+| `layout_server` | `POST /api/shutdown`(5.3절, 실행 중인 작업이 있으면 거부), 화면 알림과 자동 종료, "준비 상태"(한글 COM, 보안 모듈, Claude Code, NAS 라이브러리) 응답. 준비 상태는 서버 안의 `/health`와 같은 함수로 만든다. `run.json`은 실행기가 적는다 | 하지 않음 |
+| `layout_ui.html` | "프로그램 끝내기", "준비 상태" 창, 1분마다 알림. 5.1 가안이면 "고객사 내보내기·가져오기" | 하지 않음 |
+| `poc/build/` | `build_dist.py`, `launcher.cs` | 완료 |
+| 시험 | `test_local_exe`(작업 폴더 환경변수, 기록 파일, 실행기 컴파일), `test_review`(`BPA_ENV_FILE`). 끝내기·준비 상태를 만들 때 `test_ui`와 서버 시험을 더한다 | 일부 |
+| 문서 | README "사전 준비"에 실행 파일 방식을 더하고, 배포 안내(받는 곳, 처음 실행, SmartScreen, 판 올리기)를 이 문서 부록으로 둔다 | 하지 않음 |
+
+끝내기가 아직 없으므로, 1차 구현에서는 서버가 PC를 끄거나 작업 관리자에서 `python.exe`를 끝낼 때까지 돈다. 실행기를 다시 누르면
+새로 띄우지 않고 돌고 있는 서버를 연다.
 
 서버 안과 겹치는 것(준비 상태 함수, 설정 파일 위치, 작업 폴더 환경변수)은 한 번 만들어 두 안에서 같이 쓴다.
 
@@ -160,7 +181,6 @@ API 키는 배포하지 않는다. `REVIEW_BACKEND`는 넣지 않으며 CLI 방�
 
 ## 10. 확인하지 못한 것
 
-- 내장형 Python 3.14 배포본에서 이 도구가 실제로 실행되는지(아직 만들어 보지 않았다).
 - 한컴 보안 승인 모듈 DLL을 배포 폴더에 넣어 나눠 줄 수 있는지(사용 조건).
 - 회사 코드 서명 인증서가 있는지.
 - NAS 배포 폴더의 위치와 쓰기 권한.
@@ -171,3 +191,4 @@ API 키는 배포하지 않는다. `REVIEW_BACKEND`는 넣지 않으며 CLI 방�
 | 날짜 | 내용 |
 |---|---|
 | 2026-11-26 | 처음 작성(설계안) |
+| 2026-11-26 | 1차 구현: `poc/build/launcher.cs`, `poc/build/build_dist.py`, `BPA_ENV_FILE`·`BPA_WORKSPACE`·`BPA_LOG_FILE`, 시험 `test_local_exe`. Python은 내려받지 않고 설치본을 복사하는 방식으로 바꿈. NAS 경로는 개발 PC와 같게 둠 |

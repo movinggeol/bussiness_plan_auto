@@ -18,7 +18,7 @@
   python bpa.py import   <프로젝트 폴더> <문서.hwpx> [--apply] [--all]
                          문서(반영 결과를 고친 사업계획서)에서 고친 설비 값을 보여 준다. --apply 면 미리 고른 값(문서에서 고친 값)을,
                          --all 이면 가져올 수 있는 값을 모두 기준정보로 가져온다(docs/doc_import.md)
-  python bpa.py layout   <작업 폴더|프로젝트 폴더> [--port 8765]
+  python bpa.py layout   [<작업 폴더|프로젝트 폴더>] [--port 8765]   (폴더를 빼면 BPA_WORKSPACE)
                          설치 위치도 배치 화면을 연다. 작업 폴더(예: ../samples)를 주면 그 아래 업체를 모두 왼쪽 목록에서 고른다
   python bpa.py images   <프로젝트 폴더>                  프로젝트 폴더 밖의 설비 그림을 images/ 로 모은다(상대 경로로 바꿈)
 """
@@ -241,12 +241,24 @@ def cmd_images(a) -> int:
 
 
 def cmd_layout(a) -> int:
+    import os
+    import time
     from layout_server import serve
+    log = os.environ.get("BPA_LOG_FILE")
+    if log:   # 실행 파일(pythonw)에는 콘솔이 없으므로 출력과 오류를 기록 파일로 보낸다(docs/local_exe.md)
+        Path(log).parent.mkdir(parents=True, exist_ok=True)
+        sys.stdout = sys.stderr = open(log, "a", encoding="utf-8", buffering=1)
+        print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 시작")
+    folder = a.project or os.environ.get("BPA_WORKSPACE")
+    if not folder:
+        sys.exit("작업 폴더를 지정하십시오(인자 또는 환경변수 BPA_WORKSPACE).")
+    if not a.project:   # 실행 파일의 기본 작업 폴더는 처음 실행할 때 만든다
+        Path(folder).mkdir(parents=True, exist_ok=True)
     # 업체 폴더(project.json 있음)면 마스터를 먼저 확인하고, 작업 폴더(업체 폴더들을 담은 폴더)면 모든 업체를 연다
-    if (Path(a.project) / "project.json").exists():
-        _project(a.project)
+    if (Path(folder) / "project.json").exists():
+        _project(folder)
     try:
-        srv = serve(a.project, a.port)
+        srv = serve(folder, a.port)
     except FileNotFoundError as e:
         sys.exit(str(e))
     print(f"설치 위치도 배치 도구: http://127.0.0.1:{a.port}  (끝내려면 Ctrl+C)")
@@ -311,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("images", help="설비 그림을 프로젝트 폴더로 모으기")
     s.add_argument("project"), s.set_defaults(fn=cmd_images)
     s = sub.add_parser("layout", help="설치 위치도 배치 화면")
-    s.add_argument("project", help="작업 폴더(업체 폴더들을 담은 폴더) 또는 업체 폴더")
+    s.add_argument("project", nargs="?", help="작업 폴더(업체 폴더들을 담은 폴더) 또는 업체 폴더. 없으면 환경변수 BPA_WORKSPACE")
     s.add_argument("--port", type=int, default=8765), s.set_defaults(fn=cmd_layout)
     a = p.parse_args(argv)
     return a.fn(a)

@@ -320,6 +320,11 @@ class TestReview(unittest.TestCase):
             self.assertEqual((plan_review.model_name(), plan_review.backend()), ("claude-haiku-4-5", "api"))
             self.analyze()
             self.assertEqual(self.client.sent["model"], "claude-haiku-4-5")
+        # 실행 파일은 BPA_ENV_FILE 로 사용자 설정 파일을 준다(docs/local_exe.md). 저장소 .env 보다 먼저 본다
+        user_env = self.dir / "settings.env"
+        user_env.write_text("ANTHROPIC_MODEL=claude-opus-5-5\n", encoding="utf-8")
+        with mock.patch.object(plan_review, "ENV_FILE", env), mock.patch.dict(os.environ, {"BPA_ENV_FILE": str(user_env)}, clear=True):
+            self.assertEqual(plan_review.model_name(), "claude-opus-5-5")
         # 설정이 없으면 기본 모델(2026-11-23 사용자 결정: Sonnet 5.5)과 CLI 방식
         with mock.patch.object(plan_review, "ENV_FILE", self.dir / "없음.env"), mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual((plan_review.model_name(), plan_review.backend()), ("claude-sonnet-5-5", "cli"))
