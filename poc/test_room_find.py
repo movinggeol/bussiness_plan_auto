@@ -95,6 +95,32 @@ class TestRoomFind(unittest.TestCase):
             r2 = plan_placements(self.prj, lay, found, match_rooms(self.prj.columns, found), im, 20, others)
         self.assertNotIn("tab", [p["eq"] for p in r2["placements"]])
 
+    def test_replace_moves_placed_items_into_rooms(self):
+        """이미 다 놓였어도 다시 배치한다(2026-11-26 사용자 요청: 전에는 "새로 놓을 수량이 없습니다"로 끝났다).
+        놓인 표시는 설치 위치의 방 안으로 옮기고, 모자라면 새로 놓고, 수량보다 많은 표시는 그대로 두고 알린다."""
+        from room_find import match_rooms, plan_placements
+        lay = {"drawing": "drawing.png", "items": [
+            {"eq": "col", "kind": "new", "x": 590, "y": 390}, {"eq": "col", "kind": "new", "x": 5, "y": 5},
+            {"eq": "col", "kind": "new", "x": 300, "y": 395}, {"eq": "tab", "kind": "new", "x": 10, "y": 395},
+            {"eq": "tab", "kind": "new", "x": 12, "y": 395}]}                  # 모두 방 밖, 태블릿은 수량(1)보다 하나 많다
+        found = rooms()
+        with Image.open(self.dir / "drawing.png") as im:
+            old = plan_placements(self.prj, lay, found, match_rooms(self.prj.columns, found), im, 20)
+            r = plan_placements(self.prj, lay, found, match_rooms(self.prj.columns, found), im, 20, replace=True)
+        self.assertEqual(old["placements"], [])                                # 전에는 놓을 것이 없었다
+        idx = [m["index"] for m in r["moves"]]
+        self.assertEqual((idx[:3], len(idx)), ([0, 1, 2], 4))                    # 수집장치 3개와 태블릿 1개(자리에 더 가까운 것)를 옮긴다
+        for m in r["moves"]:
+            room = ROOM_A if m["location"] == "세척실" else ROOM_B
+            self.assertTrue(inside((m["x"], m["y"]), room), m)
+        self.assertEqual(sorted(m["location"] for m in r["moves"]), ["세척실", "세척실", "포장실", "포장실"])
+        self.assertEqual(r["placements"], [])
+        self.assertTrue(any("수량보다 많이 놓인" in n and "태블릿 PC" in n for n in r["notes"]))
+        lay["items"] = lay["items"][:1]                                          # 하나만 놓였으면 나머지는 새로 놓는다
+        with Image.open(self.dir / "drawing.png") as im:
+            r = plan_placements(self.prj, lay, found, match_rooms(self.prj.columns, found), im, 20, replace=True)
+        self.assertEqual((len(r["moves"]), len(r["placements"])), (1, 3))
+
     def test_find_rooms_saves_cache_per_drawing(self):
         from room_find import cached_rooms, find_rooms
         calls = []
@@ -145,6 +171,88 @@ class TestRoomFind(unittest.TestCase):
         self.assertIn("로그인", str(cm.exception))
 
 
+class TestCardArrange(unittest.TestCase):
+    """카드 정돈(card_arrange.py, 2026-11-26 사용자 요청: 카드가 지점과 멀고, 줄이 맞지 않고, 지시선이 벽을 많이 지났다).
+    사용자가 손으로 정리한 풀잎라인 설치 위치도처럼 카드는 도면 밖 변마다 한 줄, 지시선은 곧게 또는 벽을 덜 지나게."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        drawing(self.dir / "drawing.png")
+        self.im = Image.open(self.dir / "drawing.png")
+
+    def tearDown(self):
+        self.im.close()
+        self._tmp.cleanup()
+
+    def test_cards_outside_aligned_and_not_overlapping(self):
+        from card_arrange import Walls, arrange
+        pts = [(60, 60), (100, 70), (240, 300), (320, 80), (560, 200), (450, 350)]
+        got = arrange(self.im, pts, 30)
+        x0, y0, x1, y1 = Walls(self.im).box
+        for g in got:                                                    # 카드는 도면 내용 밖에
+            self.assertTrue(g["cx"] + 15 <= x0 or g["cx"] - 15 >= x1 or g["cy"] + 15 <= y0 or g["cy"] - 15 >= y1, g)
+        for a in got:                                                    # 카드끼리 겹치지 않는다
+            for b in got:
+                if a is not b:
+                    self.assertTrue(abs(a["cx"] - b["cx"]) >= 30 or abs(a["cy"] - b["cy"]) >= 30, (a, b))
+        tops = {g["cy"] for g in got if g["cy"] < y0}
+        self.assertLessEqual(len(tops), 1)                               # 위 변의 카드는 한 줄
+        for g, p in zip(got, pts):                                       # 지점은 같은 방 안에 남는다
+            room = ROOM_A if p[0] < 290 else ROOM_B
+            self.assertTrue(inside((g["x"], g["y"]), room), (g, p))
+
+    def test_straight_when_possible_and_route_avoids_walls(self):
+        from card_arrange import Walls, arrange
+        wl = Walls(self.im)
+        got = arrange(self.im, [(150, 200)], 30)[0]                      # 방 하나에 지점 하나: 곧은 지시선
+        self.assertEqual(got["bends"], [])
+        self.assertTrue(got["cx"] == got["x"] or got["cy"] == got["y"])
+        route = [(got["cx"], got["cy"]), *map(tuple, got["bends"]), (got["x"], got["y"])]
+        self.assertEqual(sum(wl.crossings(a, b) for a, b in zip(route, route[1:])), 1)     # 바깥 벽 하나만 지난다
+
+    def test_label_text_is_not_a_wall(self):
+        from card_arrange import Walls
+        wl = Walls(self.im)
+        self.assertEqual(wl.crossings((150, 30), (150, 70)), 0)          # 장소 이름 글자(LABEL_A)를 지나도 벽이 아니다
+        self.assertEqual(wl.crossings((150, 200), (150, 0)), 1)          # 바깥 벽
+
+    def test_dots_do_not_overlap_even_when_locations_share_a_room(self):
+        """번호 표시는 서로 겹치지 않는다(2026-11-26 사용자 요청: 작은 방과 같은 방을 쓰는 설치 위치에서 번호 원이 많이 겹쳤다).
+        두 설치 위치를 같은 방에 맞추고, 방이 작아도 표시 지름보다 가깝게 놓지 않는다."""
+        from layout import CARD, DOT_R
+        from room_find import plan_placements, point_gap
+        prj = Project("시험", "사업", ["입고"], [
+            Equipment("a", "설비 가", unit_price=1, qty_new={"세척실": 3}, qty_existing={"검수실": 2}),
+            Equipment("b", "설비 나", unit_price=1, qty_new={"세척실": 2, "검수실": 2})], locations=["세척실", "검수실"])
+        lay = {"drawing": "drawing.png", "style": "dot", "items": []}
+        r = plan_placements(prj, lay, rooms(), {"세척실": 0, "검수실": 0}, self.im, 46, replace=True)
+        pts = [(p["x"], p["y"]) for p in r["placements"]]
+        self.assertEqual(len(pts), 9)
+        d = 2 * DOT_R * 46 / CARD                                                 # 번호 원 지름
+        for i in range(len(pts)):
+            for j in range(i):
+                self.assertGreaterEqual((pts[i][0] - pts[j][0]) ** 2 + (pts[i][1] - pts[j][1]) ** 2, d * d, (pts[i], pts[j]))
+            self.assertTrue(inside(pts[i], ROOM_A), pts[i])
+        self.assertGreater(point_gap(lay, 46), d)
+
+    def test_replace_tidies_cards_and_moves_overlapping_list(self):
+        from room_find import match_rooms, plan_placements
+        prj = Project("시험", "사업", ["입고"], [Equipment("col", "데이터 수집장치", unit_price=1000, qty_new={"세척실": 2, "포장실": 1})],
+                      locations=["세척실", "포장실"])
+        lay = {"drawing": "drawing.png", "style": "card", "items": [{"eq": "col", "kind": "new", "x": 590, "y": 395, "cx": 700, "cy": 700}],
+               "elements": [{"type": "list", "x": 0, "y": 405, "size": 12, "w": 600}]}
+        found = rooms()
+        r = plan_placements(prj, lay, found, match_rooms(prj.columns, found), self.im, 30, replace=True)
+        every = [*r["moves"], *r["placements"]]
+        self.assertEqual(len(every), 3)
+        self.assertTrue(all("cx" in m and "bends" in m for m in every))
+        self.assertNotEqual((every[0]["cx"], every[0]["cy"]), (700, 700))      # 카드도 정돈한다(전에는 제자리)
+        if any(m["cy"] > 400 for m in every):                                    # 아래 변 카드와 겹친 설치 장비 목록은 비킨다
+            self.assertIn("elements", r)
+            self.assertGreater(r["elements"][0]["y"], max(m["cy"] for m in every))
+
+
 class TestServer(unittest.TestCase):
     """화면 주소: 상태(GET /api/rooms), 읽기(POST /api/rooms/find, 따로 실행), 놓을 자리(POST /api/rooms/place)."""
 
@@ -176,6 +284,7 @@ class TestServer(unittest.TestCase):
         self.assertEqual((st["state"], st["mapping"]), ("done", {"세척실": 0, "포장실": 1}))
         r = app.rooms_place(None)
         self.assertEqual([p["location"] for p in r["placements"]], ["세척실", "세척실"])
+        self.assertEqual(r["moves"], [])                                    # 놓인 것이 없으면 옮길 것도 없다
         r = app.rooms_place({"세척실": None, "포장실": 1})                    # 사람이 맞춤을 고친 경우
         self.assertEqual(r["placements"], [])
         self.assertTrue(any("'세척실'" in n for n in r["notes"]))

@@ -219,30 +219,68 @@ def _around_label(box, size) -> list[int]:
     return [max(0, round(x0 - pad)), max(0, round(y0 - pad)), min(size[0], round(x1 + pad)), min(size[1], round(y1 + pad))]
 
 
-def room_points(image: Image.Image, box, count: int, step: float) -> tuple[list[tuple[int, int]], bool]:
-    """방 안에 표시를 놓을 자리 count 개(원래 좌표)와 방을 찾았는지. 격자 간격 step(표시 크기의 1.4배 정도),
-    벽과 장소 이름을 피하고 이름에 가까운 자리부터 고른다. 자리가 모자라면 같은 자리를 조금씩 비켜 겹쳐 둔다."""
+def room_points(image: Image.Image, box, count: int, step: float, min_gap: float | None = None,
+                taken: list | None = None) -> tuple[list[tuple[int, int]], bool]:
+    """방 안에 표시를 놓을 자리 count 개(원래 좌표)와 방을 찾았는지. 격자 간격 step 에서 시작해 자리가 모자라면 간격을 줄이되
+    min_gap(표시 지름, 없으면 step 의 0.8배)보다는 줄이지 않는다. 벽과 장소 이름을 피하고, 장소 이름에서 벽을 지나지 않고 보이는
+    자리만 쓰며, 이름에 가까운 자리부터 고른다. taken: 이미 쓴 자리(다른 설치 위치가 같은 방을 쓸 때 등). 고른 자리를 더한다.
+    표시끼리 겹치지 않게 한다(2026-11-26 사용자 요청: 번호 표시가 많이 겹쳤다). 그래도 모자라면 방 안의 빈 곳을 더 잘게 찾고,
+    끝내 모자란 수만큼만 이름 둘레에 겹쳐 둔다."""
     if count <= 0:
         return [], True
     room, mask, k = room_region(image, box)
     lx, ly = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-    lab = [box[0] - step / 2, box[1] - step / 2, box[2] + step / 2, box[3] + step / 2]
-    margin = step * 0.5
-    cand = []
-    y = room[1] + margin
-    while y <= room[3] - margin:
-        x = room[0] + margin
-        while x <= room[2] - margin:
-            inside_label = lab[0] <= x <= lab[2] and lab[1] <= y <= lab[3]
-            if not inside_label and _clear(mask, k, x, y, margin * 0.8):
-                cand.append((x, y))
-            x += step
-        y += step
-    cand.sort(key=lambda p: (p[0] - lx) ** 2 + (p[1] - ly) ** 2)
-    pts = [(round(x), round(y)) for x, y in cand[:count]]
+    from card_arrange import walls_of
+    wl = walls_of(image)
+    gap = float(min_gap or step * 0.8)
+    taken = taken if taken is not None else []
+
+    def free(x, y) -> bool:
+        return all((x - a) ** 2 + (y - b) ** 2 >= gap * gap for a, b in taken)
+
+    def grid(s: float, edge: float, use_label: bool = True) -> list:
+        lab = [box[0] - edge, box[1] - edge, box[2] + edge, box[3] + edge] if use_label else [0, 0, -1, -1]
+        out, y = [], room[1] + edge
+        while y <= room[3] - edge:
+            x = room[0] + edge
+            while x <= room[2] - edge:
+                inside_label = lab[0] <= x <= lab[2] and lab[1] <= y <= lab[3]
+                # 장소 이름에서 벽을 지나지 않고 보이는 자리만(채우기가 벽 틈으로 바깥까지 번져도 방 밖에 놓지 않는다,
+                # 2026-11-26 풀잎라인 사무실 지점이 방 아래쪽 바깥에 놓였다)
+                if not inside_label and _clear(mask, k, x, y, edge * 0.8) and wl.crossings((x, y), (lx, ly)) == 0:
+                    out.append((x, y))
+                x += s
+            y += s
+        return out
+
+    pts: list[tuple[int, int]] = []
+    scales = [s for s in (step, step * 0.75, step * 0.55, gap) if s >= gap] or [gap]
+    for s in scales:                                       # 자리가 모자라면 간격을 줄여 다시 찾는다(작은 방)
+        cand = grid(s, max(gap * 0.5, s * 0.5))
+        cand.sort(key=lambda p: (p[0] - lx) ** 2 + (p[1] - ly) ** 2)
+        picked = []
+        for x, y in cand:
+            if len(picked) == count:
+                break
+            if free(x, y) and all((x - a) ** 2 + (y - b) ** 2 >= gap * gap for a, b in picked):
+                picked.append((x, y))
+        if len(picked) == count or s == scales[-1]:
+            pts = [(round(x), round(y)) for x, y in picked]
+            break
+    # 자리가 모자라면 표시끼리 겹치기 전에 차례로 넓힌다: 더 잘게(간격의 1/4 격자) 찾기, 장소 이름 글자 위도 쓰기,
+    # 표시가 맞닿을 만큼(지름)까지 간격 줄이기. 원료 검수실(작은 방)에 4대를 놓을 때 번호 원이 겹쳤다(2026-11-26)
+    for g, use_label in ((gap, True), (gap, False), (gap / 1.15, False)):
+        if len(pts) >= count:
+            break
+        for x, y in sorted(grid(g / 4, g * 0.5, use_label), key=lambda p: (p[0] - lx) ** 2 + (p[1] - ly) ** 2):
+            if len(pts) == count:
+                break
+            if all((x - a) ** 2 + (y - b) ** 2 >= g * g for a, b in [*taken, *pts]):
+                pts.append((round(x), round(y)))
     base = pts[-1] if pts else (round(lx), round(min(room[3], box[3] + step)))
-    for j in range(count - len(pts)):                     # 자리가 모자라면 마지막 자리 옆으로 비켜 겹쳐 둔다
-        pts.append((round(base[0] + (j + 1) * step * 0.35), round(base[1] + (j + 1) * step * 0.35)))
+    for j in range(count - len(pts)):                      # 방이 너무 작다: 남은 수만큼 이름 둘레에 비켜 둔다(알림은 부르는 쪽)
+        pts.append((round(base[0] + (j + 1) * gap * 0.5), round(base[1] + (j + 1) * gap * 0.5)))
+    taken.extend(pts)
     return pts, mask is not None
 
 
@@ -259,10 +297,13 @@ def _clear(mask, k: float, x: float, y: float, r: float) -> bool:
 
 
 def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict[str, int | None], image: Image.Image,
-                    card: float, others: list[dict] | None = None) -> dict:
-    """설치 위치별 남은 수량을 놓을 자리. {"placements": [{"eq", "kind", "x", "y", "location"}], "notes": [문장],
+                    card: float, others: list[dict] | None = None, replace: bool = False) -> dict:
+    """설치 위치별 남은 수량을 놓을 자리. {"placements": [{"eq", "kind", "x", "y", "location"}], "moves": [], "notes": [문장],
     "counts": {위치: 놓을 수}}. mapping: 설치 위치 -> rooms 번호(None 이면 놓지 않는다). card: 표시 크기(도면 화소).
-    others: 다른 도면에 놓인 표시(수량은 모든 도면을 합쳐 센다)."""
+    others: 다른 도면에 놓인 표시(수량은 모든 도면을 합쳐 센다).
+    replace: 이미 놓인 표시도 설치 위치의 방 안으로 다시 놓는다(replace_placements, 2026-11-26 사용자 요청)."""
+    if replace:
+        return replace_placements(prj, layout, rooms, mapping, image, card, others)
     from legend import legend_items
     placeable = {e.id for e in legend_items(prj) if e.cost_type == "HW"}
     items = layout.get("items") or []
@@ -271,6 +312,8 @@ def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict
     for e in prj.hw_items:
         total[(e.id, "new")], total[(e.id, "existing")] = e.new_total, e.existing_total
     step = max(12.0, 1.4 * float(card))
+    gap = point_gap(layout, card)
+    taken = [(it["x"], it["y"]) for it in items if isinstance(it.get("x"), (int, float)) and isinstance(it.get("y"), (int, float))]
     out, notes, counts = [], [], {}
     for loc in prj.columns:
         want = [(e, kind, (e.qty_new if kind == "new" else e.qty_existing).get(loc, 0))
@@ -294,7 +337,7 @@ def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict
                 placed[(e.id, kind)] += left
         if not need:
             continue
-        pts, found = room_points(image, box, len(need), step)
+        pts, found = room_points(image, box, len(need), step, gap, taken)
         if not found:
             notes.append(f"'{loc}'의 방 경계를 찾지 못해 장소 이름 둘레에 놓았습니다")
         for (e, kind), (x, y) in zip(need, pts):
@@ -303,4 +346,140 @@ def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict
     none = [e.name for e in prj.hw_items if e.id in placeable and (e.qty_new.get(NO_PROCESS) or e.qty_existing.get(NO_PROCESS))]
     if none:
         notes.append("위치를 정하지 않은 수량은 놓지 않았습니다: " + ", ".join(none))
-    return {"placements": out, "notes": notes, "counts": counts}
+    return {"placements": out, "moves": [], "notes": notes, "counts": counts}
+
+
+def replace_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict[str, int | None], image: Image.Image,
+                       card: float, others: list[dict] | None = None) -> dict:
+    """설비 표의 설치 위치대로 이 도면의 표시를 다시 놓는다(2026-11-26 사용자 요청: 이미 다 놓였어도 "새로 놓을 수량이 없습니다"로
+    끝내지 말고 다시 배치한다).
+
+    - 설치 위치마다 그 위치의 수량만큼 자리(방 안, 장소 이름 가까이)를 정한다.
+    - 이 도면에 이미 놓인 같은 설비·신규/기존 표시를 그 자리로 옮긴다(가까운 자리부터 짝지어 덜 움직인다). 카드 방식의 카드는
+      제자리에 두고 설치 지점만 옮기며, 꺾이는 점은 지운다(지시선은 자동 경로).
+    - 자리가 표시보다 많으면 새 표시를 놓고, 표시가 더 많으면 남는 표시는 그대로 두고 알린다.
+    값: {"moves": [{"index", "x", "y", "location"}], "placements": [새 표시], "notes", "counts": {위치: 옮기거나 놓은 수}}."""
+    from legend import legend_items
+    placeable = {e.id for e in legend_items(prj) if e.cost_type == "HW"}
+    items = layout.get("items") or []
+    step = point_step(layout, card)
+    taken: list = []                                    # 다른 설치 위치가 같은 방을 쓰면 이미 정한 자리를 피한다
+    slots: dict[tuple[str, str], list[tuple[float, float, str]]] = {}
+    notes, counts = [], {}
+    for loc in prj.columns:
+        want = [(e, kind, (e.qty_new if kind == "new" else e.qty_existing).get(loc, 0))
+                for e in prj.hw_items if e.id in placeable for kind in ("new", "existing")]
+        want = [(e, kind, n) for e, kind, n in want if n > 0]
+        if not want:
+            continue
+        i = mapping.get(loc)
+        if i is None or not (0 <= i < len(rooms)):
+            notes.append(f"도면에서 '{loc}'을(를) 찾지 못해 그 위치의 설비를 놓지 않았습니다")
+            continue
+        need = [(e, kind) for e, kind, n in want for _ in range(n)]
+        pts, found = room_points(image, rooms[i]["box"], len(need), step, point_gap(layout, card), taken)
+        if not found:
+            notes.append(f"'{loc}'의 방 경계를 찾지 못해 장소 이름 둘레에 놓았습니다")
+        for (e, kind), (x, y) in zip(need, pts):
+            slots.setdefault((e.id, kind), []).append((x, y, loc))
+        counts[loc] = len(need)
+    moves, out, extra = [], [], []
+    for key, free in slots.items():
+        mine = [i for i, it in enumerate(items) if (it.get("eq"), it.get("kind")) == key]
+        pairs = sorted(((x - items[i].get("x", 0)) ** 2 + (y - items[i].get("y", 0)) ** 2, i, k)
+                       for i in mine for k, (x, y, _) in enumerate(free))
+        used_i, used_k = set(), set()
+        for _, i, k in pairs:                       # 가까운 짝부터(덜 움직인다)
+            if i in used_i or k in used_k:
+                continue
+            used_i.add(i)
+            used_k.add(k)
+            x, y, loc = free[k]
+            moves.append({"index": i, "x": x, "y": y, "location": loc})
+        for k, (x, y, loc) in enumerate(free):
+            if k not in used_k:
+                out.append({"eq": key[0], "kind": key[1], "x": x, "y": y, "location": loc})
+        left = [i for i in mine if i not in used_i]
+        if left:
+            name = next((e.name for e in prj.hw_items if e.id == key[0]), key[0])
+            extra.append(f"{name}({'신규' if key[1] == 'new' else '기존'}) {len(left)}개")
+    if extra:
+        notes.append("설치 위치의 수량보다 많이 놓인 표시는 그대로 두었습니다: " + ", ".join(extra))
+    elsewhere = sorted({it.get("eq") for it in (others or []) if (it.get("eq"), it.get("kind")) in slots})
+    if elsewhere:
+        names = [e.name for e in prj.hw_items if e.id in elsewhere]
+        notes.append("다른 도면에도 놓인 설비입니다. 두 도면을 합친 수량을 확인하십시오: " + ", ".join(names))
+    none = [e.name for e in prj.hw_items if e.id in placeable and (e.qty_new.get(NO_PROCESS) or e.qty_existing.get(NO_PROCESS))]
+    if none:
+        notes.append("위치를 정하지 않은 수량은 놓지 않았습니다: " + ", ".join(none))
+    moves.sort(key=lambda m: m["index"])
+    r = {"placements": out, "moves": moves, "notes": notes, "counts": counts}
+    from layout import style_of
+    if style_of(layout) == "card" and (moves or out):
+        r["labels"] = [x["box"] for x in rooms if isinstance(x.get("box"), list)]      # 지점을 옮길 때 장소 이름 글자는 피한다
+        tidy_cards(prj, layout, image, card, r)
+        r.pop("labels", None)
+    return r
+
+
+def point_step(layout: dict, card: float) -> float:
+    """방 안에 지점을 놓는 간격. 번호+사진(photo)은 카드가 지점에 그려지므로 카드보다 넓게, 번호 표시(dot)와 카드 방식(card)은
+    지점에 작은 표시만 그려지므로(카드는 도면 밖으로 정돈한다) 그 표시 크기에 맞춘다. 전에는 늘 카드 크기로 띄워 작은 방(풀잎라인
+    사무실·외포장실)에 자리가 모자라 방 밖이나 한 점 둘레에 겹쳐 놓였다(2026-11-26)."""
+    from layout import CARD, DOT_R, style_of
+    if style_of(layout) == "photo":
+        return max(12.0, 1.4 * float(card))
+    return max(8.0, 2.6 * DOT_R * float(card) / CARD)
+
+
+def point_gap(layout: dict, card: float) -> float:
+    """방 안 표시끼리 떨어질 최소 거리(가운데 사이): 표시가 겹치지 않는 거리에 조금 여유를 둔다. 번호 표시는 번호 원 지름,
+    카드 방식은 위치점, 번호+사진은 카드 한 변."""
+    from layout import CARD, DOT_R, style_of
+    u = float(card) / CARD
+    style = style_of(layout)
+    size = float(card) if style == "photo" else (2 * DOT_R * u if style == "dot" else 12 * u)
+    return max(6.0, size * 1.15)
+
+
+def tidy_cards(prj: Project, layout: dict, image: Image.Image, card: float, r: dict) -> None:
+    """카드 방식이면 다시 놓은 뒤의 모든 표시(옮긴 것, 그대로 둔 것, 새것)의 카드를 정돈한다(card_arrange.arrange, 2026-11-26 사용자
+    요청: 카드가 지점과 멀고 줄이 맞지 않으며 지시선이 벽을 많이 지났다). r 의 moves 를 모든 기존 표시로 넓히고 카드 가운데·꺾는 점을
+    붙인다. 카드와 겹치는 도면 요소(설치 장비 목록 등)는 카드 줄 밖으로 비킨다(r["elements"])."""
+    from card_arrange import arrange
+    from layout import element_boxes, elements_of
+    items = [dict(it) for it in layout.get("items") or []]
+    for m in r["moves"]:
+        items[m["index"]].update(x=m["x"], y=m["y"])
+    every = items + [dict(p) for p in r["placements"]]
+    keep = [i for i, it in enumerate(every) if not it.get("nocard")]
+    done = arrange(image, [(every[i]["x"], every[i]["y"]) for i in keep], card, r.get("labels") or ())
+    for i, d in zip(keep, done):
+        every[i].update(d)
+    n = len(items)
+    r["moves"] = [{"index": i, **{k: every[i][k] for k in ("x", "y")},
+                   **({k: every[i][k] for k in ("cx", "cy", "bends")} if i in keep else {})} for i in range(n)]
+    for j, p in enumerate(r["placements"]):
+        if n + j in keep:
+            p.update({k: every[n + j][k] for k in ("cx", "cy", "bends")})
+    width = image.size[0]
+    els = [dict(e) for e in elements_of(layout, width)]
+    sizes = element_boxes(prj, layout, width)
+    boxes = [(it["cx"] - card / 2, it["cy"] - card / 2, it["cx"] + card / 2, it["cy"] + card / 2) for it in every if "cx" in it]
+    if not boxes:
+        return
+    mid = image.size[1] / 2
+    moved = False
+    for el, sz in zip(els, sizes):
+        x0, y0 = el["x"], el["y"]
+        hit = [b for b in boxes if b[0] < x0 + sz["w"] and x0 < b[2] and b[1] < y0 + sz["h"] and y0 < b[3]]
+        if not hit:
+            continue
+        gap = card * 0.4
+        if y0 + sz["h"] / 2 >= mid:                       # 도면 아래쪽 요소: 카드 줄 아래로
+            el["y"] = round(max(b[3] for b in boxes if b[3] > y0 - card) + gap)
+        else:                                             # 위쪽 요소: 카드 줄 위로
+            el["y"] = round(min(b[1] for b in boxes if b[1] < y0 + sz["h"] + card) - gap - sz["h"])
+        moved = True
+    if moved:
+        r["elements"] = els

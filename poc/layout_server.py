@@ -449,7 +449,8 @@ class App:
         return {"ok": True}
 
     def rooms_place(self, mapping) -> dict:
-        """찾아 둔 장소에 설치 위치별 남은 수량을 놓을 자리(room_find.plan_placements). 배치는 화면이 더한다(실행 취소 한 번).
+        """찾아 둔 장소에 설치 위치별 수량을 다시 놓을 자리(room_find.replace_placements: 이미 놓인 표시는 옮기고 모자라면 새로 놓는다,
+        2026-11-26 사용자 요청). 배치는 화면이 고친다(실행 취소 한 번).
         mapping: {설치 위치: 장소 번호 또는 null}. 없으면 자동으로 맞춘 것을 쓴다."""
         from room_find import cached_rooms, match_rooms, plan_placements
         prj, lay, meta = self.project(), self.load(), self.meta()
@@ -464,7 +465,7 @@ class App:
             maps = match_rooms(prj.columns, rooms)
         others = [it for m, ly in layouts(self.dir) if not meta or m["id"] != meta["id"] for it in ly.get("items", [])]
         with Image.open(drawing) as im:
-            r = plan_placements(prj, lay, rooms, maps, im, card_size(lay, im.width), others)
+            r = plan_placements(prj, lay, rooms, maps, im, card_size(lay, im.width), others, replace=True)
         return {"ok": True, **r}
 
     def set_locations(self, names, renamed) -> dict:

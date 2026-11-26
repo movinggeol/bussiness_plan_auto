@@ -165,7 +165,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
   ([docs/location_table.md](docs/location_table.md)).
 - **장소로 놓기(2026-11-25)**: 도면 위 도구 줄의 "장소로 놓기" 창에서 "도면 읽기"를 누르면 도면 그림과 설치 위치 이름을 Claude로 보내
   장소 이름과 자리를 찾는다(누를 때만 보낸다, 같은 그림은 다시 묻지 않는다). 설치 위치와 장소를 맞추고(고칠 수 있다) "자동 배치"를 누르면
-  아직 놓지 않은 수량을 그 방 안에 놓는다. 그 뒤는 끌어서 다듬고, 실행 취소 한 번으로 되돌린다.
+  설치 위치대로 그 방 안에 다시 놓는다(이미 놓인 표시도 옮기고, 모자라면 새로 놓는다). 그 뒤는 끌어서 다듬고, 실행 취소 한 번으로 되돌린다.
 - **설치 위치도 배치**: 설비 표 놓기 칸의 "신규"·"기존"을 누른 뒤 도면을 누르면 그 자리에 하나씩 배치된다. 기준정보 수량까지만
   배치되고 수량은 모든 도면의 합으로 따진다. 표시 형식은 "번호 표시", "번호+사진"(설치 자리에 사진 카드), "번호+사진(지시선)"이다. 도면 둘레에 기본 여백이 있고,
   그림에는 배치한 것이 있는 곳까지만 들어간다. 빈 곳을 끌면 범위 안의 설비·도면 요소를 함께 고르고 함께 옮긴다(화면 이동은 Space·가운데 단추).
@@ -231,7 +231,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `legend.py` | 범례 번호 순서·범례 포함·모양, 범례 그림, 문서 범례 분석 |
 | `sync_plan.py` | 사업계획서 반영 계획(반영 항목, 그림 자리, 확인한 그림 기록과 반영 때 쓴 설비 값 `sync_state.json`) |
 | `plan_review.py`, `review_prompt.md` | 설비 부분 찾기: Claude 호출(Claude Code CLI 또는 API)과 지침, 위치 찾기·캡처, 고친 결과 미리 보기, 새 버전 등록 |
-| `room_find.py` | 장소로 놓기: 도면에서 장소 이름·자리 찾기(Claude Code CLI, 누를 때만), 설치 위치와 맞추기, 방 영역 찾기, 남은 수량을 놓을 자리(`rooms.json`, [docs/location_table.md](docs/location_table.md)) |
+| `room_find.py`, `card_arrange.py` | 장소로 놓기: 도면에서 장소 이름·자리 찾기(Claude Code CLI, 누를 때만), 설치 위치와 맞추기, 방 영역 찾기, 설치 위치대로 다시 놓을 자리(`rooms.json`), 카드 정돈(도면 밖 변마다 한 줄, 곧은 지시선, 벽을 덜 지나는 꺾임)([docs/location_table.md](docs/location_table.md)) |
 | `pptx_writer.py`, `diagram_ppt.py` | PPTX 직접 작성(도형·글자·선·그림·묶음, 다시 읽을 표시), 설치 위치도·범례·데이터 집계 포인트·HW 구성도를 도형으로 내보내기 |
 | `ppt_import.py`, `ppt_auto.ps1`, `diagram_versions.py` | 고친 PPT 다시 읽기·비교·반영, Claude로 새 도형 읽기(슬라이드 그림은 PowerPoint로), 그림 버전 |
 | `hw_diagram.py` | 2.1 HW 구성도(라인 묶음 양식, 수집 그룹별·공정별 열) 자동 배치·위치 조정(`hw_layout.json`)·그리기 |
