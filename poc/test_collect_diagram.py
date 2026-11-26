@@ -292,6 +292,23 @@ class TestServer(Base):
         self.assertTrue((self.dir / "collect.png").exists())
         self.assertEqual(geometry_for_screen(_project(), _collection(), _layout(), self.dir, did)["boxes"][1]["offset"], None)
 
+    def test_preview_with_unsaved_collector_pick(self):
+        """수집 구성 창에서 미리 보기의 후보 중 집계 장치를 고르면(_area_pins) 저장 전에도 그 표시로 그린다. 파일은 바뀌지 않는다(2026-11-26)."""
+        from layout_server import App
+        _project().save(self.dir / "project.json")
+        (self.dir / "collection.json").write_text(json.dumps(_collection(), ensure_ascii=False), encoding="utf-8")
+        (self.dir / "layout.json").write_text(json.dumps(_layout(), ensure_ascii=False), encoding="utf-8")
+        app = App(self.dir)
+        before = (self.dir / "layout.json").read_bytes()
+        plain = app.preview_geometry("collect", dict(_collection()))
+        self.assertEqual((plain["item_group"]["2"], plain["item_group"]["0"]), ("g2", "g3"))   # 거리 기준: 투입기 곁 2번이 g2
+        self.assertIn("map", plain)
+        picked = app.preview_geometry("collect", {**_collection(), "_area_pins": {"0": "g2", "2": ""}})
+        self.assertEqual(picked["item_group"]["0"], "g2")                     # 고른 0번이 g2 의 집계 장치
+        self.assertEqual((self.dir / "layout.json").read_bytes(), before)
+        with Image.open(io.BytesIO(app.collect_preview({**_collection(), "_area_pins": {"0": "g2"}}))) as im:
+            self.assertEqual(im.format, "PNG")
+
 
 if __name__ == "__main__":
     unittest.main()

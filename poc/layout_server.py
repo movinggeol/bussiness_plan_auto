@@ -13,6 +13,7 @@ backup/(마스터 사본), trash/(지운 도면·사업계획서). 데이터 집
 """
 from __future__ import annotations
 
+import copy
 import io
 import json
 import mimetypes
@@ -233,6 +234,7 @@ class App:
         from collection import check_input
         cur = load_collection(self.dir)
         data = dict(data)
+        data.pop("_area_pins", None)                      # 집계 장치 선택은 2.1 그림과 관계없다
         for key in ("pictures", "headings", "renamed"):
             if key not in data and key in cur:
                 data[key] = cur[key]
@@ -241,6 +243,22 @@ class App:
         render_hw(prj, check_input(data, prj), width=1600).save(buf, "PNG")
         return buf.getvalue()
 
+    def _pinned_layout(self, pins) -> dict:
+        """지금 도면의 배치에 저장하지 않은 집계 장치 선택(_area_pins: {표시 번호: 그룹 id, "" 는 지움})을 얹은 사본.
+        데이터 수집 구성 창에서 집계 장치를 미리 보기의 후보 중 고를 때 쓴다(2026-11-26 사용자 요청). 파일은 바꾸지 않는다."""
+        lay = self.load()
+        if not pins or not isinstance(pins, dict):
+            return lay
+        lay = copy.deepcopy(lay)
+        items = lay.get("items", [])
+        for k, gid in pins.items():
+            if str(k).isdigit() and int(k) < len(items) and isinstance(gid, str) and len(gid) <= 40:
+                if gid:
+                    items[int(k)]["area"] = gid
+                else:
+                    items[int(k)].pop("area", None)
+        return lay
+
     def preview_geometry(self, which: str, data: dict) -> dict:
         """데이터 수집 구성 창의 미리 보기 상자(저장하지 않은 구성): {"w", "h", "boxes": [{id, kind, x, y, w, h, sig}]}.
         화면이 저장된 구성과 고치는 그룹을 넣은 구성의 상자를 견주어 바뀌는 상자를 미리 보기에서 강조한다(2026-11-26 사용자 요청).
@@ -248,6 +266,7 @@ class App:
         from collection import check_input
         cur = load_collection(self.dir)
         data = dict(data)
+        pins = data.pop("_area_pins", None)
         for key in ("pictures", "headings", "renamed"):
             if key not in data and key in cur:
                 data[key] = cur[key]
@@ -258,7 +277,7 @@ class App:
             geo = geometry_for_screen(prj, col)
         else:
             from collect_diagram import geometry_for_screen, groups_elsewhere
-            meta, lay = self.meta(), self.load()
+            meta, lay = self.meta(), self._pinned_layout(pins)
             f = self.drawing_file(lay)
             if meta is None or f is None or not f.exists():
                 raise CollectionError("도면 그림이 없어 데이터 집계 포인트를 그릴 수 없습니다.")
@@ -266,7 +285,10 @@ class App:
             geo = geometry_for_screen(prj, col, lay, self.dir, meta["id"], groups_elsewhere(prj, col, lay, others))
         boxes = [{k: b.get(k) for k in ("id", "kind", "x", "y", "w", "h", "sig", "label")} for b in geo["boxes"]
                  if b["kind"] not in ("part", "slot")]
-        return {"ok": True, "w": geo["w"], "h": geo["h"], "boxes": boxes}
+        out = {"ok": True, "w": geo["w"], "h": geo["h"], "boxes": boxes}
+        if which != "hw":                              # 집계 장치 후보를 미리 보기에 겹치는 데 쓴다(도면 좌표 -> 그림 좌표, 표시마다 든 그룹)
+            out["map"], out["item_group"] = geo["map"], geo["item_group"]
+        return out
 
     def collect_preview(self, data: dict) -> bytes:
         """데이터 수집 구성 창(데이터 집계 포인트 모양)의 미리 보기: 저장하지 않은 구성으로 지금 도면의 2.7.1 그림(PNG, 너비 1600).
@@ -275,12 +297,13 @@ class App:
         from collection import check_input
         cur = load_collection(self.dir)
         data = dict(data)
+        pins = data.pop("_area_pins", None)                # 저장하지 않은 집계 장치 선택(_pinned_layout)
         for key in ("pictures", "headings", "renamed"):
             if key not in data and key in cur:
                 data[key] = cur[key]
         prj = self.project()
         col = check_input(data, prj)
-        meta, lay = self.meta(), self.load()
+        meta, lay = self.meta(), self._pinned_layout(pins)
         f = self.drawing_file(lay)
         if meta is None or f is None or not f.exists():
             raise CollectionError("도면 그림이 없어 데이터 집계 포인트를 그릴 수 없습니다.")
