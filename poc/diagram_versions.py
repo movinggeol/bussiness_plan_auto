@@ -1,0 +1,134 @@
+"""그림 버전 관리: 설치 위치도(도면마다), 데이터 집계 포인트(도면마다), HW 구성도의 자료를 그림마다 따로 버전으로 남기고 되돌린다.
+
+2026-11-26 사용자 요청과 결정(그림마다 따로, docs/ppt_roundtrip.md 5장).
+
+- 저장 위치: 고객사 폴더 versions/<그림 키를 파일 이름으로 바꾼 것>/ 의 index.json([{v, time, source, note}])과 v<번호>/ 사본.
+- 그림 키: "layout:<도면 id>"(그 도면의 배치 파일), "collect:<도면 id>"(collect_layout.json 의 그 도면 항목),
+  "hw"(hw_layout.json 과 collection.json).
+- 버전을 만드는 때: PPT 반영, 화면의 "버전 저장", 되돌리기. 마지막 버전과 내용이 같으면 새로 만들지 않는다.
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+
+from equipment import atomic_write
+
+VERSIONS_DIR = "versions"
+INDEX = "index.json"
+SOURCES = ("수동", "PPT 반영 전", "PPT 반영", "되돌리기 전", "되돌림")
+NOTE_MAX = 200
+
+
+class VersionError(ValueError):
+    pass
+
+
+def figure_label(pdir, key: str) -> str:
+    """화면·알림에 보이는 그림 이름."""
+    from workspace import find_drawing
+    kind, _, did = key.partition(":")
+    if kind == "hw":
+        return "2.1 HW 구성도"
+    meta = find_drawing(Path(pdir), did)
+    name = meta["name"] if meta else did
+    return f"2.3 설치 위치도: {name}" if kind == "layout" else f"2.7.1 데이터 집계 포인트: {name}"
+
+
+def _check_key(pdir, key: str) -> tuple[str, str]:
+    from workspace import find_drawing
+    kind, _, did = key.partition(":")
+    if kind == "hw" and not did:
+        return kind, ""
+    if kind in ("layout", "collect") and did and find_drawing(Path(pdir), did):
+        return kind, did
+    raise VersionError(f"그림을 찾지 못했습니다: {key}")
+
+
+def _folder(pdir, key: str) -> Path:
+    return Path(pdir) / VERSIONS_DIR / re.sub(r"[^0-9A-Za-z_-]", "_", key)
+
+
+def current_state(pdir, key: str) -> dict:
+    """그림의 지금 자료 {파일 이름: JSON 값}. 파일이 없으면 그 값은 None."""
+    from collect_diagram import load_offsets
+    from workspace import find_drawing
+    pdir = Path(pdir)
+    kind, did = _check_key(pdir, key)
+    if kind == "layout":
+        rel = find_drawing(pdir, did)["layout"]
+        p = pdir / rel
+        return {"layout": json.loads(p.read_text(encoding="utf-8")) if p.exists() else None}
+    if kind == "collect":
+        return {"collect": {"boxes": load_offsets(pdir, did)}}
+    out = {}
+    for name in ("hw_layout.json", "collection.json"):
+        p = pdir / name
+        out[name] = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+    return out
+
+
+def _write_state(pdir, key: str, state: dict) -> None:
+    from collect_diagram import save_offsets
+    from workspace import find_drawing
+    pdir = Path(pdir)
+    kind, did = _check_key(pdir, key)
+    if kind == "layout":
+        if state.get("layout") is not None:
+            atomic_write(pdir / find_drawing(pdir, did)["layout"], json.dumps(state["layout"], ensure_ascii=False, indent=2))
+        return
+    if kind == "collect":
+        save_offsets(pdir, did, (state.get("collect") or {}).get("boxes") or {})
+        return
+    for name in ("hw_layout.json", "collection.json"):
+        p = pdir / name
+        if state.get(name) is None:
+            if p.exists() and name == "hw_layout.json":
+                p.unlink()
+        else:
+            atomic_write(p, json.dumps(state[name], ensure_ascii=False, indent=2))
+
+
+def list_versions(pdir, key: str) -> list[dict]:
+    """버전 목록(새것이 앞) [{v, time, source, note}]."""
+    _check_key(pdir, key)
+    p = _folder(pdir, key) / INDEX
+    if not p.exists():
+        return []
+    items = json.loads(p.read_text(encoding="utf-8"))
+    return sorted(items, key=lambda x: -x["v"])
+
+
+def _load(pdir, key: str, v: int) -> dict:
+    p = _folder(pdir, key) / f"v{v}" / "state.json"
+    if not p.exists():
+        raise VersionError(f"버전 {v} 을(를) 찾지 못했습니다")
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def save_version(pdir, key: str, source: str = "수동", note: str = "", state: dict | None = None) -> dict:
+    """지금 자료(또는 state)를 새 버전으로 남긴다. 마지막 버전과 같으면 새로 만들지 않고 그 버전을 돌려준다(created=False)."""
+    if source not in SOURCES:
+        raise VersionError(f"알 수 없는 출처입니다: {source}")
+    note = str(note or "").strip()[:NOTE_MAX]
+    state = current_state(pdir, key) if state is None else state
+    items = list_versions(pdir, key)
+    if items and _load(pdir, key, items[0]["v"]) == state:
+        return {**items[0], "created": False}
+    v = (items[0]["v"] if items else 0) + 1
+    folder = _folder(pdir, key)
+    (folder / f"v{v}").mkdir(parents=True, exist_ok=True)
+    atomic_write(folder / f"v{v}" / "state.json", json.dumps(state, ensure_ascii=False, indent=2))
+    entry = {"v": v, "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "source": source, "note": note}
+    atomic_write(folder / INDEX, json.dumps(sorted([*items, entry], key=lambda x: x["v"]), ensure_ascii=False, indent=2))
+    return {**entry, "created": True}
+
+
+def restore_version(pdir, key: str, v: int) -> dict:
+    """버전 v 로 되돌린다. 지금 상태가 마지막 버전과 다르면 먼저 "되돌리기 전"으로 남긴다. 되돌린 뒤의 버전을 돌려준다."""
+    target = _load(pdir, key, int(v))
+    save_version(pdir, key, "되돌리기 전")
+    _write_state(pdir, key, target)
+    return save_version(pdir, key, "되돌림", f"v{int(v)}로 되돌림")

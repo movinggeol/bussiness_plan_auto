@@ -92,15 +92,18 @@ class TestDiagramPpt(unittest.TestCase):
         from diagram_ppt import export_pptx
         out = self.dir / "out" / "도면.pptx"
         r = export_pptx(self.dir, out)
-        self.assertEqual(r["slides"], ["2.3 설치 위치도: 도면 1", "범례", "2.1 HW 구성도"])
+        # 2.7.1 데이터 집계 포인트 슬라이드는 2026-11-26 부터 함께 내보낸다(docs/ppt_roundtrip.md)
+        self.assertEqual(r["slides"], ["2.3 설치 위치도: 도면 1", "범례", "2.7.1 데이터 집계 포인트: 도면 1", "2.1 HW 구성도"])
         names = [c.get("name") for c in slide_xml(out, 1).iter(f"{P}cNvPr")]
         for want in ("도면", "제목", "색 설명 상자", "설치 장비 목록", "카드 틀", "지시선", "위치점"):
             self.assertTrue(any(n.startswith(want) for n in names), want)
         self.assertTrue(any(re.match(r"\d+ 식품 물성 측정기\(신규\)", n) for n in names))     # 번호 원(카드 미포함)
         self.assertTrue(any(n.startswith("카드 ") for n in names))                         # 카드 묶음
-        texts = [t.text for t in slide_xml(out, 3).iter(f"{A}t")]
+        texts = [t.text for t in slide_xml(out, 4).iter(f"{A}t")]
         self.assertIn("데이터 수집장치", texts)
-        self.assertTrue(any(n.startswith("연결선") for n in (c.get("name") for c in slide_xml(out, 3).iter(f"{P}cNvPr"))))
+        self.assertTrue(any(n.startswith("연결선") for n in (c.get("name") for c in slide_xml(out, 4).iter(f"{P}cNvPr"))))
+        collect = [c.get("name") for c in slide_xml(out, 3).iter(f"{P}cNvPr")]
+        self.assertTrue(any(n.startswith("집계 영역") for n in collect))
 
     def test_leader_shape_follows_layout(self):
         """지시선 모양(2026-11-20): 정하지 않았으면 점선, leader 가 solid 이면 PPT 지시선도 직선이다."""

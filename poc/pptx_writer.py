@@ -35,8 +35,12 @@ def _hex(c: str | None) -> str | None:
     return None if not c else c.lstrip("#").upper()
 
 
-def _fill(c: str | None) -> str:
-    return f'<a:solidFill><a:srgbClr val="{_hex(c)}"/></a:solidFill>' if c else "<a:noFill/>"
+def _fill(c: str | None, alpha: float | None = None) -> str:
+    """채우기. alpha: 불투명도(0~1, 없으면 불투명)."""
+    if not c:
+        return "<a:noFill/>"
+    a = f'<a:alpha val="{int(alpha * 100000)}"/>' if alpha is not None else ""
+    return f'<a:solidFill><a:srgbClr val="{_hex(c)}">{a}</a:srgbClr></a:solidFill>'
 
 
 class Slide:
@@ -49,6 +53,11 @@ class Slide:
         self.shapes: list[tuple[str, tuple]] = []
         self.rels: list[tuple[str, str]] = []                                # (rId, 대상)
         self._groups: list[list[tuple[str, tuple]]] = []
+        # 다시 읽을 도형의 표시(docs/ppt_roundtrip.md 3장): 대체 텍스트(descr)에 "<tag_prefix>:<tag>"를 적고,
+        # 내보낸 범위(EMU)를 tags 에 남긴다. tag_prefix 가 비어 있으면 표시를 붙이지 않는다
+        self.tag_prefix = ""
+        self.tags: dict[str, dict] = {}
+        self.info: dict = {}                     # 다시 읽을 때 쓰는 슬라이드 값(설치 위치도의 그림 영역 원점 등)
 
     # ---------- 단위 바꾸기 ----------
     def _x(self, v: float) -> int:
@@ -67,6 +76,16 @@ class Slide:
     def _id(self) -> int:
         self.deck.next_id += 1
         return self.deck.next_id
+
+    def _nv(self, sid: int, name: str, tag: str | None, box, pts=None) -> str:
+        """도형 이름(cNvPr). tag 가 있고 표시를 붙이는 슬라이드면 대체 텍스트에 표시를 적고 범위를 남긴다."""
+        descr = ""
+        if self.tag_prefix and not tag:          # 내보낸 꾸밈 도형: 다시 읽지 않지만 사람이 새로 그린 도형과 가른다
+            descr = f' descr="{escape(self.tag_prefix + ":_")}"'
+        if tag and self.tag_prefix:
+            descr = f' descr="{escape(self.tag_prefix + ":" + tag)}"'
+            self.tags[tag] = {"box": list(box), **({"pts": [list(q) for q in pts]} if pts else {})}
+        return f'<p:cNvPr id="{sid}" name="{escape(name)} {sid}"{descr}/>'
 
     def _add(self, xml: str, box: tuple[int, int, int, int]) -> None:
         """도형 XML 과 범위(EMU x0, y0, x1, y1)를 넣는다. 묶는 중이면 묶음에 넣는다."""
@@ -99,18 +118,21 @@ class Slide:
 
     # ---------- 도형 ----------
     def shape(self, kind: str, x, y, w, h, fill=None, line=None, line_w=1.0, dash=False, radius=None,
-              text=None, size=12, bold=False, color="#000000", align="ctr", anchor="ctr", wrap=False, name="") -> None:
-        """kind: rect | roundRect | ellipse. radius: roundRect 의 모서리 반지름(단위)."""
+              text=None, size=12, bold=False, color="#000000", align="ctr", anchor="ctr", wrap=False, name="", tag=None,
+              alpha=None) -> None:
+        """kind: rect | roundRect | ellipse. radius: roundRect 의 모서리 반지름(단위). alpha: 채우기 불투명도(0~1)."""
         av = "<a:avLst/>"
         if kind == "roundRect" and radius is not None:
             adj = int(min(50000, max(0, radius / max(min(w, h), 1e-6) * 100000)))
             av = f'<a:avLst><a:gd name="adj" fmla="val {adj}"/></a:avLst>'
         sid = self._id()
-        self._add(f'<p:sp><p:nvSpPr><p:cNvPr id="{sid}" name="{escape(name or kind)} {sid}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
-                  f'<p:spPr>{self._xfrm(x, y, w, h)}<a:prstGeom prst="{kind}">{av}</a:prstGeom>{_fill(fill)}'
+        self._add(f'<p:sp><p:nvSpPr>{self._nv(sid, name or kind, tag, self._box(x, y, w, h))}<p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+                  f'<p:spPr>{self._xfrm(x, y, w, h)}<a:prstGeom prst="{kind}">{av}</a:prstGeom>{_fill(fill, alpha)}'
                   f'{self._ln(line, line_w, dash)}</p:spPr>'
                   f'{self._text(text if text is not None else "", size, bold, color, align, anchor, wrap)}</p:sp>',
                   self._box(x, y, w, h))
+        if tag and tag in self.tags and text is not None:
+            self.tags[tag]["text"] = str(text)
 
     def rect(self, x, y, w, h, **kw) -> None:
         self.shape("rect", x, y, w, h, **kw)
@@ -121,11 +143,11 @@ class Slide:
     def ellipse(self, x, y, w, h, **kw) -> None:
         self.shape("ellipse", x, y, w, h, **kw)
 
-    def text(self, x, y, w, h, text, size=12, bold=False, color="#000000", align="ctr", anchor="ctr", name="글자") -> None:
+    def text(self, x, y, w, h, text, size=12, bold=False, color="#000000", align="ctr", anchor="ctr", name="글자", tag=None) -> None:
         """테두리·바탕 없는 글자 상자."""
-        self.shape("rect", x, y, w, h, text=text, size=size, bold=bold, color=color, align=align, anchor=anchor, name=name)
+        self.shape("rect", x, y, w, h, text=text, size=size, bold=bold, color=color, align=align, anchor=anchor, name=name, tag=tag)
 
-    def polyline(self, pts, color, width=1.0, dash=False, name="선") -> None:
+    def polyline(self, pts, color, width=1.0, dash=False, name="선", tag=None) -> None:
         """꺾인 선(점 2개 이상). PowerPoint의 '점 편집'으로 꺾이는 점을 옮길 수 있다."""
         if len(pts) < 2:
             return
@@ -135,13 +157,14 @@ class Slide:
         path = "".join(f'<a:{"moveTo" if i == 0 else "lnTo"}><a:pt x="{px - x0}" y="{py - y0}"/></a:{"moveTo" if i == 0 else "lnTo"}>'
                        for i, (px, py) in enumerate(zip(xs, ys)))
         sid = self._id()
-        self._add(f'<p:sp><p:nvSpPr><p:cNvPr id="{sid}" name="{escape(name)} {sid}"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
+        nv = self._nv(sid, name, tag, (x0, y0, x0 + w, y0 + h), list(zip(xs, ys)))
+        self._add(f'<p:sp><p:nvSpPr>{nv}<p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
                   f'<p:spPr><a:xfrm><a:off x="{x0}" y="{y0}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>'
                   f'<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/>'
                   f'<a:pathLst><a:path w="{w}" h="{h}">{path}</a:path></a:pathLst></a:custGeom><a:noFill/>'
                   f'{self._ln(color, width, dash)}</p:spPr></p:sp>', (x0, y0, x0 + w, y0 + h))
 
-    def picture(self, src, x, y, w, h, fit=True, name="그림") -> bool:
+    def picture(self, src, x, y, w, h, fit=True, name="그림", tag=None) -> bool:
         """그림(파일 경로·PIL 그림·바이트)을 상자에 넣는다. fit 이면 비율을 지켜 가운데 맞춘다. 열지 못하면 False."""
         try:
             png, size = self.deck.media(src)
@@ -154,7 +177,7 @@ class Slide:
         rid = f"rId{len(self.rels) + 2}"
         self.rels.append((rid, f"../media/{png}"))
         sid = self._id()
-        self._add(f'<p:pic><p:nvPicPr><p:cNvPr id="{sid}" name="{escape(name)} {sid}"/>'
+        self._add(f'<p:pic><p:nvPicPr>{self._nv(sid, name, tag, self._box(x, y, w, h))}'
                   f'<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>'
                   f'<p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
                   f'<p:spPr>{self._xfrm(x, y, w, h)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>',
@@ -166,7 +189,7 @@ class Slide:
         """이후 넣는 도형을 한 묶음으로 만든다(end_group 까지). 묶음 안의 도형도 PowerPoint에서 하나씩 고칠 수 있다."""
         self._groups.append([])
 
-    def end_group(self, name: str = "묶음") -> None:
+    def end_group(self, name: str = "묶음", tag=None) -> None:
         items = self._groups.pop()
         if not items:
             return
@@ -175,7 +198,7 @@ class Slide:
         x1, y1 = max(b[2] for _, b in items), max(b[3] for _, b in items)
         w, h = max(1, x1 - x0), max(1, y1 - y0)
         # 묶음 좌표를 자식과 같게 두면(chOff=off, chExt=ext) 자식은 슬라이드 좌표를 그대로 쓴다
-        self._add(f'<p:grpSp><p:nvGrpSpPr><p:cNvPr id="{sid}" name="{escape(name)} {sid}"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+        self._add(f'<p:grpSp><p:nvGrpSpPr>{self._nv(sid, name, tag, (x0, y0, x1, y1))}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
                   f'<p:grpSpPr><a:xfrm><a:off x="{x0}" y="{y0}"/><a:ext cx="{w}" cy="{h}"/>'
                   f'<a:chOff x="{x0}" y="{y0}"/><a:chExt cx="{w}" cy="{h}"/></a:xfrm></p:grpSpPr>'
                   f'{"".join(x for x, _ in items)}</p:grpSp>', (x0, y0, x1, y1))
@@ -201,11 +224,13 @@ class Deck:
     def __init__(self):
         self.slides: list[Slide] = []
         self.next_id = 1
+        self.tag_prefix = ""                  # 새 슬라이드에 줄 표시 머리(docs/ppt_roundtrip.md 3장)
         self._media: dict[str, tuple[str, tuple[int, int]]] = {}
         self._data: dict[str, bytes] = {}
 
     def slide(self, width: float, height: float, title: str = "") -> Slide:
         s = Slide(self, len(self.slides) + 1, width, height, title)
+        s.tag_prefix = self.tag_prefix
         self.slides.append(s)
         return s
 

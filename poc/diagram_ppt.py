@@ -11,6 +11,7 @@ PowerPoint에서 번호 원, 카드, 지시선, 위치점, 제목, 색 설명, �
 """
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -30,15 +31,15 @@ def _tw(text: str, size: float, bold: bool = True) -> float:
 
 
 # ---------- 설치 위치도 ----------
-def _element(s: Slide, prj: Project, el: dict, x: float, y: float, new_hex: str, old_hex: str, style: str) -> None:
-    """꾸밈 요소(layout.draw_element 와 같은 모양)."""
+def _element(s: Slide, prj: Project, el: dict, x: float, y: float, new_hex: str, old_hex: str, style: str, tag=None) -> None:
+    """꾸밈 요소(layout.draw_element 와 같은 모양). tag: 다시 읽을 표시(docs/ppt_roundtrip.md 3장)."""
     from layout import KEY_LABELS, LIST_TITLE
     size = float(el.get("size") or 12)
     kind = el.get("type")
     if kind == "text":
         text = el.get("text") or " "
         pad, line = size * 0.2, size * 1.4
-        s.text(x, y, _tw(text, size) + 2 * pad, line + 2 * pad, text, size=size, bold=True, color="#1F1F1F", name="제목")
+        s.text(x, y, _tw(text, size) + 2 * pad, line + 2 * pad, text, size=size, bold=True, color="#1F1F1F", name="제목", tag=tag)
     elif kind == "key":
         mark, gap, pad, between = size * 1.1, size * 0.45, size * 0.7, size * 1.1
         mark_w = mark if style == "dot" else mark * 1.6
@@ -56,7 +57,7 @@ def _element(s: Slide, prj: Project, el: dict, x: float, y: float, new_hex: str,
                 s.rect(cx, y0, mark_w, mark, line=col, line_w=size * 0.16, dash=True, name="색 표시")
             s.text(cx + mark_w + gap, y, wl, h, text, size=size, bold=True, name="색 설명")
             cx += mark_w + gap + wl + between
-        s.end_group("색 설명 상자")
+        s.end_group("색 설명 상자", tag=tag)
     elif kind == "list":
         width = float(el.get("w") or 600)
         title = el.get("text", LIST_TITLE)
@@ -80,7 +81,7 @@ def _element(s: Slide, prj: Project, el: dict, x: float, y: float, new_hex: str,
                       name=f"번호 {n}")
             s.text(x + ex + 2 * r + gap, y + ey, _tw(e.name, size, bold=False) + 2, row_h, e.name, size=size,
                    color="#1F1F1F", align="l", name="설비 명칭")
-        s.end_group("설치 장비 목록")
+        s.end_group("설치 장비 목록", tag=tag)
 
 
 def add_layout_slide(deck: Deck, prj: Project, layout: dict, pdir: Path, title: str, color: str | None = None) -> Slide:
@@ -93,6 +94,7 @@ def add_layout_slide(deck: Deck, prj: Project, layout: dict, pdir: Path, title: 
         size = im.size
     bx0, by0, bx1, by1 = canvas_bounds(prj, layout, size, color)
     s = deck.slide(bx1 - bx0, by1 - by0, title)
+    s.info = {"bx0": bx0, "by0": by0, "style": style_of(layout)}
 
     def X(v):
         return v - bx0
@@ -104,28 +106,28 @@ def add_layout_slide(deck: Deck, prj: Project, layout: dict, pdir: Path, title: 
     card = card_size(layout, size[0])
     u = card / CARD
     style = style_of(layout)
-    for el in elements_of(layout, size[0]):
-        _element(s, prj, el, X(el["x"]), Y(el["y"]), new_hex, old_hex, style)
+    for j, el in enumerate(elements_of(layout, size[0])):
+        _element(s, prj, el, X(el["x"]), Y(el["y"]), new_hex, old_hex, style, tag=f"el{j}")
     by_id = {e.id: e for e in legend_items(prj)}
     number = {eid: i for i, eid in enumerate(by_id, start=1)}
-    items = [(it, by_id[it["eq"]], new_hex if it["kind"] == "new" else old_hex)
-             for it in layout.get("items", []) if it["eq"] in by_id]
-    for it, e, col in items:
+    items = [(i, it, by_id[it["eq"]], new_hex if it["kind"] == "new" else old_hex)
+             for i, it in enumerate(layout.get("items", [])) if it["eq"] in by_id]
+    for i, it, e, col in items:
         n = number.get(e.id, "?")
         label = f"{n} {e.name}({'신규' if it['kind'] == 'new' else '기존'})"
         if not shows_card(layout, it):
             x, y = point_of(it)
             r = DOT_R * u
             s.ellipse(X(x) - r, Y(y) - r, 2 * r, 2 * r, fill=col, line="#FFFFFF", line_w=1.5 * u, text=str(n),
-                      size=r * 1.15, bold=True, color=_ink_on(col), name=label)
+                      size=r * 1.15, bold=True, color=_ink_on(col), name=label, tag=f"it{i}:dot")
             continue
         if style != "card":                           # 번호+사진(photo)은 지시선·위치점이 없다
             continue
         pts = [(X(px), Y(py)) for px, py in route_of(it)]
-        s.polyline(pts, col, width=2 * u, dash=leader_of(layout) == "dash", name=f"지시선 {label}")
+        s.polyline(pts, col, width=2 * u, dash=leader_of(layout) == "dash", name=f"지시선 {label}", tag=f"it{i}:lead")
         ax, ay = pts[-1]
-        s.rect(ax - 6 * u, ay - 6 * u, 12 * u, 12 * u, fill=col, line="#FFFFFF", line_w=u, name=f"위치점 {label}")
-    for it, e, col in items:                         # 카드는 선 위에 둔다
+        s.rect(ax - 6 * u, ay - 6 * u, 12 * u, 12 * u, fill=col, line="#FFFFFF", line_w=u, name=f"위치점 {label}", tag=f"it{i}:pt")
+    for i, it, e, col in items:                         # 카드는 선 위에 둔다
         if not shows_card(layout, it):
             continue
         n = number.get(e.id, "?")
@@ -139,7 +141,7 @@ def add_layout_slide(deck: Deck, prj: Project, layout: dict, pdir: Path, title: 
         r = 9 * u
         s.ellipse(x0 - 2 * u, y0 - 2 * u, 2 * r, 2 * r, fill=col, line="#FFFFFF", line_w=u, text=str(n), size=r * 1.15,
                   bold=True, color=_ink_on(col), name=f"번호 {n}")
-        s.end_group(f"카드 {n} {e.name}")
+        s.end_group(f"카드 {n} {e.name}", tag=f"it{i}:card")
     return s
 
 
@@ -225,9 +227,10 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     lw = 4
     for b in geo["boxes"]:
         if b["kind"] == "frame":
-            s.round_rect(b["x"], b["y"], b["w"], b["h"], line=FRAME, line_w=lw, radius=40, name="그룹 영역")
+            s.round_rect(b["x"], b["y"], b["w"], b["h"], line=FRAME, line_w=lw, radius=40, name="그룹 영역", tag=f"box:{b['id']}")
         elif b["kind"] == "line":
-            s.rect(b["x"], b["y"], b["w"], b["h"], fill=_tint(new_hex), text=b["name"], size=40, bold=True, color=INK, name="라인명")
+            s.rect(b["x"], b["y"], b["w"], b["h"], fill=_tint(new_hex), text=b["name"], size=40, bold=True, color=INK, name="라인명",
+                   tag=f"box:{b['id']}")
     for ln in geo["lines"]:
         s.polyline(ln["pts"], ln["color"], width=lw, dash=ln["dash"], name="연결선")
         if ln.get("dot"):
@@ -246,6 +249,9 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
         def at(key):                                  # (x, y, 너비, 높이)
             r = pt[key]
             return r[0], r[1], r[2] - r[0], r[3] - r[1]
+
+        def ptag(key):                                # 상자 안 개별 요소의 표시(작업판에서 따로 옮기는 요소만)
+            return f"box:{b['id']}#{key}" if b.get("parts") and key in b["parts"] else None
         s.begin_group()
         if k == "legend":
             s.rect(x0, y0, w, h, fill="#FFFFFF", line="#A6A6A6", line_w=2, name="범례 틀")
@@ -274,24 +280,24 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             name = b["name"]
         elif k == "device":
             s.rect(x0, y0, w, h, fill="#FFFFFF", name="상자")
-            s.text(*at("name"), b["name"], size=28, bold=True, color=INK, name="명칭")
-            s.picture(b.get("pic"), *at("pic"), name="사진")
+            s.text(*at("name"), b["name"], size=28, bold=True, color=INK, name="명칭", tag=ptag("name"))
+            s.picture(b.get("pic"), *at("pic"), name="사진", tag=ptag("pic"))
             name = b["name"]
         elif k == "collector":
             line = FRAME if b.get("wrapped") else kc(b["color"])    # 묶음 상자 안이면 회색 점선
             s.rect(x0, y0, w, h, fill="#FFFFFF", line=line, line_w=3 if b.get("wrapped") else lw, dash=True, name="상자")
             name = display_name(prj, b["ref"]) + qty_mark(prj, b, geo["boxes"])
-            s.text(*at("name"), name, size=28, bold=True, color=INK, name="명칭")
-            s.picture(_pic(prj, col, b["ref"]), *at("pic"), name="사진")
+            s.text(*at("name"), name, size=28, bold=True, color=INK, name="명칭", tag=ptag("name"))
+            s.picture(_pic(prj, col, b["ref"]), *at("pic"), name="사진", tag=ptag("pic"))
             if "text" in pt:                          # 데이터 항목은 한 글자 상자에 줄로 넣는다(한 번에 고친다)
-                s.text(*at("text"), NL.join(b["lines"]), size=22, color=INK, name="데이터 항목")
+                s.text(*at("text"), NL.join(b["lines"]), size=22, color=INK, name="데이터 항목", tag=ptag("text"))
             name += "(집계)"
         elif k == "plc":
             pic = _pic(prj, col, "PLC")
             if pic is not None:
                 s.rect(x0, y0, w, h, fill="#FFFFFF", name="상자")
-                s.text(*at("name"), "PLC", size=28, bold=True, color=INK, align="l", name="명칭")
-                s.picture(pic, *at("pic"), name="사진")
+                s.text(*at("name"), "PLC", size=28, bold=True, color=INK, align="l", name="명칭", tag=ptag("name"))
+                s.picture(pic, *at("pic"), name="사진", tag=ptag("pic"))
             else:
                 s.rect(x0, y0, w, h, fill="#F2F2F2", line=FRAME, line_w=lw, text="PLC", size=40, bold=True, color=INK, name="PLC")
             name = "PLC"
@@ -303,67 +309,195 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             pic = _pic(prj, col, b["ref"])
             if k == "target":
                 s.text(*at("name"), NL.join(name_lines(name, at("name")[2]) if "name_rows" in b else [name]), size=28, bold=True,
-                       color=INK, name="명칭")
+                       color=INK, name="명칭", tag=ptag("name"))
                 if pic is not None:
-                    s.picture(pic, *at("pic"), name="사진")
+                    s.picture(pic, *at("pic"), name="사진", tag=ptag("pic"))
             elif k == "office":
                 if pic is not None:
-                    s.picture(pic, *at("pic"), name="사진")
-                    s.text(*at("name"), name, size=28, bold=True, color=INK, name="명칭")
+                    s.picture(pic, *at("pic"), name="사진", tag=ptag("pic"))
+                    s.text(*at("name"), name, size=28, bold=True, color=INK, name="명칭", tag=ptag("name"))
                 else:
                     s.text(x0, y0, w, h, name, size=28, bold=True, color=INK, name="명칭")
             else:
                 if pic is not None:
-                    s.picture(pic, *at("pic"), name="사진")
+                    s.picture(pic, *at("pic"), name="사진", tag=ptag("pic"))
                 label = input_label(prj, b, geo["boxes"])     # 그림과 같은 줄로 나눈다(좁은 상자는 여러 줄)
                 s.text(*at("name"), NL.join(name_lines(label, at("name")[2]) if "name_rows" in b else [label]), size=28, bold=True,
-                       color=INK, name="명칭")
+                       color=INK, name="명칭", tag=ptag("name"))
                 if "text" in pt:
-                    s.text(*at("text"), NL.join(b["lines"]), size=22, color=INK, anchor="t", name="데이터 항목")
-        s.end_group(name)
+                    s.text(*at("text"), NL.join(b["lines"]), size=22, color=INK, anchor="t", name="데이터 항목", tag=ptag("text"))
+        s.end_group(name, tag=f"box:{b['id']}")
     for lb in geo["labels"]:
         tw = _tw(lb["text"], 24)
         if lb.get("boxed"):                           # 통신 표기: 선 바로 위의 둥근 띠(hw_diagram.link_pill)
             x0, y0, x1, y1 = link_pill(lb, _tw(lb["text"], 28))
             s.round_rect(x0, y0, x1 - x0, y1 - y0, fill=link_fill(lb["text"]), radius=(y1 - y0) / 2,
-                         text=lb["text"], size=28, bold=True, color=INK, name="통신 표시")
+                         text=lb["text"], size=28, bold=True, color=INK, name="통신 표시", tag=f"box:{lb['id']}" if lb.get("id") else None)
         else:
             s.text(lb["x"], lb["y"], tw + 4, 32, lb["text"], size=24, bold=True, color=lb["color"], align="l", anchor="t",
                    name="선 이름")
     return s
 
 
+# ---------- 2.7.1 데이터 집계 포인트 ----------
+def add_collect_slide(deck: Deck, prj: Project, col: dict, layout: dict, pdir: Path, did: str, title: str, skip=(),
+                      color: str | None = None) -> Slide:
+    """2.7.1 데이터 집계 포인트(collect_diagram.draw_collect 와 같은 배치, 2026-11-26 사용자 요청으로 추가). 좌표 단위는 너비 2400 의
+    그림 픽셀이다. 바탕은 설비 표시까지 그린 설치 위치도 그림 한 장이고(설비 위치는 설치 위치도 슬라이드에서 고친다), 그 위에
+    집계 영역(반투명 타원), 상위 시스템 묶음, 도면에 없는 그룹 상자, 연결선, 통신 표기를 도형으로 둔다.
+    집계 영역·상위 시스템·그룹 상자에는 다시 읽을 표시(box:<collect_layout.json 식별자>)를 붙인다."""
+    import math
+
+    from collect_diagram import layout_collect, load_offsets
+    from hw_diagram import INK, UPPER_PIC_W, W, _tint, link_fill, link_pill, part_boxes
+    from layout import render_layout
+
+    new_hex, old_hex = project_colors(prj, color)
+    geo = layout_collect(prj, col, layout, pdir, load_offsets(pdir, did), color, skip)
+    s = deck.slide(geo["w"], geo["h"], title)
+    band, ox = geo["band"], geo.get("ox", 0)
+    bx0, _, bx1, _ = geo["bounds"]
+    sc = max(1, math.ceil(W / max(1, bx1 - bx0)))
+    base = render_layout(prj, geo["view"], pdir, scale=sc, color=color)
+    base = base.resize((W, geo.get("base_h", geo["h"] - band)), Image.LANCZOS)
+    s.picture(base, ox, band, base.width, base.height, fit=False, name="도면")
+    for a in geo["areas"]:
+        c = new_hex if a["kind"] == "new" else old_hex
+        s.ellipse(a["cx"] - a["rx"], a["cy"] - a["ry"], 2 * a["rx"], 2 * a["ry"], fill=_tint(c, 0.6), alpha=0.47, line=c,
+                  line_w=3, name=f"집계 영역 {a['label']}", tag=f"box:{a['key']}")
+    for ln in geo["lines"]:
+        s.polyline(ln["pts"], ln["color"], width=4, dash=ln["dash"], name="연결선")
+        if ln.get("dot"):
+            x, y = ln["dot"]
+            s.ellipse(x - 9, y - 9, 18, 18, fill=ln["color"], name="연결점")
+    if geo["uppers"]:
+        s.begin_group()
+        for b in geo["uppers"]:
+            x0, y0, w, h = b["x"], b["y"], b["w"], b["h"]
+            if b["kind"] == "device":
+                pt = part_boxes(b)
+                s.rect(x0, y0, w, h, fill="#FFFFFF", name="상자")
+                r = pt["name"]
+                s.text(r[0], r[1], r[2] - r[0], r[3] - r[1], b["name"], size=28, bold=True, color=INK, name="명칭")
+                r = pt["pic"]
+                s.picture(b.get("pic"), r[0], r[1], r[2] - r[0], r[3] - r[1], name="사진")
+            elif b.get("pic") is not None:
+                s.round_rect(x0, y0, w, h, fill="#FFFFFF", line="#7F7F7F", line_w=4, radius=h * 0.45, name="상위 시스템")
+                s.picture(b["pic"], x0 + 40, y0 + 10, UPPER_PIC_W, h - 20, name="사진")
+                s.text(x0 + 40 + UPPER_PIC_W, y0, w - 70 - UPPER_PIC_W, h, b["name"], size=40, bold=True, color=INK, name="명칭")
+            else:
+                s.round_rect(x0, y0, w, h, fill="#FFFFFF", line="#7F7F7F", line_w=4, radius=h * 0.45, text=b["name"], size=40,
+                             bold=True, color=INK, name="상위 시스템")
+        s.end_group("상위 시스템 묶음", tag="box:upper")
+    for n in geo["notes"]:
+        c = new_hex if n["color"] == "new" else old_hex
+        s.rect(n["x"], n["y"], n["w"], n["h"], fill="#FFFFFF", line=c, line_w=4, dash=True, text=NL.join(n["lines"]), size=24,
+               color=INK, wrap=True, name="도면에 없는 그룹", tag=f"box:{n['id']}")
+    for lb in geo["labels"]:
+        if lb.get("boxed"):
+            x0, y0, x1, y1 = link_pill(lb, _tw(lb["text"], 28))
+            s.round_rect(x0, y0, x1 - x0, y1 - y0, fill=link_fill(lb["text"]), radius=(y1 - y0) / 2, text=lb["text"], size=28,
+                         bold=True, color=INK, name="통신 표시")
+        else:
+            s.text(lb["x"], lb["y"], _tw(lb["text"], 24) + 4, 32, lb["text"], size=24, bold=True, color=lb["color"], align="l",
+                   anchor="t", name="선 이름")
+    return s
+
+
 # ---------- 내보내기 ----------
 def export_pptx(project_dir: str | Path, out_path: str | Path, color: str | None = None,
                 drawing_ids: list[str] | None = None) -> dict:
-    """고객사 폴더의 도면을 PPT 한 파일로 내보낸다: 도면마다 설치 위치도 한 장, 범례 한 장, 수집 구성이 있으면 HW 구성도 한 장.
+    """고객사 폴더의 도면을 PPT 한 파일로 내보낸다: 도면마다 설치 위치도 한 장, 범례 한 장, 수집 구성이 있으면 도면마다
+    2.7.1 데이터 집계 포인트 한 장과 HW 구성도 한 장.
 
-    drawing_ids: 내보낼 도면(없으면 모두). 돌려주는 값: {"file": 경로, "slides": [슬라이드 이름]}. 내보낼 것이 없으면 ValueError.
+    다시 올려 반영할 수 있게(docs/ppt_roundtrip.md) 도형에 표시를 붙이고, 내보낸 위치를 고객사 폴더 ppt_exports/<내보내기 id>.json 에
+    남긴다. drawing_ids: 내보낼 도면(없으면 모두). 돌려주는 값: {"file": 경로, "slides": [슬라이드 이름], "export_id"}.
+    내보낼 것이 없으면 ValueError.
     """
+    from collect_diagram import groups_elsewhere
+    from collect_diagram import load_offsets as collect_offsets
     from collection import load_collection
+    from hw_diagram import load_offsets as hw_offsets
     from workspace import layouts
 
     pdir = Path(project_dir)
     prj = Project.load(pdir / "project.json")
     project_colors(prj, color)                        # 잘못된 색(빨간색 등)은 여기서 ValueError
     deck, names = Deck(), []
-    for meta, lay in layouts(pdir):
+    eid = export_id()
+    record = {"export_id": eid, "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "slides": {}}
+
+    def remember(s: Slide, key: str, extra: dict) -> None:
+        record["slides"][key] = {"title": s.title, "k": s.k, "ox": s.ox, "oy": s.oy, "info": s.info, "tags": s.tags, **extra}
+
+    def tagged(key: str):
+        deck.tag_prefix = f"bpa:{eid}:{key}"
+
+    col = load_collection(pdir)
+    all_layouts = layouts(pdir)
+    for meta, lay in all_layouts:
         if drawing_ids is not None and meta["id"] not in drawing_ids:
             continue
         if not lay.get("drawing") or not (pdir / lay["drawing"]).exists():
             continue
-        add_layout_slide(deck, prj, lay, pdir, f"설치 위치도 {meta['name']}", color)
+        key = f"layout:{meta['id']}"
+        tagged(key)
+        s = add_layout_slide(deck, prj, lay, pdir, f"설치 위치도 {meta['name']}", color)
+        remember(s, key, {"items": [[it.get("eq"), it.get("kind")] for it in lay.get("items", [])]})
         names.append(f"2.3 설치 위치도: {meta['name']}")
+    deck.tag_prefix = ""
     if legend_items(prj):
         add_legend_slide(deck, prj, color)
         names.append("범례")
-    col = load_collection(pdir)
     if col.get("groups"):
-        add_hw_slide(deck, prj, col, color)
+        for meta, lay in all_layouts:
+            if drawing_ids is not None and meta["id"] not in drawing_ids:
+                continue
+            if not lay.get("drawing") or not (pdir / lay["drawing"]).exists():
+                continue
+            key = f"collect:{meta['id']}"
+            tagged(key)
+            others = [ly for m, ly in all_layouts if m["id"] != meta["id"]]
+            s = add_collect_slide(deck, prj, col, lay, pdir, meta["id"], f"데이터 집계 포인트 {meta['name']}",
+                                  groups_elsewhere(prj, col, lay, others), color)
+            remember(s, key, {"offsets": collect_offsets(pdir, meta["id"])})
+            names.append(f"2.7.1 데이터 집계 포인트: {meta['name']}")
+        tagged("hw")
+        s = add_hw_slide(deck, prj, col, color)
+        remember(s, "hw", {"offsets": hw_offsets(pdir)})
         names.append("2.1 HW 구성도")
+        deck.tag_prefix = ""
     if not deck.slides:
         raise ValueError("내보낼 도면이 없습니다. 도면을 올리거나 설비를 등록하십시오.")
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     deck.save(out)
-    return {"file": str(out), "slides": names}
+    save_export_record(pdir, record)
+    return {"file": str(out), "slides": names, "export_id": eid}
+
+
+EXPORTS_DIR = "ppt_exports"          # 내보낸 PPT 의 도형 위치 기록(다시 올릴 때 비교, docs/ppt_roundtrip.md 3장)
+EXPORTS_KEEP = 30
+
+
+def export_id() -> str:
+    return "e" + datetime.now().strftime("%Y%m%d%H%M%S%f")[:17]
+
+
+def save_export_record(pdir: Path, record: dict) -> None:
+    import json
+    from equipment import atomic_write
+    folder = Path(pdir) / EXPORTS_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    atomic_write(folder / f"{record['export_id']}.json", json.dumps(record, ensure_ascii=False))
+    for old in sorted(folder.glob("e*.json"))[:-EXPORTS_KEEP]:       # 오래된 기록은 지운다(그 PPT 는 다시 읽지 못한다고 알린다)
+        old.unlink(missing_ok=True)
+
+
+def load_export_record(pdir: Path, eid: str) -> dict | None:
+    import json
+    import re
+    if not re.fullmatch(r"e\d{17}", eid or ""):
+        return None
+    p = Path(pdir) / EXPORTS_DIR / f"{eid}.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
