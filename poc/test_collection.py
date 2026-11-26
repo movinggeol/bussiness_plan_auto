@@ -470,6 +470,30 @@ class TestApplyEdit(unittest.TestCase):
         from collection import apply_edit
         return check_input(apply_edit(col, self.prj, op), self.prj)
 
+    def test_target_count_defaults_to_one(self):
+        """그룹에 넣은 대상 설비는 1대로 들어가고, 수량을 고치면 그 수가 그림 이름 뒤에 붙는다(2026-11-26 사용자 요청: 태블릿 4대가
+        한 번에 "x4"로 들어갔다). 옮기면 수량도 함께 가고, 빼면 지운다."""
+        from hw_diagram import layout_hw, qty_mark
+        prj = _project()
+        tab = next(e for e in prj.equipment if e.id == "tab")
+        tab.qty_new = {"포장": 4}
+        col = self.edit(self.col, op="add_target", id="g2", ref="tab")
+        i = col["groups"][1]["targets"].index("tab")
+        name = lambda c: next(qty_mark(prj, b, geo["boxes"]) for geo in [layout_hw(prj, c)] for b in geo["boxes"]   # noqa: E731
+                              if b["kind"] == "target" and b["ref"] == "tab" and b.get("group") == "g2")
+        self.assertEqual(name(col), "")                                        # 기본 1대: 수량을 붙이지 않는다(전에는 " x4")
+        col = self.edit(col, op="set_count", id="g2", role="t", index=i, n=3)
+        self.assertEqual((col["groups"][1]["counts"], name(col)), ({"t:tab": 3}, " x3"))
+        for bad in (0, "셋", 1000):
+            with self.subTest(bad), self.assertRaises(CollectionError):
+                self.edit(col, op="set_count", id="g2", role="t", index=i, n=bad)
+        col2 = self.edit(col, op="move_target", id="g2", index=i, to="g3")
+        self.assertEqual((col2["groups"][1]["counts"], col2["groups"][2]["counts"]), ({}, {"t:tab": 3}))
+        col3 = self.edit(col, op="set_count", id="g2", role="t", index=i, n=1)  # 1 로 되돌리면 지운다
+        self.assertEqual(col3["groups"][1]["counts"], {})
+        col4 = self.edit(col, op="remove_target", id="g2", index=i)
+        self.assertEqual(col4["groups"][1]["counts"], {})
+
     def test_add_group_target_plc_data_and_remove(self):
         col = self.edit(self.col, op="add_group", ref="데이터 수집장치", kind="new", process="포장")
         g = col["groups"][-1]

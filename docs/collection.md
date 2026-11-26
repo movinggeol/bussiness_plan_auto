@@ -63,6 +63,7 @@
 | `groups[].standard` | `OPC-UA`이면 2.8 표준연계 대상 |
 | `groups[].manual` | 사람이 입력하는 그룹(태블릿 등). 2.1에서는 열이 아니라 맨 아래 줄에 입력 장치로 그린다 |
 | `groups[].data`, `data_type`, `cycle` | 수집 데이터 항목, 데이터 유형, 수집 주기 |
+| `groups[].counts` | 그룹에 넣은 대상 설비(`t:<설비>`)의 수량(2026-11-26 사용자 요청). 없으면 1대이고 2대 이상만 적는다. 2.1 상자 이름 뒤 " x수량"은 이 값으로 붙인다(전에는 기준정보 전체 수량이 붙어 태블릿 4대가 한 번에 "x4"로 들어갔다). 작업판에서 그 상자를 한 번 더 누르거나 작은 도구줄의 "수량 n대"로 고친다(`set_count`) |
 | `pictures` | 자유 글자의 사진(선택): 대상 설비, 사무실 기기, 상위 시스템, 입력 장치, `PLC`. 화면에서 올리면 `images/c_<요약값>.<확장자>` |
 | `headings` | 문서에서 장을 찾는 글자(선택). 기본값: `hw` "HW 구성도", `collect` "데이터 집계 포인트"(알림에만 쓴다), `plan_table` "AI 제조데이터 수집", `goal_table` "주요 공정별 스마트", `standard` "표준연계". 2026-11-23부터 기본값은 양식 설정(`form.json`, [form_config.md](form_config.md))에서 오고 이 값이 그 위에 덮어쓴다. 수집 표의 열 이름도 양식 설정(`plan_columns`)을 따른다 |
 | `renamed` | 표기 통일(선택): `{문서의 이전 표기: 통일한 표기}`. 2.1을 다시 그리면 변경 내역에 `[표기 통일]`로 알리고, 본문·표에 이전 표기가 남아 있으면 절과 함께 알린다(고치지 않는다). 그림 속 글자는 읽지 못한다. 화면에서는 아직 고칠 수 없다(파일에 적는다) |
@@ -289,7 +290,7 @@ python bpa.py sync <고객사 폴더> <문서.hwpx> -o <결과.hwpx> [--no-colle
 | POST | `/api/collection/picture` | 파일 본문, 머리글 `X-Name`, `X-Filename` | 자유 글자의 사진 저장 |
 | GET | `/api/hw` | `?slots=1`(구성 모드) | 작업판 값: `w`, `h`, `boxes[{id, kind, x, y, w, h, label, offset}]`, `unused`, `has_groups`, `slots`. 구성 모드면 빈 자리 `{kind: "slot", id, label, accept, group, process}` 도 준다 |
 | POST | `/api/hw/layout` | `{boxes: {식별자: {dx, dy}}, slots}` | 위치 조정을 통째로 저장(지금 구성에 없는 식별자는 버린다). 작업판 값을 돌려준다 |
-| POST | `/api/collection/edit` | `{op, ...}` | 구성 모드의 고치기 하나(`collection.apply_edit`의 `EDIT_OPS`: add_upper, move_upper, remove_upper, add_group, remove_group, move_group, set_collector, add_target, remove_target, move_target, set_plc, set_port, set_data, add_input, remove_group_input, add_office, remove_office, move_office, set_link). 저장 전 사본을 남기고 위치 조정을 새 순번으로 옮긴다. `{ok, collection}` |
+| POST | `/api/collection/edit` | `{op, ...}` | 구성 모드의 고치기 하나(`collection.apply_edit`의 `EDIT_OPS`: add_upper, move_upper, remove_upper, add_group, remove_group, move_group, set_collector, add_target, remove_target, move_target, set_plc, set_port, set_data, add_input, remove_group_input, add_office, remove_office, move_office, set_link, set_count). 저장 전 사본을 남기고 위치 조정을 새 순번으로 옮긴다. `{ok, collection}` |
 | POST | `/api/hw/render` | | `hw.png` 생성 |
 | POST | `/api/collect/preview` | 데이터 수집 구성(저장 전) | 창의 데이터 집계 포인트 모양 미리 보기(지금 도면의 2.7.1, PNG 너비 1600). 도면 그림이 없거나 입력이 틀리면 400과 오류 |
 | POST | `/api/hw/preview` | 데이터 수집 구성(저장 전) | 데이터 수집 구성 창의 미리 보기(PNG, 너비 1600). 파일은 바꾸지 않는다. 입력이 틀리면 400과 오류 |

@@ -120,6 +120,18 @@ def _lines(v) -> list[str]:
     return _texts(v)
 
 
+COUNT_MAX = 999
+
+
+def _counts(v) -> dict:
+    """그룹에 넣은 대상 설비의 수량 {"t:<설비>": 2 이상}. 없는 것은 1대(2026-11-26). 틀린 값은 버린다."""
+    out = {}
+    for k, n in (v.items() if isinstance(v, dict) else []):
+        if isinstance(k, str) and k[:2] == "t:" and len(k) > 2 and isinstance(n, int) and not isinstance(n, bool) and 1 < n <= COUNT_MAX:
+            out[k] = n
+    return out
+
+
 def normalize(col: dict) -> dict:
     """빠진 값을 기본값으로 채우고 글자 앞뒤 공백을 지운다(형식 확인은 validate 가 한다)."""
     out = empty_collection()
@@ -154,6 +166,7 @@ def normalize(col: dict) -> dict:
             "manual": bool(g.get("manual")), "data": _texts(g.get("data")) if not isinstance(g.get("data"), str)
             else [s.strip() for s in g["data"].splitlines() if s.strip()],
             "data_type": _text(g.get("data_type")), "cycle": _text(g.get("cycle")),
+            "counts": _counts(g.get("counts")),
         })
     out["groups"] = groups
     if isinstance(col.get("pictures"), dict):      # 자유 글자 설비의 그림 {명칭: 경로(프로젝트 폴더 기준 상대 경로)}
@@ -662,7 +675,7 @@ def import_from_doc(doc: HwpxDoc, prj: Project, col: dict) -> tuple[list[dict], 
 # ---------- 작업판 "구성" 모드에서 고치기(2026-11-25, docs/diagram_editor_design.md 8.2) ----------
 EDIT_OPS = ("add_upper", "move_upper", "remove_upper", "add_group", "remove_group", "move_group", "set_collector",
             "add_target", "remove_target", "move_target", "set_plc", "set_port", "set_data", "add_input", "remove_group_input",
-            "add_office", "remove_office", "move_office", "set_link")
+            "add_office", "remove_office", "move_office", "set_link", "set_count")
 
 
 def _new_group_id(col: dict) -> str:
@@ -791,7 +804,8 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         g["targets"].append(ref)
     elif name == "remove_target":
         g = group()
-        g["targets"].pop(idx("index", g["targets"]))
+        ref = g["targets"].pop(idx("index", g["targets"]))
+        g["counts"].pop(f"t:{ref}", None)
     elif name == "move_target":
         g, to = group(), group("to")
         i = idx("index", g["targets"])
@@ -802,6 +816,25 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             raise CollectionError("이미 그 열에 있는 설비입니다")
         g["targets"].pop(i)
         to["targets"].append(ref)
+        n = g["counts"].pop(f"t:{ref}", None)            # 수량도 함께 옮긴다
+        if n:
+            to["counts"][f"t:{ref}"] = n
+    elif name == "set_count":                        # 그룹에 넣은 대상 설비(role t)의 수량(2026-11-26). 1 이면 지운다
+        g, role = group(), op.get("role")
+        if role != "t":
+            raise CollectionError("수량을 정할 수 없는 상자입니다")
+        refs = g["targets"]
+        ref = refs[idx("index", refs)]
+        try:
+            n = int(op.get("n"))
+        except (TypeError, ValueError):
+            raise CollectionError("수량은 1 이상의 정수여야 합니다") from None
+        if not 1 <= n <= COUNT_MAX:
+            raise CollectionError(f"수량은 1 이상 {COUNT_MAX} 이하여야 합니다")
+        if n == 1:
+            g["counts"].pop(f"{role}:{ref}", None)
+        else:
+            g["counts"][f"{role}:{ref}"] = n
     elif name == "set_plc":
         g = group()
         g["plc"] = bool(op.get("on"))

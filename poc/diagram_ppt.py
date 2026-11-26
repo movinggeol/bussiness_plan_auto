@@ -305,7 +305,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             if k != "office":
                 s.rect(x0, y0, w, h, fill="#FFFFFF", line=kc(b["color"]), line_w=lw, dash=True, name="상자")
             e = _any(prj, b["ref"])
-            name = (e.name if e else b["ref"]) + (_qty_suffix(e) if k == "target" else qty_mark(prj, b, geo["boxes"]))
+            name = (e.name if e else b["ref"]) + qty_mark(prj, b, geo["boxes"])
             pic = _pic(prj, col, b["ref"])
             if k == "target":
                 s.text(*at("name"), NL.join(name_lines(name, at("name")[2]) if "name_rows" in b else [name]), size=28, bold=True,

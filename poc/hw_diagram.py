@@ -583,9 +583,13 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         oy += h + 34
     if slots:
         slot("slot:office", "+ 사무실 기기", W - M - ow, oy, ow, 90, "eq")
+    gcount = {g["id"]: g for g in col.get("groups", [])}
     for b in boxes:                                    # 대상 설비 이름: 상자 너비에서 줄을 나눈다(좁은 상자는 여러 줄, part_boxes)
         if b["kind"] == "target":
-            b["name_rows"] = len(name_lines(target_label(prj, b["ref"]), b["w"]))
+            g = gcount.get(b.get("group"))
+            n = item_count(g, "t", b["ref"]) if g is not None else 1      # 그룹에 넣은 수량(기본 1대, 2026-11-26)
+            e = _any(prj, b["ref"])
+            b["name_rows"] = len(name_lines((e.name if e else b["ref"]) + (f" x{n}" if n > 1 else ""), b["w"]))
 
     # 위치 조정: 틀을 옮기면 그 틀의 상자(frame)가 함께 옮겨진다. 상자 안의 사진·명칭·설명은 개별 요소로, 상자를 따라가고
     # 저마다 더 옮길 수 있다(식별자 "<상자>#pic|name|text", 2026-11-24 사용자 요청)
@@ -729,6 +733,13 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             lb["y"] += o["dy"]
     known |= {lb["id"] for lb in labels if lb.get("id")}
     unused = [k for k in offsets if k not in known]
+    # 그룹에 넣은 대상 설비의 수량(그룹의 counts, 기본 1대, 2026-11-26 사용자 요청: 넣으면 기준정보 전체 수량이 붙었다).
+    # 집계 장치·입력 장치·사무실 기기는 지금처럼 상자 하나로 나오면 기준정보 수량을 붙인다(2026-11-24 사용자 요청, qty_mark)
+    gmap = {g["id"]: g for g in col.get("groups", [])}
+    for b in boxes:
+        g = gmap.get(b.get("group"))
+        if g is not None and b["kind"] == "target":
+            b["count"] = item_count(g, "t", b["ref"])
     width, h = _fit_bounds(boxes, lines_out, labels, wraps, probe, M)
     return {"w": width, "h": h, "boxes": boxes, "lines": lines_out, "labels": labels, "wraps": wraps, "unused": unused}
 
@@ -878,7 +889,7 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                 d.rectangle([x0, y0, x1, y1], fill="#FFFFFF")
                 _dashed_rect(d, [x0, y0, x1, y1], kc(b["color"]), lw, dash)
             e = _any(prj, b["ref"])
-            name = (e.name if e else b["ref"]) + (_qty_suffix(e) if k == "target" else qty_mark(prj, b, geo["boxes"]))
+            name = (e.name if e else b["ref"]) + qty_mark(prj, b, geo["boxes"])
             pic = _pic(prj, col, b["ref"])
             if k == "target":
                 name_block(pt["name"], name)
@@ -921,10 +932,18 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
             d.text((lb["x"], lb["y"]), lb["text"], font=f_small, fill=lb["color"])
 
 
+def item_count(g: dict, role: str, ref: str) -> int:
+    """그룹에 넣은 대상 설비(role "t")의 수량. 정하지 않았으면 1대(collection 의 counts)."""
+    return int((g.get("counts") or {}).get(f"{role}:{ref}", 1))
+
+
 def qty_mark(prj: Project, b: dict, boxes: list[dict]) -> str:
     """집계 장치·입력 장치·사무실 기기 이름 뒤의 수량(" x2", 2026-11-24 사용자 요청). 그 설비가 그림에 상자 하나로만 나올 때만 붙인다
-    (같은 집계 장치가 그룹마다 한 대씩 나뉘어 그려지면 상자마다 전체 수량을 붙이면 틀린다). 기준정보에 없는 기기는 붙이지 않는다."""
+    (같은 집계 장치가 그룹마다 한 대씩 나뉘어 그려지면 상자마다 전체 수량을 붙이면 틀린다). 기준정보에 없는 기기는 붙이지 않는다.
+    그룹에 넣은 대상 설비(count 가 있는 상자)는 그 그룹의 수량을 쓴다(기본 1대, 2대 이상일 때만 붙인다, 2026-11-26)."""
     from diagrams import _qty_suffix
+    if "count" in b:
+        return f" x{b['count']}" if b["count"] > 1 else ""
     ref = b.get("ref")
     if not ref or sum(1 for x in boxes if x.get("ref") == ref and x["kind"] in ("collector", "input", "office", "target")) != 1:
         return ""
