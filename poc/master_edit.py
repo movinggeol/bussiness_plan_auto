@@ -94,13 +94,22 @@ def _qty(raw, processes: list[str], label: str, what: str = "공정") -> dict[st
     return out
 
 
+def _ident(model: str, spec: str) -> str:
+    """같은 명칭 설비를 가르는 값: 모델명, 없으면 규격(띄어쓰기 무시)."""
+    return norm(model) or norm(spec)
+
+
 def _name(prj: Project, e: Equipment, data: dict) -> str:
-    """입력한 명칭을 확인해 돌려준다. 다른 설비의 명칭·견적서 명칭과 같으면(띄어쓰기 무시) 받지 않는다."""
+    """입력한 명칭을 확인해 돌려준다. 다른 설비의 명칭·견적서 명칭과 같으면(띄어쓰기 무시) 모델명(없으면 규격)이 달라야 받는다
+    (2026-11-26 사용자 결정: 명칭이 같아도 규격·제조사·단가가 다른 설비를 여러 개 둔다. 문서 행은 equipment.RowKeys 로 짝짓는다)."""
     name = str(data.get("name", e.name)).strip()
     if not name:
         raise MasterError("설비 명칭을 입력하십시오.")
-    if any(o is not e and norm(name) in (norm(o.name), norm(o.quote_label)) for o in prj.equipment):
-        raise MasterError(f"같은 명칭의 설비가 이미 있습니다(띄어쓰기는 구분하지 않습니다): {name}")
+    same = [o for o in prj.equipment if o is not e and norm(name) in (norm(o.name), norm(o.quote_label))]
+    if same:
+        mine = _ident(str(data.get("model", e.model)), str(data.get("spec", e.spec)))
+        if not mine or any(_ident(o.model, o.spec) == mine for o in same):
+            raise MasterError(f"같은 명칭의 설비가 이미 있습니다: {name}. 같은 명칭으로 하나 더 두려면 모델명(없으면 규격)을 다르게 적으십시오.")
     return name
 
 
@@ -456,8 +465,9 @@ def restore_equipment(pdir: Path, trash_id: str) -> Equipment:
         raise MasterError("되살릴 설비의 값이 남아 있지 않습니다.")
     prj = _load(pdir)
     e = Equipment(**hit["equipment"])
-    if any({norm(o.name), norm(o.quote_label)} & {norm(e.name), norm(e.quote_label)} for o in prj.equipment):
-        raise MasterError(f"같은 명칭의 설비가 이미 있습니다: {e.name}")
+    if any({norm(o.name), norm(o.quote_label)} & {norm(e.name), norm(e.quote_label)} and _ident(o.model, o.spec) == _ident(e.model, e.spec)
+           for o in prj.equipment):                          # 같은 명칭이라도 모델명(없으면 규격)이 다르면 되살린다(2026-11-26)
+        raise MasterError(f"같은 명칭·모델명의 설비가 이미 있습니다: {e.name}")
     if any(o.id == e.id for o in prj.equipment):
         e.id = _next_id(prj)
     at = max((i for i, x in enumerate(prj.equipment) if x.cost_type == "HW"), default=-1) + 1

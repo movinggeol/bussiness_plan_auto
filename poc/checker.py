@@ -10,7 +10,7 @@ import difflib
 import re
 from dataclasses import dataclass
 
-from equipment import SUPPLIER, Project, money, spec_core
+from equipment import SUPPLIER, Project, RowKeys, money, spec_core
 from form_config import find_table, form_of
 from hwpx_doc import HP, HwpxDoc, Table, cell_number, norm, para_text, recalc_table
 
@@ -83,8 +83,9 @@ def _match_rows(doc, prj: Project, t: Table, rows: dict[str, int], items, name_c
     from name_match import alias_map, one_edit_apart, remap, same_label
     rows = remap(rows, alias_map(form_of(doc), prj))
     out, matched, missing = [], {}, []
+    rk = RowKeys(prj.hw_items)                       # 같은 명칭 설비는 행 열쇠(_row_by_name)와 같은 규칙으로 짝짓는다(2026-11-26)
     for e in items:
-        r = rows.pop(norm(e.name), None)
+        r = rows.pop(rk.of(e) if e.cost_type == "HW" else norm(e.name), None)
         if r is None:
             missing.append(e)
             continue
@@ -103,11 +104,17 @@ def _match_rows(doc, prj: Project, t: Table, rows: dict[str, int], items, name_c
     return matched, out, rows
 
 
-def _row_by_name(table: Table, name_col: int, first_row: int) -> dict[str, int]:
+def _row_by_name(table: Table, name_col: int, first_row: int, prj: Project | None = None, hint_col: int | None = None) -> dict[str, int]:
+    """{행 열쇠: 행}. prj 를 주면 기준정보에 같은 명칭이 여럿인 설비의 행은 RowKeys 열쇠("명칭#순번")로 둔다(위에서 아래로,
+    hint_col 칸(4.3 규격)에 모델명이 있으면 그 설비로, 2026-11-26). 주지 않으면 지금까지처럼 norm(명칭)."""
+    keyer = RowKeys(prj.hw_items).doc_keyer() if prj is not None else None
     out = {}
-    for c in table.cells():
+    for c in sorted(table.cells(), key=lambda c: c.row):
         if c.col == name_col and c.row >= first_row and c.text.strip():
-            out[norm(c.text)] = c.row
+            k = norm(c.text)
+            if keyer is not None:
+                k = keyer(k, table.cell(c.row, hint_col).text if hint_col is not None else "")
+            out[k] = c.row
     return out
 
 
@@ -190,7 +197,7 @@ def check_22(doc: HwpxDoc, prj: Project) -> list[Finding]:
     for p in prj.columns:
         if norm(p) not in proc_row:
             out.append(Finding(sec, "머리글", "공정 열", "없음", p, "불일치"))
-    rows = _row_by_name(t, 0, 3)
+    rows = _row_by_name(t, 0, 3, prj)
     rows.pop(norm("계"), None)
 
     def same(e, r):                       # 단가와 금액이 같으면 이름이 달라도 같은 설비일 수 있다
@@ -235,7 +242,8 @@ def _check_22_single(t, lay, prj: Project, doc=None) -> list[Finding]:
             out.append(Finding(sec, "머리글", "공정 열", "없음", p, "불일치"))
         else:
             cols[p] = lay.process_cols[k]
-    rows = {norm(t.cell(r, lay.name_col).text): r for r in lay.data_rows}
+    keyer = RowKeys(prj.hw_items).doc_keyer()          # 같은 명칭 설비는 행 순서대로(2026-11-26)
+    rows = {keyer(norm(t.cell(r, lay.name_col).text)): r for r in lay.data_rows}
 
     def same(e, r):
         if lay.price_col is None or lay.amount_col is None:      # 단가·금액 열이 없는 표(경기도형 유형1 공고 양식)
@@ -292,9 +300,10 @@ def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:
     col = {k: next(c for kk, c in h.items() if kk.startswith(k)) for k in ("품명", "규격", "단가", "수량", "소계")}
     group_cols = col["품명"]                         # 구분 열 수(품명 앞의 열)
     unit = form_of(doc).get("units", {}).get("t43", "천원")
-    rows = _row_by_name(t, col["품명"], 1)
+    rows = _row_by_name(t, col["품명"], 1, prj, col["규격"])
     out = []
-    owned = {norm(e.name) for e in prj.hw_items if not e.new_total}     # 기존 수량만 있는 설비: 구입비가 아니므로 넣지 않는다(sync_43)
+    rk = RowKeys(prj.hw_items)
+    owned = {rk.of(e) for e in prj.hw_items if not e.new_total}     # 기존 수량만 있는 설비: 구입비가 아니므로 넣지 않는다(sync_43)
     buy = [e for e in prj.hw_items if e.new_total]
 
     def same(e, r):
@@ -413,7 +422,7 @@ def check_16(doc: HwpxDoc, prj: Project) -> list[Finding]:
     new_col = next(c for k, c in h.items() if k.startswith("신규"))
     amt_col = next(c for k, c in h.items() if k.startswith("추정금액"))
     form = form_of(doc)
-    rows = _row_by_name(t, 1, 2)
+    rows = _row_by_name(t, 1, 2, prj)
     blk = next((c for c in t.cells() if c.col == 0 and norm(c.text).startswith("설비(H/W)")), None)
     hw_rows = {k: r for k, r in rows.items() if blk is None or blk.row <= r < blk.row + blk.rowspan}
     amap = alias_map(form, prj)
@@ -434,7 +443,8 @@ def check_16(doc: HwpxDoc, prj: Project) -> list[Finding]:
         got = t.cell(r, amt_col).text.strip()
         if not _num_eq(cell_number(got), _written(amount, "백만원")):
             out.append(Finding(sec, name, "추정금액(백만원)", got, _fmt(amount / 1_000_000), "불일치"))
-    masters = {norm(e.name) for e in prj.hw_items}
+    rk = RowKeys(prj.hw_items)
+    masters = {rk.of(e) for e in prj.hw_items}
     loose = {k: r for k, r in hw_rows.items() if k not in masters and k not in amap and k not in groups
              and (t.cell(r, new_col).text.strip() == "√" or cell_number(t.cell(r, amt_col).text))}
     rows = remap(rows, amap)
@@ -443,7 +453,7 @@ def check_16(doc: HwpxDoc, prj: Project) -> list[Finding]:
     for e in prj.hw_items:
         if e.id in in_group:
             continue
-        r = rows.get(norm(e.name))
+        r = rows.get(rk.of(e))
         if r is None:
             if not e.new_total and not existing_rows:      # 이 양식은 기존 장비 행을 두지 않는다(양식 설정)
                 continue

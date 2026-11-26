@@ -138,14 +138,14 @@ def _match(texts: dict[int, str], items: list[Equipment], base: dict, amap: dict
     1) 기준정보 이름·별칭(띄어쓰기 무시) 2) 기준 값의 명칭(그 뒤 기준정보에서 이름을 바꾼 경우) 3) 한 글자 차이 또는 단가·금액이 같은 행."""
     from name_match import one_edit_apart
     left = dict(texts)
-    by_name = {}
+    by_name: dict[str, list[int]] = {}       # 같은 명칭 행이 여럿이면(같은 명칭 설비, 2026-11-26) 행 순서대로 하나씩 짝짓는다
     for r, text in left.items():
         k = amap.get(norm(text), norm(text))
-        by_name.setdefault(k, r)
+        by_name.setdefault(k, []).append(r)
     matched, how = {}, {}
     for e in items:
-        r = by_name.get(norm(e.name))
-        if r is not None and r in left:
+        r = next((r for r in by_name.get(norm(e.name), []) if r in left), None)
+        if r is not None:
             matched[e.id] = r
             left.pop(r)
     for e in items:

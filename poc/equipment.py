@@ -231,6 +231,51 @@ def spec_for_doc(e: "Equipment", base: str | None = None) -> list[str]:
 UNIT_DIV = {"원": 1, "천원": 1_000, "만원": 10_000, "백만원": 1_000_000}
 
 
+class RowKeys:
+    """설비와 사업계획서 표 행을 짝짓는 열쇠(2026-11-26 사용자 결정: 명칭이 같아도 모델명·규격·제조사·단가가 다른 설비를 여러 개 둔다).
+
+    - 명칭(띄어쓰기 무시)이 기준정보에 하나뿐인 설비: 열쇠는 지금까지처럼 norm(명칭)이다(이전 문서·자료와 같다).
+    - 같은 명칭이 여럿인 설비: "norm(명칭)#순번"(기준정보 순서). 문서의 같은 명칭 행은 doc_key 로 짝짓는다:
+      행의 글자(4.3 규격 칸 등, hint)에 설비의 모델명이 들어 있으면 그 설비, 아니면 아직 짝이 없는 설비를 기준정보 순서대로.
+      기준정보보다 행이 많으면 남는 행은 "norm(명칭)#+순번"(기준정보에 없는 행)으로 둔다.
+    표마다 doc_keyer() 로 새 짝짓기를 시작한다(행을 위에서 아래로 넣는다)."""
+
+    def __init__(self, items):
+        self.items = list(items)
+        count: dict[str, int] = {}
+        for e in self.items:
+            count[norm(e.name)] = count.get(norm(e.name), 0) + 1
+        self.dups = {k for k, n in count.items() if n > 1}
+        seen: dict[str, int] = {}
+        self.by_id: dict[str, str] = {}
+        for e in self.items:
+            k = norm(e.name)
+            if k in self.dups:
+                seen[k] = seen.get(k, 0) + 1
+                k = f"{k}#{seen[k]}"
+            self.by_id[e.id] = k
+
+    def of(self, e) -> str:
+        return self.by_id.get(e.id, norm(e.name))
+
+    def doc_keyer(self):
+        used: set[str] = set()
+        extra: dict[str, int] = {}
+
+        def key(k: str, hint: str = "") -> str:
+            if k not in self.dups:
+                return k
+            same = [e for e in self.items if norm(e.name) == k and self.by_id[e.id] not in used]
+            h = norm(hint)
+            pick = next((e for e in same if h and e.model.strip() and norm(e.model) in h), None) or (same[0] if same else None)
+            if pick is None:
+                extra[k] = extra.get(k, 0) + 1
+                return f"{k}#+{extra[k]}"
+            used.add(self.by_id[pick.id])
+            return self.by_id[pick.id]
+        return key
+
+
 def money(won: int, unit: str, decimals: int = 0) -> str:
     """원 단위 금액을 장별 단위 글자로. 예) money(2_500_000, '만원') -> '250'."""
     v = won / UNIT_DIV[unit]

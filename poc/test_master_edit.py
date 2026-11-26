@@ -125,6 +125,17 @@ class TestAddUpdate(_TempProject):
             add_equipment(self.dir, {"name": "데이터수집장치"})
         self.assertEqual(len(self.project().equipment), 2)
 
+    def test_same_name_with_different_model(self):
+        """같은 명칭이라도 모델명(없으면 규격)이 다르면 추가한다(2026-11-26 사용자 결정). 모델명까지 같으면 받지 않는다."""
+        e = add_equipment(self.dir, {"name": "데이터 수집장치", "model": "Q-2", "unit_price": 55000, "maker": "엘스", "spec": "규격 2"})
+        self.assertEqual([x.name for x in self.project().equipment if x.name == "데이터 수집장치"], ["데이터 수집장치"] * 2)
+        self.assertNotEqual(e.id, "col")
+        with self.assertRaises(MasterError):
+            add_equipment(self.dir, {"name": "데이터수집장치", "model": "Q- 2"})        # 모델명도 같다(띄어쓰기 무시)
+        with self.assertRaises(MasterError):
+            update_equipment(self.dir, e.id, {"model": "Q-1"})                       # 고쳐서 같아지는 것도 받지 않는다
+        add_equipment(self.dir, {"name": "데이터 수집장치", "spec": "LTE 모델"})      # 모델명이 없으면 규격으로 가른다
+
     def test_add_rejects_bad_group_price_and_quantity(self):
         for bad in ({"name": "A", "group": "IT 시스템", "subgroup": "없는구분"}, {"name": "A", "unit_price": -1},
                     {"name": "A", "qty_new": {"없는공정": 1}}, {"name": "A", "qty_existing": {"침지": -2}},

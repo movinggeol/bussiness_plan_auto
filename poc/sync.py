@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from lxml import etree
 
 from checker import _heading_of, _spec_diff, process_cols, same_spec, unmanaged_nw_rows  # noqa: F401
-from equipment import SUPPLIER, _SUPPLIER_VARIANTS, Project, money, spec_core, spec_for_doc, zero_price_notes
+from equipment import SUPPLIER, _SUPPLIER_VARIANTS, Project, RowKeys, money, spec_core, spec_for_doc, zero_price_notes
 from form_config import find_table, form_of, heading
 from hwpx_doc import (HP, NS, HwpxDoc, Table, cell_number, delete_row, norm, para_text, recalc_table,
                       set_formula_expr, set_tc_lines)
@@ -147,13 +147,14 @@ def _count(n: int) -> str:
     return str(n) if n else ""
 
 
-def _doc_order(items: list, old: dict) -> list:
+def _doc_order(items: list, old: dict, rk: RowKeys | None = None) -> list:
     """표의 행 순서: 문서에 이미 있는 설비는 문서의 행 순서대로, 새 설비는 그 뒤에 기준정보 순서로 둔다. old: {설비 이름 열쇠: 행}(문서 순서).
 
     행을 기준정보(견적서) 순서로 다시 만들면 값이 그대로인 행도 자리가 바뀌는데 변경 내역에는 나오지 않는다. 상진 V6.0 에 게이트웨이
     모델만 바꿔 반영했더니 2.2·4.3 의 행 순서가 실제 V7.0 과 달라졌다(2026-11-23 재현 시험). 도구가 다루지 않는 것은 바꾸지 않는다."""
     pos = {k: i for i, k in enumerate(old)}
-    return sorted(items, key=lambda e: pos.get(norm(e.name), len(pos)))      # sorted 는 같은 값끼리의 순서를 지킨다
+    key = rk.of if rk is not None else (lambda e: norm(e.name))      # noqa: E731  같은 명칭 설비는 RowKeys 의 열쇠(2026-11-26)
+    return sorted(items, key=lambda e: pos.get(key(e), len(pos)))      # sorted 는 같은 값끼리의 순서를 지킨다
 
 
 def _border_sides(doc, tc) -> int:
@@ -285,11 +286,13 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
     trs = _tr_map(t)
     old, spelled = {}, {}
     amap = alias_map(form_of(doc), prj)
+    rk = RowKeys(prj.hw_items)                       # 같은 명칭 설비는 행 순서대로 짝짓는다(2026-11-26)
+    keyer = rk.doc_keyer()
     for r in range(first, total_row):
         row = {c.col: c.text.strip() for c in cells if c.row == r}
         row["_name"] = row.get(0, "")
         k = norm(row["_name"])
-        old[amap.get(k, k)] = row
+        old[keyer(amap.get(k, k))] = row
         if k not in amap:
             spelled[k] = row["_name"]
     paren_old = "old" in tot and any(r.get(tot["old"], "").startswith("(") for r in old.values())
@@ -302,7 +305,7 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
     new, sums = {}, {c: [0, 0] for c in [*proc.values()]}
     if draft:                                   # 양식 초안: 예시 행의 순서·표기를 따르지 않는다(sync_22)
         spelled = {}
-    for i, e in enumerate(_draft_order(prj) if draft else _doc_order(prj.listed_hw, old)):
+    for i, e in enumerate(_draft_order(prj) if draft else _doc_order(prj.listed_hw, old, rk)):
         tr = copy.deepcopy(proto)
         nt, ot = e.new_total, e.existing_total
         vals = {0: table_label(spelled.get(norm(e.name)), e.name)}
@@ -329,7 +332,7 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
             total_tr.addprevious(tr)
         else:
             t.tbl.append(tr)
-        new[norm(e.name)] = {**vals, "_name": vals[0]}
+        new[rk.of(e)] = {**vals, "_name": vals[0]}
     t.tbl.set("rowCnt", str(max(c.row + c.rowspan for c in t.cells())))
     pcols = sorted(proc.values())
     for c in t.cells():
@@ -390,11 +393,13 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
     trs = _tr_map(t)
     old, spelled = {}, {}
     amap = alias_map(form_of(doc), prj)
+    rk = RowKeys(prj.hw_items)                       # 같은 명칭 설비는 행 순서대로 짝짓는다(2026-11-26)
+    keyer = rk.doc_keyer()
     for r in range(first, total_row):
         row = {c.col: c.text.strip() for c in cells if c.row == r}
         row["_name"] = row.get(0, "")
         k = norm(row["_name"])
-        old[amap.get(k, k)] = row
+        old[keyer(amap.get(k, k))] = row
         if k not in amap:                     # 별칭 행은 기준정보 이름으로 고친다(띄어쓰기만 다르면 문서 표기를 둔다)
             spelled[k] = row["_name"]
 
@@ -414,7 +419,7 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
         spelled = {}
 
     new = {}
-    for i, e in enumerate(_draft_order(prj) if draft else _doc_order(prj.listed_hw, old)):
+    for i, e in enumerate(_draft_order(prj) if draft else _doc_order(prj.listed_hw, old, rk)):
         tr = copy.deepcopy(proto)
         has_new = e.new_total > 0
         vals = {0: table_label(spelled.get(norm(e.name)), e.name),
@@ -432,7 +437,7 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
             _set_addr(tc, first + i)
             _set_tc(tc, vals.get(col, ""))
         total_tr.addprevious(tr)
-        new[norm(e.name)] = {**vals, "_name": vals[0]}
+        new[rk.of(e)] = {**vals, "_name": vals[0]}
     n = len(prj.listed_hw)
     t.tbl.set("rowCnt", str(max(c.row + c.rowspan for c in t.cells())))
     for c in t.cells():
@@ -485,11 +490,13 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
     sub_text = {norm(c.text): [c.text] for c in body if c.col == 1}
     old, spelled = {}, {}
     amap = alias_map(form_of(doc), prj)
+    rk = RowKeys(prj.hw_items)                       # 같은 명칭 설비는 규격 칸의 모델명으로, 없으면 행 순서로 짝짓는다(2026-11-26)
+    keyer = rk.doc_keyer()
     for r in range(first, total_row):
         name = t.cell(r, col["품명"]).text.strip()
         g0, g1c = t.cell(r, 0), t.cell(r, 1)
         no_sub = g1c.tc is g0.tc or group_cols == 1
-        old[amap.get(norm(name), norm(name))] = {"_name": name, "구분": norm(g0.text) + ("" if no_sub else "/" + norm(g1c.text)),
+        old[keyer(amap.get(norm(name), norm(name)), t.cell(r, col["규격"]).text)] = {"_name": name, "구분": norm(g0.text) + ("" if no_sub else "/" + norm(g1c.text)),
                                                  "_g": g0.text.strip(), "_s": "" if no_sub else g1c.text.strip(),
                                                  **{k: t.cell(r, c).text for k, c in col.items()}}
         if norm(name) not in amap:
@@ -503,7 +510,7 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
     if draft:
         spelled = {}
     else:
-        items = _doc_order(items, old)
+        items = _doc_order(items, old, rk)
     _shift_rows_after(t, total_row - 1, len(items) - (total_row - first))
 
     # 소계(와 단가) 칸 끝에 단위 글자를 붙인 문서(경기도형 "890,000원")는 그 표기를 따른다
@@ -518,7 +525,7 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
     place = {}
     for e in items:
         mg, ms = (e.group if group_cols > 1 or not e.subgroup else e.subgroup), (e.subgroup if group_cols > 1 else "")
-        prev = None if draft else old.get(norm(e.name))
+        prev = None if draft else old.get(rk.of(e))
         if prev is not None and group_from_doc(f"{prev['_g']}/{prev['_s']}", f"{mg}/{ms}"):
             mg, ms = prev["_g"], prev["_s"]
         place[e.id] = (mg, ms)
@@ -565,7 +572,7 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
                 tr.append(stc)
             # 핵심 규격이 마스터와 같으면 문서 문구를 살리고 규칙(모델명·제조사·공급기업 표기)만 고친다.
             # 마스터 규격이 비어 있으면(화면에서 규격 없이 넣은 설비) 문서 규격을 지우지 않는다(2026-11-23 담꽃 반영 시험에서 지워짐)
-            prev = old.get(norm(e.name))
+            prev = old.get(rk.of(e))
             if prev is not None and (not e.spec.strip() or same_spec(prev["규격"], e.spec)):
                 spec_lines = spec_for_doc(e, base=prev["규격"])
             else:
@@ -586,7 +593,7 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
             # 구분은 쓴 표기 그대로 적는다. 기준정보 구분(g)으로 적으면, 양식의 설명 붙은 표기("식별시스템 (RFID, 바코드)")를 살려 쓴
             # 행이 다시 반영할 때마다 "구분이 바뀜"으로 나왔다(문서는 그대로인데 변경 2건, 2026-11-25 2027 양식 시험)
             s_written = norm("".join(sub_text.get(sub_of(e), [place[e.id][1]])))
-            new[norm(e.name)] = {"_name": vals[col["품명"]],
+            new[rk.of(e)] = {"_name": vals[col["품명"]],
                                  "구분": g_written + ("/" + s_written if has_sub else ""),
                                  **{k2: "\n".join(v) if isinstance(v := vals[c2], list) else v
                                     for k2, c2 in col.items()}}
@@ -646,12 +653,15 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
     amap = alias_map(form, prj)                # 별칭: 문서 표기 -> 기준정보 설비(행을 기준정보 이름으로 고친다)
     groups = group_map(form, prj)              # 묶은 행: 한 행에 여러 설비(금액 합만 고친다)
     grouped = {e.id for es in groups.values() for e in es}
-    want = {norm(e.name): e for e in prj.hw_items if e.new_total > 0 and e.id not in grouped}
-    owned = {norm(e.name) for e in prj.hw_items if not e.new_total and e.existing_total}   # 기존 수량만 있는 설비
-    by_key = {norm(e.name): e for e in prj.hw_items if e.id not in grouped}
+    rk = RowKeys(prj.hw_items)                 # 같은 명칭 설비는 행 순서대로 짝짓는다(2026-11-26)
+    want = {rk.of(e): e for e in prj.hw_items if e.new_total > 0 and e.id not in grouped}
+    owned = {rk.of(e) for e in prj.hw_items if not e.new_total and e.existing_total}   # 기존 수량만 있는 설비
+    by_key = {rk.of(e): e for e in prj.hw_items if e.id not in grouped}
     seen = set()
     loose = {}                                 # 기준정보에 없지만 남는 행 중 신규 도입·금액이 있는 행: 이름 -> 금액
-    present = {amap.get(norm(t.cell(r, 1).text), norm(t.cell(r, 1).text)) for r in range(b0, b1 + 1)}
+    keyer = rk.doc_keyer()
+    row_key = {r: keyer(amap.get(norm(t.cell(r, 1).text), norm(t.cell(r, 1).text))) for r in range(b0, b1 + 1)}   # 위에서 아래로
+    present = set(row_key.values())
     unmatched = [e for k, e in want.items() if k not in present]       # 문서에 이름이 같은 행이 없는 설비
     for r in range(b1, b0 - 1, -1):            # 아래부터 지워야 행 번호가 흔들리지 않는다
         name = t.cell(r, 1).text.strip()
@@ -666,7 +676,7 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
             if t.cell(r, new_col).text.strip() == "√" or cell_number(t.cell(r, amt_col).text):
                 loose[name] = cell_number(t.cell(r, amt_col).text)
             continue
-        k = amap.get(k, k)
+        k = row_key[r]
         if k not in want and k not in owned and any(one_edit_apart(name, e.name) for e in unmatched):
             loose[name] = cell_number(t.cell(r, amt_col).text)   # 오타 수준으로 같은 이름: 고치지 않고 후보로 둔다
             continue
@@ -720,9 +730,10 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
             continue
         add.append((e, ("O" if e.existing_total else "X", "√", "", money(e.amount, "백만원", 2))))
     if draft:
-        present = {norm(t.cell(r, 1).text) for r in range(b0, b1 + 1)}
+        keyer = rk.doc_keyer()
+        present = {keyer(norm(t.cell(r, 1).text)) for r in range(b0, b1 + 1)}
         add += [(e, ("O", "", "√", "")) for e in prj.hw_items
-                if not e.new_total and e.existing_total and norm(e.name) not in present]
+                if not e.new_total and e.existing_total and rk.of(e) not in present]
     at = b1 - 1 if draft and b1 > b0 and norm(t.cell(b1, 1).text) == "기타" else b1    # 초안: '기타' 행 앞에 넣는다
     for e, (own, new, no, amt) in add:
         new_cells = {c.col: c for c in t.insert_row_after(at)}

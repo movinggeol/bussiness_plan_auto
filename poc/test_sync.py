@@ -309,6 +309,41 @@ class TestSyncPulip(unittest.TestCase):
         t43 = d.table_after("H/W 구입비(B)")
         self.assertIn("UHD", next(t43.cell(c.row, c.col + 1).text for c in t43.cells() if c.text.replace(" ", "") == "관제모니터"))
 
+    def test_same_name_equipment_with_different_models(self):
+        # 같은 명칭, 다른 모델명·규격·단가의 설비 두 개(2026-11-26 사용자 결정): 2.2·4.3·1.6 에 행이 하나씩 생기고, 4.3 은 규격 칸의
+        # 모델명으로 짝짓는다. 반영한 문서를 다시 대조하면 차이가 없고, 다시 반영해도 표가 바뀌지 않는다(명칭 하나로 짝지으면 두 번째 설비가
+        # 첫 행과 섞여 매번 "바뀜"이 나온다)
+        import copy as _copy
+        import tempfile
+        from checker import check_all
+        from hwpx_doc import HwpxDoc
+        from sync import sync_all
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        base = prj.find("데이터 수집장치")
+        twin = _copy.deepcopy(base)
+        twin.id, twin.model, twin.spec, twin.unit_price, twin.maker = "eq_twin", "TWIN-100", "- 통신: LTE", 777_000, "다른제조사"
+        twin.qty_new, twin.qty_existing = {prj.columns[0]: 1}, {}
+        prj.equipment.insert(prj.equipment.index(base) + 1, twin)
+        changes, _, findings, d = self._run(prj)
+        self.assertEqual(findings, [])
+        key = "데이터수집장치"
+        t22 = d.table_after("도입예정 장비 세부내역")
+        self.assertEqual(sum(1 for c in t22.cells() if c.col == 0 and c.text.replace(" ", "") == key), 2)
+        t43 = d.table_after("H/W 구입비(B)")
+        rows = [c.row for c in t43.cells() if c.col == 2 and c.text.replace(" ", "") == key]
+        specs = [t43.cell(r, 3).text for r in rows]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(sum("TWIN-100" in s for s in specs), 1)
+        twin_row = rows[["TWIN-100" in s for s in specs].index(True)]
+        self.assertIn("777", t43.cell(twin_row, 4).text)                   # 짝지은 행에 그 설비의 단가
+        with tempfile.TemporaryDirectory() as tmp:                         # 다시 반영: 표가 바뀌지 않는다
+            out = Path(tmp) / "again.hwpx"
+            d.save(str(out))
+            d2 = HwpxDoc(str(out))
+            again, _ = sync_all(d2, prj)
+            self.assertEqual([c for c in again if c.section.startswith(("2.2", "4.3", "1.6"))], [])
+            self.assertEqual([f for f in check_all(d2, prj) if not f.section.startswith(("문서 앞부분", "1.6 SW, HW"))], [])
+
     def test_scenario_b(self):
         from p1_sync_demo import scenario
         prj = Project.load(SAMPLES / "project_fixture.json")
