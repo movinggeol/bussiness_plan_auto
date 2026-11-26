@@ -214,8 +214,8 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     """2.1 HW 구성도(hw_diagram.draw_hw 와 같은 배치). 좌표 단위는 너비 2400 의 그림 픽셀이다."""
     from collection import display_name
     from diagrams import _qty_suffix
-    from hw_diagram import (FRAME, INK, NET, UPPER_PIC_W, W, _any, _pic, _tint, input_label, layout_hw, link_fill, link_pill,
-                            load_offsets, name_lines, part_boxes, qty_mark)
+    from hw_diagram import (FRAME, INK, NET, PROCESS_FILL, UPPER_PIC_W, W, _any, _pic, _tint, frame_radius, input_label, layout_hw,
+                            link_fill, link_pill, load_offsets, name_lines, part_boxes, qty_mark)
 
     new_hex, old_hex = project_colors(prj, color)
 
@@ -227,12 +227,13 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     lw = 4
     for b in geo["boxes"]:
         if b["kind"] == "frame":
-            s.round_rect(b["x"], b["y"], b["w"], b["h"], line=FRAME, line_w=lw, radius=40, name="그룹 영역", tag=f"box:{b['id']}")
+            s.shape("round2DiagRect", b["x"], b["y"], b["w"], b["h"], fill="#FFFFFF", line=FRAME, line_w=lw,     # 양식의 공간 틀
+                    radius=frame_radius(b["w"], b["h"]), shadow=True, name="그룹 영역", tag=f"box:{b['id']}")
         elif b["kind"] == "line":
             s.rect(b["x"], b["y"], b["w"], b["h"], fill=_tint(new_hex), text=b["name"], size=40, bold=True, color=INK, name="라인명",
                    tag=f"box:{b['id']}")
     for ln in geo["lines"]:
-        s.polyline(ln["pts"], ln["color"], width=lw, dash=ln["dash"], name="연결선")
+        s.polyline(ln["pts"], ln["color"], width=ln.get("w", lw), dash=ln["dash"], name="연결선")
         if ln.get("dot"):
             x, y = ln["dot"]
             s.ellipse(x - 9, y - 9, 18, 18, fill=ln["color"], name="연결점")
@@ -254,7 +255,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             return f"box:{b['id']}#{key}" if b.get("parts") and key in b["parts"] else None
         s.begin_group()
         if k == "legend":
-            s.rect(x0, y0, w, h, fill="#FFFFFF", line="#A6A6A6", line_w=2, name="범례 틀")
+            s.rect(x0, y0, w, h, fill="#FFFFFF", line=INK, line_w=3, name="범례 틀")
             x = x0 + 18
             for label, c in (("신규도입장비", new_hex), ("기존 장비", old_hex)):
                 s.rect(x, y0 + 20, 50, h - 40, line=c, line_w=3, dash=True, name="색 표시")
@@ -271,8 +272,8 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
                 s.round_rect(x0, y0, w, h, fill="#FFFFFF", line="#7F7F7F", line_w=lw, radius=h * 0.45, text=b["name"], size=40,
                              bold=True, color=INK, name="상위 시스템")
             name = b["name"]
-        elif k == "phead":                            # 공정 열의 공정명 띠
-            s.rect(x0, y0, w, h, fill=_tint(new_hex), text=b["name"], size=40, bold=True, color=INK, name="공정명")
+        elif k == "phead":                            # 공정명 띠(공간 틀 바로 위의 분홍 띠)
+            s.rect(x0, y0, w, h, fill=PROCESS_FILL, text=b["name"], size=46, bold=True, color=INK, name="공정명")
             name = b["name"]
         elif k == "loc":                              # 공정 열의 설치 위치
             s.rect(x0, y0, w, h, fill="#FFFFFF", line="#8C8C8C", line_w=3, dash=True, text=b["name"], size=28, bold=True,

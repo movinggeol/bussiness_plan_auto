@@ -211,7 +211,10 @@ class TestProcessColumns(unittest.TestCase):
         self.assertAlmostEqual(c1["y"] - WRAP_PAD, c2["y"])                     # 같은 높이에서 시작(묶음 상자 여백만큼 안쪽)
         self.assertGreater(frame["w"], 2 * _box(geo, "pframe:포장")["w"])     # 두 칸 너비
         head = _box(geo, "pframe:침지/head")
-        self.assertAlmostEqual(head["w"], frame["w"] - 28)                      # 공정명 띠가 틀 너비 전체
+        # 공정명 띠는 틀 바로 위, 틀 너비의 86% 가운데(2026-11-26 Figma HW구성도_양식)
+        self.assertAlmostEqual(head["y"] + head["h"], frame["y"])
+        self.assertAlmostEqual(head["w"], frame["w"] * 0.86)
+        self.assertAlmostEqual(head["x"] + head["w"] / 2, frame["x"] + frame["w"] / 2)
         tablet, scanner = _box(geo, "manual:g3"), _box(geo, "group:g3/input:0")    # 사람 입력 그룹과 그 입력 장치도 열 안에
         for b in (tablet, scanner):
             self.assertTrue(frame["x"] <= b["x"] and b["x"] + b["w"] <= frame["x"] + frame["w"] and b["y"] + b["h"] <= frame["y"] + frame["h"], b["id"])
@@ -224,6 +227,56 @@ class TestProcessColumns(unittest.TestCase):
         moved = layout_hw(_project(), _process_collection(), offsets={"pframe:침지": {"dx": 40, "dy": 0}})
         for bid in ("pframe:침지/head", "pframe:침지/loc:0", "group:g2/collector", "manual:g3", "group:g3/input:0"):
             self.assertAlmostEqual(_box(moved, bid)["x"] - _box(geo, bid)["x"], 40, msg=bid)   # 공정 틀을 옮기면 열 전체가 옮겨진다
+
+    def test_space_without_process_has_no_band_and_bus_runs_inside(self):
+        """공정을 넣지 않은 공간은 공정명 띠 없이 그린다(2026-11-26 사용자 요청: 이전에는 '기타' 띠가 붙었다. 풀잎라인 v5.0 2.1).
+        집계 선은 공간 틀 안 위쪽을 지나고, 띠는 상위 시스템과 겹치지 않는다(Figma HW구성도_양식)."""
+        from hw_diagram import BAND_H
+        col = _process_collection()
+        col["groups"][3]["process"] = ""                                          # 포장 그룹을 공정 없는 공간으로
+        geo = layout_hw(_project(), col)
+        free = _box(geo, "pframe:기타")
+        self.assertEqual(free["name"], "공정 없는 영역")
+        self.assertEqual(free["process"], "")
+        self.assertFalse(any(b["id"] == "pframe:기타/head" for b in geo["boxes"]))
+        head, frame = _box(geo, "pframe:침지/head"), _box(geo, "pframe:침지")
+        self.assertEqual(head["name"], "침지")
+        self.assertEqual(frame["process"], "침지")
+        bus = [ln for ln in geo["lines"] if ln["dash"] and len(ln["pts"]) == 2 and ln["pts"][0][1] == ln["pts"][1][1]
+               and ln["pts"][0][0] < frame["x"] + frame["w"] / 2 < ln["pts"][1][0]]
+        self.assertTrue(bus and frame["y"] < bus[0]["pts"][0][1] < frame["y"] + 60)
+        upper = _box(geo, "upper:0")
+        self.assertGreaterEqual(head["y"], upper["y"] + upper["h"] + 20)
+        self.assertEqual(head["h"], BAND_H)
+        scr = geometry_for_screen(_project(), col)                              # 화면의 "공정:" 단추가 공간의 공정을 읽는다
+        self.assertEqual({b["id"]: b.get("process") for b in scr["boxes"] if b["kind"] == "frame"},
+                         {"pframe:침지": "침지", "pframe:기타": ""})
+
+    def test_set_space_process(self):
+        """공간 하나의 공정을 바꾸거나 뺀다(set_space_process): 그 공간의 수집 그룹이 모두 옮겨진다. 목록에 없는 공정은 거부한다."""
+        from collection import CollectionError, apply_edit
+        prj, col = _project(), _process_collection()
+        out = apply_edit(col, prj, {"op": "set_space_process", "from": "침지", "to": ""})
+        self.assertEqual([g["process"] for g in out["groups"]], ["", "", "", "포장"])
+        self.assertIn("pframe:기타", [b["id"] for b in layout_hw(prj, out)["boxes"]])
+        back = apply_edit(out, prj, {"op": "set_space_process", "from": "", "to": "포장"})
+        self.assertEqual({g["process"] for g in back["groups"]}, {"포장"})        # 같은 공정의 공간과 합쳐진다
+        with self.assertRaises(CollectionError):
+            apply_edit(col, prj, {"op": "set_space_process", "from": "침지", "to": "없는 공정"})
+        with self.assertRaises(CollectionError):
+            apply_edit(col, prj, {"op": "set_space_process", "from": "", "to": "포장"})   # 공정 없는 공간이 없다
+
+    def test_frame_shape_follows_form(self):
+        """공간 틀은 왼쪽 위·오른쪽 아래만 둥글고 그림자가 있다(양식 round2DiagRect). 오른쪽 위 모서리는 각지게 그린다."""
+        geo = layout_hw(_project(), _process_collection())
+        frame = _box(geo, "pframe:포장")
+        im = draw_hw(_project(), _process_collection(), geo)
+        x1, y0 = round(frame["x"] + frame["w"]), round(frame["y"])
+        self.assertLess(sum(im.getpixel((x1 - 2, y0 + 2))), 300)               # 오른쪽 위: 각진 모서리(검은 선)
+        x0 = round(frame["x"])
+        self.assertGreater(sum(im.getpixel((x0 + 3, y0 + 3))), 600)            # 왼쪽 위: 둥근 모서리 바깥은 흰 바탕
+        sx, sy = x1 + 5, round(frame["y"] + frame["h"] / 2)
+        self.assertNotEqual(im.getpixel((sx, sy)), (255, 255, 255))              # 오른쪽 그림자
 
     def test_many_columns_wrap_into_rows(self):
         prj = _project()

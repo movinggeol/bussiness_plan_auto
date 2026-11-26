@@ -675,7 +675,7 @@ def import_from_doc(doc: HwpxDoc, prj: Project, col: dict) -> tuple[list[dict], 
 # ---------- 작업판 "구성" 모드에서 고치기(2026-11-25, docs/diagram_editor_design.md 8.2) ----------
 EDIT_OPS = ("add_upper", "move_upper", "remove_upper", "add_group", "remove_group", "move_group", "set_collector",
             "add_target", "remove_target", "move_target", "set_plc", "set_port", "set_data", "add_input", "remove_group_input",
-            "add_office", "remove_office", "move_office", "set_link", "set_count")
+            "add_office", "remove_office", "move_office", "set_link", "set_count", "set_space_process")
 
 
 def _new_group_id(col: dict) -> str:
@@ -859,6 +859,16 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         col["office"].pop(idx("index", col["office"]))
     elif name == "move_office":
         _move(col["office"], idx("index", col["office"]), idx("to", col["office"], 1))
+    elif name == "set_space_process":                # 공정별 공간 하나의 공정을 바꾸거나 뺀다(2026-11-26 사용자 요청: 공간마다 공정을 넣을지 정한다)
+        procs = list(prj.processes)                  # from·to: 공정 이름, "" 는 공정 없는 공간. 공정 목록에 없는 공정은 없는 것으로 본다
+        src, dst = _text(op.get("from")), _text(op.get("to"))
+        if dst and dst not in procs:
+            raise CollectionError("공정 목록에 없는 공정입니다. 'HW 구성도'의 '공정'에서 먼저 넣으십시오")
+        hit = [g for g in col["groups"] if (g["process"] if g["process"] in procs else "") == src]
+        if not hit:
+            raise CollectionError("그 공간에 수집 그룹이 없습니다")
+        for g in hit:
+            g["process"] = dst
     elif name == "set_link":
         which = op.get("which")
         if which not in ("upper", "office"):

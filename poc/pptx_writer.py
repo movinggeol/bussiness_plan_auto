@@ -119,16 +119,20 @@ class Slide:
     # ---------- 도형 ----------
     def shape(self, kind: str, x, y, w, h, fill=None, line=None, line_w=1.0, dash=False, radius=None,
               text=None, size=12, bold=False, color="#000000", align="ctr", anchor="ctr", wrap=False, name="", tag=None,
-              alpha=None) -> None:
-        """kind: rect | roundRect | ellipse. radius: roundRect 의 모서리 반지름(단위). alpha: 채우기 불투명도(0~1)."""
+              alpha=None, shadow=False) -> None:
+        """kind: rect | roundRect | round2DiagRect(왼쪽 위·오른쪽 아래만 둥근 사각형) | ellipse. radius: 둥근 모서리 반지름(단위).
+        alpha: 채우기 불투명도(0~1). shadow: 오른쪽 아래 그림자(HW 구성도 공간 틀, 양식 원본과 같은 효과)."""
         av = "<a:avLst/>"
-        if kind == "roundRect" and radius is not None:
+        if kind in ("roundRect", "round2DiagRect") and radius is not None:
             adj = int(min(50000, max(0, radius / max(min(w, h), 1e-6) * 100000)))
-            av = f'<a:avLst><a:gd name="adj" fmla="val {adj}"/></a:avLst>'
+            av = (f'<a:avLst><a:gd name="adj" fmla="val {adj}"/></a:avLst>' if kind == "roundRect" else
+                  f'<a:avLst><a:gd name="adj1" fmla="val {adj}"/><a:gd name="adj2" fmla="val 0"/></a:avLst>')
+        eff = ('<a:effectLst><a:outerShdw blurRad="50800" dist="38100" dir="2700000" algn="tl" rotWithShape="0">'
+               '<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:outerShdw></a:effectLst>') if shadow else ""
         sid = self._id()
         self._add(f'<p:sp><p:nvSpPr>{self._nv(sid, name or kind, tag, self._box(x, y, w, h))}<p:cNvSpPr/><p:nvPr/></p:nvSpPr>'
                   f'<p:spPr>{self._xfrm(x, y, w, h)}<a:prstGeom prst="{kind}">{av}</a:prstGeom>{_fill(fill, alpha)}'
-                  f'{self._ln(line, line_w, dash)}</p:spPr>'
+                  f'{self._ln(line, line_w, dash)}{eff}</p:spPr>'
                   f'{self._text(text if text is not None else "", size, bold, color, align, anchor, wrap)}</p:sp>',
                   self._box(x, y, w, h))
         if tag and tag in self.tags and text is not None:
