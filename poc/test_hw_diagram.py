@@ -153,7 +153,10 @@ class TestLayout(unittest.TestCase):
         self.assertEqual(both["parts"]["name"][0], base["parts"]["name"][0] + 100)
         with tempfile.TemporaryDirectory() as d:
             prj.base_dir = Path(d)
-            parts = [b for b in geometry_for_screen(prj, col)["boxes"] if b.get("parent") == "group:g1/collector"]
+            screen = geometry_for_screen(prj, col)["boxes"]
+            parts = [b for b in screen if b.get("parent") == "group:g1/collector"]
+        # 화면은 틀(frame)과 함께 고른 상자를 따로 더 옮기지 않으려고 상자의 틀을 안다(2026-11-26: 함께 끌면 안쪽만 두 번 옮겨졌다)
+        self.assertEqual(next(b for b in screen if b["id"] == "group:g1/collector")["frame"], "frame:g1")
         self.assertEqual(sorted(b["id"].split("#")[1] for b in parts), ["name", "pic", "text"])
         self.assertTrue(all(b["kind"] == "part" and b["label"].startswith("데이터 수집장치(집계) ") for b in parts))
         draw_hw(prj, col, moved)                                                       # 옮긴 자리로 그린다(오류 없음)
@@ -424,6 +427,26 @@ class TestServer(unittest.TestCase):
             draft["groups"][0]["collector"] = "없는 설비"
             with self.assertRaises(CollectionError):
                 app.hw_preview(draft)
+
+    def test_preview_geometry_marks_only_changed_boxes(self):
+        """수집 구성 창의 강조(2026-11-26): 그룹의 데이터 항목을 고치면 그 집계 장치 상자의 요약값만 바뀌고,
+        대상 설비를 더하면 새 상자가 생긴다. 다른 그룹 상자의 요약값은 같다(자리만 밀린 것은 바뀐 것이 아니다)."""
+        from layout_server import App
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            _project().save(pdir / "project.json")
+            (pdir / "collection.json").write_text(json.dumps(_collection(), ensure_ascii=False), encoding="utf-8")
+            app = App(pdir)
+            sig = lambda geo: {b["id"]: b["sig"] for b in geo["boxes"]}          # noqa: E731
+            base = sig(app.preview_geometry("hw", _collection()))
+            draft = _collection()
+            draft["groups"][0]["data"] = ["가동 시간", "생산 수량"]
+            draft["groups"][0]["targets"].append("침지기")
+            got = sig(app.preview_geometry("hw", draft))
+            changed = {k for k in got if k not in base or base[k] != got[k]}
+            self.assertIn("group:g1/collector", changed)
+            self.assertTrue(any(k.startswith("group:g1/target:") and k not in base for k in got))   # 새 대상 설비 상자
+            self.assertFalse({k for k in changed if "g2" in k})
 
 
 if __name__ == "__main__":

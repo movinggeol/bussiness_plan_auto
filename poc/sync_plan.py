@@ -120,11 +120,13 @@ def record_written(pdir: Path, mark: str, key: str, doc_name: str, values: dict)
     atomic_write(Path(pdir) / STATE_FILE, json.dumps(state, ensure_ascii=False, indent=2))
 
 
-def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
+def plan(pdir: Path, doc_path: str | Path, key: str, check: bool = True) -> dict:
     """사업계획서 반영 창에 보여 줄 항목 목록.
 
     {"items": [{"key", "label", "available", "reason", "check", "picture": {"href", "how", "tagged", "confirmed"} 또는 None}],
      "findings": 반영 전 점검 결과, "findings_note": 점검하지 않은 이유(precheck)}
+    check=False 이면 반영 전 점검을 빼고 돌려준다(findings 키 없음). 점검은 그림 글자 읽기와 견적서 읽기로 몇 초에서 십수 초가
+    걸려, 화면은 항목을 먼저 보이고 점검은 따로 묻는다(plan_check, 2026-11-26 반영 창 첫 열기 지연).
     check(미리 고름) = 쓸 수 있고, 그림이면 표시가 있거나 이 원본에서 확인한 그림.
     고객사에 양식 설정(form.json)이 없으면 문서에 더 맞는 설정을 정해 적는다(form_probe.auto_base, 양식 한 줄에 알린다).
     작성 전 공고 양식이면 반영할 때처럼 그림 자리를 먼저 정한다(draft.prepare_form, 열어 둔 문서만): 양식의 예시 그림은
@@ -193,8 +195,15 @@ def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
         pic = it["picture"]
         it["check"] = it["available"] and (pic is None or pic["tagged"] or pic["confirmed"])
         items.append(it)
-    return {"items": items, **precheck(doc, prj, pdir), "form": form_line(doc, pdir, probed, chosen, fixed),
+    return {"items": items, **(precheck(doc, prj, pdir) if check else {}), "form": form_line(doc, pdir, probed, chosen, fixed),
             **import_count(doc, prj, pdir)}
+
+
+def plan_check(pdir: Path, doc_path: str | Path) -> dict:
+    """반영 창의 반영 전 점검만(precheck): {"findings", "findings_note"}. 화면이 항목 목록(plan(check=False))을 보인 뒤 따로 묻는다.
+    양식 설정은 plan 이 먼저 정해 두므로 여기서는 정하지 않는다."""
+    pdir = Path(pdir)
+    return precheck(open_doc(doc_path, pdir), Project.load(pdir / "project.json"), pdir)
 
 
 def slot_reason(doc, key: str, col: dict) -> str:

@@ -6,7 +6,9 @@ layout.json (프로젝트 폴더에 둔다. 좌표는 도면 그림의 픽셀 �
   "zones": [{"process": "침지", "x": 455, "y": 228, "w": 90, "h": 125}],          (이전 판) 공정 구역. 기능은 없앴고 보존만 한다
   "items": [{"eq": "data_collector", "kind": "new", "x": 600, "y": 80,            설치 위치(번호 점의 가운데, 위치점)
              "cx": 600, "cy": -40,                                                 카드 위치(선택, 카드 방식). 없으면 설치 위치에 카드를 둔다
-             "bends": [[600, 20], [640, 20]]}],                                    꺾이는 점(선택). 없으면 자동으로 꺾는다(auto_bends)
+             "bends": [[600, 20], [640, 20]],                                      꺾이는 점(선택). 없으면 자동으로 꺾는다(auto_bends)
+             "area": "g2"}],                                                       데이터 집계 포인트에서 직접 고른 집계 영역(선택): 수집 그룹 id, "-" 는 넣지 않음
+                                                                                   (collect_diagram.assign). 없으면 거리 기준 자동
   "style": "dot",                                                                  표시 방식(선택): dot(숫자원만, 기본) | card(숫자+그림 카드, 위치점) | photo(설치 자리에 숫자+그림 카드, 지시선 없음)
   "leader": "dash",                                                                지시선 모양(선택, 카드 방식): dash(점선, 기본) | solid(직선)
   "card": 46,                                                                      표시 크기(선택). 카드 한 변·번호 점 크기의 기준. 없으면 도면 너비에 맞춘다
@@ -267,6 +269,8 @@ def validate_layout(layout: dict, prj: Project) -> list[str]:
             errs.append(f"설비 {i + 1}: 카드 위치가 올바르지 않습니다")
         if it.get("nocard") not in (None, True):
             errs.append(f"설비 {i + 1}: 카드 미포함 표시(nocard)가 올바르지 않습니다")
+        if it.get("area") is not None and not (isinstance(it["area"], str) and 0 < len(it["area"]) <= 40):
+            errs.append(f"설비 {i + 1}: 집계 영역(area)이 올바르지 않습니다")
         b = it.get("bends")
         if b is not None and not (isinstance(b, list) and len(b) <= BENDS_MAX and all(
                 isinstance(p, list) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) for p in b)):

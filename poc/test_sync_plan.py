@@ -53,6 +53,27 @@ class TestSyncPlan(unittest.TestCase):
         self.assertEqual(r["findings_note"], "")                                     # 반영 전 점검(명령줄 check 와 같은 점검)
         self.assertTrue(any("공급기업 표기" in f for f in r["findings"]))
 
+    def test_screen_plan_skips_precheck_and_check_comes_separately(self):
+        """반영 창 첫 열기 지연(2026-11-26): 반영 전 점검(그림 글자 읽기, 견적서 읽기)이 항목 목록과 한 요청에 묶여 창이 10초 넘게
+        늦게 떴다. 화면의 항목 요청(App.sync_plan)은 점검을 하지 않고, 점검은 App.sync_check 가 따로 돌려준다."""
+        from unittest import mock
+
+        import sync_plan
+        from layout_server import App
+        app = App(self.dir)
+        with mock.patch("layout_server.plan_hwpx", return_value=self.src), \
+                mock.patch.object(sync_plan, "precheck", wraps=sync_plan.precheck) as spy:
+            r = app.sync_plan("p1")
+            self.assertTrue(r["ok"])
+            self.assertTrue(r["items"])
+            self.assertNotIn("findings", r)
+            spy.assert_not_called()
+            c = app.sync_check("p1")
+            spy.assert_called_once()
+        self.assertTrue(c["ok"])
+        self.assertEqual(c["findings_note"], "")
+        self.assertTrue(any("공급기업 표기" in f for f in c["findings"]))       # plan() 의 점검과 같은 결과
+
     def test_only_selected_items_change_and_state_follows(self):
         src = HwpxDoc(str(self.src))
         plan0 = self.plan()

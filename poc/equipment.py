@@ -127,6 +127,12 @@ class Project:
         return [e for e in self.equipment if e.cost_type == "HW"]
 
     @property
+    def listed_hw(self) -> list[Equipment]:
+        """표(2.2)에 행으로 넣는 H/W 설비: 신규나 기존 수량이 있는 것. 수량이 모두 0 인 설비는 범례·4.3 처럼 넣지 않는다
+        (설비 표에서 수량을 0 으로 줄인 설비가 2.2 에 빈 행으로 남았다, 2026-11-26 화면 시연)."""
+        return [e for e in self.hw_items if e.new_total or e.existing_total]
+
+    @property
     def nw_items(self) -> list[Equipment]:
         return [e for e in self.equipment if e.cost_type == "NW"]
 

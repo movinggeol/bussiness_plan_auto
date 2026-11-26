@@ -17,6 +17,8 @@
   자동 배치에서 옮긴 거리(그림 너비 2400 기준)만 남긴다. 식별자: upper(상위 시스템 묶음), area:<키>(집계 영역), note:<그룹>.
   영역의 키는 든 그룹·사무실 기기로 정해지므로, 설비를 옮겨 영역이 합쳐지거나 나뉘면 그 영역의 옮긴 거리는 쓰지 않는다(unused).
 - 색: 신규·기존 장비 색(영역에 신규가 하나라도 있으면 신규 색). 빨간색은 쓰지 않는다.
+- 집계 영역 직접 고르기(2026-11-26): 배치의 items[].area(그룹 id, "-" 는 넣지 않음)가 있으면 거리보다 먼저 따른다(assign).
+- 경계 밖으로 옮긴 영역·상위 시스템·글자 상자·선·표기는 잘리지 않게 그림을 그만큼 넓힌다(네 방향, _geo).
 """
 from __future__ import annotations
 
@@ -35,6 +37,7 @@ M = 40                    # 그림 가장자리 여백(너비 2400 기준)
 AREA_GROW = 1.32          # 표시 상자를 감싸는 타원: 상자 반너비·반높이에 곱하는 값(1.41 이면 꼭짓점이 타원 위)
 AREA_PAD = 0.3            # 타원 둘레 여유(표시 크기 대비)
 MERGE_GAP = 0.25          # 두 영역의 표시 상자 사이가 이보다 가까우면(표시 크기 대비) 하나로 합친다
+AREA_NONE = "-"           # 설치 위치도 배치 items[].area 의 값: 어느 집계 영역에도 넣지 않는다(assign)
 
 
 # ---------- 위치 조정 파일 ----------
@@ -83,18 +86,24 @@ def assign(prj: Project, col: dict, layout: dict) -> tuple[dict, list, dict]:
     - 수집 장치: 같은 설비가 여러 개 놓였으면 그룹의 대상 설비 위치에 가장 가까운 것. 아직 쓰지 않은 것, 같은 신규·기존 구분을 먼저 고른다.
     - 대상 설비·입력 장치: 마스터 설비이고 놓였으면 수집 장치에 가장 가까운 표시(아직 쓰지 않은 것 먼저). 자유 글자는 도면에 없다.
     - 사무실 기기: 그룹이 쓰지 않은 그 설비의 표시 전부.
-    범례에 없는 설비(그림에 그려지지 않는 표시)는 쓰지 않는다."""
+    범례에 없는 설비(그림에 그려지지 않는 표시)는 쓰지 않는다.
+    - 직접 고른 영역(items[].area, 2026-11-26 사용자 요청: 화면에서 간단히): 그룹 id 면 그 표시는 그 그룹만 쓴다. 수집 장치 설비면
+      그 그룹의 수집 장치로 먼저 고르고, 그 밖의 설비면 대상 설비(입력 장치 설비면 입력 장치)로 넣는다. AREA_NONE 이면 어느 영역에도
+      넣지 않는다. 없는 그룹을 가리키면 고르지 않은 것으로 본다(거리 기준 자동)."""
     from layout import point_of
     from legend import legend_items
 
     visible = {e.id for e in legend_items(prj)}
     items = layout.get("items", [])
-    used: set[int] = set()
+    gids = {g["id"] for g in col.get("groups", [])}
+    pinned = {i: it["area"] for i, it in enumerate(items) if it.get("area") in gids or it.get("area") == AREA_NONE}
+    used: set[int] = {i for i, a in pinned.items() if a == AREA_NONE}
 
-    def pick(eq_id: str, near=None, kind: str | None = None):
-        cands = [i for i, it in enumerate(items) if it.get("eq") == eq_id and eq_id in visible]
-        pool = [i for i in cands if i not in used] or cands
-        if kind:
+    def pick(eq_id: str, near=None, kind: str | None = None, gid: str | None = None):
+        cands = [i for i, it in enumerate(items) if it.get("eq") == eq_id and eq_id in visible and pinned.get(i, gid) == gid]
+        mine = [i for i in cands if i in pinned and i not in used]      # 이 그룹으로 고른 표시를 먼저 쓴다
+        pool = mine or [i for i in cands if i not in used] or cands
+        if kind and not mine:
             pool = [i for i in pool if items[i].get("kind") == kind] or pool
         if not pool:
             return None
@@ -105,23 +114,31 @@ def assign(prj: Project, col: dict, layout: dict) -> tuple[dict, list, dict]:
     members, unplaced = {}, []
     for g in col.get("groups", []):
         c = resolve(prj, g["collector"])
-        if c is None or not any(it.get("eq") == c.id for it in items) or c.id not in visible:
+        ci = None
+        if c is not None and c.id in visible:
+            t_ids = [e.id for e in (resolve(prj, t) for t in g["targets"]) if e is not None]
+            pts = [point_of(it) for it in items if it.get("eq") in t_ids and it.get("eq") in visible]
+            near = (sum(x for x, _ in pts) / len(pts), sum(y for _, y in pts) / len(pts)) if pts else None
+            ci = pick(c.id, near, g["kind"], g["id"])
+        if ci is None:
             unplaced.append(g)
             continue
-        t_ids = [e.id for e in (resolve(prj, t) for t in g["targets"]) if e is not None]
-        pts = [point_of(it) for it in items if it.get("eq") in t_ids and it.get("eq") in visible]
-        near = (sum(x for x, _ in pts) / len(pts), sum(y for _, y in pts) / len(pts)) if pts else None
-        ci = pick(c.id, near, g["kind"])
         used.add(ci)
         cpt = point_of(items[ci])
         got = {"collector": ci, "targets": [], "inputs": []}
-        for key, refs in (("targets", g["targets"]), ("inputs", [x["ref"] for x in g.get("inputs", [])])):
+        input_refs = [x["ref"] for x in g.get("inputs", [])]
+        for key, refs in (("targets", g["targets"]), ("inputs", input_refs)):
             for ref in refs:
                 e = resolve(prj, ref)
-                i = pick(e.id, cpt) if e is not None else None
+                i = pick(e.id, cpt, None, g["id"]) if e is not None else None
                 if i is not None and i not in got[key] and i != ci:
                     got[key].append(i)
                     used.add(i)
+        input_ids = {e.id for e in (resolve(prj, r) for r in input_refs) if e is not None}
+        for i, a in pinned.items():                     # 이 그룹으로 고른 나머지 표시(같은 설비 여러 대 등)도 영역에 넣는다
+            if a == g["id"] and i not in used and items[i].get("eq") in visible:
+                got["inputs" if items[i].get("eq") in input_ids else "targets"].append(i)
+                used.add(i)
         members[g["id"]] = got
     office: dict[str, list[int]] = {}
     for ref in col.get("office", []):
@@ -360,7 +377,8 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
         lines.append({"pts": [(ex, ey), (ex, bus_y)], "color": trunk, "dash": True, "arrow": "start"})   # 상위 시스템으로 들어가는 화살촉
         lines.append({"pts": [(min(xs), bus_y), (max(xs), bus_y)], "color": trunk, "dash": True})
         if col.get("upper_link"):
-            labels.append({"x": ex + 18, "y": bus_y, "text": col["upper_link"], "color": NET, "boxed": True, "align": "left"})
+            labels.append({"id": "link:upper", "x": ex + 18, "y": bus_y, "text": col["upper_link"], "color": NET, "boxed": True,
+                           "align": "left"})
     if net:
         src = office_source(uppers)
         sx, sy = src["x"] + src["w"], src["y"] + src["h"] / 2
@@ -371,15 +389,55 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
         for p in pts:
             lines.append({"pts": [(p[0], net_y), p], "color": NET, "dash": True, "dot": (p[0], net_y)})
         if col.get("office_link"):
-            labels.append({"x": (sx + xr) / 2, "y": sy, "text": col["office_link"], "color": NET, "boxed": True})
+            labels.append({"id": "link:office", "x": (sx + xr) / 2, "y": sy, "text": col["office_link"], "color": NET, "boxed": True})
     return _geo(W, band + base_h, band, f, [bx0, by0, bx1, by1], lay, areas, uppers, notes, handles, lines, labels, unused,
                 unplaced, skipped)
 
 
 def _geo(w, h, band, f, bounds, view, areas, uppers, notes, handles, lines, labels, unused, unplaced, skipped) -> dict:
-    return {"w": w, "h": int(h), "band": band, "f": f, "bounds": bounds, "view": view, "areas": areas, "uppers": uppers,
-            "notes": notes, "handles": handles, "lines": lines, "labels": labels, "unused": unused,
-            "unplaced": unplaced, "skipped": skipped}
+    """그림 값을 묶는다. 옮긴 집계 영역·상위 시스템·글자 상자·선·표기가 기본 그림(너비 W, 위쪽 띠 + 도면) 밖으로 나가면
+    그 너머까지 그림을 넓힌다(2026-11-26 사용자 요청: 경계 밖으로 옮긴 부분이 그려지지 않고 투명하게 잘렸다. 네 방향 모두).
+    왼쪽·위로 나가면 모든 좌표를 그만큼 밀고, 도면 그림(설치 위치도)은 (ox, band) 에 둔다. 나가지 않았으면 지금까지와 같다."""
+    from diagrams import FONT_B, _font
+    from hw_diagram import link_pill
+    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    rects = [(b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]) for b in uppers + notes]
+    rects += [(a["cx"] - a["rx"], a["cy"] - a["ry"], a["cx"] + a["rx"], a["cy"] + a["ry"]) for a in areas]
+    for ln in lines:
+        xs, ys = [p[0] for p in ln["pts"]], [p[1] for p in ln["pts"]]
+        rects.append((min(xs) - 10, min(ys) - 10, max(xs) + 10, max(ys) + 10))
+    for lb in labels:
+        if lb.get("boxed"):
+            rects.append(tuple(link_pill(lb, probe.textlength(lb["text"], font=_font(FONT_B, 28)))))
+        else:
+            rects.append((lb["x"], lb["y"] - 15, lb["x"] + probe.textlength(lb["text"], font=_font(FONT_B, 24)), lb["y"] + 30))
+    base_h = h - band
+    pad = 20
+    x0 = min([0.0] + [r[0] for r in rects])
+    y0 = min([0.0] + [r[1] for r in rects])
+    x1 = max([float(w)] + [r[2] for r in rects])
+    y1 = max([float(h)] + [r[3] for r in rects])
+    ox = math.ceil(pad - x0) if x0 < 0 else 0          # 정수로 민다(도면 그림을 붙이는 자리)
+    oy = math.ceil(pad - y0) if y0 < 0 else 0
+    w2 = round(ox + (x1 + pad if x1 > w else w))
+    h2 = round(oy + (y1 + pad if y1 > h else h))
+    if ox or oy:
+        for b in uppers + notes + handles:
+            b["x"] += ox
+            b["y"] += oy
+        for a in areas:
+            a["cx"] += ox
+            a["cy"] += oy
+        for ln in lines:
+            ln["pts"] = [(p[0] + ox, p[1] + oy) for p in ln["pts"]]
+            if ln.get("dot"):
+                ln["dot"] = (ln["dot"][0] + ox, ln["dot"][1] + oy)
+        for lb in labels:
+            lb["x"] += ox
+            lb["y"] += oy
+    return {"w": w2, "h": int(h2), "band": band + oy, "ox": ox, "base_h": base_h, "f": f, "bounds": bounds, "view": view,
+            "areas": areas, "uppers": uppers, "notes": notes, "handles": handles, "lines": lines, "labels": labels,
+            "unused": unused, "unplaced": unplaced, "skipped": skipped}
 
 
 # ---------- 그리기 ----------
@@ -391,23 +449,29 @@ def draw_collect(prj: Project, col: dict, geo: dict, project_dir, color: str | N
     bx0, _, bx1, _ = geo["bounds"]
     s = max(1, math.ceil(W / max(1, bx1 - bx0)))           # 설치 위치도를 W 이상으로 그린 뒤 W 로 줄인다(글자·선이 흐려지지 않게)
     k = s / geo["f"]                                       # 그림 좌표(W 기준) -> 설치 위치도를 그리는 좌표
-    band = geo["band"]
+    band, ox = geo["band"], geo.get("ox", 0)
 
-    def under(im: Image.Image, at) -> None:
-        layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
-        d = ImageDraw.Draw(layer)
+    def ellipses(d, k: float, x0: float, y0: float) -> None:
         for a in geo["areas"]:
             c = new_hex if a["kind"] == "new" else old_hex
-            cx, cy, rx, ry = a["cx"] * k, (a["cy"] - band) * k, a["rx"] * k, a["ry"] * k
+            cx, cy, rx, ry = (a["cx"] - x0) * k, (a["cy"] - y0) * k, a["rx"] * k, a["ry"] * k
             fill = tuple(int(_tint(c, 0.6)[i:i + 2], 16) for i in (1, 3, 5)) + (120,)
             line = tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) + (210,)
             d.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=fill, outline=line, width=max(2, round(3 * k)))
+
+    def under(im: Image.Image, at) -> None:
+        layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        ellipses(ImageDraw.Draw(layer), k, ox, band)
         im.alpha_composite(layer)
 
     base = render_layout(prj, geo["view"], project_dir, scale=s, color=color, underlay=under, draw_items=draw_items)
-    base = base.resize((W, geo["h"] - band), Image.LANCZOS)
-    im = Image.new("RGBA", (W, geo["h"]), (255, 255, 255, 255))
-    im.paste(base, (0, band))
+    base = base.resize((W, geo.get("base_h", geo["h"] - band)), Image.LANCZOS)
+    im = Image.new("RGBA", (geo["w"], geo["h"]), (255, 255, 255, 255))
+    # 도면 그림 밖으로 나간 집계 영역: 그림 전체에 먼저 깔고 도면 그림을 덮는다(도면 안쪽은 설비 표시 아래에 그린 영역이 그대로 보인다)
+    layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    ellipses(ImageDraw.Draw(layer), 1.0, 0, 0)
+    im.alpha_composite(layer)
+    im.paste(base, (round(ox), band))
     paint(im, prj, col, {"boxes": geo["uppers"] + geo["notes"], "lines": geo["lines"], "labels": geo["labels"]}, color)
     return im.convert("RGB")
 
@@ -423,17 +487,31 @@ def render(prj: Project, col: dict, layout: dict, project_dir, color: str | None
 
 
 def geometry_for_screen(prj: Project, col: dict, layout: dict, project_dir, drawing_id: str | None, skip=()) -> dict:
-    """화면의 데이터 집계 포인트 작업판에 줄 값: 그림 크기, 옮길 수 있는 상자(상위 시스템 묶음, 집계 영역, 도면에 없는 그룹)."""
+    """화면의 데이터 집계 포인트 작업판에 줄 값: 그림 크기, 옮길 수 있는 상자(상위 시스템 묶음, 집계 영역, 도면에 없는 그룹),
+    누르면 고치는 통신 표기 띠(kind "link", 옮기지 않는다), 설비 표시마다 든 그룹(item_group: {표시 번호: 그룹 id 또는 "office"})."""
     from collection import group_label
+    from diagrams import FONT_B, _font
+    from hw_diagram import link_pill
     offsets = load_offsets(project_dir, drawing_id)
     geo = layout_collect(prj, col, layout, project_dir, offsets, None, skip)
     boxes = [{"id": h["id"], "kind": h["kind"], "x": round(h["x"], 1), "y": round(h["y"], 1), "w": round(h["w"], 1),
-              "h": round(h["h"], 1), "label": h["label"], "offset": offsets.get(h["id"])} for h in geo["handles"]]
+              "h": round(h["h"], 1), "label": h["label"], "offset": offsets.get(h["id"]),
+              "sig": f'{h["label"]}|{round(h["w"])}x{round(h["h"])}'} for h in geo["handles"]]   # 바뀐 상자 찾기(데이터 수집 구성 창)
+    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    for lb in geo["labels"]:                       # 통신 표기 띠: 그림과 같은 자리(link_pill)
+        if lb.get("id"):
+            x0, y0, x1, y1 = link_pill(lb, probe.textlength(lb["text"], font=_font(FONT_B, 28)))
+            boxes.append({"id": lb["id"], "kind": "link", "x": round(x0, 1), "y": round(y0, 1), "w": round(x1 - x0, 1),
+                          "h": round(y1 - y0, 1), "label": ("집계 선 표기 " if lb["id"] == "link:upper" else "사무실 선 표기 ") + lb["text"]})
+    members, _, office = assign(prj, col, geo["view"])
+    item_group = {str(i): gid for gid, m in members.items() for i in [m["collector"], *m["targets"], *m["inputs"]]}
+    item_group.update({str(i): "office" for idx in office.values() for i in idx})
     by_id = {g["id"]: g for g in col.get("groups", [])}
     # map: 설치 위치도 좌표(도면 픽셀) -> 이 그림 좌표. 그림 x = (x - x0) * f, y = (y - y0) * f + band.
+    # 그림을 왼쪽으로 넓혔으면(_geo 의 ox) 도면 그림이 그만큼 오른쪽에 있으므로 x0 를 줄여 맞춘다
     # 화면이 설비 표시(설치 지점, 카드, 지시선) 손잡이를 겹쳐 이 탭에서도 설치 위치도 배치를 고친다(2026-11-24 사용자 요청)
     bx0, by0 = geo["bounds"][0], geo["bounds"][1]
-    return {"w": geo["w"], "h": geo["h"], "map": {"x0": bx0, "y0": by0, "f": geo["f"], "band": geo["band"]},
-            "boxes": boxes, "unused": geo["unused"], "areas": len(geo["areas"]),
+    return {"w": geo["w"], "h": geo["h"], "map": {"x0": bx0 - geo["ox"] / geo["f"], "y0": by0, "f": geo["f"], "band": geo["band"]},
+            "boxes": boxes, "unused": geo["unused"], "areas": len(geo["areas"]), "item_group": item_group,
             "unplaced": [group_label(prj, g) for g in geo["unplaced"]],
             "skipped": [group_label(prj, by_id[gid]) for gid in geo["skipped"] if gid in by_id]}

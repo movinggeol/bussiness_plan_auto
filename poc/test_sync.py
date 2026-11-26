@@ -321,18 +321,20 @@ class TestSyncPulip(unittest.TestCase):
         self.assertEqual(t22.cell(t22.rows - 1, 18).text.strip(), "8,600")
         t44 = d.table_after("N/W 구축비")
         self.assertIn("1,500", t44.cell(t44.rows - 1, t44.cols - 1).text)
-        # 총사업비 고정: H/W 4,670 + N/W 1,500 = 6,170천원만큼 4.2 할인을 더 깎고 S/W 개발비를 줄인다
+        # 총사업비 고정(2026-11-26 결정): H/W 4,670 + N/W 1,500 = 6,170천원은 두 행의 정부지원금 칸에서 늘었으므로
+        # S/W 개발비(A)의 정부지원금 칸을 그만큼 줄이고 A 합계는 칸들의 합으로 둔다. 4.2 할인은 고치지 않는다
         t41 = d.table_after("4.1 총괄")
-        self.assertIn("381,000", t41.cell(t41.rows - 1, 4).text)
-        self.assertIn("181,000", t41.cell(t41.rows - 1, 3).text)     # 정부지원금 합계도 그대로
-        self.assertEqual(t41.cell(2, 4).text.strip(), "248,440")       # S/W 개발비 254,610 - 6,170
+        total = [t41.cell(t41.rows - 1, c).text.strip() for c in (1, 2, 3, 4)]
+        self.assertEqual(total, ["160,000천원", "40,000천원", "181,000천원", "381,000천원"])   # 현금·현물·정부지원금·합계 모두 그대로
+        self.assertEqual(t41.cell(2, 1).text.strip(), "157,300")       # A 현금은 그대로(H/W·N/W 현금 칸이 바뀌지 않음)
         self.assertEqual(t41.cell(2, 3).text.strip(), "91,140")        # 정부지원금 97,310 - 6,170
+        self.assertEqual(t41.cell(2, 4).text.strip(), "248,440")       # 157,300 + 91,140
         t42 = d.table_after("S/W 구입·개발비")
-        self.assertEqual(t42.cell(24, 7).text.strip(), "-64,035,712원")  # -57,865,712 - 6,170,000
-        self.assertIn("248,440,000", t42.cell(25, 7).text)
-        self.assertEqual(t42.cell(25, 3).text.strip(), "249,980,570")   # 고치지 않은 열의 합계(양재혁 님 영역)는 그대로
-        self.assertFalse(any("총사업비가" in n for n in notes))
-        self.assertTrue(any("할인 금액을" in n for n in notes))
+        self.assertEqual(t42.cell(24, 7).text.strip(), "-57,865,712원")  # 할인은 그대로
+        self.assertIn("254,610,000", t42.cell(25, 7).text)
+        self.assertFalse([c for c in changes if c.section.startswith("4.2")])
+        self.assertFalse(any("총사업비" in n and "바뀌었" in n for n in notes))
+        self.assertTrue(any("4.2 S/W 개발비 표와" in n and "248,440" in n for n in notes))
 
     def test_43_rows_copy_a_cell_with_full_borders(self):
         # 후암석재 V2.0: 4.3 첫 행의 규격 칸만 테두리 없는 모양이라(선은 옆·아래 칸의 것), 첫 행을 본떠 만든 모든 행의 규격 칸 사이
@@ -400,23 +402,24 @@ class TestSyncPulip(unittest.TestCase):
         self.assertEqual(list(after), ["4.1 H/W 구입비(천원)", "4.1 N/W 구축비(천원)", "4.1 S/W 개발비(천원)",
                                        "4.1 총사업비(천원)", "4.2 할인(원)"])
         self.assertEqual((before["4.1 S/W 개발비(천원)"], after["4.1 S/W 개발비(천원)"]), ("254,610", "248,440"))
-        self.assertEqual(after["4.2 할인(원)"], "-64,035,712")
+        self.assertEqual(after["4.2 할인(원)"], before["4.2 할인(원)"])       # 할인은 고치지 않는다(2026-11-26)
         self.assertEqual(before["4.1 총사업비(천원)"], after["4.1 총사업비(천원)"])
 
-    def test_discount_cannot_turn_positive(self):
-        """설비 금액이 할인보다 많이 줄면 할인은 0에서 멈추고 총사업비가 바뀐다고 알린다."""
+    def test_hw_removed_moves_gov_to_sw(self):
+        """H/W 가 모두 빠지면 줄어든 H/W 정부지원금만큼 S/W 개발비(A)의 정부지원금이 늘고 총사업비는 그대로다.
+        전에는 4.2 할인이 0에서 멈추고 총사업비가 357,535천원으로 바뀌었다(2026-11-26 사용자 결정으로 할인은 고치지 않음)."""
         prj = Project.load(SAMPLES / "project_fixture.json")
         prj.equipment = [e for e in prj.equipment if e.cost_type == "NW"]   # H/W 81,330천원이 모두 빠짐
         _, notes, _, d = self._run(prj)
         t42 = d.table_after("S/W 구입·개발비")
-        self.assertEqual(t42.cell(24, 7).text.strip(), "0원")
+        self.assertEqual(t42.cell(24, 7).text.strip(), "-57,865,712원")
         t41 = d.table_after("4.1 총괄")
-        self.assertIn("357,535", t41.cell(t41.rows - 1, 4).text)     # 381,000 - 81,330 + 57,865.712
-        self.assertTrue(any("0보다 커져야" in n for n in notes))
-        self.assertTrue(any("총사업비가" in n for n in notes))
+        self.assertEqual([t41.cell(t41.rows - 1, c).text.strip() for c in (1, 3, 4)], ["160,000천원", "181,000천원", "381,000천원"])
+        self.assertEqual((t41.cell(2, 3).text.strip(), t41.cell(2, 4).text.strip()), ("178,640", "335,940"))   # 97,310 + 81,330
+        self.assertFalse(any("총사업비" in n and "바뀌" in n for n in notes))
 
-    def test_no_discount_row_changes_total(self):
-        """할인 행이 없는 양식은 총사업비가 바뀌고 알린다(만들지 않는다)."""
+    def test_no_discount_row_keeps_total(self):
+        """할인 행이 없는 양식도 S/W 개발비(A)로 총사업비를 지킨다(전에는 '할인 행을 찾지 못해' 총사업비가 바뀌었다)."""
         from hwpx_doc import HwpxDoc
         from p1_sync_demo import scenario
         from sync import Change, sync_41
@@ -429,8 +432,20 @@ class TestSyncPulip(unittest.TestCase):
         notes: list[str] = []
         sync_41(d, prj, changes, notes)
         t41 = d.table_after("4.1 총괄")
-        self.assertIn("387,170", t41.cell(t41.rows - 1, 4).text)   # 381,000 + H/W 4,670 + N/W 1,500
-        self.assertTrue(any("'할인' 행을 찾지 못해" in n for n in notes))
+        self.assertIn("381,000", t41.cell(t41.rows - 1, 4).text)
+        self.assertEqual(t41.cell(2, 4).text.strip(), "248,440")
+        self.assertFalse(any("할인' 행을 찾지 못해" in n or "총사업비가" in n for n in notes))
+
+    def test_sw_cell_cannot_turn_negative(self):
+        """H/W 가 S/W 개발비(A)의 정부지원금보다 많이 늘면 A 정부지원금은 0에서 멈추고 총사업비가 바뀐다고 알린다."""
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        e = next(e for e in prj.equipment if e.cost_type != "NW" and e.new_total)
+        e.unit_price += 100_000_000 // e.new_total + 1          # H/W 가 1억 원 넘게 는다(A 정부지원금 97,310천원보다 많다)
+        _, notes, _, d = self._run(prj)
+        t41 = d.table_after("4.1 총괄")
+        self.assertEqual(t41.cell(2, 3).text.strip(), "0")
+        self.assertEqual(t41.cell(2, 4).text.strip(), "157,300")       # 현금만 남는다
+        self.assertTrue(any("0보다 작아져야" in n for n in notes))
         self.assertTrue(any("총사업비가" in n for n in notes))
 
 

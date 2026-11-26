@@ -961,6 +961,15 @@ def render(prj: Project, col: dict, color: str | None = None, width: int = W, st
     return im
 
 
+def box_sig(b: dict) -> str:
+    """상자 내용의 요약값(자리는 빼고 크기·이름·데이터 등 그리는 값). 데이터 수집 구성 창이 저장 전 미리 보기에서 바뀌는 상자를
+    찾을 때 쓴다(2026-11-26 사용자 요청: 바뀌는 부분 강조). 다른 상자 때문에 자리만 밀린 상자는 같은 값이다."""
+    import hashlib
+    keep = {k: v for k, v in b.items() if k not in ("x", "y", "parts", "frame")}
+    keep["w"], keep["h"] = round(b["w"]), round(b["h"])
+    return hashlib.md5(json.dumps(keep, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:10]
+
+
 def geometry_for_screen(prj: Project, col: dict, slots: bool = False) -> dict:
     """화면의 HW 구성도 작업판에 줄 값: 그림 크기와 옮길 수 있는 상자의 자리·이름. slots 이면 구성 모드의 빈 자리도 준다."""
     offsets = load_offsets(prj.base_dir)
@@ -976,8 +985,9 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False) -> dict:
                         "h": round(b["h"], 1), "label": b["label"], "accept": b["accept"], "group": b.get("group"),
                         "process": b.get("process")})
             continue
+        # frame: 이 상자를 함께 옮기는 틀. 화면은 틀과 함께 고른 상자를 따로 더 옮기지 않는다(두 번 옮겨져 겉과 속이 갈라진다)
         out.append({"id": b["id"], "kind": b["kind"], "x": round(b["x"], 1), "y": round(b["y"], 1), "w": round(b["w"], 1),
-                    "h": round(b["h"], 1), "label": label, "offset": offsets.get(b["id"])})
+                    "h": round(b["h"], 1), "label": label, "offset": offsets.get(b["id"]), "frame": b.get("frame"), "sig": box_sig(b)})
         for key, (x0, y0, x1, y1) in (b.get("parts") or {}).items():    # 개별 요소(사진·명칭·설명): 상자 다음에 두어 위에 겹친다
             pid = f"{b['id']}#{key}"
             out.append({"id": pid, "kind": "part", "parent": b["id"], "x": round(x0, 1), "y": round(y0, 1), "w": round(x1 - x0, 1),

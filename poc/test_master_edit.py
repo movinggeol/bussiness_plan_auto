@@ -86,9 +86,13 @@ class TestLocations(_TempProject):
         set_locations(self.dir, ["A", "B"], {"A": "B", "B": "A"})                     # 맞바꿔도 섞이지 않는다
         e = self.project().find("데이터 수집장치")
         self.assertEqual((e.qty_new, e.qty_existing), ({"B": 2}, {"A": 1}))
-        with self.assertRaises(MasterError) as cm:
-            set_locations(self.dir, ["B"])
-        self.assertIn("수량이 있는 설치 위치는 뺄 수 없습니다", str(cm.exception))
+        # 수량이 있는 위치를 빼면 그 수량은 '미정'(키 "-")으로 돌아가고 설비 수량 합계는 그대로다(2026-11-26 사용자 요청, 전에는 거부)
+        moved = {}
+        set_locations(self.dir, ["B"], None, moved)
+        e = self.project().find("데이터 수집장치")
+        self.assertEqual((e.qty_new, e.qty_existing, moved), ({"B": 2}, {"-": 1}, {"A": 1}))
+        self.assertEqual((e.new_total, e.existing_total), (2, 1))
+        set_locations(self.dir, ["A", "B"])
         for bad in (["A", "B", " B "], ["A", "B", "A,B"], ["A", "B", ""], ["A", "B", "-"], "A"):   # 겹침, 쉼표, 빈 이름, 예약어, 목록 아님
             with self.assertRaises(MasterError):
                 set_locations(self.dir, bad)
@@ -420,6 +424,19 @@ class TestServerApp(_TempProject):
         self.assertEqual((r["ok"], r["errors"]), (False, ["설비 명칭을 입력하십시오."]))
         self.assertTrue(app.edit_equipment("add", None, {"name": "스캐너"})["ok"])
         self.assertEqual(app.edit_equipment("delete", "col")["removed_items"], 2)
+
+    def test_zero_quantity_drops_its_placements(self):
+        """회귀(2026-11-26 화면 시연): 도면에 놓은 설비의 수량을 설비 표에서 0 으로 줄이면 그 설비가 범례에서 빠져, 남은 표시 때문에
+        배치 저장이 모두 거부되었다("기준정보에 없거나 범례에서 뺀 설비입니다"). 사업계획서 반영도 막혔다. 수량이 0 이 되면 표시를 뺀다."""
+        from layout import load_layout, validate_layout
+        app = App(self.dir)
+        r = app.edit_equipment("update", "col", {"qty_new": {"침지": 1}})        # 수량이 남아 있으면 표시를 그대로 둔다
+        self.assertEqual((r["ok"], r["removed_items"], len(load_layout(self.dir)["items"])), (True, 0, 2))
+        r = app.edit_equipment("update", "col", {"qty_new": {}, "qty_existing": {}})
+        self.assertEqual((r["ok"], r["removed_items"]), (True, 2))
+        lay = load_layout(self.dir)
+        self.assertEqual(lay["items"], [])
+        self.assertEqual(validate_layout(lay, self.project()), [])           # 다시 저장할 수 있다
 
     def test_set_colors_saves_hex_and_rejects_red_and_same(self):
         app = App(self.dir)

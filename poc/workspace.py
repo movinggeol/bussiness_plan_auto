@@ -10,6 +10,7 @@
     plans.json                     사업계획서 버전 목록 [{"id", "version", "file", "source", "uploaded", "note", "status", "error"}]
     plans/<id>.hwpx(.hwp)          화면에서 등록한 사업계획서
     trash/<시각>_<종류>_<이름>/     지운 도면·사업계획서(파일을 지우지 않고 옮겨 둔다)
+  trash/<시각>_고객사_<업체명>/<업체 폴더>/   지운 업체(업체 폴더를 통째로 옮겨 둔다)
 
 - drawings.json 이 없으면 layout.json 하나를 "도면 1"로 본다(파일은 바꾸지 않는다).
 - plans.json 이 없으면 업체 폴더 바로 아래의 *.hwpx 를 버전으로 본다(이름 순, 파일은 옮기지 않는다).
@@ -74,9 +75,14 @@ def to_trash(pdir: Path, kind: str, label: str, files: list[Path]) -> Path:
     safe = _BAD_CHARS.sub("_", label).strip(" .") or kind
     folder = pdir / TRASH_DIR / f"{now:%Y%m%d-%H%M%S}-{now.microsecond // 1000:03d}_{kind}_{safe}"
     folder.mkdir(parents=True)
-    for f in files:
-        if f.exists():
-            shutil.move(str(f), str(folder / f.name))
+    try:
+        for f in files:
+            if f.exists():
+                shutil.move(str(f), str(folder / f.name))
+    except OSError:                      # 옮기지 못하면(파일이 열려 있는 등) 빈 trash 폴더를 남기지 않는다
+        if not any(folder.iterdir()):
+            folder.rmdir()
+        raise
     return folder
 
 
@@ -95,10 +101,11 @@ def companies(root: Path) -> list[dict]:
 
 
 def folder_name(root: Path, name: str) -> str:
-    """업체명으로 폴더 이름을 정한다. 쓸 수 없는 글자는 _ 로 바꾸고, 같은 이름이 있으면 _2, _3 … 을 붙인다."""
+    """업체명으로 폴더 이름을 정한다. 쓸 수 없는 글자는 _ 로 바꾸고, 같은 이름이 있으면 _2, _3 … 을 붙인다.
+    trash 는 지운 업체를 두는 폴더라 업체 폴더 이름으로 쓰지 않는다."""
     base = _BAD_CHARS.sub("_", name).strip(" .") or "업체"
     cand, n = base, 1
-    while (Path(root) / cand).exists():
+    while (Path(root) / cand).exists() or cand.lower() == TRASH_DIR:
         n += 1
         cand = f"{base}_{n}"
     return cand
@@ -154,6 +161,24 @@ def update_company(pdir: Path, data: dict) -> None:
         ov["company"], ov["business"], ov["processes"] = name, business, processes
 
     save_master(pdir, prj, "업체 정보 수정", edit)
+
+
+def delete_company(root: Path, cid: str) -> Path:
+    """업체를 지운다: 업체 폴더 전체를 작업 폴더의 trash/<시각>_고객사_<업체명>/ 로 옮긴다(파일은 지우지 않는다). 옮긴 폴더를 돌려준다.
+
+    한글로 바꾸는 중인 사업계획서가 있으면 거부한다(변환이 끝나면 업체 폴더에 파일을 쓴다). 업체 폴더의 파일이 다른 프로그램에
+    열려 있어 옮기지 못하면 아무것도 옮기지 않고 거부한다(같은 드라이브 안의 폴더 이동은 한 번에 된다)."""
+    found = next((c for c in companies(root) if c["id"] == cid), None)
+    if found is None:
+        raise WorkspaceError(f"없는 고객사입니다: {cid}")
+    pdir = Path(root) / cid
+    if any(p["status"] == "converting" for p in list_plans(pdir)):
+        raise WorkspaceError("한글로 바꾸는 중인 사업계획서가 있습니다. 끝난 뒤 다시 하십시오.")
+    try:
+        return to_trash(Path(root), "고객사", found["name"], [pdir])
+    except OSError as e:
+        raise WorkspaceError("고객사 폴더의 파일이 다른 프로그램(한글, 엑셀, 탐색기 등)에 열려 있어 옮기지 못했습니다. "
+                             f"닫은 뒤 다시 하십시오. ({type(e).__name__}: {e})") from e
 
 
 # ---------- 도면 ----------

@@ -21,16 +21,16 @@ BROWSERS = {"Chrome": [r"C:\Program Files\Google\Chrome\Application\chrome.exe"]
             "Edge": [r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
                      r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"]}
 CHECKS = ["drag_does_not_reload_images", "old_anchor_data_upgraded", "undo_redo_keys",
-          "undo_redo_buttons_and_delete", "equipment_list_on_right", "equipment_cards", "equipment_table_locations", "equipment_table_typing_keys_wheel",
+          "undo_redo_buttons_and_delete", "equipment_list_on_right", "left_drawer_fold", "equipment_cards", "equipment_table_locations", "equipment_table_typing_keys_wheel",
           "place_by_room_names", "drop_from_list",
           "click_to_place_from_list", "real_mouse_drag_from_list", "selected_equipment_marked_in_list", "zoom_wheel_and_buttons",
           "pan_by_dragging_empty_area", "band_select_items_and_elements", "multi_select_copy_paste_nudge_align", "photo_style_cards_at_position", "number_dots_only_and_size", "place_on_background", "place_outside_drawing", "card_style_anchor_and_bends",
           "save_failure_notice_and_retry", "equipment_quote_quantity", "equipment_add_edit_image_delete",
           "manage_restore_equipment_and_backup", "color_dialog", "elements_and_margin_wysiwyg", "drawing_replace_rescale",
-          "sync_document", "collection_dialog_without_collect_view", "collection_dialog_pickers", "hw_board_drag_undo_auto", "hw_parts_separate", "hw_build_mode_slots", "collect_tab_drag_undo_render", "collect_tab_moves_equipment", "legend_numbering_dialog", "workspace_companies_plans_drawings",
+          "sync_document", "collection_dialog_without_collect_view", "collection_dialog_pickers", "hw_board_drag_undo_auto", "hw_parts_separate", "hw_build_mode_slots", "collect_tab_drag_undo_render", "collect_tab_moves_equipment", "collect_tab_area_pick", "collection_dialog_highlight", "legend_numbering_dialog", "workspace_companies_plans_drawings",
           "workspace_fold_sections", "file_drag_and_drop", "quote_upload_rebuild",
           "equipment_number_edit", "upload_size_limit", "equipment_library_pick",
-          "leader_merge", "leader_click_selects_item", "dwell_snap_align", "leader_shape_select", "stage_centered", "dialog_drag_by_header", "plan_review_dialog", "ppt_export", "plan_import_dialog"]
+          "leader_merge", "leader_click_selects_item", "dwell_snap_align", "leader_shape_select", "stage_centered", "dialog_drag_by_header", "plan_review_dialog", "ppt_export", "ppt_reimport_and_versions", "plan_import_dialog"]
 DOC = "plan_v5.hwpx"            # 문서 반영 점검에 쓰는 문서(없으면 그 점검은 안내 문구만 확인한다)
 # 시험용 배치. 샘플 폴더의 layout.json 은 사용자가 화면에서 바꾸므로 쓰지 않는다. 도면도 고정 크기로 새로 만든다.
 DRAWING_SIZE = (825, 535)

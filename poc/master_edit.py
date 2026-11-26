@@ -262,11 +262,13 @@ def save_master(pdir: Path, prj: Project, reason: str | None = None, edit=None) 
 LOCATION_MAX = 30          # 설치 위치 이름 글자 수
 
 
-def set_locations(pdir: Path, names, renamed=None) -> Project:
+def set_locations(pdir: Path, names, renamed=None, unassigned: dict | None = None) -> Project:
     """설치 위치(2.2 설치 수량 열) 목록을 정한다(2026-11-25 사용자 결정, docs/location_table.md).
 
     names: 새 목록(순서가 2.2 열 순서). renamed: {이전 이름: 새 이름}. 이름을 바꾼 위치는 설비 수량의 키도 옮긴다.
-    공정 목록을 쓰던 고객사는 처음 정할 때 그 이름들이 이전 이름이다. 수량이 있는 위치를 목록에서 빼면 받지 않는다.
+    공정 목록을 쓰던 고객사는 처음 정할 때 그 이름들이 이전 이름이다.
+    수량이 있는 위치를 목록에서 빼면 그 수량을 '미정'(키 "-")으로 돌린다. 설비별 신규·기존 수량(합계)은 그대로다(2026-11-26 사용자 요청:
+    수량을 먼저 정하고 위치는 나중에 나눈다. 전에는 받지 않았다). unassigned 를 주면 {뺀 위치: 미정으로 돌린 대수}를 채운다.
     """
     prj = _load(pdir)
     if not isinstance(names, list):
@@ -292,10 +294,16 @@ def set_locations(pdir: Path, names, renamed=None) -> Project:
             taken = {old: qty.pop(old) for old in moves if old in qty}      # 먼저 모두 빼고 넣는다(두 이름을 맞바꿔도 섞이지 않는다)
             for old, n in taken.items():
                 qty[moves[old]] = qty.get(moves[old], 0) + n
-    lost = sorted({k for e in prj.hw_items for q in (e.qty_new, e.qty_existing) for k, n in q.items()
-                   if n and k != NO_PROCESS and k not in clean})
-    if lost:
-        raise MasterError("수량이 있는 설치 위치는 뺄 수 없습니다. 먼저 수량을 옮기십시오: " + ", ".join(lost))
+    moved: dict[str, int] = {}
+    for e in prj.hw_items:
+        for q in (e.qty_new, e.qty_existing):
+            for k in [k for k in q if k != NO_PROCESS and k not in clean]:
+                n = q.pop(k)
+                if n:
+                    q[NO_PROCESS] = q.get(NO_PROCESS, 0) + n
+                    moved[k] = moved.get(k, 0) + n
+    if unassigned is not None:
+        unassigned.update(moved)
     prj.locations = clean
     save_master(pdir, prj, "설치 위치")
     return prj
@@ -319,6 +327,21 @@ def update_equipment(pdir: Path, eq_id: str, data: dict) -> Equipment:
     _apply(prj, e, data, is_new=False)
     save_master(pdir, prj, "설비 수정")
     return e
+
+
+def drop_zero_placements(pdir: Path, eq_id: str) -> int:
+    """수량(신규·기존)이 모두 0 이 된 설비의 도면 표시를 모든 도면에서 지운다. 지운 표시 수를 돌려준다.
+
+    수량이 0 인 설비는 범례(번호 목록)에서 빠지므로, 도면에 남은 표시는 없는 설비를 가리키게 되어 화면이 배치를 저장하지 못했다
+    (설비 표에서 놓아 둔 설비의 수량을 0 으로 줄인 경우, 2026-11-26 화면 시연). 설비를 지울 때와 같이 표시를 뺀다. 지우기 전
+    배치는 수량을 고칠 때 남긴 기준정보 사본(backup/)에 들어 있다."""
+    prj = _load(pdir)
+    e = next((x for x in prj.hw_items if x.id == eq_id), None)
+    if e is None or e.new_total or e.existing_total:
+        return 0
+    changes, placed, _ = _removal(pdir, [e])
+    _drop_placements(pdir, changes)
+    return placed[e.id]
 
 
 def _next_id(prj: Project) -> str:

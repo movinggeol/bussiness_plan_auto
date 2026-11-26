@@ -3,10 +3,10 @@
 - 2.2 도입예정 장비 세부내역, 4.3 H/W 구입비: 본문 행을 마스터로 다시 만든다(값 변경·추가·삭제를 한 번에 처리).
   4.3 은 구분 병합(자동화 설비 / IT 시스템 > 세부 구분)을 다시 계산한다.
 - 1.6 SW·HW 보유현황: 설비 행만 고치거나 추가·삭제한다. 일반 항목 행(제어시스템, 센서류 등)은 건드리지 않는다.
-- 4.1 총괄: H/W·N/W 행을 4.3·4.4 합계에 맞추고 계산식을 다시 계산한다. 총사업비는 고정한다(2026-11-18 결정):
-  H/W·N/W가 늘어난 만큼 4.2 표의 '할인' 금액을 더 깎고 4.1 S/W 개발비 행(합계·정부지원금)을 줄인다.
-  할인 행이 없거나 할인이 0보다 커져야 하면 총사업비가 바뀌고 알린다. 총사업비가 비어 있으면(공고 양식에 처음 쓰는 경우)
-  H/W·N/W 행만 채우고 할인은 조정하지 않는다.
+- 4.1 총괄: H/W·N/W 행을 4.3·4.4 합계에 맞추고 계산식을 다시 계산한다. 총사업비 행(현금·현물·정부지원금·합계)은 고정한다
+  (2026-11-26 사용자 결정): H/W·N/W 행의 칸(현금·현물·정부지원금)이 바뀐 만큼 S/W 개발비(A) 행의 같은 칸을 반대로 고치고,
+  A 의 합계도 그만큼 바꾼다(칸들의 합과 같다). 4.2 할인과 기타(할인)비용(E)은 고치지 않는다. A 의 칸이 0보다 작아져야 하면 0 으로 두고
+  총사업비가 바뀐다고 알린다. 총사업비가 비어 있으면(공고 양식에 처음 쓰는 경우) H/W·N/W 행만 채우고 A 는 고치지 않는다.
 - 범례 그림을 마스터로 다시 그린다.
 - 양식 초안(draft): 2.2 공정 열을 기준정보 공정으로 맞추고(draft.set_processes_22), 1.6 에 기존 설비 행도 넣으며,
   양식 예시 문장은 고치지 않고 알림 하나로 정리한다.
@@ -176,7 +176,7 @@ def _draft_order(prj: Project) -> list:
     from legend import legend_items
     first = [e for e in legend_items(prj) if e.cost_type == "HW"]
     ids = {e.id for e in first}
-    return first + [e for e in prj.hw_items if e.id not in ids]
+    return first + [e for e in prj.listed_hw if e.id not in ids]
 
 
 _MAKER_LINE = re.compile(r"^\s*-?\s*(제조사|제작공급사)\s*:")
@@ -297,12 +297,12 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
     for r in range(first, total_row):
         t.tbl.remove(trs[r])
     total_tr = trs[total_row] if has_total else None
-    n = len(prj.hw_items)
+    n = len(prj.listed_hw)
     _shift_rows_after(t, total_row - 1, n - (total_row - first))
     new, sums = {}, {c: [0, 0] for c in [*proc.values()]}
     if draft:                                   # 양식 초안: 예시 행의 순서·표기를 따르지 않는다(sync_22)
         spelled = {}
-    for i, e in enumerate(_draft_order(prj) if draft else _doc_order(prj.hw_items, old)):
+    for i, e in enumerate(_draft_order(prj) if draft else _doc_order(prj.listed_hw, old)):
         tr = copy.deepcopy(proto)
         nt, ot = e.new_total, e.existing_total
         vals = {0: table_label(spelled.get(norm(e.name)), e.name)}
@@ -402,7 +402,7 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
     for r in range(first, total_row):
         t.tbl.remove(trs[r])
     total_tr = trs[total_row]
-    _shift_rows_after(t, total_row - 1, len(prj.hw_items) - (total_row - first))
+    _shift_rows_after(t, total_row - 1, len(prj.listed_hw) - (total_row - first))
 
     # 수량이 없는 칸의 표기는 문서를 따른다. 빈 칸으로 두는 문서가 많지만 "0"을 적는 문서도 있다(광스틸 V5.0: 설비를 하나 바꿨는데
     # '0' -> '' 변경이 240건 나왔다, 2026-11-23)
@@ -414,7 +414,7 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
         spelled = {}
 
     new = {}
-    for i, e in enumerate(_draft_order(prj) if draft else _doc_order(prj.hw_items, old)):
+    for i, e in enumerate(_draft_order(prj) if draft else _doc_order(prj.listed_hw, old)):
         tr = copy.deepcopy(proto)
         has_new = e.new_total > 0
         vals = {0: table_label(spelled.get(norm(e.name)), e.name),
@@ -433,7 +433,7 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
             _set_tc(tc, vals.get(col, ""))
         total_tr.addprevious(tr)
         new[norm(e.name)] = {**vals, "_name": vals[0]}
-    n = len(prj.hw_items)
+    n = len(prj.listed_hw)
     t.tbl.set("rowCnt", str(max(c.row + c.rowspan for c in t.cells())))
     for c in t.cells():
         if c.row == first + n and c.formula is not None:
@@ -671,6 +671,13 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
             loose[name] = cell_number(t.cell(r, amt_col).text)   # 오타 수준으로 같은 이름: 고치지 않고 후보로 둔다
             continue
         m = by_key.get(k)
+        if m is not None and not m.new_total and not m.existing_total:
+            # 기준정보 설비인데 수량이 모두 0 이 되었다: 이 도구가 넣은 행이므로 지운다(범례·2.2·4.3 과 맞춘다). 전에는 보유 O 나
+            # 신규 도입 √ 가 남은 채 "마스터에 없지만 지우지 않았습니다"로 알렸다(2026-11-26 화면 시연)
+            delete_row(t, r)
+            b1 -= 1
+            changes.append(Change(sec, name, "행 삭제", "있음", "없음"))
+            continue
         if m is not None and k not in want and not same_label(name, m.name):   # 기존 설비 행도 기준정보 표기로 통일한다
             setv(r, 1, m.name, m.name, "명칭")
             name = m.name
@@ -810,7 +817,8 @@ def sync_44(doc: HwpxDoc, prj: Project, changes: list[Change]) -> None:
 
 # ---------- 4.2 할인 ----------
 def _discount_row(doc: HwpxDoc):
-    """4.2 표와 할인 행 번호. 양식에 없으면 (None, None). 표 제목(t42)과 할인 행 이름은 양식 설정(form_config)에서 읽는다."""
+    """4.2 표와 할인 행 번호. 양식에 없으면 (None, None). 표 제목(t42)과 할인 행 이름은 양식 설정(form_config)에서 읽는다.
+    사업비 요약(budget_summary)에서 읽기만 한다. 할인은 고치지 않는다(2026-11-26 사용자 결정)."""
     form = form_of(doc)
     heads = form["headings"]["t42"]
     for h in heads if isinstance(heads, list) else [heads]:
@@ -823,41 +831,6 @@ def _discount_row(doc: HwpxDoc):
     return None, None
 
 
-def _adjust_discount(doc: HwpxDoc, reduce_won: int, changes: list[Change], notes: list[str]) -> int:
-    """총사업비를 지키려고 4.2 할인 금액을 reduce_won 만큼 더 깎는다(음수면 덜 깎는다).
-    할인이 0보다 커질 수는 없으므로 실제로 조정한 금액을 돌려준다. 할인 행이 없으면 0."""
-    sec = "4.2 S/W 개발비"
-    t, row = _discount_row(doc)
-    if t is None:
-        notes.append("[확인 필요] 4.2 표에서 '할인' 행을 찾지 못해 S/W 개발비로 총사업비를 맞추지 못했습니다")
-        return 0
-    cells = [c for c in t.cells() if c.row == row and c.col > 0 and cell_number(c.text)]
-    old = int(round(cell_number(cells[0].text))) if cells else 0
-    new = old - reduce_won
-    if new > 0:
-        notes.append(f"[확인 필요] 설비 금액이 줄어 할인 금액이 0보다 커져야 합니다({money(new, '원')}원). "
-                     f"할인을 0으로 두었으므로 총사업비가 바뀝니다")
-        new = 0
-    if new == old:
-        return 0
-    if not cells:                                   # 할인이 0 이던 행: 합계 행에서 '계'(마지막 열)와 같은 값인 열을 채운다
-        tot = next((c.row for c in t.cells() if c.col == 0 and norm(c.text).startswith("합계")), None)
-        if tot is None:
-            notes.append("[확인 필요] 4.2 표에서 '합계' 행을 찾지 못해 할인 금액을 넣지 못했습니다")
-            return 0
-        last = cell_number(t.cell(tot, t.cols - 1).text)
-        cols = {c.col for c in t.cells() if c.row == tot and c.col > 0 and cell_number(c.text) == last}
-        cells = [c for c in t.cells() if c.row == row and c.col in cols and c.formula is None]
-    for c in cells:
-        unit = "원" if c.text.strip().endswith("원") else ""
-        v = money(new, "원") + unit
-        changes.append(Change(sec, form_of(doc)["discount_label"], f"{c.col}열", c.text.strip(), v))
-        _set_tc(c.tc, v)
-    for r in recalc_table(t, cols={c.col for c in cells}):   # 고친 열의 합계만(다른 칸은 양재혁 님 영역)
-        changes.append(Change(sec, t.cell(r["row"], 0).text.strip(), f"{r['col']}열", r["shown"], r["new"]))
-    notes.append(f"[확인 필요] 총사업비를 유지하려고 4.2 할인 금액을 {money(old, '원')}원 -> {money(new, '원')}원으로 "
-                 f"바꿨습니다. SW개발비 산출내역서(엑셀)의 할인 금액도 같게 고쳐야 합니다(양재혁 님)")
-    return old - new
 
 
 # ---------- 4.1 ----------
@@ -893,24 +866,61 @@ def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str],
                 changes.append(Change(sec, name, col_name[c], cell.text.strip(), v))
                 _set_tc(cell.tc, v)
 
+    parts = [c for c in (cash_col, kind_col, gov_col) if c is not None]     # 금액 칸(합계 열 제외)
+    def won(row, col):
+        return int(round(cell_number(t.cell(row, col).text) * 1000))
+
+    old_totals = {c: t.cell(tot_row, c).text.strip() for c in parts}
     delta = 0                                   # H/W·N/W 합계가 늘어난 금액(원)
+    moved = dict.fromkeys(parts, 0)             # H/W·N/W 행의 칸별 변화(원)
     for key, total in (("H/W구입비", prj.hw_total), ("N/W구축비", prj.nw_total)):
         row = row_of(key)
         if row is None or (keep_nw and key == "N/W구축비"):
             continue
-        delta += total - int(round(cell_number(t.cell(row, sum_col).text) * 1000))
+        before = {c: won(row, c) for c in parts}
+        delta += total - won(row, sum_col)
         set_row(row, total)
-    # 총사업비 고정(2026-11-18 결정): 늘어난 만큼 4.2 할인으로 S/W 개발비를 줄인다.
+        for c in parts:
+            moved[c] += won(row, c) - before[c]
+    # 총사업비 고정(2026-11-26 사용자 결정, 2026-11-18 결정을 바꿈): 총사업비 행의 현금·현물·정부지원금·합계를 모두 지킨다.
+    # H/W·N/W 행의 칸이 바뀐 만큼 S/W 개발비(A) 행의 같은 칸을 반대로 고치고, A 의 합계도 그만큼 바꾼다.
+    # 전에는 4.2 할인을 고쳐 A 를 줄였으나 할인(기타(할인)비용)은 고치면 안 된다.
     # 총사업비가 아직 비어 있으면(공고 양식에 처음 쓰는 경우) 지킬 총사업비가 없으므로 조정하지 않는다.
     first_fill = not cell_number(old_total)
     sw_row = row_of("S/W개발비")
     if first_fill:
         pass
-    elif delta and sw_row is not None:
-        reduced = _adjust_discount(doc, delta, changes, notes)
-        if reduced:
-            old_sw = t.cell(sw_row, sum_col).text.strip()
-            set_row(sw_row, int(round(cell_number(old_sw) * 1000)) - reduced)
+    elif any(moved.values()) and sw_row is not None:
+        name = t.cell(sw_row, 0).text.strip()
+        old_sw = t.cell(sw_row, sum_col).text.strip()
+        done, applied = [], 0
+        for c in parts:
+            if not moved[c]:
+                continue
+            cell = t.cell(sw_row, c)
+            old = won(sw_row, c)
+            new = old - moved[c]
+            if new < 0:
+                notes.append(f"[확인 필요] {name}의 {col_name[c]}이 0보다 작아져야 합니다({money(new, '천원')}천원). "
+                             f"0으로 두었으므로 총사업비가 바뀝니다")
+                new = 0
+            applied += old - new
+            v = money(new, "천원")
+            if cell_number(cell.text) != cell_number(v):
+                changes.append(Change(sec, name, col_name[c], cell.text.strip(), v))
+                done.append(f"{col_name[c]} {cell.text.strip() or '0'} -> {v}")
+                _set_tc(cell.tc, v)
+        # A 합계는 고친 칸의 변화만큼 바꾼다(칸들의 합과 같다). 문서의 칸이 합계와 맞지 않는 경우(칸은 비우고 합계만 적은 문서)에
+        # 칸들의 합으로 다시 쓰면 다른 담당자가 적은 합계가 사라진다
+        total_cell = t.cell(sw_row, sum_col)
+        v = money(won(sw_row, sum_col) - applied, "천원")
+        if cell_number(total_cell.text) != cell_number(v):
+            changes.append(Change(sec, name, col_name[sum_col], total_cell.text.strip(), v))
+            _set_tc(total_cell.tc, v)
+        if done:
+            notes.append(f"[확인 필요] 총사업비를 유지하려고 4.1 {name} 행을 고쳤습니다({', '.join(done)}, 천원). "
+                         f"4.2 S/W 개발비 표와 SW개발비 산출내역서(엑셀)를 합계 {v}천원에 맞춰야 합니다(양재혁 님). "
+                         f"4.2 할인과 기타(할인)비용은 고치지 않았습니다")
             _notify_old_amount(doc, t, old_sw, "S/W 개발비", notes)
     elif delta:
         notes.append("[확인 필요] 4.1 표에서 S/W 개발비 행을 찾지 못해 총사업비를 유지하지 못했습니다")
@@ -928,6 +938,11 @@ def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str],
         notes.append(f"[확인 필요] 총사업비가 {old_total} -> {new_total} 로 바뀌었습니다. 정부지원금·민간부담 배분은 "
                      f"양재혁 님 영역이므로 확인이 필요합니다")
         _notify_old_amount(doc, t, old_total, "총사업비", notes)
+    elif not first_fill:                        # 합계는 같아도 칸(현금·현물·정부지원금)이 바뀌었으면 알린다
+        moved_tot = [f"{col_name[c]} {old_totals[c]} -> {t.cell(tot_row, c).text.strip()}" for c in parts
+                     if norm(old_totals[c]) != norm(t.cell(tot_row, c).text.strip())]
+        if moved_tot:
+            notes.append(f"[확인 필요] 총사업비의 {', '.join(moved_tot)} 로 바뀌었습니다. 배분은 양재혁 님 영역이므로 확인이 필요합니다")
     # 총사업비 칸에 계산식이 없는 문서(2027 공고 양식의 4.1 에는 계산식이 없다)는 H/W·N/W 를 고쳐도 총사업비가 다시 계산되지 않는다.
     # 비목 행((A)~(G))의 합과 총사업비가 다르면 알린다. 총사업비 칸은 다른 담당자 영역이라 고치지 않는다(2026-11-25 2027 양식 시험:
     # 할인 행도 없는 문서에서 H/W 가 줄었는데 총사업비가 그대로 남고 "할인 행을 찾지 못했다"는 알림만 나왔다)

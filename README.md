@@ -15,7 +15,7 @@ P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성,
 | 폴더 | 내용 |
 |---|---|
 | `poc/` | 코드와 테스트 |
-| `docs/` | 설계 문서. 설치 위치도 배치 도구는 [docs/layout_tool.md](docs/layout_tool.md), 데이터 수집 구성과 2.1 HW 구성도는 [docs/collection.md](docs/collection.md), 번호·범례·반영 규칙은 [docs/hw_diagram_legend_plan.md](docs/hw_diagram_legend_plan.md), 공고 양식에서 초안 만들기는 [docs/form_draft.md](docs/form_draft.md), 다른 사업 양식 설정(`form.json`)은 [docs/form_config.md](docs/form_config.md), 2.7.1 데이터 집계 포인트 그림은 [docs/collect_point_plan.md](docs/collect_point_plan.md), 설치 위치별 설비 표와 도면 장소 이름으로 자동 배치(설계안, 결정 대기)는 [docs/location_table.md](docs/location_table.md), 설비 부분 찾기(Claude Code 구독 또는 API)는 [docs/plan_review.md](docs/plan_review.md), 도면 PPT 내보내기는 [docs/ppt_export.md](docs/ppt_export.md), 2.1·2.7.1 그림 편집 화면의 시안 비교(아직 도구에 넣지 않음)는 [docs/diagram_editor_design.md](docs/diagram_editor_design.md), Q-MES-PlanMgr-Cloud 서버에 붙이는 설계안(결정 대기)은 [docs/qmes_integration.md](docs/qmes_integration.md), 서버 대신 각자 PC에서 실행 파일로 쓰는 설계안(결정 대기)은 [docs/local_exe.md](docs/local_exe.md), 협의 항목은 [docs/open_issues.md](docs/open_issues.md) |
+| `docs/` | 설계 문서. 설치 위치도 배치 도구는 [docs/layout_tool.md](docs/layout_tool.md), 데이터 수집 구성과 2.1 HW 구성도는 [docs/collection.md](docs/collection.md), 번호·범례·반영 규칙은 [docs/hw_diagram_legend_plan.md](docs/hw_diagram_legend_plan.md), 공고 양식에서 초안 만들기는 [docs/form_draft.md](docs/form_draft.md), 다른 사업 양식 설정(`form.json`)은 [docs/form_config.md](docs/form_config.md), 2.7.1 데이터 집계 포인트 그림은 [docs/collect_point_plan.md](docs/collect_point_plan.md), 설치 위치별 설비 표와 도면 장소 이름으로 자동 배치는 [docs/location_table.md](docs/location_table.md), 설비 부분 찾기(Claude Code 구독 또는 API)는 [docs/plan_review.md](docs/plan_review.md), 도면 PPT 내보내기는 [docs/ppt_export.md](docs/ppt_export.md), 고친 PPT 다시 올리기와 그림 버전은 [docs/ppt_roundtrip.md](docs/ppt_roundtrip.md), 2.1·2.7.1 그림 편집 화면의 시안 비교(아직 도구에 넣지 않음)는 [docs/diagram_editor_design.md](docs/diagram_editor_design.md), Q-MES-PlanMgr-Cloud 서버에 붙이는 설계안(결정 대기)은 [docs/qmes_integration.md](docs/qmes_integration.md), 서버 대신 각자 PC에서 실행 파일로 쓰는 설계안(결정 대기)은 [docs/local_exe.md](docs/local_exe.md), 협의 항목은 [docs/open_issues.md](docs/open_issues.md) |
 | `samples/pulip/` | 검증용 사본(풀잎라인 v4.0·v5.0 사업계획서, 견적서, 도면)과 설비 마스터·배치 자료 |
 | `samples/templates/` | 라이브러리 양식 사본(수정전후 대비표), 공고 양식 사본(`forms/<사업>_2026/form.hwpx`: 제조AI특화, 전북지역특화형, 정부일반형, 경기도형 유형1, 충남 소기업형 사업계획서 양식을 HWPX로 바꾼 것) |
 | `out/` | 실행 산출물(HWPX, PDF, 확인용 그림). 다시 만들 수 있으므로 지워도 된다 |
@@ -32,7 +32,7 @@ P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성,
    - 레지스트리: `HKCU\Software\HNC\HwpAutomation\Modules`에 문자열 값 `FilePathCheckerModuleExample` = 위 DLL 전체 경로
    - `RegisterModule`을 호출한 자동화 세션에만 적용되며 평소 한글 사용에는 영향이 없다.
 3. **Python 패키지**: `lxml`, `Pillow`, `PyMuPDF`, `openpyxl`, `anthropic`(설비 부분 찾기, 2026-11-20 설치) (현재 PC에 설치되어 있음).
-   PPT 내보내기는 추가 설치 없이 동작한다.
+   PPT 내보내기는 추가 설치 없이 동작한다. PPT 올리기의 "Claude로 읽기"는 슬라이드 그림을 PowerPoint로 만든다(없으면 도형 목록만 보낸다).
 5. **Claude Code 로그인**: "설비 부분 찾기"에만 쓴다. 기본은 이 PC에 로그인된 Claude Code(VS Code 확장)를 `claude -p`로 불러
    구독으로 처리하므로 추가 비용이 없다(구독 사용 한도를 쓴다). 설정을 바꾸려면 저장소 맨 위 `.env`(또는 환경변수)에
    `ANTHROPIC_MODEL`(없으면 `claude-sonnet-5-5`), `CLAUDE_CLI`(실행 파일 경로, 보통 비워 둔다)를 넣고 서버(`bpa.py layout`)를 다시 실행한다.
@@ -101,7 +101,7 @@ python bpa.py form-setup "../samples/templates/forms/2027/2027년 자율형공�
 python bpa.py images ../samples/pulip
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import
 ```
 
 ## 규칙
@@ -127,8 +127,8 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | 4.3 규격 | 핵심 내용이 견적서와 같으면 문서 문구를 살리고 모델명·제조사 줄과 공급기업 표기만 고친다. 다르면 견적서 문구로 바꾼다. 줄머리 기호와 항목 이름("모델명 :", "사양 :", "1)")만 다르면 같은 내용으로 본다. 견적서 문구로 바꿀 때 새 문구에 제조사 줄이 없으면 문서의 제조사·제작공급사 줄을 이어 쓴다 |
 | 4.4 N/W 구축비 | 마스터의 N/W 항목(`cost_type: "NW"`, `overrides.json`의 `network` 목록)으로 행을 만든다. 없으면 "해당없음". 구분 칸은 같은 구분이 이어지는 행만 세로로 합친다(양식의 여러 행 병합을 그대로 복제하지 않는다). 마스터에 N/W 항목이 없는데 문서에 N/W 행이 있으면 그 행과 4.1 N/W 구축비를 그대로 두고 알린다(작성된 문서일 때) |
 | 1.6 SW·HW 보유현황 | 설비 행만 고친다. 빠진 설비는 보유 장비(문서의 보유여부 O 또는 기준정보의 기존 수량만 있는 설비)면 보유 O·"미도입"으로 옮기고 아니면 행을 지운다 |
-| 4.1 총괄 | H/W·N/W 행의 합계를 맞추고 정부지원금 = 합계 - 현금 - 현물로 둔다. **총사업비는 고정한다**: H/W·N/W가 늘어난 만큼 4.1 S/W 개발비(A) 행의 합계·정부지원금을 줄인다. 이전 S/W 개발비가 다른 곳에 남아 있으면 알린다. 총사업비가 비어 있으면(공고 양식에 처음 쓰는 경우) H/W·N/W 행만 채우고 할인 조정과 절반 규칙 확인은 하지 않고 알린다 |
-| 4.2 할인 | 4.1에서 줄인 만큼 4.2 표 "할인" 행 금액을 고치고, 고친 열의 합계만 다시 계산한다(그 밖의 칸은 양재혁 님 영역). SW개발비 산출내역서(엑셀)도 고치라고 알린다. 할인 행이 없는 양식이거나 할인이 0보다 커져야 하면 총사업비가 바뀌고, 배분 확인과 이전 총액이 남은 곳을 알린다 |
+| 4.1 총괄 | H/W·N/W 행의 합계를 맞추고 정부지원금 = 합계 - 현금 - 현물로 둔다. **총사업비 행(현금·현물·정부지원금·합계)은 고정한다**(2026-11-26 결정): H/W·N/W 행의 칸이 바뀐 만큼 S/W 개발비(A) 행의 같은 칸을 반대로 고치고, A의 합계도 그만큼 바꾼다(칸들의 합과 같다. 칸이 비어 합계와 맞지 않는 문서도 적힌 합계를 지우지 않는다). 4.2 S/W 개발비 표와 SW개발비 산출내역서(엑셀)를 A 합계에 맞추라고 알리고(양재혁 님 영역), 이전 S/W 개발비가 다른 곳에 남아 있으면 알린다. A의 칸이 0보다 작아져야 하면 0으로 두고 총사업비가 바뀐다고 알린다. 총사업비가 비어 있으면(공고 양식에 처음 쓰는 경우) H/W·N/W 행만 채우고 A 조정과 절반 규칙 확인은 하지 않고 알린다 |
+| 4.2 할인, 기타(할인)비용(E) | 고치지 않는다(2026-11-26 결정. 전에는 4.2 할인으로 총사업비를 맞췄다). 사업비 요약에 4.2 할인 값을 읽어 보인다 |
 | 본문 문장 | 이전 모델 코드, 문장 속 이전 수량, 6.2 "설치 하드웨어" 목록을 고친다. 목록은 이번 반영에서 뺀 설비를 빼고 넣은 자동화 설비를 끝에 붙이며, 넣고 뺀 것이 없으면 사람이 쓴 문장을 그대로 둔다. 삭제된 설비의 언급과 그림을 고쳐야 하는 절은 알린다 |
 | PDF | 문서의 인쇄 방식이 모아 찍기여도 한 장에 한 쪽씩 만든다(쪽 번호 찾기와 절 그림이 어긋나지 않게, `hwp_auto.single_page_copy`) |
 | 반영 표시 | 표를 반영하면 결과 문서의 2.2 제목 문단에 보이지 않는 책갈피 `bpa_sync_<시각>`을 넣고(이전 것은 지운다), 그때 쓴 설비 값을 `sync_state.json`의 `written`에 남긴다. 사업계획서 값 가져오기가 문서에서 고친 값을 가리는 데 쓴다([docs/doc_import.md](docs/doc_import.md) 3.1) |
@@ -158,6 +158,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 - **왼쪽 패널**: 고객사 → [사업계획서, 도면(2.3), HW 구성도(2.1)]. 고객사마다 사업계획서를 버전별로 등록하고(`.hwp`는 한글로
   `.hwpx`로 바꿔 둔다), 도면을 여러 개 올린다. 도면을 누르면 설치 위치도, HW 구성도를 누르면 HW 구성도가 가운데 작업판에 나온다.
   목록 머리글을 누르면 접고 편다. 파일은 고르는 대신 끌어 놓아도 된다(사업계획서·도면 목록, 등록·추가 창, 설비 그림).
+  고객사를 지우면 고객사 폴더 전체를 작업 폴더의 `trash/`로 옮긴다(지우지 않는다, docs/workspace.md 4.1).
 - **설비 표(2026-11-25)**: 오른쪽은 2.2 도입예정 장비 세부내역과 같은 표다. 행은 설비, 열은 설치 위치(사무실, 세척실 등)마다 신규·기존
   수량이고, 칸에 수량을 넣으면 바로 저장한다. 열은 "설치 위치" 창에서 더하고 이름을 바꾸고(수량이 따라감) 끌어서 순서를 바꾼다. 설치 위치는
   공정 목록과 따로 두며, 2.2 설치 수량 열이 된다(정하지 않은 고객사는 지금처럼 공정이 열이다). "넓게"로 표를 넓게 본다
@@ -192,8 +193,12 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
   지침을 `poc/review_prompt.md`에 따로 두었다([docs/plan_review.md](docs/plan_review.md)). 기본은 Claude Code 구독으로 처리해 추가 비용이 없고,
   83쪽 문서에 Opus 5.5로 약 4분, Sonnet 5.5로 약 6분, Haiku 5.5로 약 8분 걸렸다. 창 아래 "도구 대조"에는 `bpa.py check`와 같은
   표 대조 결과(1.6·2.2·4.3·4.4)를 찾기 전에도 보이고, Claude가 짚지 않은 차이는 "도구 대조만"으로 표시한다. 묶음을 골라 함께 고칠 수 있다.
-- **PPT 내보내기**: 설치 위치도·HW 구성도 도구 줄의 "PPT 내보내기"로 모든 도면의 설치 위치도, 범례, HW 구성도를 PowerPoint에서
-  도형 하나씩 고칠 수 있는 `out/도면.pptx`로 받는다([docs/ppt_export.md](docs/ppt_export.md)).
+- **PPT 내보내기**: 설치 위치도·HW 구성도 도구 줄의 "PPT 내보내기"로 모든 도면의 설치 위치도, 범례, 데이터 집계 포인트, HW 구성도를
+  PowerPoint에서 도형 하나씩 고칠 수 있는 `out/도면.pptx`로 받는다([docs/ppt_export.md](docs/ppt_export.md)).
+- **PPT 올리기·버전**: 고친 PPT를 "PPT 올리기"로 올리면 옮긴 설비·카드·지시선·요소·상자를 찾아 보이고, 고른 것을 반영하면 그림마다
+  새 버전이 된다. 새로 그린 도형은 "Claude로 읽기"를 누를 때만 Claude가 뜻을 읽어 제안한다. "버전"에서 설치 위치도(도면마다),
+  데이터 집계 포인트(도면마다), HW 구성도의 버전을 저장하고 되돌린다([docs/ppt_roundtrip.md](docs/ppt_roundtrip.md)). 자료는 고객사 폴더의
+  `versions/`, `ppt_exports/`(내보낸 위치 기록), `ppt_imports/`(올린 PPT)에 둔다.
 - **견적서**: 설비 표의 "견적서" 창에서 H/W 견적서(엑셀)를 올리고, 바뀔 내용을 본 뒤 "적용"으로 기준정보를 다시 만든다
   (`bpa.py master`와 같다). 견적서에서 온 모델명·단가·규격은 이렇게만 바뀐다(명칭은 설비 정보 창에서 고칠 수 있다). 설비규격(4.3 구분 분류표)은 기획팀 라이브러리에서 읽고,
   읽지 못하면 다시 만들지 않는다([docs/web_only.md](docs/web_only.md)).
@@ -227,7 +232,8 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `sync_plan.py` | 사업계획서 반영 계획(반영 항목, 그림 자리, 확인한 그림 기록과 반영 때 쓴 설비 값 `sync_state.json`) |
 | `plan_review.py`, `review_prompt.md` | 설비 부분 찾기: Claude 호출(Claude Code CLI 또는 API)과 지침, 위치 찾기·캡처, 고친 결과 미리 보기, 새 버전 등록 |
 | `room_find.py` | 장소로 놓기: 도면에서 장소 이름·자리 찾기(Claude Code CLI, 누를 때만), 설치 위치와 맞추기, 방 영역 찾기, 남은 수량을 놓을 자리(`rooms.json`, [docs/location_table.md](docs/location_table.md)) |
-| `pptx_writer.py`, `diagram_ppt.py` | PPTX 직접 작성(도형·글자·선·그림·묶음), 설치 위치도·범례·HW 구성도를 도형으로 내보내기 |
+| `pptx_writer.py`, `diagram_ppt.py` | PPTX 직접 작성(도형·글자·선·그림·묶음, 다시 읽을 표시), 설치 위치도·범례·데이터 집계 포인트·HW 구성도를 도형으로 내보내기 |
+| `ppt_import.py`, `ppt_auto.ps1`, `diagram_versions.py` | 고친 PPT 다시 읽기·비교·반영, Claude로 새 도형 읽기(슬라이드 그림은 PowerPoint로), 그림 버전 |
 | `hw_diagram.py` | 2.1 HW 구성도(라인 묶음 양식, 수집 그룹별·공정별 열) 자동 배치·위치 조정(`hw_layout.json`)·그리기 |
 | `standard_diagram.py` | 2.8 표준연계 그림(OPC-UA 표준연계 그룹의 설비 → 게이트웨이 → HUB → 상위 시스템, 양식 초안에만 넣는다). HUB 아이콘은 `assets/hub.png` |
 | `collect_diagram.py` | 데이터 집계 포인트(2.7.1, 전북 등 2.5): 집계 영역·상위 시스템·통신 방식의 자동 배치, 도면별 위치 조정(`collect_layout.json`), 그리기 |
@@ -287,7 +293,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
   충남 소기업형·경기도형의 사업비 총괄(4.1, 7.)은 표 구성이 달라 반영하지 않고 알린다. 2.2 표를 읽지 못하는 문서는 표를 반영하지 않는다
   ([docs/form_generalization.md](docs/form_generalization.md)).
 - 양식 초안은 5개 공고 양식(제조AI특화, 전북지역특화형, 정부일반형, 경기도형 유형1, 충남 소기업형)에서 확인했다(2026-11-23). 공고 양식의
-  2.3에는 범례 그림 자리가 없지만 반영이 설치 위치도 뒤에 자리를 만든다(2026-11-25). 초안의 그림은 본문 너비로 들어가지만(2026-11-24),
+  2.3에는 범례 그림 자리가 없지만 반영이 설치 위치도 뒤에 자리를 만든다(2026-11-25). 초안의 그림은 본문 너비로 들어가고 범례는 본문 너비의 0.47에 설비 줄 수만큼의 높이로 들어가지만(2026-11-24, 범례 2026-11-26),
   2.1 HW 구성도와 2.7.1 그림은 실제 제출본의 표현 수준(영역 구분, 공정 띠)에 미치지 못한다([docs/company_tests.md](docs/company_tests.md) 4장). 2.7.1 그림은 수집 구성이 있으면 그린다. 2.7.2·2.7.3 표의 예시 행, 본문 문장은 양식 그대로 둔다([docs/form_draft.md](docs/form_draft.md) 6장).
 
 ## 이후 단계

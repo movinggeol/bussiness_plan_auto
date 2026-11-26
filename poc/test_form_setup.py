@@ -350,6 +350,32 @@ class TestDraft2027(unittest.TestCase):
         _allow_split(t, "2.2", (1, 1), [])
         self.assertEqual((pos.get("treatAsChar"), pos.get("holdAnchorAndSO"), t.tbl.get("pageBreak")), ("0", "1", "CELL"))
 
+    def test_zero_quantity_equipment_leaves_the_tables(self):
+        """회귀(2026-11-26 화면 시연): 설비 표에서 수량을 0 으로 줄인 설비가 2.2 에 빈 행으로 남고, 1.6 에는 신규 도입 √ 와 금액이
+        남은 채 "마스터에 없지만 지우지 않았습니다"라고 알렸다(4.3 과 범례에서는 빠졌다). 수량이 0 이면 2.2·1.6 에서도 뺀다."""
+        from equipment import Project
+        from hwpx_doc import norm
+        from sync_plan import plan
+        from sync_run import run_sync
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            small_project(pdir)
+            p = plan(pdir, GOV, "p1")
+            draft = run_sync(pdir, GOV, pdir / "out" / "d.hwpx", only=[it["key"] for it in p["items"] if it["check"]], state_key="p1")["files"]["hwpx"]
+            prj = Project.load(pdir / "project.json")
+            next(e for e in prj.equipment if e.id == "scan").qty_new = {}
+            next(e for e in prj.equipment if e.id == "scan").qty_existing = {}
+            prj.save(pdir / "project.json")
+            p2 = plan(pdir, draft, "p2")
+            r = run_sync(pdir, draft, pdir / "out" / "d2.hwpx", only=[it["key"] for it in p2["items"] if it["check"]], state_key="p2")
+            doc = open_doc(r["files"]["hwpx"], pdir)
+            names22 = {norm(c.text) for c in find_table(doc, "t22").cells() if c.col == 0}
+            names16 = {norm(c.text) for c in find_table(doc, "t16").cells() if c.col == 1}
+            self.assertNotIn(norm("무선 바코드 스캐너"), names22)
+            self.assertNotIn(norm("무선 바코드 스캐너"), names16)
+            self.assertIn(norm("태블릿 PC"), names22)
+            self.assertFalse([n for n in r["notes"] if "마스터에 없지만" in n], r["notes"])
+
     def test_picture_slot_is_made_in_empty_section(self):
         """자율형공장 양식의 "□ 주요 장비 설치 위치" 절에는 그림 대신 "<그림>" 글자가 있다. 그 자리에 설치 위치도 자리와 범례 자리를 만든다.
         표준연계 절에 그림이 없는 양식(2027 지역전략)은 자리를 만들지 않는다."""

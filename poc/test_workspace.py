@@ -15,8 +15,8 @@ from equipment import Equipment, Project
 from layout import check_layout, load_layout, save_layout
 from layout_server import App, make_studio
 from master_edit import backup_master, delete_equipment, list_backups, restore_backup
-from workspace import (WorkspaceError, add_drawing, add_plan, companies, convert_plan, create_company, delete_drawing,
-                       delete_plan, folder_name, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
+from workspace import (WorkspaceError, add_drawing, add_plan, companies, convert_plan, create_company, delete_company,
+                       delete_drawing, delete_plan, folder_name, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
                        rename_drawing, update_company, update_plan)
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
@@ -68,6 +68,37 @@ class TestCompanies(_Root):
         (self.root / "업체").mkdir()
         self.assertEqual(folder_name(self.root, "업체"), "업체_2")
         self.assertEqual(folder_name(self.root, "..."), "업체_2")
+
+    def test_delete_company_moves_folder_to_workspace_trash(self):
+        pdir = self.legacy_company("가업체")
+        self.legacy_company("나업체")
+        (pdir / "trash").mkdir()                                                  # 업체 안의 trash(지운 도면)도 함께 옮긴다
+        trash = delete_company(self.root, "가업체")
+        self.assertEqual(trash.parent, self.root / "trash")
+        self.assertIn("_고객사_㈜기존", trash.name)
+        self.assertFalse(pdir.exists())
+        self.assertTrue((trash / "가업체" / "project.json").is_file())
+        self.assertTrue((trash / "가업체" / "layout.json").is_file())
+        self.assertEqual([c["id"] for c in companies(self.root)], ["나업체"])    # trash 폴더는 업체로 보지 않는다
+        with self.assertRaises(WorkspaceError):
+            delete_company(self.root, "가업체")
+        self.assertEqual(folder_name(self.root, "trash"), "trash_2")             # trash 는 업체 폴더 이름으로 쓰지 않는다
+        shutil.rmtree(self.root / "trash")
+        self.assertEqual(folder_name(self.root, "Trash"), "Trash_2")
+
+    def test_delete_company_refused_while_converting_or_locked(self):
+        from unittest import mock
+        pdir = self.legacy_company()
+        (pdir / "plans.json").write_text(json.dumps({"plans": [{"id": "p1", "version": "v6", "file": "plans/p1.hwpx",
+                                                                "source": "a.hwp", "status": "converting"}]}), encoding="utf-8")
+        with self.assertRaises(WorkspaceError):
+            delete_company(self.root, "기존업체")
+        (pdir / "plans.json").unlink()
+        with mock.patch("shutil.move", side_effect=PermissionError("사용 중")), self.assertRaises(WorkspaceError) as cm:
+            delete_company(self.root, "기존업체")                                # 파일이 열려 있어 옮기지 못하면
+        self.assertIn("열려 있어", str(cm.exception))
+        self.assertTrue((pdir / "project.json").is_file())
+        self.assertEqual(list((self.root / "trash").iterdir()), [])              # 빈 trash 폴더를 남기지 않는다
 
     def test_folders_without_master_are_not_companies(self):
         (self.root / "templates").mkdir()
@@ -205,6 +236,26 @@ class TestStudio(_Root):
         self.assertFalse(st.select("없음", None)["ok"])
         st.select("나업체", None)
         self.assertEqual(st.app().dir.name, "나업체")
+
+    def test_delete_company_from_screen(self):
+        self.legacy_company("가업체")
+        self.legacy_company("나업체")
+        st = make_studio(self.root)
+        st.select("나업체", None)
+        app = st.app()
+        app._sync["state"] = "running"                                           # 문서 반영이 도는 중이면 지우지 않는다
+        self.assertFalse(st.delete_company("나업체")["ok"])
+        app._sync["state"] = "done"
+        r = st.delete_company("나업체")
+        self.assertTrue(r["ok"], r)
+        self.assertTrue(r["trash"].startswith("trash"))
+        self.assertEqual((st.current, [c["id"] for c in st.workspace()["companies"]]), ("가업체", ["가업체"]))
+        self.assertNotIn("나업체", st.apps)
+        self.assertTrue(st.delete_company("가업체")["ok"])                       # 마지막 업체를 지우면 여는 업체가 없다
+        self.assertIsNone(st.current)
+        self.assertIsNone(st.app())
+        with self.assertRaises(WorkspaceError):                                  # 화면에는 처리기가 오류 문장으로 돌려준다
+            st.delete_company("없음")
 
     def test_save_from_screen_of_other_company_is_refused(self):
         """회귀(2026-11-24): 티니호박 화면의 배치가 담꽃 폴더에 저장되었다. 서버의 '지금 고객사'는 하나뿐이어서, 고객사를 바꾸는 사이

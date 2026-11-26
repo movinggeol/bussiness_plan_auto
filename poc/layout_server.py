@@ -35,8 +35,8 @@ from layout import (ELEMENT_SCALE, card_size, check_layout, draw_element, elemen
                     canvas_bounds, elements_of, load_layout, margins, render_layout, save_layout, style_of,
                     drop_anchors, drop_collect_view, validate_layout)
 from legend import LEGEND_DEFAULTS, detect_legend_style, find_legend_picture, in_legend, legend_items, legend_style, render_legend
-from workspace import (WorkspaceError, add_drawing, add_plan, companies, convert_plan, create_company, delete_drawing,
-                       delete_plan, find_drawing, find_plan, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
+from workspace import (WorkspaceError, add_drawing, add_plan, companies, convert_plan, create_company, delete_company,
+                       delete_drawing, delete_plan, find_drawing, find_plan, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
                        rename_drawing, save_drawing_image, update_company, update_plan)
 from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, catalog_file, collect_images, delete_equipment,
                          external_images, group_choices, is_manual, list_backups, list_quotes, list_removed, rebuild_master,
@@ -46,7 +46,7 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, cat
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 19
+API_VERSION = 23
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -69,6 +69,10 @@ class App:
         self._rooms_lock = threading.Lock()
         self._rooms = {"state": "idle", "step": "", "error": ""}   # 도면에서 장소 찾기(Claude, room_find.py)
         self.rooms_runner = None             # 장소 찾기 함수(room_find.call_rooms 와 같은 꼴). 시험에서 바꿔 끼운다
+        self._imports: dict[str, dict] = {}  # 올린 PPT(ppt_import.compare 결과, Claude 제안)
+        self._pptx_lock = threading.Lock()
+        self._pptx = {"state": "idle", "step": "", "error": ""}    # 새 도형 Claude 로 읽기
+        self.pptx_runner = None              # Claude 로 읽는 함수(ppt_import.claude_proposals 와 같은 꼴). 시험에서 바꿔 끼운다
         self.drawing_id: str | None = None   # 지금 보는 도면(없으면 첫 도면)
 
     # ---- 지금 보는 도면
@@ -237,6 +241,33 @@ class App:
         render_hw(prj, check_input(data, prj), width=1600).save(buf, "PNG")
         return buf.getvalue()
 
+    def preview_geometry(self, which: str, data: dict) -> dict:
+        """데이터 수집 구성 창의 미리 보기 상자(저장하지 않은 구성): {"w", "h", "boxes": [{id, kind, x, y, w, h, sig}]}.
+        화면이 저장된 구성과 고치는 그룹을 넣은 구성의 상자를 견주어 바뀌는 상자를 미리 보기에서 강조한다(2026-11-26 사용자 요청).
+        좌표는 그림 좌표(미리 보기 PNG 는 이 그림을 줄인 것)다. which: hw | collect. 입력이 틀리면 CollectionError."""
+        from collection import check_input
+        cur = load_collection(self.dir)
+        data = dict(data)
+        for key in ("pictures", "headings", "renamed"):
+            if key not in data and key in cur:
+                data[key] = cur[key]
+        prj = self.project()
+        col = check_input(data, prj)
+        if which == "hw":
+            from hw_diagram import geometry_for_screen
+            geo = geometry_for_screen(prj, col)
+        else:
+            from collect_diagram import geometry_for_screen, groups_elsewhere
+            meta, lay = self.meta(), self.load()
+            f = self.drawing_file(lay)
+            if meta is None or f is None or not f.exists():
+                raise CollectionError("도면 그림이 없어 데이터 집계 포인트를 그릴 수 없습니다.")
+            others = [ly for m, ly in layouts(self.dir) if m["id"] != meta["id"]]
+            geo = geometry_for_screen(prj, col, lay, self.dir, meta["id"], groups_elsewhere(prj, col, lay, others))
+        boxes = [{k: b.get(k) for k in ("id", "kind", "x", "y", "w", "h", "sig", "label")} for b in geo["boxes"]
+                 if b["kind"] not in ("part", "slot")]
+        return {"ok": True, "w": geo["w"], "h": geo["h"], "boxes": boxes}
+
     def collect_preview(self, data: dict) -> bytes:
         """데이터 수집 구성 창(데이터 집계 포인트 모양)의 미리 보기: 저장하지 않은 구성으로 지금 도면의 2.7.1 그림(PNG, 너비 1600).
         도면 그림이 없거나 입력이 틀리면 CollectionError."""
@@ -347,7 +378,7 @@ class App:
         prj, col, lay, did, skip = self._collect_args()
         if lay is None:
             return {"ok": False, "errors": ["도면 그림이 없습니다."]}
-        known = {b["id"] for b in geometry_for_screen(prj, col, lay, self.dir, did, skip)["boxes"]}
+        known = {b["id"] for b in geometry_for_screen(prj, col, lay, self.dir, did, skip)["boxes"] if b["kind"] != "link"}   # 표기 띠는 옮기지 않는다
         save_offsets(self.dir, did, {k: v for k, v in boxes.items() if k in known})
         return self.collect_geometry()
 
@@ -439,11 +470,13 @@ class App:
     def set_locations(self, names, renamed) -> dict:
         """설치 위치(설비 표의 열, 2.2 설치 수량 열)를 정한다(master_edit.set_locations). 입력 오류는 화면 문장으로 돌려준다."""
         from master_edit import set_locations
+        moved: dict[str, int] = {}
         try:
-            prj = set_locations(self.dir, names, renamed if isinstance(renamed, dict) else None)
+            prj = set_locations(self.dir, names, renamed if isinstance(renamed, dict) else None, moved)
         except MasterError as e:
             return {"ok": False, "errors": [str(e)]}
-        return {"ok": True, "locations": prj.locations}
+        # unassigned: 뺀 위치에 있던 수량을 '미정'으로 돌린 대수 {위치: 대수}(2026-11-26). 화면이 알린다
+        return {"ok": True, "locations": prj.locations, "unassigned": moved}
 
     def edit_equipment(self, action: str, eq_id: str | None, data: dict | None = None,
                        filename: str = "", body: bytes = b"") -> dict:
@@ -453,7 +486,9 @@ class App:
             if action == "add":
                 return {"ok": True, "id": add_equipment(self.dir, data or {}).id}
             if action == "update":
-                return {"ok": True, "id": update_equipment(self.dir, eq_id, data or {}).id}
+                from master_edit import drop_zero_placements
+                eid = update_equipment(self.dir, eq_id, data or {}).id
+                return {"ok": True, "id": eid, "removed_items": drop_zero_placements(self.dir, eid)}
             if action == "delete":
                 return {"ok": True, "removed_items": delete_equipment(self.dir, eq_id)}
             if action == "image":
@@ -619,12 +654,21 @@ class App:
 
     # ---- 문서 반영: 오래 걸릴 수 있어 따로 돌리고, 화면이 진행 상태를 물어본다
     def sync_plan(self, doc: str) -> dict:
-        """문서 반영 창의 항목 목록(sync_plan.plan). doc: 사업계획서 버전 id."""
+        """문서 반영 창의 항목 목록(sync_plan.plan). doc: 사업계획서 버전 id.
+        반영 전 점검은 빼고 돌려준다(오래 걸려 창이 늦게 떴다). 화면이 이어서 sync_check 로 묻는다."""
         from sync_plan import plan
         src = plan_hwpx(self.dir, doc)
         if src is None:
             return {"ok": False, "errors": ["반영할 사업계획서 버전을 고르십시오(한글 변환을 마친 버전만 고를 수 있습니다)."]}
-        return {"ok": True, **plan(self.dir, src, doc)}
+        return {"ok": True, **plan(self.dir, src, doc, check=False)}
+
+    def sync_check(self, doc: str) -> dict:
+        """문서 반영 창의 반영 전 점검(sync_plan.plan_check). 항목 목록을 보인 뒤 화면이 따로 묻는다."""
+        from sync_plan import plan_check
+        src = plan_hwpx(self.dir, doc)
+        if src is None:
+            return {"ok": False, "errors": ["반영할 사업계획서 버전을 고르십시오(한글 변환을 마친 버전만 고를 수 있습니다)."]}
+        return {"ok": True, **plan_check(self.dir, src)}
 
     def start_sync(self, doc: str, pdf: bool, change_table: bool, only: list[str] | None = None) -> dict:
         """doc: 사업계획서 버전 id(plans.json). 그 버전의 .hwpx 를 원본으로 문서 반영을 따로 실행한다.
@@ -753,6 +797,99 @@ class App:
             return {"ok": False, "errors": ["도면.pptx 가 PowerPoint에서 열려 있어 저장하지 못했습니다. 닫은 뒤 다시 하십시오."]}
         return {"ok": True, "file": Path(r["file"]).name, "slides": r["slides"]}
 
+    # ---- 고친 PPT 다시 올리기와 그림 버전(ppt_import.py, diagram_versions.py, 2026-11-26 사용자 결정 docs/ppt_roundtrip.md)
+    def pptx_read(self, filename: str, body: bytes) -> dict:
+        """올린 PPT 를 내보낸 기록과 비교한다. 파일은 ppt_imports/ 에 두고(Claude로 읽기에 쓴다) 결과를 기억한다."""
+        from ppt_import import MAX_PPTX, ImportError_, compare
+        if not body:
+            return {"ok": False, "errors": ["올린 파일이 비어 있습니다."]}
+        if len(body) > MAX_PPTX:
+            return {"ok": False, "errors": ["PPT 파일이 너무 큽니다(60MB 까지)."]}
+        if not filename.lower().endswith(".pptx"):
+            return {"ok": False, "errors": ["PowerPoint(.pptx) 파일을 올리십시오."]}
+        folder = self.dir / "ppt_imports"
+        folder.mkdir(exist_ok=True)
+        iid = "i" + time.strftime("%Y%m%d%H%M%S") + f"{int(time.time() * 1000) % 1000:03d}"
+        path = folder / f"{iid}.pptx"
+        path.write_bytes(body)
+        for old in sorted(folder.glob("i*.pptx"))[:-10]:          # 최근 10개만 둔다
+            old.unlink(missing_ok=True)
+        try:
+            result = compare(self.dir, path)
+        except ImportError_ as e:
+            return {"ok": False, "errors": [str(e)]}
+        self._imports[iid] = {"path": path, "result": result, "filename": Path(filename).name, "claude": {}}
+        return {"ok": True, "import_id": iid, **result}
+
+    def pptx_claude(self, iid: str, key: str) -> dict:
+        """새 도형의 뜻을 Claude 로 읽는다(누를 때만, 따로 실행하고 화면은 상태를 묻는다)."""
+        imp = self._imports.get(iid)
+        fig = next((f for f in (imp or {}).get("result", {}).get("figures", []) if f["key"] == key), None)
+        if fig is None:
+            return {"ok": False, "errors": ["올린 PPT 를 찾지 못했습니다. 다시 올리십시오."]}
+        if not fig["new_shapes"]:
+            return {"ok": False, "errors": ["새로 그린 도형이 없습니다."]}
+        with self._pptx_lock:
+            if self._pptx["state"] == "running":
+                return {"ok": False, "errors": ["Claude 가 읽는 중입니다. 끝난 뒤 다시 하십시오."]}
+            self._pptx = {"state": "running", "step": "시작하는 중", "error": "", "import_id": iid, "key": key}
+
+        def work() -> None:
+            from ppt_import import ImportError_, claude_proposals
+            try:
+                run = self.pptx_runner or claude_proposals
+                imp["claude"][key] = run(imp["path"], fig, progress=lambda t: self._pptx.update(step=t))
+                self._pptx = {**self._pptx, "state": "done", "step": ""}
+            except ImportError_ as e:
+                self._pptx = {**self._pptx, "state": "error", "step": "", "error": str(e)}
+            except Exception as e:                  # noqa: BLE001  (화면에 실패를 알린다)
+                self._pptx = {**self._pptx, "state": "error", "step": "", "error": f"{type(e).__name__}: {e}"}
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True}
+
+    def pptx_status(self, iid: str) -> dict:
+        imp = self._imports.get(iid)
+        return {"ok": True, **self._pptx, "proposals": (imp or {}).get("claude", {})}
+
+    def pptx_apply(self, iid: str, picks, extra) -> dict:
+        """고른 바꿀 것과 Claude 제안(extra: 제안 id 목록)을 반영하고 그림마다 새 버전을 만든다."""
+        from ppt_import import ImportError_, apply
+        imp = self._imports.get(iid)
+        if imp is None:
+            return {"ok": False, "errors": ["올린 PPT 를 찾지 못했습니다. 다시 올리십시오."]}
+        picks = [str(x) for x in picks] if isinstance(picks, list) else []
+        chosen = {str(x) for x in extra} if isinstance(extra, list) else set()
+        extra_ops = {key: [p["op"] for p in props if p["id"] in chosen and p.get("op")] for key, props in imp["claude"].items()}
+        try:
+            made = apply(self.dir, imp["result"], picks, imp["filename"], extra_ops)
+        except ImportError_ as e:
+            return {"ok": False, "errors": [str(e)]}
+        self._imports.pop(iid, None)
+        return {"ok": True, "versions": made}
+
+    def versions(self, key: str) -> dict:
+        from diagram_versions import VersionError, figure_label, list_versions
+        try:
+            return {"ok": True, "key": key, "label": figure_label(self.dir, key), "versions": list_versions(self.dir, key)}
+        except VersionError as e:
+            return {"ok": False, "errors": [str(e)]}
+
+    def version_action(self, action: str, data: dict) -> dict:
+        """save {key, note}: 지금 상태를 버전으로 남긴다. restore {key, v}: 그 버전으로 되돌린다."""
+        from diagram_versions import VersionError, restore_version, save_version
+        key = str(data.get("key", ""))
+        try:
+            if action == "save":
+                v = save_version(self.dir, key, "수동", str(data.get("note", "")))
+            elif action == "restore":
+                v = restore_version(self.dir, key, int(data.get("v", 0)))
+            else:
+                return {"ok": False, "errors": [f"알 수 없는 요청입니다: {action}"]}
+        except (VersionError, ValueError) as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": True, "version": v, **self.versions(key)}
+
     def render(self) -> dict:
         """지금 도면의 설치 위치도 그림(layout.png 또는 layout_<id>.png)을 만든다. 수집 그룹이 있으면 데이터 집계 포인트 그림
         (collect.png 또는 collect_<id>.png)도 함께 만든다(두 탭의 "이미지 생성"이 같다). files: 만든 파일 이름들."""
@@ -868,6 +1005,19 @@ class Studio:
             return {"ok": False, "errors": [f"없는 고객사입니다: {cid}"]}
         update_company(self.root / cid, data)
         return {"ok": True}
+
+    def delete_company(self, cid: str) -> dict:
+        """업체 폴더를 작업 폴더의 trash/ 로 옮긴다. 그 업체의 문서 반영·설비 찾기·장소 찾기가 도는 중이면 거부한다.
+        지운 업체를 보고 있었으면 남은 첫 업체(없으면 없음)로 바꾼다."""
+        app = self.apps.get(cid)
+        if app is not None and "running" in (app._sync["state"], app._review["state"], app._rooms["state"]):
+            return {"ok": False, "errors": ["이 고객사에서 실행 중인 작업(문서 반영, 설비 찾기, 도면 읽기)이 있습니다. 끝난 뒤 다시 하십시오."]}
+        trash = delete_company(self.root, cid)
+        self.apps.pop(cid, None)
+        if self.current == cid:
+            ids = [c["id"] for c in companies(self.root)]
+            self.current = ids[0] if ids else None
+        return {"ok": True, "trash": str(trash.relative_to(self.root))}
 
     # ---- 지금 보는 업체의 도면
     def drawing_action(self, app: App, did: str | None, action: str, data: dict, filename: str = "", body: bytes = b"") -> dict:
@@ -989,8 +1139,14 @@ def make_handler(studio: Studio):
                     self._json(app.sync_status())
                 elif path == "/api/rooms":                # 도면에서 장소 찾기의 상태와 찾아 둔 장소(room_find.py)
                     self._json(app.rooms_status())
+                elif path == "/api/pptx/status":          # 새 도형 Claude 로 읽기의 상태와 제안(ppt_import.py)
+                    self._json(app.pptx_status((parse_qs(url.query).get("import") or [""])[0]))
+                elif path == "/api/versions":             # 그림 버전 목록 ?key=layout:<도면 id>|collect:<도면 id>|hw
+                    self._json(app.versions((parse_qs(url.query).get("key") or [""])[0]))
                 elif path == "/api/sync/plan":           # 반영할 항목(바뀐 항목 미리 고름, 처음 바꾸는 그림)
                     self._json(app.sync_plan((parse_qs(url.query).get("doc") or [""])[0]))
+                elif path == "/api/sync/check":          # 반영 전 점검(항목 목록과 따로, 몇 초 걸린다)
+                    self._json(app.sync_check((parse_qs(url.query).get("doc") or [""])[0]))
                 elif path == "/api/library":             # 라이브러리 사진 목록(설비 이름과 맞는 것 먼저)
                     self._json(app.library_list((parse_qs(url.query).get("name") or [""])[0]))
                 elif path.startswith("/library/"):          # 라이브러리 사진(읽기만)
@@ -1062,7 +1218,13 @@ def make_handler(studio: Studio):
                     self._json(studio.create_company(data))
                     return
                 if path.startswith("/api/companies/"):
-                    self._json(studio.update_company(unquote(path)[len("/api/companies/"):], data))
+                    cid, _, action = unquote(path)[len("/api/companies/"):].partition("/")
+                    if action == "delete":
+                        self._json(studio.delete_company(cid))
+                    elif not action:
+                        self._json(studio.update_company(cid, data))
+                    else:
+                        self._json({"ok": False, "errors": ["없는 주소입니다"]}, 404)
                     return
                 app = studio.app()
                 stale = studio.stale(app, header("X-Company"), header("X-Drawing"))
@@ -1087,6 +1249,11 @@ def make_handler(studio: Studio):
                 elif path in ("/api/hw/preview", "/api/collect/preview"):   # 데이터 수집 구성 창의 미리 보기(저장하지 않은 구성)
                     try:
                         self._send(200, app.hw_preview(data) if path == "/api/hw/preview" else app.collect_preview(data), "image/png")
+                    except CollectionError as e:
+                        self._json({"ok": False, "errors": [str(e)]}, 400)
+                elif path in ("/api/hw/preview/geo", "/api/collect/preview/geo"):   # 미리 보기의 상자(바뀌는 곳 강조)
+                    try:
+                        self._json(app.preview_geometry("hw" if path.startswith("/api/hw/") else "collect", data))
                     except CollectionError as e:
                         self._json({"ok": False, "errors": [str(e)]}, 400)
                 elif path == "/api/hw/render":
@@ -1140,6 +1307,17 @@ def make_handler(studio: Studio):
                     self._json(app.quote_action(action, file, data))
                 elif path == "/api/master/rebuild":        # {"apply": false} 바뀔 내용만, true 면 다시 만들어 저장
                     self._json(app.rebuild_master(bool(data.get("apply"))))
+                elif path == "/api/pptx/read":            # 고친 PPT 올리기(본문은 파일, X-Filename): 바뀐 것 목록
+                    self._json(app.pptx_read(header("X-Filename"), body))
+                elif path == "/api/pptx/claude":          # {"import_id", "key"} 새 도형을 Claude 로 읽는다(누를 때만, 따로 실행)
+                    req = json.loads(body.decode("utf-8")) if body else {}
+                    self._json(app.pptx_claude(str(req.get("import_id", "")), str(req.get("key", ""))))
+                elif path == "/api/pptx/apply":           # {"import_id", "picks": [바꿀 것 id], "extra": [Claude 제안 id]}
+                    req = json.loads(body.decode("utf-8")) if body else {}
+                    self._json(app.pptx_apply(str(req.get("import_id", "")), req.get("picks"), req.get("extra")))
+                elif path in ("/api/versions/save", "/api/versions/restore"):   # {"key", "note"} / {"key", "v"}
+                    req = json.loads(body.decode("utf-8")) if body else {}
+                    self._json(app.version_action(path.rsplit("/", 1)[-1], req))
                 elif path == "/api/rooms/find":           # 지금 도면을 Claude 로 읽는다(누를 때만, 따로 실행)
                     self._json(app.rooms_find())
                 elif path == "/api/rooms/place":          # {"mapping": {설치 위치: 장소 번호}} 남은 수량을 놓을 자리

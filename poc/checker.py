@@ -196,9 +196,9 @@ def check_22(doc: HwpxDoc, prj: Project) -> list[Finding]:
     def same(e, r):                       # 단가와 금액이 같으면 이름이 달라도 같은 설비일 수 있다
         price = e.unit_price if e.new_total else 0
         return _num_eq(cell_number(t.cell(r, price_col).text), _written(price, "만원")) and             _num_eq(cell_number(t.cell(r, amount_col).text), _written(e.amount, "만원")) and bool(e.amount)
-    matched, found, rows = _match_rows(doc, prj, t, rows, prj.hw_items, 0, sec, same)
+    matched, found, rows = _match_rows(doc, prj, t, rows, prj.listed_hw, 0, sec, same)
     out += found
-    for e in prj.hw_items:
+    for e in prj.listed_hw:
         r = matched.get(e.id)
         if r is None:
             continue
@@ -242,9 +242,9 @@ def _check_22_single(t, lay, prj: Project, doc=None) -> list[Finding]:
             return False
         price = e.unit_price if e.new_total else 0
         return _num_eq(cell_number(t.cell(r, lay.price_col).text), _written(price, "만원")) and             _num_eq(cell_number(t.cell(r, lay.amount_col).text), _written(e.amount, "만원")) and bool(e.amount)
-    matched, found, rows = _match_rows(doc, prj, t, rows, prj.hw_items, lay.name_col, sec, same)
+    matched, found, rows = _match_rows(doc, prj, t, rows, prj.listed_hw, lay.name_col, sec, same)
     out += found
-    for e in prj.hw_items:
+    for e in prj.listed_hw:
         r = matched.get(e.id)
         if r is None:
             continue

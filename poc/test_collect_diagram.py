@@ -80,6 +80,85 @@ class TestAssignAndAreas(Base):
         self.assertTrue(areas["area:g4+o.mon"]["net"] and not areas["area:g4+o.mon"]["bus"])  # 사람 입력·사무실 기기: 사무실 선
 
 
+class TestChosenArea(Base):
+    """화면에서 설비 표시의 집계 영역을 직접 고른 값(items[].area, 2026-11-26)."""
+
+    def _members(self, pins: dict):
+        lay = _layout()
+        for i, area in pins.items():
+            lay["items"][i]["area"] = area
+        return assign(_project(), _collection(), lay)
+
+    def test_chosen_collector_and_target(self):
+        members, _, _ = self._members({0: "g2", 3: "g2"})       # 측정기 곁 수집 장치와 측정기를 투입기 그룹으로
+        self.assertEqual(members["g2"]["collector"], 0)
+        self.assertEqual(sorted(members["g2"]["targets"]), [1, 3])  # 투입기(자동) + 고른 측정기
+        self.assertEqual(members["g3"]["collector"], 2)           # 남은 신규 수집 장치
+        self.assertEqual(members["g3"]["targets"], [])            # 측정기는 g2 가 가져갔다
+
+    def test_none_and_unknown_group(self):
+        members, _, office = self._members({6: "-", 1: "없는그룹"})
+        self.assertEqual(office, {})                              # "-": 어느 영역에도 넣지 않는다
+        self.assertEqual(members["g2"], {"collector": 2, "targets": [1], "inputs": []})   # 없는 그룹은 자동과 같다
+
+    def test_without_choice_is_unchanged(self):
+        self.assertEqual(self._members({}), assign(_project(), _collection(), _layout()))
+
+    def test_screen_geometry_reports_groups_and_links(self):
+        lay = _layout()
+        lay["items"][3]["area"] = "g2"
+        geo = geometry_for_screen(_project(), _collection(), lay, self.dir, None)
+        self.assertEqual(geo["item_group"]["3"], "g2")
+        self.assertEqual(geo["item_group"]["6"], "office")
+        links = {b["id"] for b in geo["boxes"] if b["kind"] == "link"}
+        self.assertEqual(links, {"link:upper", "link:office"})    # 눌러서 고치는 통신 표기 띠
+
+    def test_validate_area(self):
+        from layout import validate_layout
+        prj = _project()
+        lay = _layout()
+        lay["items"][0]["area"] = "g2"
+        self.assertFalse([e for e in validate_layout(lay, prj) if "area" in e])
+        lay["items"][0]["area"] = 3
+        self.assertTrue([e for e in validate_layout(lay, prj) if "area" in e])
+
+
+class TestOutsideBoundary(Base):
+    """경계 밖으로 옮긴 집계 영역·상위 시스템도 그린다(2026-11-26: 경계 밖 부분이 투명하게 잘렸다)."""
+
+    def test_area_moved_left_and_up_widens_picture(self):
+        prj, col, lay = _project(), _collection(), _layout()
+        base = layout_collect(prj, col, lay, self.dir)
+        a0 = next(a for a in base["areas"] if a["key"] == "area:g2")
+        dx, dy = -(a0["cx"] + 200), -(a0["cy"] + 150)              # 영역 가운데를 그림 왼쪽 위 바깥으로
+        geo = layout_collect(prj, col, lay, self.dir, {"area:g2": {"dx": dx, "dy": dy}})
+        a = next(x for x in geo["areas"] if x["key"] == "area:g2")
+        self.assertGreater(geo["ox"], 0)
+        self.assertGreaterEqual(a["cx"] - a["rx"], 0)              # 영역 전체가 그림 안
+        self.assertGreaterEqual(a["cy"] - a["ry"], 0)
+        self.assertGreater(geo["w"], base["w"])
+        self.assertGreater(geo["h"], base["h"])
+        im = render(prj, col, lay, self.dir, offsets={"area:g2": {"dx": dx, "dy": dy}})
+        self.assertEqual(im.size, (geo["w"], geo["h"]))
+        self.assertNotEqual(im.getpixel((round(a["cx"]), round(a["cy"]))), (255, 255, 255))   # 밖으로 나간 영역도 칠했다
+        sc = geometry_for_screen(prj, col, lay, self.dir, None)    # 화면의 도면 좌표 변환도 그만큼 민다(옮기지 않은 값과 같은지)
+        self.assertEqual(sc["map"]["x0"], base["bounds"][0])
+
+    def test_area_moved_right_and_down_widens_picture(self):
+        prj, col, lay = _project(), _collection(), _layout()
+        base = layout_collect(prj, col, lay, self.dir)
+        geo = layout_collect(prj, col, lay, self.dir, {"area:g2": {"dx": base["w"], "dy": base["h"]}})
+        a = next(x for x in geo["areas"] if x["key"] == "area:g2")
+        self.assertEqual(geo["ox"], 0)
+        self.assertLessEqual(a["cx"] + a["rx"], geo["w"])
+        self.assertLessEqual(a["cy"] + a["ry"], geo["h"])
+
+    def test_upper_moved_out_is_inside(self):
+        prj, col, lay = _project(), _collection(), _layout()
+        geo = layout_collect(prj, col, lay, self.dir, {"upper": {"dx": -2000, "dy": -300}})
+        self.assertTrue(all(b["x"] >= 0 and b["y"] >= 0 for b in geo["uppers"]))
+
+
 class TestGeometry(Base):
     def test_handles_lines_and_labels(self):
         geo = layout_collect(_project(), _collection(), _layout(), self.dir)

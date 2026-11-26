@@ -176,6 +176,7 @@ python bpa.py form <고객사 폴더> <문서.hwpx> [--write]       맞는 사�
 | 정부일반형 양식마다 "[2.7.3] 표를 찾지 못했습니다" | 2.5 절에 수집 표가 없는 양식 | `collection._plan_table_findings` | `TestDraft2027.test_section_without_plan_table_is_not_reported` |
 | 자율형공장 대조가 4.3·4.4 를 행마다 "문서에 없음"으로, 1.6 을 "표 없음"으로 알림 | 연차별 표, 1.6 이 없는 양식 | `checker.check_43/44`(구조 1건), `absent` | `test_unsupported_tables_do_not_stop_the_draft` |
 | 초안의 표를 한글에서 고친 값을 가져오기가 알리지 않음, 자율형공장 4.3 의 "OOOO"를 설비로 읽음 | 초안은 여전히 작성 전 양식으로 보임, 연차별 표 | `doc_import.candidates`, `_table43` | `test_values_edited_in_a_draft_are_offered_for_import` |
+| 설비 표에서 수량을 0 으로 줄인 설비가 2.2 에 빈 행, 1.6 에 신규 도입 √ 와 금액으로 남음(4.3·범례에서는 빠짐), 도면 표시 때문에 배치 저장과 반영이 막힘 | 수량 0 설비를 표·도면에서 다루는 기준이 달랐음 | `Project.listed_hw`(2.2·대조), `sync_16`(수량 0 기준정보 설비 행 삭제), `master_edit.drop_zero_placements` | `test_zero_quantity_equipment_leaves_the_tables`, `test_master_edit.TestServerApp.test_zero_quantity_drops_its_placements` |
 | 사업비 표에 "천원 -> 천원" | 단위만 적힌 칸을 값으로 봄 | `sync.budget_summary` | 화면 그림으로 확인 |
 
 고치지 않고 남긴 것(보고서 6장): 설치 위치도·데이터 집계 포인트의 색 설명 상자가 도면 왼쪽 위의 방 이름을 가릴 수 있음(가상 도면에서 방 이름이
@@ -199,3 +200,4 @@ python bpa.py form <고객사 폴더> <문서.hwpx> [--write]       맞는 사�
 |---|---|
 | 2026-11-25 | 처음 작성. 2027 양식 24종 조사, 자리 찾기(`form_setup.py`), 제목 찾기 안전장치, 표별 사전 확인과 되돌리기, 2027 설정 2종 |
 | 2026-11-26 | 한글 PDF 확인에서 찾은 문제 수정(8.1), `absent` 키, 보고서 링크 |
+| 2026-11-26 | 화면 시연에서 찾은 수량 0 설비 문제 수정(8.1) |
