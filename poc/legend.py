@@ -355,6 +355,18 @@ def _detect_frame(im, q) -> dict | None:
 
 
 LEGEND_TAG = "bpa:legend"      # 그림 설명문 첫 줄에 남기는 표시(bpa = business plan auto)
+# 양식 초안에서 범례 그림의 너비(본문 너비에 대한 비율). 사용자가 보여 준 제출본(설비 5개 범례)의 비율이다. 전에는 본문 너비로
+# 키워, 설비가 적으면 범례가 한 쪽의 절반 가까이를 차지했다(2026-11-26 사용자 요청)
+LEGEND_WIDTH_RATIO = 0.47
+LEGEND_PX_WIDTH = 900          # 초안 범례 그림의 화소 너비
+
+
+def natural_size(prj: Project, width: int = LEGEND_PX_WIDTH) -> tuple[int, int]:
+    """설비 줄 수에 맞춘 범례 그림 크기(화소). 기본 크기(750x646, 설비 5줄)의 제목·머리글 높이와 줄 높이 비율을 따른다.
+    그림 크기를 정해 두면 render_legend 가 줄 높이를 늘려 채우므로, 설비가 한두 개인 범례의 줄이 아주 높게 그려졌다."""
+    items = legend_items(prj)
+    per = -(-len(items) // legend_style(prj)["columns"]) if items else 1
+    return width, int(width * (0.194 + 0.133 * max(per, 1)))
 
 
 def find_legend_picture(doc, heading: str | None = None, index: int = 1):
@@ -384,6 +396,7 @@ def apply_legend(doc, prj: Project, color: str | None = None, found=None, grow: 
     """문서의 범례 그림을 마스터로 다시 그려 교체하고 표시를 남긴다.
 
     원래 그림의 픽셀 크기를 유지해 문서 안 표시 비율을 지킨다. 찾지 못하면 ValueError.
+    grow(양식 초안): 설비 줄 수에 맞춘 크기(natural_size)로 그리고 틀을 본문 너비의 LEGEND_WIDTH_RATIO 로 둔다.
     found: 미리 찾아 둔 그림(find_legend_picture 의 값, 문서 반영 계획에서 정한 자리). 없으면 여기서 찾는다.
     """
     import io
@@ -398,11 +411,13 @@ def apply_legend(doc, prj: Project, color: str | None = None, found=None, grow: 
     pic, ref, href, how = found
     with Image.open(io.BytesIO(doc.data[href])) as im:
         size = im.size
+    if grow:                                    # 양식 초안: 자리 그림의 크기가 아니라 설비 줄 수에 맞춘 크기로 그린다
+        size = natural_size(prj)
     with tempfile.TemporaryDirectory() as tmp:
         png = Path(tmp) / "legend.png"
         render_legend(prj, str(png), new_color=color, size=size)
         doc.replace_bin(href, png.read_bytes())
     set_picture_tag(pic, LEGEND_TAG, "설비 마스터로 자동 생성한 범례 그림입니다. 이 줄을 지우지 마십시오.")
-    if grow:                                    # 양식 초안: 그림 틀을 본문 너비로 키운다(HwpxDoc.grow_picture)
-        doc.grow_picture(pic, size)
+    if grow:                                    # 양식 초안: 그림 틀을 본문 너비의 LEGEND_WIDTH_RATIO 로(HwpxDoc.grow_picture, 가운데 정렬)
+        doc.grow_picture(pic, size, width_ratio=LEGEND_WIDTH_RATIO)
     return f"{ref} {href} {size[0]}x{size[1]}, 찾은 방법: {how}"

@@ -291,6 +291,22 @@ class TestDraft(unittest.TestCase):
         r = run_sync(self.dir, std, self.dir / "out" / "std.hwpx", state_key="p1")
         self.assertIn("legend", r["applied"])
         self.assertFalse(any("범례 그림 자리가 없어" in n for n in r["notes"]))
+        # 범례는 본문 너비의 0.47(사용자가 보여 준 제출본의 비율)로, 높이는 설비 줄 수에 맞춘다. 전에는 본문 너비로 키우고
+        # 자리 그림(가로:세로 2:1)의 크기로 그려, 설비가 적어도 범례가 쪽의 절반 가까이를 차지했다(2026-11-26 사용자 요청)
+        from legend import LEGEND_WIDTH_RATIO, natural_size
+        out = HwpxDoc(str(r["files"]["hwpx"]))
+        pic, _, href = out.find_picture(LEGEND_TAG)
+        page = next(p for root in out.sections.values() for p in root.iter("{%s}pagePr" % NS["hp"]))
+        margin = page.find("hp:margin", NS)
+        body_w = int(page.get("width")) - sum(int(margin.get(k) or 0) for k in ("left", "right", "gutter"))
+        sz = pic.find("hp:sz", NS)
+        w, h = int(sz.get("width")), int(sz.get("height"))
+        self.assertAlmostEqual(w / body_w, LEGEND_WIDTH_RATIO, delta=0.01)
+        px = natural_size(Project.load(self.dir / "project.json"))
+        self.assertAlmostEqual(h / w, px[1] / px[0], delta=0.01)
+        import io
+        with Image.open(io.BytesIO(out.data[href])) as im:
+            self.assertEqual(im.size, px)
 
     def test_draft_draws_collect_points(self):
         """데이터 집계 포인트(2.7.1)를 양식 초안에 그린다(docs/collect_point_plan.md 방안 A). 2026-11-25 사용자 요청으로 작성된
