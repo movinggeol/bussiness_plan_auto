@@ -2,7 +2,8 @@
 
 작성일: 2026-11-26 / 상태: 설계안(5장의 결정 대기, 구현하지 않음)
 관련: [plan_review.md](plan_review.md) 6.1절(서버의 CLI 방식), [layout_tool.md](layout_tool.md)(화면), [workspace.md](workspace.md)(작업 폴더),
-[web_only.md](web_only.md)(화면만으로 작업하기), [open_issues.md](open_issues.md) 5번(서버로 옮기는 방식).
+[web_only.md](web_only.md)(화면만으로 작업하기), [open_issues.md](open_issues.md) 5번(서버로 옮기는 방식),
+[local_exe.md](local_exe.md)(서버에 붙이지 않고 각자 실행 파일로 쓰는 안, 두 안의 비교는 그 문서 2장).
 대상 저장소: `C:\mes\Q-MES-PlanMgr-Cloud`(아래에서 "Q-MES"). 근거 경로는 그 저장소 기준이다.
 
 ## 1. 목적과 범위
