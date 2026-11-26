@@ -11,9 +11,13 @@
   python bpa.py form     <프로젝트 폴더> <문서.hwpx> [--write]
                          문서에 맞는 양식 설정(사업별 설정)을 고르고 표마다 읽은 결과를 보여 준다. --write 면 form.json 의 base 를 적는다
   python bpa.py sync     <프로젝트 폴더> <문서.hwpx> -o <결과.hwpx> [--color 보라|주황|노랑|#RRGGBB]
-                         [--existing-color 파랑|#RRGGBB] [--no-layout] [--no-collect] [--change-table <대비표 양식.hwpx>] [--pdf]
+                         [--existing-color 파랑|#RRGGBB] [--no-layout] [--no-collect] [--no-pictures]
+                         [--change-table <대비표 양식.hwpx>] [--pdf]
                          마스터 기준으로 문서를 고치고 변경 내역(<결과>_변경내역.txt)을 남긴다
                          수집 구성이 있으면 2.1 HW 구성도·2.7.1 데이터 집계 포인트도 다시 그린다
+  python bpa.py import   <프로젝트 폴더> <문서.hwpx> [--apply] [--all]
+                         문서(반영 결과를 고친 사업계획서)에서 고친 설비 값을 보여 준다. --apply 면 미리 고른 값(문서에서 고친 값)을,
+                         --all 이면 가져올 수 있는 값을 모두 기준정보로 가져온다(docs/doc_import.md)
   python bpa.py layout   <작업 폴더|프로젝트 폴더> [--port 8765]
                          설치 위치도 배치 화면을 연다. 작업 폴더(예: ../samples)를 주면 그 아래 업체를 모두 왼쪽 목록에서 고른다
   python bpa.py images   <프로젝트 폴더>                  프로젝트 폴더 밖의 설비 그림을 images/ 로 모은다(상대 경로로 바꿈)
@@ -62,6 +66,62 @@ def cmd_standard_form(a) -> int:
     for msg in make_standard_form(a.form, a.out, a.project):
         print(" ", msg)
     print(f"표준 초안 양식을 만들었습니다: {a.out}")
+    return 0
+
+
+def cmd_export(a) -> int:
+    from exchange import write_equipment
+    out = write_equipment(a.project, a.out)
+    print(f"설비 목록을 내보냈습니다: {out}")
+    return 0
+
+
+def cmd_processes(a) -> int:
+    from exchange import ExchangeError, read_processes
+    from workspace import WorkspaceError
+    try:
+        r = read_processes(a.project, a.file)
+    except (ExchangeError, WorkspaceError) as e:
+        sys.exit(f"공정 목록을 넣지 못했습니다: {e}")
+    print("공정: " + ", ".join(r["processes"]))
+    for old, new in r["renamed"].items():
+        print(f"  이름 바꿈: {old} -> {new}(설비 수량·수집 그룹도 옮김)")
+    if r["removed"]:
+        print("  뺀 공정: " + ", ".join(r["removed"]))
+    return 0
+
+
+def cmd_import(a) -> int:
+    from doc_import import DocImportError, apply, candidates
+    doc, prj = open_doc(a.doc, a.project), _project(a.project)
+    c = candidates(doc, prj, Path(a.project))
+    base = c["base"]
+    print(f"비교 기준: 반영 {base['mark']}({base['at']}, {base['doc']})" if base else
+          "비교 기준: 없음(반영 표시가 없거나 기록이 없습니다). 차이를 모두 보이고 미리 고르지 않습니다")
+    states = {"doc": "문서에서 고침", "both": "양쪽에서 고침", "nobase": "차이", "inner": "문서 안에서 다름"}
+    for it in c["items"]:
+        mark = "x" if it["check"] else ("-" if it["blocked"] else " ")
+        was = "" if it["base"] is None else f" 기준 값={it['base']}"
+        print(f"  [{mark}] {it['label']} | {it['title']}: 문서={it['doc']} 기준정보={it['master']}{was} ({states[it['state']]})")
+        for line in (it["blocked"], it["note"]):
+            if line:
+                print(f"        {line}")
+    for n in c["notes"]:
+        print(f"  참고: {n}")
+    picks = [it for it in c["items"] if not it["blocked"] and (it["check"] or a.all)]
+    print(f"후보 {len(c['items'])}건, 미리 고른 것 {sum(it['check'] for it in c['items'])}건")
+    if not (a.apply or a.all):
+        return 0
+    if not picks:
+        print("가져올 값이 없습니다.")
+        return 0
+    try:
+        r = apply(Path(a.project), doc, [{"key": it["key"], "value": it["value"]} for it in picks])
+    except DocImportError as e:
+        sys.exit(f"가져오지 못했습니다: {e}")
+    for line in r["changes"]:
+        print(f"  가져옴: {line}")
+    print(f"기준정보에 {len(r['changes'])}건을 가져왔습니다. 문서에 맞추려면 sync 를 실행하십시오.")
     return 0
 
 
@@ -114,8 +174,44 @@ def cmd_form(a) -> int:
         print(f"  찾지 못한 표 {label[k]}: 제목 후보 {', '.join(cands) if cands else '없음'}")
     if a.write:
         print(f"  {write_base(a.project, r['best'])} 에 base 를 적었습니다")
+        from form_config import open_doc
+        from form_setup import complete
+        for line in complete(open_doc(a.doc, a.project), a.project):      # 그 설정으로도 찾지 못하는 필수 항목의 제목을 문서에서 찾는다
+            print(f"  문서에서 찾아 form.json 에 적은 제목: {line}")
     elif r["best"] != r["current"]:
         print(f'  form.json 초안: {{"base": "{r["best"]}"}} (--write 로 적습니다)')
+    return 0
+
+
+def cmd_form_setup(a) -> int:
+    """새 공고 양식의 자리 찾기: 문서에서 설비 표·그림 절의 제목을 찾아 양식 설정 초안을 보인다(docs/form_setup.md)."""
+    import json
+
+    from form_config import FORMS_DIR
+    from form_setup import as_preset, outline_text, propose, report_lines
+    from hwpx_doc import HwpxDoc
+    doc = HwpxDoc(a.form)
+    if a.outline:
+        print(outline_text(doc))
+        return 0
+    result = propose(doc)
+    print(f"자리 찾기: {a.form}")
+    for line in report_lines(result):
+        print(" ", line)
+    name = a.name or "새_양식"
+    preset = as_preset(result, name.replace("_", " "))
+    text = json.dumps(preset, ensure_ascii=False, indent=2)
+    if not a.write:
+        print(f"  사업별 설정 초안(poc/forms/{name}.json, --name 과 --write 로 적습니다):")
+        print("  " + text.replace("\n", "\n  "))
+        return 0
+    if not a.name:
+        sys.exit("--write 에는 --name <설정 이름>(예: 정부일반형_2027)이 있어야 합니다")
+    target = FORMS_DIR / f"{a.name}.json"
+    if target.exists():
+        sys.exit(f"이미 있는 설정입니다(덮어쓰지 않습니다): {target}")
+    target.write_text(text + "\n", encoding="utf-8")
+    print(f"  사업별 설정을 적었습니다: {target}")
     return 0
 
 
@@ -124,7 +220,7 @@ def cmd_sync(a) -> int:
     _project(a.project)
     try:
         r = run_sync(a.project, a.doc, a.out, color=a.color, existing_color=a.existing_color, no_layout=a.no_layout,
-                     change_table=a.change_table, pdf=a.pdf, no_collect=a.no_collect)
+                     change_table=a.change_table, pdf=a.pdf, no_collect=a.no_collect, fill_pictures=not a.no_pictures)
     except ValueError as e:
         sys.exit(str(e))
     print("\n".join(r["lines"]))
@@ -173,14 +269,24 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("-o", "--out", required=True, help="표준 초안 양식(.hwpx)")
     s.add_argument("--project", help="양식 설정(form.json)을 읽을 고객사 폴더(없으면 기본 양식 설정)")
     s.set_defaults(fn=cmd_standard_form)
+    s = sub.add_parser("export", help="설비 목록 파일(JSON)을 내보낸다(텍스트·AI 생성기용, docs/exchange.md)")
+    s.add_argument("project"), s.add_argument("-o", "--out", required=True), s.set_defaults(fn=cmd_export)
+    s = sub.add_parser("processes", help="공정 목록 파일(JSON)을 받아 기준정보 공정을 바꾼다(docs/exchange.md)")
+    s.add_argument("project"), s.add_argument("file"), s.set_defaults(fn=cmd_processes)
     s = sub.add_parser("check", help="마스터와 문서 대조")
     s.add_argument("project"), s.add_argument("doc"), s.set_defaults(fn=cmd_check)
     s = sub.add_parser("mentions", help="본문의 설비 언급 위치")
     s.add_argument("project"), s.add_argument("doc"), s.set_defaults(fn=cmd_mentions)
     s = sub.add_parser("form", help="문서에 맞는 양식 설정 고르기")
     s.add_argument("project"), s.add_argument("doc")
-    s.add_argument("--write", action="store_true", help="고객사 form.json 에 고른 설정(base)을 적는다")
+    s.add_argument("--write", action="store_true", help="고객사 form.json 에 고른 설정(base)과 문서에서 찾은 제목을 적는다")
     s.set_defaults(fn=cmd_form)
+    s = sub.add_parser("form-setup", help="새 공고 양식에서 설비 표·그림 절의 자리를 찾아 양식 설정 초안을 만든다(docs/form_setup.md)")
+    s.add_argument("form", help="공고 양식 또는 사업계획서(.hwpx)")
+    s.add_argument("--outline", action="store_true", help="문서의 차례(제목, 표, 그림)만 보인다")
+    s.add_argument("--name", help="사업별 설정 이름(poc/forms/<이름>.json, 예: 정부일반형_2027)")
+    s.add_argument("--write", action="store_true", help="사업별 설정 파일을 적는다(이미 있으면 적지 않는다)")
+    s.set_defaults(fn=cmd_form_setup)
     s = sub.add_parser("sync", help="마스터 기준으로 문서 고치기")
     s.add_argument("project"), s.add_argument("doc")
     s.add_argument("-o", "--out", required=True)
@@ -188,9 +294,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--existing-color", metavar="색", help="기존 장비 색: 파랑 또는 #RRGGBB (없으면 마스터 값)")
     s.add_argument("--no-layout", action="store_true", help="설치 위치도 그림은 바꾸지 않는다")
     s.add_argument("--no-collect", action="store_true", help="수집 구성으로 그리는 HW 구성도·데이터 집계 포인트는 바꾸지 않는다")
+    s.add_argument("--no-pictures", action="store_true",
+                   help="양식 초안에서 그림 없는 설비에 라이브러리 그림을 넣지 않는다(기준정보를 바꾸지 않는다)")
     s.add_argument("--change-table", metavar="양식.hwpx", help="수정전후 대비표 초안을 만든다")
     s.add_argument("--pdf", action="store_true", help="결과를 한글로 PDF 로도 저장한다")
     s.set_defaults(fn=cmd_sync)
+    s = sub.add_parser("import", help="사업계획서에서 고친 설비 값을 기준정보로 가져오기(docs/doc_import.md)")
+    s.add_argument("project"), s.add_argument("doc")
+    s.add_argument("--apply", action="store_true", help="미리 고른 값(문서에서 고친 값)을 가져온다")
+    s.add_argument("--all", action="store_true", help="가져올 수 있는 값을 모두 가져온다(비교 기준이 없는 문서용)")
+    s.set_defaults(fn=cmd_import)
     s = sub.add_parser("hw", help="수집 구성으로 HW 구성도 그림 만들기")
     s.add_argument("project"), s.add_argument("-o", "--out", required=True)
     s.add_argument("--color", metavar="색", help="신규 장비 색(없으면 마스터 값)")

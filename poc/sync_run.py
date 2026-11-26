@@ -1,4 +1,5 @@
 """문서 반영 실행: 마스터 기준으로 문서를 고치고 결과 파일(문서, PDF, 수정전후 대비표 초안, 변경 내역)을 만든다.
+그림(범례, 2.3, 2.1, 데이터 집계 포인트, 표준연계)은 다시 그려 바꾸고, 전과 달라졌으면 변경 목록과 대비표에도 남긴다.
 
 명령줄(bpa.py sync)과 배치 화면의 "문서 반영"이 같은 함수를 쓴다. 원본 문서는 바꾸지 않고 결과를 다른 파일로 저장한다.
 """
@@ -6,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from draft import DRAFT_KEY, is_blank_form
+from draft import DRAFT_KEY, is_blank_form, prepare_form
 from equipment import Project, project_colors
 from form_config import heading, open_doc
 from sync_plan import LABELS
@@ -42,7 +43,7 @@ def _apply_collection(doc, prj: Project, pdir: Path, color: str | None, notes: l
                       hit=None, grow: bool = False) -> tuple[str, ...]:
     """수집 구성(collection.json)으로 2.1 HW 구성도를 다시 그리고(redraw_hw) 2.7.3·1.4·2.8 을 대조한다.
 
-    2.7.1 데이터 집계 포인트 그림은 바꾸지 않는다(2026-11-18 사용자 결정). hit: 미리 정한 2.1 그림 자리.
+    2.7.1 데이터 집계 포인트 그림은 여기서 그리지 않는다(반영 항목 collect, _apply_collect_picture). hit: 미리 정한 2.1 그림 자리.
     다시 그린 절의 제목 글자를 돌려준다('그림을 고쳐야 하는 절' 알림에서 뺀다). 그룹이 없으면 아무것도 하지 않는다.
     """
     from collection import check_collection, check_collection_doc, headings, load_collection, renamed_notes
@@ -89,10 +90,13 @@ def _before_pdf(doc_path: Path, out: Path, pdf_convert, say) -> Path:
     return target
 
 
-def _apply_collect_draft(doc, prj: Project, col: dict, pdir: Path, color, drawn_lays, hit, notes, applied, say) -> list[str]:
-    """양식 초안의 데이터 집계 포인트 그림을 그린다(docs/collect_point_plan.md). 도면이 여럿이면 수집 장치가 가장 많이 놓인 도면을
+def _apply_collect_picture(doc, prj: Project, col: dict, pdir: Path, color, drawn_lays, hit, notes, applied, say,
+                           draft: bool) -> list[str]:
+    """데이터 집계 포인트 그림을 그린다(docs/collect_point_plan.md). 도면이 여럿이면 수집 장치가 가장 많이 놓인 도면을
     그 도면 작업판의 "데이터 집계 포인트" 탭에서 옮긴 위치(collect_layout.json)로 그린다. 수집 장치를 어느 도면에도 놓지 않은 그룹은
-    그림 위쪽에 글자로 모으고, 다른 도면에 놓인 그룹은 넣지 않고 알린다. 바뀐 알림 목록을 돌려준다."""
+    그림 위쪽에 글자로 모으고, 다른 도면에 놓인 그룹은 넣지 않고 알린다. 바뀐 알림 목록을 돌려준다.
+    draft(양식 초안)면 그린 그대로 넣고 틀을 본문 너비로 키우고, 작성된 사업계획서면 기존 그림 틀 비율에 맞춰 넣는다
+    (2026-11-25 사용자 요청으로 작성된 사업계획서에도 반영한다)."""
     from collect_diagram import collect_points, groups_elsewhere
     from collection import group_label
     from diagrams import apply_collect
@@ -105,8 +109,8 @@ def _apply_collect_draft(doc, prj: Project, col: dict, pdir: Path, color, drawn_
     meta, lay = max(drawn_lays, key=lambda ml: len(collect_points(prj, col, ml[1])[0]))
     skip = groups_elsewhere(prj, col, lay, [ly for m, ly in drawn_lays if m["id"] != meta["id"]])
     say("데이터 집계 포인트 그림을 그리는 중")
-    notes.append(f"데이터 집계 포인트 그림을 그렸습니다(양식 초안, '{meta['name']}' 도면, "
-                 + apply_collect(doc, prj, col, lay, pdir, color, hit=hit, drawing_id=meta["id"], skip=skip, grow=True) + ")")
+    notes.append(f"데이터 집계 포인트 그림을 그렸습니다({'양식 초안, ' if draft else ''}'{meta['name']}' 도면, "
+                 + apply_collect(doc, prj, col, lay, pdir, color, hit=hit, drawing_id=meta["id"], skip=skip, grow=draft) + ")")
     _, unplaced = collect_points(prj, col, lay)
     left = [group_label(prj, g) for g in unplaced if g["id"] not in skip]
     away = [group_label(prj, g) for g in unplaced if g["id"] in skip]
@@ -119,8 +123,69 @@ def _apply_collect_draft(doc, prj: Project, col: dict, pdir: Path, color, drawn_
     return _without_layout_section(notes, (heading(doc, "collect"),))
 
 
-def _apply_standard_draft(doc, prj: Project, col: dict, color, hit, notes, applied, say) -> list[str]:
-    """양식 초안의 2.8 표준연계 그림을 그린다(standard_diagram.py, 양식: 기획팀 라이브러리 표준연계.pptx).
+PICTURE_ITEMS = {"legend": "범례", "hw": "HW 구성도", "collect": "데이터 집계 포인트", "standard": "표준연계"}
+
+
+def _same_picture(a: bytes | None, b: bytes | None) -> bool:
+    """두 그림 파일이 같은 그림인지(파일이 달라도 화소가 같으면 같다). 열 수 없으면 다르다고 본다."""
+    import io
+    from PIL import Image
+    if a is None or b is None:
+        return a is b
+    if a == b:
+        return True
+    try:
+        with Image.open(io.BytesIO(a)) as x, Image.open(io.BytesIO(b)) as y:
+            return x.size == y.size and x.convert("RGB").tobytes() == y.convert("RGB").tobytes()
+    except Exception:              # noqa: BLE001  (그림을 열지 못하면 바뀐 것으로 알린다)
+        return False
+
+
+def picture_changes(doc, slots: dict, applied: list[str], before: dict[str, bytes], lays, col: dict) -> list:
+    """다시 그린 그림 가운데 반영 전과 달라진 것을 변경(Change)으로 돌려준다. 변경 목록과 수정전후 대비표에 그 절이 나온다
+    (2026-11-25 사용자 요청: 2.1·2.7.1 그림을 반영했는지 결과에서 확인할 수 없었다. 대비표에는 글자를 고친 절만 나왔다).
+    절 이름은 문서의 제목 글자다(대비표가 PDF 에서 그 쪽을 찾는다). before: 반영 전 그림 파일 {항목 키: 내용}."""
+    from collection import headings
+    from hwpx_doc import para_text
+    from sync import Change
+    names = {f"layout:{m['id']}": m["name"] for m, _ in lays}
+    keys = headings(col, doc)
+    out = []
+    for k in applied:
+        hit = slots.get(k)
+        if hit is None or (k not in PICTURE_ITEMS and not k.startswith("layout:")):
+            continue
+        if _same_picture(before.get(k), doc.data.get(hit[2])):
+            continue
+        h = keys[k] if k in ("hw", "collect", "standard") else heading(doc, "layout")     # 범례는 2.3 절에 있다
+        _, p = doc.find_paragraph(h)
+        section = " ".join(para_text(p).split()) if p is not None else h
+        item = PICTURE_ITEMS.get(k) or f"설치 위치도({names.get(k, k)})"
+        out.append(Change(section, item, "그림", "이전 그림", "다시 그린 그림"))
+    return out
+
+
+def _fill_pictures(pdir: Path, say) -> list[str]:
+    """양식 초안: 그림이 없는 설비에 라이브러리에서 이름이 같은 그림을 넣고 무엇을 넣었는지 알림으로 돌려준다.
+    라이브러리에 연결할 수 없으면 멈추지 않고 알린다."""
+    from library import LibraryError, fill_pictures
+    say("그림 없는 설비에 라이브러리 그림을 넣는 중")
+    try:
+        filled, left = fill_pictures(pdir)
+    except LibraryError as e:
+        return [f"[확인 필요] 그림 없는 설비에 라이브러리 그림을 넣지 못했습니다: {e}"]
+    notes = []
+    if filled:
+        notes.append("그림이 없는 설비에 라이브러리 그림을 넣었습니다(기준정보에 저장): "
+                     + ", ".join(f"{name}({rel})" for name, rel in filled))
+    if left:
+        notes.append("[확인 필요] 라이브러리에 같은 이름의 그림이 없어 그림 없이 그린 설비: " + ", ".join(left))
+    return notes
+
+
+def _apply_standard_picture(doc, prj: Project, col: dict, color, hit, notes, applied, say, draft: bool) -> list[str]:
+    """2.8 표준연계 그림을 그린다(standard_diagram.py, 양식: 기획팀 라이브러리 표준연계.pptx). draft(양식 초안)면 그린 그대로
+    넣고 틀을 키우고, 작성된 사업계획서면 기존 그림 틀 비율에 맞춘다(2026-11-25 사용자 요청으로 작성된 사업계획서에도 반영한다).
     OPC-UA 표준연계 그룹이 없으면 아무것도 하지 않는다(절을 빼라는 알림은 check_collection_doc 이 한다)."""
     from diagrams import apply_standard
     from standard_diagram import standard_groups
@@ -130,7 +195,7 @@ def _apply_standard_draft(doc, prj: Project, col: dict, color, hit, notes, appli
         notes.append(f"[확인 필요] '{heading(doc, 'standard')}' 절에서 그림 자리를 찾지 못해 표준연계 그림을 그리지 않았습니다")
         return notes
     say("표준연계 그림을 그리는 중")
-    notes.append("표준연계 그림을 그렸습니다(양식 초안, " + apply_standard(doc, prj, col, color, hit=hit, grow=True) + ")")
+    notes.append("표준연계 그림을 그렸습니다(" + ("양식 초안, " if draft else "") + apply_standard(doc, prj, col, color, hit=hit, grow=draft) + ")")
     applied.append("standard")
     return _without_layout_section(notes, (heading(doc, "standard"),))
 
@@ -138,20 +203,25 @@ def _apply_standard_draft(doc, prj: Project, col: dict, color, hit, notes, appli
 def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path, color: str | None = None,
              existing_color: str | None = None, no_layout: bool = False, change_table: str | Path | None = None,
              pdf: bool = False, pdf_required: bool = True, progress=None, no_collect: bool = False,
-             only=None, state_key: str | None = None, text_fixes: list[dict] | None = None, pdf_convert=None) -> dict:
+             only=None, state_key: str | None = None, text_fixes: list[dict] | None = None, pdf_convert=None,
+             fill_pictures: bool = False) -> dict:
     """마스터 기준으로 문서를 고친다.
 
-    only: 반영할 항목(sync_plan 의 키: draft, tables, t16, legend, layout:<도면 id>, hw). None 이면 모두(명령줄의 기본).
+    only: 반영할 항목(sync_plan 의 키: draft, tables, t16, legend, layout:<도면 id>, hw, collect, standard). None 이면 모두(명령줄의 기본).
       화면은 sync_plan.plan 이 미리 고른 항목(반영할 수 있는 항목 전부, 처음 바꾸는 그림은 확인 후)을 사용자가 확인해 보낸다.
       draft(양식 초안)는 문서가 작성 전 공고 양식일 때만 한다(docs/form_draft.md). 범례 자리가 없으면 멈추지 않고 알린다.
+      작성 전 공고 양식이면 먼저 그림 자리를 정한다(draft.prepare_form: 예시 그림 표시, 범례를 고르면 설치 위치도 뒤에 범례 자리).
+      다시 그려 달라진 그림은 변경(picture_changes)으로도 남는다(변경 목록, 수정전후 대비표).
     state_key: 반영 기록(sync_state.json)의 버전 키. 없으면 "file:<문서 파일 이름>". 바꾼 그림을 남긴다.
     color·existing_color: 이번 실행에만 쓸 색(없으면 마스터 값). no_layout: 설치 위치도 그림을 바꾸지 않는다.
-    no_collect: 수집 구성(collection.json)으로 그리는 2.1 HW 구성도를 바꾸지 않는다.
+    no_collect: 수집 구성(collection.json)으로 그리는 그림(2.1 HW 구성도, 데이터 집계 포인트, 표준연계)을 바꾸지 않는다.
     change_table: 수정전후 대비표 양식(.hwpx). 주면 초안을 만든다(쪽 번호를 읽기 위해 PDF 도 만든다).
     pdf: 결과를 한글로 PDF 로도 저장한다. pdf_required 가 False 이면 PDF 를 만들지 못해도 멈추지 않고 알림에 남긴다.
     progress(문장): 진행 단계를 알릴 때 부른다.
     text_fixes: 설비 부분 찾기(plan_review)에서 고른, 설비 값만 바꾸는 문장 [{"section", "topic", "before", "after"}].
     pdf_convert(원본, 결과): PDF 를 만드는 함수(시험에서 바꿔 끼운다). 없으면 한글로 만든다.
+    fill_pictures: 양식 초안일 때 그림이 없는 설비에 라이브러리에서 이름이 같은 그림을 넣는다(library.fill_pictures, 기준정보의
+      그림이 바뀐다). 화면과 명령줄이 켠다. 작성된 사업계획서에는 쓰지 않는다.
 
     돌려주는 값: {"changes": [문장], "notes": [문장], "lines": 변경 내역 파일의 줄들, "applied": [반영한 항목],
                  "files": {"hwpx", "pdf", "change_table", "report"} (만들지 않은 것은 None, 대비표 그림을 넣었으면 "before_pdf"),
@@ -181,14 +251,25 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     budget_before = budget_summary(doc)
     lays = layouts(pdir)                            # 모든 도면(도면 순서). 수량은 합쳐서 비교하고 그림은 도면마다 하나씩 넣는다
     col = load_collection(pdir)
-    slots = picture_slots(doc, prj, pdir, lays, col)  # 그림 자리를 한꺼번에 정한다(고르지 않은 항목의 그림을 건너뛰도록)
     sel = set(item_keys(lays, col, doc)) if only is None else set(only)
     if no_layout:
         sel = {k for k in sel if not k.startswith("layout:")}
     if no_collect:
-        sel.discard("hw")
-    draft = DRAFT_KEY in sel and is_blank_form(doc)  # 작성된 문서에 draft 를 보내도 초안 처리를 하지 않는다
+        sel -= {"hw", "collect", "standard"}
+    blank = is_blank_form(doc)
+    draft = DRAFT_KEY in sel and blank               # 작성된 문서에 draft 를 보내도 초안 처리를 하지 않는다
+    prep_notes = []
+    if blank:                                        # 공고 양식의 그림 자리(예시 그림 표시, 범례 자리)를 먼저 정한다(반영 계획과 같게)
+        prep_notes = [n for n in prepare_form(doc, legend="legend" in sel) if "만들지 못했습니다" in n]
+    slots = picture_slots(doc, prj, pdir, lays, col)  # 그림 자리를 한꺼번에 정한다(고르지 않은 항목의 그림을 건너뛰도록)
+    before_pics = {k: doc.data.get(v[2]) for k, v in slots.items() if v}   # 반영 전 그림(바뀐 그림만 변경으로 남긴다)
     applied = [DRAFT_KEY] if draft else []
+    fill_notes: list[str] = []
+    if draft and fill_pictures:                      # 그림 없는 설비에 라이브러리 그림(2026-11-24, 범례·2.1·2.3·2.7.1·2.8 에 쓰인다)
+        fill_notes = _fill_pictures(pdir, say)
+        prj = Project.load(master)
+        if existing_color:
+            prj.existing_color = existing_color
     say("양식 초안을 만드는 중" if draft else "표와 문장을 고치는 중")
     parts = [k for k in ("t16", "tables", "legend") if k in sel]
     legend_missing = "legend" in parts and slots.get("legend") is None
@@ -213,7 +294,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     if "tables" in parts:                           # 4.3 을 고쳤으면 H/W 견적서(엑셀)에서 고칠 곳도 알린다(엑셀은 고치지 않는다)
         notes += [f"[확인 필요] HW 견적서(엑셀): {m}" for m in quote_fixes(pdir, prj)]
     applied += parts
-    changes, notes = pre_changes + changes, pre_notes + notes
+    changes, notes = pre_changes + changes, pre_notes + fill_notes + [f"[확인 필요] {n}" for n in prep_notes] + notes
     drawn_lays = [(meta, lay) for meta, lay in lays if drawn(pdir, lay)]
     if drawn_lays:
         for msg in check_layout(prj, [lay for _, lay in lays]):
@@ -241,15 +322,25 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     if redrawn:
         applied.append("hw")
         notes = _without_layout_section(notes, redrawn)
-    if draft and "collect" in sel and col.get("groups"):   # 데이터 집계 포인트: 양식 초안에서만 그린다(2026-11-23 결정)
-        notes = _apply_collect_draft(doc, prj, col, pdir, color, drawn_lays, slots.get("collect"), notes, applied, say)
-    if draft and "standard" in sel:                         # 표준연계 그림: 양식 초안에서만 그린다(데이터 집계 포인트와 같은 기준)
-        notes = _apply_standard_draft(doc, prj, col, color, slots.get("standard"), notes, applied, say)
+    if "collect" in sel and col.get("groups"):   # 데이터 집계 포인트: 작성된 사업계획서에도 그린다(2026-11-25 사용자 요청)
+        notes = _apply_collect_picture(doc, prj, col, pdir, color, drawn_lays, slots.get("collect"), notes, applied, say, draft)
+    if "standard" in sel:                         # 표준연계 그림: 작성된 사업계획서에도 그린다(2026-11-25 사용자 요청)
+        notes = _apply_standard_picture(doc, prj, col, color, slots.get("standard"), notes, applied, say, draft)
+    changes += picture_changes(doc, slots, applied, before_pics, lays, col)   # 다시 그려 달라진 그림도 변경으로 보인다
+    mark = written = None
+    if "tables" in applied:                          # 반영 표시와 기준 값: 사업계획서 값 가져오기의 세 값 비교(docs/doc_import.md 3.1)
+        from doc_import import snapshot, stamp_doc
+        mark = stamp_doc(doc)
+        written = snapshot(doc, prj) if mark else None
     say("결과 문서를 저장하는 중")
     out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(out))
     pictures = {k: slots[k][2] for k in applied if slots.get(k)}      # 바꾼 그림(같은 원본에서 다시 반영할 때 확인한 것으로 본다)
-    record(pdir, state_key or f"file:{Path(doc_path).name}", pictures, Path(doc_path).name)
+    key = state_key or f"file:{Path(doc_path).name}"
+    record(pdir, key, pictures, Path(doc_path).name)
+    if mark:
+        from sync_plan import record_written
+        record_written(pdir, mark, key, out.name, written)
     files = {"hwpx": out, "pdf": None, "change_table": None, "report": None}
     after = dict(budget_summary(doc))
     budget = [{"item": k, "before": v, "after": after.get(k, "")} for k, v in budget_before]

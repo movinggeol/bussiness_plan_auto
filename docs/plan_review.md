@@ -78,6 +78,7 @@ API 키로 보내는 요청은 Console 의 선불 크레딧에서 따로 차감�
 | `ANTHROPIC_MODEL` | 모델 이름 | 두 방식 모두 쓴다. 없으면 `claude-sonnet-5-5`(8절 정답표 채점 1위) |
 | `CLAUDE_CLI` | `claude.exe` 경로 | 비워 두면 PATH 의 `claude`, VS Code 확장(`anthropic.claude-code-<버전>`) 중 가장 높은 버전, `~/.local/bin/claude.exe` 순으로 찾는다. 확장을 업데이트해도 따라간다 |
 | `ANTHROPIC_API_KEY` | API 키 | `api` 방식에서만 쓴다 |
+| `CLAUDE_CODE_OAUTH_TOKEN` | 구독 토큰(`claude setup-token`으로 만든다) | 서버처럼 브라우저 로그인이 없는 곳에서 `cli` 방식에 쓴다. 비워 두면 그 PC의 Claude Code 로그인을 쓴다 |
 
 CLI 방식(`plan_review.call_claude_cli`):
 
@@ -86,16 +87,29 @@ CLI 방식(`plan_review.call_claude_cli`):
 | 명령 | `claude -p --output-format stream-json --verbose --model <모델> --tools Read --allowedTools Read --no-session-persistence --append-system-prompt-file review_prompt.md --json-schema <SCHEMA> [--effort high]` | 마지막 `result` 줄의 결과 형식은 API 방식과 같다(`structured_output`). 그래서 캡처·미리 보기·등록은 그대로 쓴다 |
 | 작업 폴더 | 저장소 밖 임시 폴더(`bpa_review_*`)에 나눈 PDF만 둔다. 끝나면 지운다 | 읽기 도구가 그 PDF만 읽게 하고, 저장소 `CLAUDE.md`를 읽지 않게 한다 |
 | 대화 기록 | 남기지 않는다(`--no-session-persistence`) | 고객사 문서 내용이 `~/.claude/projects`에 쌓이지 않게 한다 |
-| 환경변수 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, 이 도구를 띄운 Claude Code 세션의 변수(`CLAUDECODE`, `CLAUDE_CODE_*` 등)를 빼고 넘긴다 | API 키가 넘어가면 CLI 도 API 로 과금된다 |
+| 환경변수 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, 이 도구를 띄운 Claude Code 세션의 변수(`CLAUDECODE`, `CLAUDE_CODE_*` 등)를 빼고 넘긴다. 구독 토큰 `CLAUDE_CODE_OAUTH_TOKEN`은 넘긴다(`CLI_KEEP_ENV`) | API 키가 넘어가면 CLI 도 API 로 과금된다. 서버는 구독 토큰으로 로그인한다 |
 | 읽는 방법 | PDF 를 10쪽 이하 파일(`<id>_p001-010.pdf` …, `split_pdf`)로 나누고, 요청 글에 파일마다 원본의 몇 쪽인지 적어 쪽 범위 없이 통째로 읽게 한다. `page`는 원본 쪽 번호로 받는다 | Read 도구는 10쪽을 넘는 PDF 를 쪽 범위로만 읽고, 쪽 범위 읽기에는 `pdftoppm`(poppler)이 있어야 한다. 이 PC에는 없어 83쪽을 그대로 주었을 때 한 쪽도 읽지 못했다. 10쪽 이하 파일은 글자와 그림을 함께 읽는다(시험 PDF로 확인) |
 | 노력 | `high`(Haiku 4.5 는 넣지 않는다) | API 방식과 같다 |
 | 진행 표시 | 출력을 한 줄씩 읽어(`run_cli`) Read 도구가 어느 묶음을 읽는지 알린다(`cli_step`): "Claude Code가 문서를 읽는 중 3/9(원본 21~30쪽)", 모두 읽은 뒤 "기준정보와 비교해 찾은 곳을 정리하는 중", 마지막에 "결과를 쓰는 중". 서버는 진행 상태에 경과 시간(`elapsed`, 초)을 붙이고, 창은 "… (2분 5초 경과)"로 보인다 | 4~8분 걸리는 동안 멈춘 것인지 알 수 없었다(2026-11-23 사용자 요청) |
 | 시간 한도 | 40분 | 넘으면 CLI 를 끝내고 다시 하라고 알린다 |
 | 비용 기록 | `cost_usd`에 CLI 가 알려 준 API 환산 금액(`total_cost_usd`), `backend: "cli"`. 창에는 "구독 사용, API 환산 약 $…"로 보인다 | 실제로 청구되지 않는다. 구독 한도를 얼마나 쓰는지 가늠하는 참고값이다 |
 
-유의: 구독 사용 한도(5시간 단위, 주간)를 쓴다. Claude Code 로그인이 만료되면 다시 로그인해야 한다. 각자 자기 PC에서 자기
-로그인으로 실행하는 것을 전제로 한다(한 사람의 구독을 여러 사람이 서버로 함께 쓰지 않는다). 시스템 환경변수에
+유의: 구독 사용 한도(5시간 단위, 주간)를 쓴다. Claude Code 로그인이 만료되면 다시 로그인해야 한다. 시스템 환경변수에
 `ANTHROPIC_API_KEY`를 등록하면 Claude Code 자체가 API 로 과금될 수 있으므로 등록하지 않는다.
+
+### 6.1 서버에서 CLI 방식으로 운영
+
+사내 서버(Q-MES-PlanMgr-Cloud 운영 서버, Windows, PM2)에서도 `cli` 방식과 구독 토큰으로 운영한다(2026-11-25 사용자 결정).
+
+| 항목 | 내용 |
+|---|---|
+| 정책 | Claude Code 공식 문서(Legal and compliance, "Authentication and credential use")는 여러 사용자의 요청을 한 사람의 Free·Pro·Max·Ultra 구독으로 처리하는 것을 허용하지 않는다고 적고 있다. Team·Enterprise 계약은 계약 조건에 따른다. 이 점을 알고 정한 운영 방식이며, 계약 확인 결과가 다르면 `REVIEW_BACKEND=api`로 바꾼다 |
+| 설치 | 서버에 Claude Code(`claude.exe`)를 설치하고 경로를 `CLAUDE_CLI`에 둔다. PDF 를 10쪽씩 나누므로 `pdftoppm`은 없어도 된다 |
+| 인증 | 담당자 PC에서 `claude setup-token`으로 만든 토큰을 서버 `.env`의 `CLAUDE_CODE_OAUTH_TOKEN`에 둔다(값은 대화·커밋에 내지 않는다). 유효기간은 1년이므로 만료 전에 다시 만든다 |
+| `--bare` | 쓰지 않는다. `--bare`는 `CLAUDE_CODE_OAUTH_TOKEN`을 읽지 않는다 |
+| 실행 계정 | `--bare`가 없으면 실행 계정의 `~/.claude` 설정(hook, MCP, CLAUDE.md)을 읽는다. PM2 실행 계정의 `~/.claude`에는 이 도구와 관계없는 설정을 두지 않는다. 작업 폴더는 임시 폴더이므로 저장소 설정은 읽지 않는다 |
+| 동시 실행 | 한 서버에서 찾기는 한 번에 하나만 실행한다(`layout_server`의 `_review_lock`). 구독 한도는 모든 사용자가 함께 쓴다 |
+| 비용 표시 | PC 와 같이 "구독 사용, API 환산 약 $…"로 보인다 |
 
 ## 7. API 방식의 요청
 

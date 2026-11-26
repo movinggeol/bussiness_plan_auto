@@ -206,6 +206,44 @@ class TestStudio(_Root):
         st.select("나업체", None)
         self.assertEqual(st.app().dir.name, "나업체")
 
+    def test_save_from_screen_of_other_company_is_refused(self):
+        """회귀(2026-11-24): 티니호박 화면의 배치가 담꽃 폴더에 저장되었다. 서버의 '지금 고객사'는 하나뿐이어서, 고객사를 바꾸는 사이
+        (연속 클릭, 창 두 개, 늦게 도는 저장)에 이전 화면이 보낸 저장이 새 고객사에 쓰였다. 화면이 보낸 고객사·도면이 지금과 다르면 거부한다."""
+        import threading
+        import urllib.request
+        from layout_server import serve
+        self.legacy_company("가업체")
+        b = self.legacy_company("나업체")
+        before = (b / "layout.json").read_bytes()
+        srv = serve(str(self.root), 0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+        def post(path, obj, headers=None):
+            req = urllib.request.Request(base + path, data=json.dumps(obj).encode("utf-8"), method="POST",
+                                         headers={"Content-Type": "application/json", **(headers or {})})
+            try:
+                with urllib.request.urlopen(req) as r:
+                    return json.loads(r.read().decode("utf-8"))
+            except urllib.error.HTTPError as e:                                  # 거부(409)도 본문에 이유가 있다
+                with e:
+                    return json.loads(e.read().decode("utf-8"))
+        try:
+            post("/api/select", {"company": "나업체"})                       # 다른 창(또는 앞선 클릭)이 고객사를 바꿨다
+            stale = {"X-Company": urllib.parse.quote("가업체"), "X-Drawing": "d1"}
+            r = post("/api/layout", {"zones": [], "items": [{"eq": "col", "kind": "new", "x": 99, "y": 99}]}, stale)
+            self.assertFalse(r["ok"])
+            self.assertIn("새로 고치십시오", r["errors"][0])
+            self.assertEqual((b / "layout.json").read_bytes(), before)           # 나업체 배치는 그대로
+            r = post("/api/equipment/col", {"qty_new": {"침지": 5}}, stale)       # 배치 밖의 쓰기도 같다
+            self.assertFalse(r["ok"])
+            ok = post("/api/layout", {"zones": [], "items": [{"eq": "col", "kind": "new", "x": 50, "y": 50}]},
+                      {"X-Company": urllib.parse.quote("나업체"), "X-Drawing": "d1"})
+            self.assertTrue(ok["ok"], ok)                                        # 맞는 화면의 저장은 된다
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_upload_limit_fits_real_plan_and_is_sent_to_screen(self):
         # 회귀(2026-11-20): 실제 수정사업계획서 .hwp 가 210,684,416바이트(약 201MB)로 한도 200MB 를 넘어 서버가 받지 않았고,
         # 화면은 끊긴 연결을 "서버에 연결하지 못했습니다"로 보였다. 한도를 늘리고 화면이 보내기 전에 크기를 확인하도록 한도를 알린다.

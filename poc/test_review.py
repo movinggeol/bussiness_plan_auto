@@ -400,7 +400,8 @@ class TestReviewCli(unittest.TestCase):
         TestReview.setUp(self)
         pt = mock.patch.dict(os.environ, {"REVIEW_BACKEND": "cli", "CLAUDE_CLI": sys.executable,
                                           "ANTHROPIC_API_KEY": "sk-ant-시험값", "CLAUDECODE": "1",
-                                          "CLAUDE_CODE_ENTRYPOINT": "claude-vscode"})
+                                          "CLAUDE_CODE_ENTRYPOINT": "claude-vscode",
+                                          "CLAUDE_CODE_OAUTH_TOKEN": "시험토큰"})
         pt.start()
         self.addCleanup(pt.stop)
 
@@ -433,6 +434,8 @@ class TestReviewCli(unittest.TestCase):
         # API 키가 넘어가면 CLI 도 API 로 과금된다. 이 도구를 띄운 Claude Code 세션 정보도 넘기지 않는다
         for k in ("ANTHROPIC_API_KEY", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
             self.assertNotIn(k, kw["env"])
+        # 서버는 구독 토큰(claude setup-token)을 환경변수로 받으므로 그것은 넘긴다
+        self.assertEqual(kw["env"].get("CLAUDE_CODE_OAUTH_TOKEN"), "시험토큰")
         # 저장소 밖 임시 폴더에 나눈 PDF 만 두고 실행한다(저장소 CLAUDE.md 를 읽지 않는다). 끝나면 지운다
         self.assertNotIn(str(SAMPLES.parent).lower(), kw["cwd"].lower())
         self.assertEqual(self.run.files, [part])

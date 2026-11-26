@@ -7,7 +7,7 @@ layout.json (프로젝트 폴더에 둔다. 좌표는 도면 그림의 픽셀 �
   "items": [{"eq": "data_collector", "kind": "new", "x": 600, "y": 80,            설치 위치(번호 점의 가운데, 위치점)
              "cx": 600, "cy": -40,                                                 카드 위치(선택, 카드 방식). 없으면 설치 위치에 카드를 둔다
              "bends": [[600, 20], [640, 20]]}],                                    꺾이는 점(선택). 없으면 자동으로 꺾는다(auto_bends)
-  "style": "dot",                                                                  표시 방식(선택): dot(숫자원만, 기본) | card(숫자+그림 카드, 위치점)
+  "style": "dot",                                                                  표시 방식(선택): dot(숫자원만, 기본) | card(숫자+그림 카드, 위치점) | photo(설치 자리에 숫자+그림 카드, 지시선 없음)
   "leader": "dash",                                                                지시선 모양(선택, 카드 방식): dash(점선, 기본) | solid(직선)
   "card": 46,                                                                      표시 크기(선택). 카드 한 변·번호 점 크기의 기준. 없으면 도면 너비에 맞춘다
   "margin": {"top": 60, "right": 0, "bottom": 90, "left": 0},                     (이전 판) 도면 둘레의 여백. 화면에서 바꾸지 않고, 있으면 그림 영역에 넣는다
@@ -48,7 +48,7 @@ CARD_MIN, CARD_MAX = 20, 400
 CARD_BASE_WIDTH = 825   # 기본 카드 크기가 알맞게 보이는 도면 너비
 DOT_R = 13           # 번호 점의 반지름(카드 46 기준)
 KINDS = ("new", "existing")
-STYLES = ("dot", "card")                    # 표시 방식: 숫자원만 | 숫자+그림 카드와 위치점
+STYLES = ("dot", "card", "photo")           # 표시 방식: 숫자원만 | 숫자+그림 카드와 위치점(지시선) | 설치 자리에 숫자+그림 카드(2026-11-24)
 DEFAULT_STYLE = "dot"
 LEADERS = ("dash", "solid")                 # 지시선 모양: 점선 | 직선(2026-11-20 사용자 요청)
 DEFAULT_LEADER = "dash"
@@ -107,6 +107,16 @@ def leader_of(layout: dict) -> str:
 def has_card(layout: dict, item: dict) -> bool:
     """카드를 그리는 설비인지: 카드 방식이고 카드 포함(cx 있음). 아니면 숫자원만 그린다."""
     return style_of(layout) == "card" and item.get("cx") is not None
+
+
+def shows_card(layout: dict, item: dict) -> bool:
+    """카드(숫자+그림)를 그리는지: 번호+사진(photo)은 모든 설비, 번호+사진(지시선)(card)은 카드 포함 설비."""
+    return style_of(layout) == "photo" or has_card(layout, item)
+
+
+def card_at(layout: dict, item: dict) -> tuple[float, float]:
+    """카드를 그리는 자리: photo 는 설치 위치 그 자리(지시선 없음), card 는 카드 위치(card_center)."""
+    return point_of(item) if style_of(layout) == "photo" else card_center(item)
 
 
 def card_center(item: dict) -> tuple[float, float]:
@@ -188,13 +198,14 @@ def content_boxes(prj: Project, layout: dict, drawing_width: int | None, color: 
     out: list[tuple] = []
     r, h = (DOT_R + 1) * u, card / 2
     for it in items:
-        if not has_card(layout, it):
+        if not shows_card(layout, it):
             x, y = point_of(it)
             out.append((x - r, y - r, x + r, y + r))
             continue
-        cx, cy = card_center(it)
+        cx, cy = card_at(layout, it)
         out.append((cx - h - 2 * u, cy - h - 2 * u, cx + h, cy + h))           # 왼쪽 위 숫자원이 카드 밖으로 2u 나온다
-        out += [(x - 7 * u, y - 7 * u, x + 7 * u, y + 7 * u) for x, y in route_of(it)]
+        if style_of(layout) == "card":                                            # 지시선과 위치점(photo 는 없다)
+            out += [(x - 7 * u, y - 7 * u, x + 7 * u, y + 7 * u) for x, y in route_of(it)]
     for el, box in zip(elements_of(layout, drawing_width), element_boxes(prj, layout, drawing_width, color)):
         out.append((el["x"], el["y"], el["x"] + box["w"], el["y"] + box["h"]))
     return out
@@ -454,13 +465,16 @@ def element_boxes(prj: Project, layout: dict, drawing_width: int | None = None, 
 
 
 def render_layout(prj: Project, layout: dict, project_dir: str | Path, out_path: str | Path | None = None,
-                  scale: int = 3, color: str | None = None, show_zones: bool = False, underlay=None) -> Image.Image:
+                  scale: int = 3, color: str | None = None, show_zones: bool = False, underlay=None,
+                  draw_items: bool = True) -> Image.Image:
     """설치 위치도 그림을 만든다.
 
     scale 배로 키워 인쇄 품질을 확보한다(도면 좌표 x scale). 그림 영역은 canvas_bounds(도면과 여백, 그 밖에 놓인 것까지)다.
     그리는 순서: 흰 바탕, 도면, (구역), (underlay), 꾸밈 요소, 설비.
     배치 화면에 보이는 것과 같은 모양이 나온다(선택 표시는 화면에만 있다. 구역은 show_zones 일 때만 그린다).
     underlay(그림, at): 도면 위·설비 아래에 더 그릴 것(데이터 집계 영역, collect_diagram.py). at 은 도면 좌표 -> 그림 좌표.
+    draw_items 가 거짓이면 설비 표시는 그리지 않는다(그림 영역은 그대로). 화면의 데이터 집계 포인트 탭은 설비를 화면에서 그려
+    끄는 동안 바로 움직이게 한다(2026-11-24 사용자 요청).
     """
     new_hex, old_hex = project_colors(prj, color)
     with Image.open(Path(project_dir) / layout["drawing"]) as src:
@@ -494,9 +508,10 @@ def render_layout(prj: Project, layout: dict, project_dir: str | Path, out_path:
         d = ImageDraw.Draw(im)
     for el in elements_of(layout, base.width):       # 꾸밈 요소: 제목, 색 설명 상자, 설치 장비 목록
         _overlay(im, draw_element(prj, el, new_hex, old_hex, s, style), *at(el["x"], el["y"]))
-    items = [(it, by_id[it["eq"]], new_hex if it["kind"] == "new" else old_hex) for it in layout.get("items", []) if it["eq"] in by_id]
-    dots = [t for t in items if not has_card(layout, t[0])]
-    cards = [t for t in items if has_card(layout, t[0])]
+    items = [(it, by_id[it["eq"]], new_hex if it["kind"] == "new" else old_hex) for it in layout.get("items", [])
+             if it["eq"] in by_id and draw_items]
+    dots = [t for t in items if not shows_card(layout, t[0])]
+    cards = [t for t in items if shows_card(layout, t[0])]
     for it, e, col in dots:                          # 숫자원: 설치 위치에 번호만 찍는다(설비 그림은 범례에서 본다)
         (cx, cy), r = at(*point_of(it)), px(DOT_R)
         d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col, outline="#FFFFFF", width=px(1.5))
@@ -504,7 +519,7 @@ def render_layout(prj: Project, layout: dict, project_dir: str | Path, out_path:
                      ImageFont.truetype(FONT_B, int(r * 1.15)), _ink_on(col))
     if cards:                                        # 카드 포함: 꺾인 점선과 위치점을 먼저 그리고 카드를 그 위에 그린다
         solid = leader_of(layout) == "solid"
-        for it, e, col in cards:
+        for it, e, col in (cards if style == "card" else []):     # 번호+사진(photo)은 지시선·위치점 없이 카드만
             pts = [at(*p) for p in route_of(it)]
             if solid:                                # 직선: 꺾이는 곳이 끊기지 않게 한 번에 그린다
                 d.line(pts, fill=col, width=px(2), joint="curve")
@@ -515,7 +530,7 @@ def render_layout(prj: Project, layout: dict, project_dir: str | Path, out_path:
             d.rectangle([ax - px(6), ay - px(6), ax + px(6), ay + px(6)], fill=col, outline="#FFFFFF", width=px(1))
         half = px(CARD) // 2
         for it, e, col in cards:
-            cx, cy = at(*card_center(it))
+            cx, cy = at(*card_at(layout, it))
             box = [cx - half, cy - half, cx + half, cy + half]
             d.rectangle(box, fill="#FFFFFF")
             _dashed_rect(d, box, col, px(2), px(4))
@@ -554,8 +569,18 @@ def shrink_for_page(im: Image.Image) -> Image.Image:
 
 
 def fit_into(im: Image.Image, size: tuple[int, int]) -> Image.Image:
-    """그림을 size 안에 비율을 지켜 넣고 남는 곳은 흰색으로 채운다(문서의 기존 그림 틀 비율 유지)."""
+    """그림을 size 안에 비율을 지켜 넣고 남는 곳은 흰색으로 채운다(문서의 기존 그림 틀 비율 유지).
+
+    틀이 그림과 같은 비율이면(양식 초안에서 그린 그림의 틀) 초안과 같은 방법(shrink_for_page 의 thumbnail)으로 줄인다. 전에는
+    줄이는 방법이 달라, 내용이 같은 그림도 화소가 조금씩 달랐다. 그래서 초안 뒤 처음 하는 반영에서 설치 위치도와 데이터 집계 포인트
+    그림이 "다시 그린 그림"으로 변경 목록과 대비표에 나왔다(2026-11-25 2027 양식 시험)."""
+    if im.size == tuple(size):
+        return im.convert("RGB")
     k = min(size[0] / im.width, size[1] / im.height)
+    same_ratio = (abs(im.height * size[0] / im.width - size[1]) < 1 or abs(im.width * size[1] / im.height - size[0]) < 1)
+    if k < 1 and same_ratio:
+        # 같은 비율(틀의 한 변을 맞췄을 때 다른 변의 차이가 한 화소 안쪽): thumbnail 이 속에서 하는 것과 같은 줄이기로 틀 크기에 바로 맞춘다
+        return im.convert("RGB").resize(tuple(size), Image.LANCZOS, reducing_gap=2.0)
     small = im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))), Image.LANCZOS)
     canvas = Image.new("RGB", size, "white")
     canvas.paste(small, ((size[0] - small.width) // 2, (size[1] - small.height) // 2))

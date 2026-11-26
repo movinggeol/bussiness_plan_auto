@@ -1,2 +1,2 @@
 cd c:\bussiness_plan_auto\poc
-python bpa.py layout ..\samples\pulip
+python bpa.py layout ..\samples

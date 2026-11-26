@@ -1,4 +1,4 @@
-"""수집 구성(collection.json)과 그로 그리는 2.1 HW 구성도, 문서 대조 테스트(2.7.1 그림은 바꾸지 않는다).
+"""수집 구성(collection.json)과 그로 그리는 2.1 HW 구성도·2.7.1 데이터 집계 포인트 그림, 문서 대조 테스트.
 
 실행: python -m unittest test_collection   (poc 폴더에서)
 통합 테스트는 samples/pulip 의 plan_v5.hwpx, project_fixture.json, collection_fixture.json 이 있을 때만 실행된다.
@@ -143,6 +143,18 @@ class TestCheckCollection(unittest.TestCase):
     def test_empty_collection_is_not_checked(self):
         self.assertEqual(check_collection(_project(), normalize({})), [])
 
+    def test_new_customer_starts_with_process_columns(self):
+        """수집 구성 파일이 없는 새 고객사는 HW 구성도 열 기준이 공정별이다(Figma 양식, 2026-11-24). 있는 파일은 적힌 대로 읽는다."""
+        from collection import empty_collection, load_collection, save_collection
+        self.assertEqual(empty_collection()["columns"], "process")
+        self.assertNotIn("columns", normalize({}))                              # 값이 없는 이전 파일은 수집 그룹별
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(load_collection(tmp)["columns"], "process")        # 파일 없음: 새 고객사
+            save_collection(tmp, normalize({"groups": []}))                     # 수집 그룹별로 저장한 파일
+            self.assertNotIn("columns", load_collection(tmp))
+            save_collection(tmp, normalize(load_collection(Path(tmp) / "없음")))  # 처음 값을 그대로 저장하면 공정별이 남는다
+            self.assertEqual(load_collection(tmp)["columns"], "process")
+
 
 class TestCollectViewRemoved(unittest.TestCase):
     def test_old_layout_drops_group_system_and_only(self):
@@ -184,6 +196,18 @@ class TestRender(unittest.TestCase):
         self.assertGreater(fit.height, base.height)
         self.assertLess(abs(fit.height / fit.width - 1.42), abs(base.height / base.width - 1.42))
         self.assertEqual(render_hw_fit(prj, col, 0.2).size, base.size)    # 틀이 내용보다 납작하면 그대로 그린다
+
+    def test_hw_fit_keeps_board_shape_when_boxes_moved(self):
+        """회귀(2026-11-25 풀잎라인): 작업판에서 상자를 옮겼으면 문서 그림을 늘리지 않고 작업판과 같게 그린다.
+        옮긴 거리는 늘리지 않은 배치에서 잰 값이라, 늘린 배치에 더하면 TCP-IP 선이 아래 줄 틀을 가로질렀다."""
+        from hw_diagram import save_offsets
+        prj, col = _project(), _collection()
+        prj.base_dir = self.dir
+        self.assertGreater(render_hw_fit(prj, col, 1.42).height, render_hw(prj, col).height)   # 옮긴 상자가 없으면 틀을 채운다
+        save_offsets(self.dir, {"group:g1/collector": {"dx": 40, "dy": 0}})
+        board, fit = render_hw(prj, col), render_hw_fit(prj, col, 1.42)
+        self.assertEqual(fit.size, board.size)
+        self.assertEqual(fit.tobytes(), board.tobytes())
 
     def test_free_name_picture_is_saved_and_used(self):
         prj = _project()
@@ -270,14 +294,22 @@ class TestDocument(unittest.TestCase):
             self.assertIn(renamed, notes)
             self.assertIn(f"  {renamed}", r["lines"])                              # 변경 내역 파일에도 남는다
             self.assertNotIn("이전 표기 '침지기'이(가) 남아 있습니다", notes)       # v5 본문에는 '침지기'가 없다
-            self.assertNotIn("데이터 집계 포인트 그림을 다시 그렸습니다", notes)      # 2.7.1 그림은 바꾸지 않는다
+            # 2.7.1 데이터 집계 포인트 그림도 작성된 사업계획서에 그린다(2026-11-25 사용자 요청, 전에는 바꾸지 않았다)
+            self.assertIn("데이터 집계 포인트 그림을 그렸습니다('도면 1' 도면", notes)
             src = self.HwpxDoc(str(PULIP / "plan_v5.hwpx"))
             out = self.HwpxDoc(str(r["files"]["hwpx"]))
-            self.assertEqual(out.data["BinData/image56.png"], src.data["BinData/image56.png"])
+            self.assertNotEqual(out.data["BinData/image56.png"], src.data["BinData/image56.png"])
+            with Image.open(io.BytesIO(out.data["BinData/image56.png"])) as im:
+                self.assertEqual(im.size, (3785, 3506))    # 작성된 문서는 그림 틀 비율을 지킨다
+            # 다시 그려 달라진 그림은 변경으로도 남는다(변경 목록과 수정전후 대비표에 그 절이 나온다)
+            pics = [c for c in r["changes"] if " | 그림: " in c]
+            self.assertIn("2.1 HW 구성도 | HW 구성도 | 그림: '이전 그림' -> '다시 그린 그림'", pics)
+            self.assertIn("2.7.1 데이터 집계 포인트 | 데이터 집계 포인트 | 그림: '이전 그림' -> '다시 그린 그림'", pics)
+            self.assertIn("2.8 표준연계 | 표준연계 | 그림: '이전 그림' -> '다시 그린 그림'", pics)   # OPC-UA 그룹이 있다(2026-11-25부터)
             pic_note = next(n for n in r["notes"] if "그림을 고쳐야 하는 절" in n)
             self.assertNotIn("2.1 HW 구성도", pic_note)            # 방금 다시 그린 절은 빠진다
-            self.assertIn("2.7.1 데이터 집계 포인트", pic_note)     # 바꾸지 않았으므로 사람이 확인하도록 알린다
-            self.assertIn("2.8 표준연계", pic_note)
+            self.assertNotIn("2.7.1 데이터 집계 포인트", pic_note)
+            self.assertNotIn("2.8 표준연계", pic_note)
             self.assertIn("□ 솔루션 기능 구성도", pic_note)        # 다른 담당 절(2.9)의 그림도 알린다
             r2 = run_sync(pdir, PULIP / "plan_v5.hwpx", pdir / "out" / "결과2.hwpx", no_collect=True)
             self.assertNotIn("HW 구성도 그림을 다시 그렸습니다", "\n".join(r2["notes"]))
@@ -426,3 +458,102 @@ class TestServer(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestApplyEdit(unittest.TestCase):
+    """작업판 "구성" 모드의 고치기 하나(collection.apply_edit, 2026-11-25)."""
+
+    def setUp(self):
+        self.prj, self.col = _project(), _collection()
+
+    def edit(self, col, **op):
+        from collection import apply_edit
+        return check_input(apply_edit(col, self.prj, op), self.prj)
+
+    def test_add_group_target_plc_data_and_remove(self):
+        col = self.edit(self.col, op="add_group", ref="데이터 수집장치", kind="new", process="포장")
+        g = col["groups"][-1]
+        self.assertEqual((g["id"], g["collector"], g["kind"], g["process"], g["manual"]), ("g5", "col", "new", "포장", False))
+        col = self.edit(col, op="add_target", id="g5", ref="콩 자동 투입기")
+        col = self.edit(col, op="add_target", id="g5", ref="침지조")            # 기준정보에 없는 설비는 글자 그대로
+        self.assertEqual(col["groups"][-1]["targets"], ["feeder", "침지조"])
+        with self.assertRaises(CollectionError):                                # 같은 열에 두 번은 넣지 않는다
+            self.edit(col, op="add_target", id="g5", ref="feeder")
+        col = self.edit(col, op="set_plc", id="g5", on=True)
+        self.assertEqual((col["groups"][-1]["plc"], col["groups"][-1]["port"]), (True, "RS485"))   # 통신 방식의 처음 값
+        col = self.edit(col, op="set_port", id="g5", text="RS232C")
+        col = self.edit(col, op="set_data", id="g5", lines=["가동 시간", " ", "생산 수량"])
+        self.assertEqual(col["groups"][-1]["data"], ["가동 시간", "생산 수량"])
+        with self.assertRaises(CollectionError):                                # g2 에 이미 있는 설비
+            self.edit(col, op="move_target", id="g5", index=0, to="g2")
+        col = self.edit(col, op="move_target", id="g5", index=0, to="g1")
+        self.assertEqual((col["groups"][-1]["targets"], col["groups"][0]["targets"]), (["침지조"], ["침지조", "feeder"]))
+        col = self.edit(col, op="remove_target", id="g5", index=0)
+        col = self.edit(col, op="remove_group", id="g5")
+        self.assertEqual([g["id"] for g in col["groups"]], ["g1", "g2", "g3", "g4"])
+
+    def test_kind_follows_master_quantity(self):
+        # 데이터 수집장치: 신규 2대(g2, g3 가 씀), 기존 1대(g1). 모자라지 않은 쪽을 고른다
+        col = self.edit(self.col, op="add_group", ref="col")
+        self.assertEqual(col["groups"][-1]["kind"], "existing")
+        col = self.edit(self.edit(self.col, op="remove_group", id="g2"), op="add_group", ref="col")
+        self.assertEqual(col["groups"][-1]["kind"], "new")
+
+    def test_collector_must_be_master_hw(self):
+        from collection import apply_edit
+        for op in ({"op": "add_group", "ref": "없는 장치"}, {"op": "add_input", "ref": "없는 장치"},
+                   {"op": "set_collector", "id": "g1", "ref": "없는 장치"}, {"op": "모름"}, {"op": "remove_target", "id": "g1", "index": 5},
+                   {"op": "remove_group", "id": "없음"}):
+            with self.assertRaises(CollectionError, msg=str(op)):
+                apply_edit(self.col, self.prj, op)
+
+    def test_input_is_manual_group(self):
+        col = self.edit(self.col, op="add_input", ref="tab", process="포장")
+        g = col["groups"][-1]
+        self.assertEqual((g["collector"], g["manual"], g["process"]), ("tab", True, "포장"))
+
+    def test_upper_and_office_order(self):
+        col = self.edit(self.col, op="add_upper", name="클라우드", index=0)
+        self.assertEqual(col["upper"][0], "클라우드")
+        with self.assertRaises(CollectionError):
+            self.edit(col, op="add_upper", name="클 라우드")                      # 띄어쓰기만 다른 같은 이름
+        col = self.edit(col, op="move_upper", index=0, to=len(col["upper"]))
+        self.assertEqual(col["upper"][-1], "클라우드")
+        col = self.edit(col, op="remove_upper", index=len(col["upper"]) - 1)
+        self.assertNotIn("클라우드", col["upper"])
+        col = self.edit(col, op="add_office", ref="PC - 생산량")
+        self.assertEqual(col["office"], ["mon", "Mobile", "PC - 생산량"])
+        with self.assertRaises(CollectionError):
+            self.edit(col, op="add_office", ref="관제 모니터")                    # 명칭으로 적어도 같은 설비
+        col = self.edit(col, op="move_office", index=2, to=0)
+        self.assertEqual(col["office"], ["PC - 생산량", "mon", "Mobile"])
+        col = self.edit(col, op="remove_office", index=0)
+        col = self.edit(col, op="set_link", which="upper", text="MQTT")
+        self.assertEqual((col["office"], col["upper_link"]), (["mon", "Mobile"], "MQTT"))
+        one = normalize(dict(col, upper=["MES"]))
+        with self.assertRaises(CollectionError):                                # 상위 시스템은 하나 이상
+            self.edit(one, op="remove_upper", index=0)
+
+    def test_move_group_keeps_line_bundles(self):
+        col = normalize(dict(self.col, lines=[{"name": "라인1", "groups": ["g1", "g2"]}]))
+        col = self.edit(col, op="move_group", id="g2", before="g1")
+        self.assertEqual(col["lines"][0]["groups"], ["g2", "g1"])
+        with self.assertRaises(CollectionError):                                # 라인 밖의 열과는 바꾸지 않는다
+            self.edit(col, op="move_group", id="g3", before="g2")
+        plain = self.edit(self.col, op="move_group", id="g3", before="g1")
+        self.assertEqual([g["id"] for g in plain["groups"]], ["g3", "g1", "g2", "g4"])
+        plain = self.edit(plain, op="move_group", id="g3", after="g2")
+        self.assertEqual([g["id"] for g in plain["groups"]], ["g1", "g2", "g3", "g4"])
+
+    def test_missing_parts(self):
+        from collection import apply_edit, missing_parts
+        self.assertEqual(missing_parts(self.prj, self.col), ["2열(데이터 수집장치)의 PLC 통신 방식이 없습니다"])
+        col = apply_edit(self.col, self.prj, {"op": "set_port", "id": "g2", "text": "RS485"})
+        self.assertEqual(missing_parts(self.prj, col), [])
+        col = apply_edit(col, self.prj, {"op": "add_group", "ref": "col"})
+        col = apply_edit(col, self.prj, {"op": "set_plc", "id": "g5", "on": True})
+        col = apply_edit(col, self.prj, {"op": "set_port", "id": "g5", "text": ""})
+        got = missing_parts(self.prj, col)
+        self.assertEqual(got, ["4열(데이터 수집장치)에 대상 설비가 없습니다", "4열(데이터 수집장치)에 데이터 항목이 없습니다",
+                               "4열(데이터 수집장치)의 PLC 통신 방식이 없습니다"])
+        self.assertTrue(missing_parts(self.prj, normalize({"groups": []}))[0].startswith("집계 장치가 없습니다"))

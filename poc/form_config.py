@@ -24,6 +24,12 @@ FORMS_DIR = Path(__file__).resolve().parent / "forms"    # 저장소에 두는 �
 
 DEFAULT_FORM = {
     "name": "제조AI특화 2026",
+    # 표지(문서 앞쪽)에 이 낱말 가운데 하나가 있으면 이 사업의 양식으로 본다(양식 판별의 표지 점수, form_probe.score_form).
+    # 비우면 이름에서 연도를 뺀 글자만 본다. 사업 이름이 표지에 그대로 나오지 않는 양식에 쓴다(2027 업종특화·지역성장 양식)
+    "cover": [],
+    # 이 양식에 원래 없는 항목(headings 의 이름). 없는 것을 문제로 알리지 않는다: 반영 창은 "이 양식에는 없는 항목입니다"로 보이고,
+    # 대조는 그 표를 보지 않는다(2027 자율형공장: 1.6 표, HW 구성도, 표준연계가 없다)
+    "absent": [],
     # 절 제목에서 찾는 글자(띄어쓰기 무시). 목록이면 앞에서부터 찾는다
     "headings": {
         "t16": "SW, HW 보유현황",                 # 1.6 SW·HW 보유현황(표)
@@ -88,6 +94,17 @@ def _merge(base: dict, over: dict) -> dict:
             if not isinstance(v, bool):
                 raise FormError("양식 설정의 't16_existing_rows'는 true 또는 false 여야 합니다")
             out[k] = v
+        elif k == "cover":
+            if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+                raise FormError("양식 설정의 'cover'는 글자 목록이어야 합니다")
+            out[k] = list(v)
+        elif k == "absent":
+            if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
+                raise FormError("양식 설정의 'absent'는 항목 이름 목록이어야 합니다")
+            unknown = set(v) - set(DEFAULT_FORM["headings"])
+            if unknown:
+                raise FormError(f"양식 설정의 'absent'에 모르는 이름이 있습니다: {sorted(unknown)}")
+            out[k] = list(v)
     return out
 
 
@@ -154,10 +171,21 @@ def form_of(doc) -> dict:
     return getattr(doc, _KEY, None) or DEFAULT_FORM
 
 
+def absent(doc) -> set[str]:
+    """이 문서의 양식에 원래 없는 항목(양식 설정의 absent)."""
+    return set(form_of(doc).get("absent") or [])
+
+
 def heading(doc, key: str) -> str:
-    """절 제목에서 찾는 글자(목록이면 첫째)."""
+    """절 제목에서 찾는 글자. 목록이면 문서에 있는 첫 제목을, 하나도 없으면 목록의 첫째를 돌려준다
+    (같은 사업 양식인데 문서마다 제목이 다른 경우: 2027 정부일반형 계열의 "H/W 구입비(C)"와 "H/W 구입비(B)")."""
     v = form_of(doc)["headings"][key]
-    return v[0] if isinstance(v, list) else v
+    if not isinstance(v, list):
+        return v
+    for h in v:
+        if doc.find_paragraph(h)[1] is not None:
+            return h
+    return v[0]
 
 
 def find_table(doc, key: str) -> Table | None:

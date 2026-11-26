@@ -44,8 +44,9 @@ def guess_unit(t) -> str:
     return ""
 
 
-def _probe_table(doc, key: str, form: dict) -> dict:
-    from table_layout import PAIR, read_16, read_22
+def _probe_table(doc, key: str, form: dict, blank: bool = False) -> dict:
+    """blank: 작성 전 공고 양식이면 2.2 예시 행의 합계를 따지지 않는다(table_layout.read_22 의 verify)."""
+    from table_layout import PAIR, read_16, read_22, read_cost
     t = find_table(doc, key)
     out = {"key": key, "found": t is not None, "heading": _heading_text(doc, key) if t is not None else "",
            "ok": False, "writable": False, "detail": ""}
@@ -53,7 +54,7 @@ def _probe_table(doc, key: str, form: dict) -> dict:
         out["detail"] = "표를 찾지 못했습니다"
         return out
     if key == "t22":
-        lay = read_22(t)
+        lay = read_22(t, verify=not blank)
         out["ok"] = lay.ok
         out["writable"] = lay.ok             # 5단계부터 한 칸 + 괄호 표기도 반영한다(table_layout.unsupported 와 같은 기준)
         style = "신규·기존 두 칸" if lay.qty_style == PAIR else "한 칸 + 괄호"
@@ -72,11 +73,13 @@ def _probe_table(doc, key: str, form: dict) -> dict:
         head = [norm(c.text) for c in t.cells() if c.row == 0]
         need = [k for k in ("품명", "단가", "수량", "소계") if not any(h.startswith(k) for h in head)]
         unit, want = guess_unit(t), form.get("units", {}).get(key, "천원")
+        blocked = [] if need else read_cost(t)       # 머리글은 맞지만 반영이 쓰는 구성이 아님(연차별 표, 합계 행 없음)
         out["ok"] = not need
-        out["writable"] = out["ok"]
+        out["writable"] = out["ok"] and not blocked
         out["unit"], out["unit_setting"] = unit, want
         out["detail"] = (f"머리글에 {', '.join(need)} 열이 없습니다" if need else
-                         "읽음" + (f", 금액 단위 {unit}(설정 {want})" if unit else ""))
+                         "읽음" + (f"(반영 불가: {'; '.join(blocked)})" if blocked else "")
+                         + (f", 금액 단위 {unit}(설정 {want})" if unit else ""))
     else:                                     # t41: 반영(sync_41)이 쓰는 열
         head = [norm(c.text) for c in t.cells() if c.row == 0]
         out["ok"] = "합계" in head
@@ -112,17 +115,23 @@ def title_text(doc) -> str:
 
 
 def score_form(doc, form: dict, title: str | None = None) -> dict:
+    from draft import is_blank_form
     attach(doc, form)
-    tables = [_probe_table(doc, k, form) for k, _ in TABLES]
+    blank = is_blank_form(doc)
+    tables = [_probe_table(doc, k, form, blank) for k, _ in TABLES]
     score = sum(t["found"] + t["ok"] for t in tables)
     key = re.sub(r"\d{4}", "", norm(form.get("name", "")))      # "정부일반형 2026" -> "정부일반형"
-    on_cover = bool(key) and key in (title if title is not None else title_text(doc))
+    title = title if title is not None else title_text(doc)
+    # 표지에 사업 이름이 있거나, 설정의 cover 낱말 가운데 하나가 있다(2027 업종특화·지역성장 양식은 표지에 "정부일반형"이 없다)
+    cover_hits = sum(1 for w in form.get("cover") or [] if norm(w) and norm(w) in title)
+    on_cover = (bool(key) and key in title) or cover_hits > 0
     score += TITLE_SCORE if on_cover else 0
     for t in tables:
         if t.get("unit"):
             score += 1 if t["unit"] == t["unit_setting"] else -1
     plan_score, plan_text = _plan_columns(doc, form)
-    return {"name": form.get("name", ""), "score": score + plan_score, "tables": tables, "plan": plan_text, "cover": on_cover}
+    return {"name": form.get("name", ""), "score": score + plan_score, "tables": tables, "plan": plan_text, "cover": on_cover,
+            "cover_hits": cover_hits, "absent": list(form.get("absent") or [])}
 
 
 def heading_candidates(doc, key: str, limit: int = 3) -> list[str]:
@@ -151,7 +160,9 @@ def probe(doc_or_path, project_dir=None) -> dict:
         forms = {name: score_form(doc, preset_form(name), title) for name in ["", *preset_names()]}
     finally:
         doc._find_cache = None
-    best = max(forms, key=lambda n: (forms[n]["score"], n == current, n == ""))
+    # 동점이면 표지 제목이 맞는 양식을 고른다(2026-11-24: 충남 소기업형 공고 양식에서 경기도형과 동점이라 이름 순서로 경기도형을 추천했다).
+    # 그래도 같으면 표지 낱말(cover)이 더 많이 맞는 설정(2027 정부일반형(지역전략) 양식: 정부일반형 2026 과 2027 이 같은 점수)
+    best = max(forms, key=lambda n: (forms[n]["score"], forms[n]["cover"], forms[n]["cover_hits"], n == current, n == ""))
     attach(doc, load_form(project_dir))
     missing = {k: heading_candidates(doc, k) for k, _ in TABLES
                if not next(t for t in forms[best]["tables"] if t["key"] == k)["found"]}
@@ -162,10 +173,11 @@ def summary(result: dict) -> dict:
     """화면 한 줄: 지금 설정의 이름과 읽은 표 수, 반영할 수 없는 표, 더 맞는 설정이 있으면 추천."""
     cur = result["forms"][result["current"]] if result["current"] in result["forms"] else result["forms"][""]
     tabs = cur["tables"]
-    read = sum(t["ok"] for t in tabs)
     label = dict(TABLES)
     t22 = next(t for t in tabs if t["key"] == "t22")
-    text = f"양식: {cur['name']} · 설비 표 {len(tabs)}개 중 {read}개 읽음"
+    have = [t for t in tabs if t["key"] not in (cur.get("absent") or [])]      # 이 양식에 원래 없는 표(absent)는 세지 않는다
+    read = sum(t["ok"] for t in have)
+    text = f"양식: {cur['name']} · 설비 표 {len(have)}개 중 {read}개 읽음"
     if t22["found"] and not t22["writable"]:     # 2.2 를 읽지 못하는 양식(table_layout.unsupported): 표를 반영하지 않는다
         text += " · 2.2 표를 읽지 못해 표를 반영하지 않습니다"
     else:
@@ -180,6 +192,23 @@ def summary(result: dict) -> dict:
                   + (f'고객사 폴더의 form.json 에 {{"base": "{base}"}}를 넣으십시오.' if base else "form.json 의 base 를 지우십시오."))
     details = [f"{label[t['key']]}: {t['detail']}" + (f" (제목: {t['heading']})" if t["heading"] else "") for t in tabs]
     return {"text": text, "advice": advice, "details": details}
+
+
+def auto_base(doc: HwpxDoc, project_dir) -> tuple[dict, str]:
+    """고객사 폴더에 양식 설정(form.json)이 없으면, 판별에서 기본 설정보다 점수가 높은 설정을 form.json 에 적는다.
+    (판별 결과, 적은 설정의 화면 이름 또는 "")를 돌려준다. 적었으면 문서에 붙은 설정은 이전 것이므로 문서를 다시 열어야 한다.
+
+    2026-11-25 사용자 요청: 공고 양식만 올려 작업하면 기본 설정(제조AI특화)으로 4.1·4.3·2.7.3 을 찾지 못해 초안이 되지 않았다
+    (충남 소기업형 양식). 판별은 더 맞는 설정을 알려 주기만 했고 form.json 은 손으로 넣어야 해서, 화면만 쓰는 사용자는 바꿀 수 없었다.
+    form.json 이 이미 있으면(사용자나 이전 판별이 정한 것) 바꾸지 않는다."""
+    result = probe(doc, project_dir)
+    if project_dir is None or (Path(project_dir) / "form.json").exists():
+        return result, ""
+    best = result["best"]
+    if not best or result["forms"][best]["score"] <= result["forms"][""]["score"]:
+        return result, ""
+    write_base(project_dir, best)
+    return result, result["forms"][best]["name"]
 
 
 def write_base(project_dir, base: str) -> Path:

@@ -4,6 +4,7 @@
 시험용 라이브러리를 임시 폴더에 만든다(NAS 에 접속하지 않는다).
 """
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -107,6 +108,34 @@ class TestLibrary(unittest.TestCase):
                 os.environ.pop("BPA_ICON_DECK", None)
             else:
                 os.environ["BPA_ICON_DECK"] = old
+
+    def test_fill_pictures_only_for_missing_and_same_name(self):
+        """양식 초안의 그림 자동 채우기(2026-11-24): 그림 없는 설비에 이름이 같은 첫 그림만 넣는다."""
+        from library import fill_pictures
+        pdir = Path(self._tmp.name) / "고객사"
+        pdir.mkdir()
+        _png(pdir / "images" / "own.png", "#101010")
+        Project("c", "b", ["가"], [Equipment("col", "데이터수집장치", qty_new={"가": 1}),             # 띄어쓰기만 다른 이름
+                                   Equipment("temp", "온도 수집장치", qty_new={"가": 1}),              # 일부만 같은 이름
+                                   Equipment("hub", "허브", qty_existing={"가": 1}, image="images/own.png"),  # 그림이 이미 있다
+                                   Equipment("gone", "모바일", qty_existing={"가": 1}, image="images/없음.png")]).save(pdir / "project.json")
+        (pdir / "collection.json").write_text(json.dumps({"office": ["PC", "관제 화면"], "groups": [
+            {"id": "g1", "collector": "col", "kind": "new", "targets": ["침지조"], "plc": True}]}, ensure_ascii=False), encoding="utf-8")
+        filled, left = fill_pictures(pdir, self.root)
+        self.assertEqual(filled, [("데이터수집장치", "데이터 수집장치/1.png"), ("모바일", "모바일1.png"),   # 파일이 없는 그림도 채운다
+                                  ("PC", "PC(1).png"), ("PLC", "PLC.png")])     # 수집 구성의 자유 글자 장치(사무실 기기, PLC)
+        pics = json.loads((pdir / "collection.json").read_text(encoding="utf-8"))["pictures"]
+        self.assertEqual(sorted(pics), ["PC", "PLC"])                           # 같은 이름이 없는 "침지조", "관제 화면"은 그대로
+        self.assertTrue(all((pdir / v).is_file() for v in pics.values()))
+        self.assertEqual(left, ["온도 수집장치"])                                 # 일부만 같은 그림은 넣지 않는다
+        prj = Project.load(pdir / "project.json")
+        self.assertEqual([e.image for e in prj.equipment], ["images/col.png", "", "images/own.png", "images/gone.png"])
+        self.assertTrue((pdir / "images" / "col.png").is_file())
+        self.assertEqual(len(list((pdir / "backup").iterdir())), 1)             # 사본은 한 번만 남긴다
+        self.assertEqual(fill_pictures(pdir, self.root), ([], ["온도 수집장치"]))   # 다시 해도 바뀌지 않는다
+        self.assertEqual(len(list((pdir / "backup").iterdir())), 1)
+        with self.assertRaises(LibraryError):
+            fill_pictures(pdir, self.root / "없음")                              # 채울 설비가 있는데 라이브러리가 없다
 
     def test_server_lists_and_copies_into_project(self):
         from layout_server import App

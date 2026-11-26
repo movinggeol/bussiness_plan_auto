@@ -128,6 +128,8 @@ def render_hw(prj: Project, col: dict, color: str | None = None, width: int = 24
 
 
 STRETCH_MAX = 3.0
+NATURAL_W = 2400              # HW 구성도·표준연계가 쓰는 좌표 단위의 본문 너비(hw_diagram.W)
+NARROW_BOOST = 1.3            # 본문보다 좁게 그린 그림(표준연계 한 열)을 문서에서 키우는 배율(양식 예시 56mm, 그대로면 62mm)
 
 
 def render_hw_fit(prj: Project, col: dict, ratio: float | None, color: str | None = None) -> Image.Image:
@@ -135,9 +137,17 @@ def render_hw_fit(prj: Project, col: dict, ratio: float | None, color: str | Non
 
     틀이 내용보다 세로로 길면 세로 간격과 대상 설비 상자를 늘려(stretch, 최대 STRETCH_MAX 배) 위아래 빈 공간을 줄인다.
     높이는 stretch 에 거의 비례해 늘므로, 1배와 2배로 그려 본 높이 차이로 필요한 배율을 정한다.
+    HW 구성도 작업판에서 상자를 옮겼으면(hw_layout.json) 늘리지 않고 작업판과 같은 그림을 그린다. 옮긴 거리는 늘리지 않은
+    배치에서 잰 값이라, 늘린 배치에 더하면 작업판과 모양이 달라진다(2026-11-25 풀잎라인: TCP-IP 선이 아래 줄 청소기 틀을
+    가로질렀다. 사용자가 작업한 HW 구성도가 반영되지 않은 것처럼 보였다). 남는 틀은 흰색으로 채운다(layout.fit_into).
     """
+    from hw_diagram import load_offsets
     base = render_hw(prj, col, color)
-    if not ratio or base.height / base.width >= ratio:
+    if not ratio or base.height / base.width >= ratio or load_offsets(prj.base_dir):
+        return base
+    if ratio * base.width - base.height < 3:
+        # 틀이 한두 화소만 더 길다: 양식 초안에서 그린 그림을 쪽 크기로 줄이며 생긴 반올림이다. 늘려 그리면 내용이 같은 그림도
+        # 화소가 달라져, 초안 뒤 처음 하는 반영에서 "다시 그린 그림"으로 기록됐다(2026-11-25)
         return base
     grow = render_hw(prj, col, color, stretch=2.0).height - base.height
     if grow <= 0:
@@ -147,7 +157,8 @@ def render_hw_fit(prj: Project, col: dict, ratio: float | None, color: str | Non
 
 
 # ---------- 문서의 그림 교체 ----------
-def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0, hit=None, grow: bool = False) -> str:
+def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0, hit=None, grow: bool = False,
+                     natural_w: int | None = None) -> str:
     """표시(tag)가 있는 그림, 없으면 heading 절의 자동 생성 표시가 없는 첫 그림을 바꾼다. 기존 그림의 픽셀 크기(비율)를 유지한다.
 
     make(size): 기존 그림의 (너비, 높이)를 받아 새 그림을 돌려준다(틀 비율에 맞춰 그릴 수 있게).
@@ -168,7 +179,9 @@ def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0
     new.save(buf, format=fmt)
     doc.replace_bin(href, buf.getvalue())
     set_picture_tag(pic, tag, note)
-    if grow and doc.grow_picture(pic, new.size) is not None:
+    # natural_w: 본문 너비에 해당하는 그림 화소 너비. 그보다 좁게 그린 그림(표준연계 한 열 880)은 그 비율의 NARROW_BOOST 배까지만 키운다
+    ratio = min(1.0, NARROW_BOOST * new.width / natural_w) if natural_w else 1.0
+    if grow and doc.grow_picture(pic, new.size, width_ratio=ratio) is not None:
         size = new.size
     return f"{ref} {href} {size[0]}x{size[1]}, 찾은 방법: {how}"
 
@@ -204,12 +217,13 @@ def render_collect(prj: Project, col: dict, layout: dict, project_dir, color: st
 
 def apply_collect(doc, prj: Project, col: dict, layout: dict, project_dir, color: str | None = None,
                   heading: str | None = None, hit=None, drawing_id: str | None = None, skip=(), grow: bool = False) -> str:
-    """양식 초안의 데이터 집계 포인트 그림을 그려 바꾼다(작성된 사업계획서에는 쓰지 않는다). 기존 그림 틀 비율을 지킨다.
+    """데이터 집계 포인트 그림을 그려 바꾼다. grow(양식 초안)면 그린 그대로 넣고 틀을 키우고, 아니면 기존 그림 틀 비율을 지킨다.
+    작성된 사업계획서에도 쓴다(2026-11-25 사용자 요청, 전에는 양식 초안에서만 그렸다).
     drawing_id: 그 도면에서 화면으로 옮긴 위치(collect_layout.json)를 쓴다. skip: 다른 도면에 놓인 그룹(그리지 않는다)."""
     from form_config import heading as form_heading
     return _replace_picture(doc, COLLECT_TAG, heading or form_heading(doc, "collect"),
                             lambda size: render_collect(prj, col, layout, project_dir, color, None, drawing_id, skip),
-                            "배치와 수집 구성으로 자동 생성한 데이터 집계 포인트입니다(양식 초안). 이 줄을 지우지 마십시오.", hit=hit,
+                            "배치와 수집 구성으로 자동 생성한 데이터 집계 포인트입니다. 이 줄을 지우지 마십시오.", hit=hit,
                             grow=grow)
 
 
@@ -225,8 +239,10 @@ def render_standard(prj: Project, col: dict, color: str | None = None):
 
 def apply_standard(doc, prj: Project, col: dict, color: str | None = None, heading: str | None = None, hit=None,
                    grow: bool = False) -> str:
-    """양식 초안의 2.8 표준연계 그림을 그려 바꾼다(작성된 사업계획서에는 쓰지 않는다, 데이터 집계 포인트와 같은 기준)."""
+    """2.8 표준연계 그림을 그려 바꾼다. grow(양식 초안)면 그린 그대로 넣고 틀을 키우고, 아니면 기존 그림 틀 비율을 지킨다.
+    작성된 사업계획서에도 쓴다(2026-11-25 사용자 요청, 데이터 집계 포인트와 같은 기준)."""
     from form_config import heading as form_heading
     return _replace_picture(doc, STANDARD_TAG, heading or form_heading(doc, "standard"),
                             lambda size: render_standard(prj, col, color),
-                            "수집 구성으로 자동 생성한 표준연계 그림입니다(양식 초안). 이 줄을 지우지 마십시오.", hit=hit, grow=grow)
+                            "수집 구성으로 자동 생성한 표준연계 그림입니다. 이 줄을 지우지 마십시오.", hit=hit, grow=grow,
+                            natural_w=NATURAL_W)

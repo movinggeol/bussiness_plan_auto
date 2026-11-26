@@ -190,6 +190,31 @@ class TestCardSizeAndStyle(unittest.TestCase):
         self.assertEqual(im.getpixel((250 + 8, 40)), purple)                  # 카드 미포함 설비는 카드 방식에서도 숫자원만
         self.assertEqual(im.getpixel((250 + 18, 40 + 18)), (192, 192, 192))   # 그 자리에 카드는 없다
 
+    def test_photo_style_draws_card_at_install_position_without_leader(self):
+        """번호+사진(photo, 2026-11-24 사용자 요청): 모든 설비를 설치 자리(x, y)에 카드로 그리고 지시선·위치점은 없다.
+        이전 지시선 방식에서 남은 카드 위치(cx, cy)는 쓰지 않는다."""
+        from layout import content_boxes
+        purple = tuple(int(NEW_COLORS["보라"][i:i + 2], 16) for i in (1, 3, 5))
+        with tempfile.TemporaryDirectory() as tmp:
+            Image.new("RGB", (300, 200), "#C0C0C0").save(Path(tmp) / "drawing.png")
+            Image.new("RGB", (40, 40), "#00B050").save(Path(tmp) / "eq.png")
+            prj = _project()
+            for e in prj.equipment:
+                e.image = str(Path(tmp) / "eq.png")
+            lay = {"drawing": "drawing.png", "zones": [], "style": "photo", "elements": [],
+                   "items": [{"eq": "col", "kind": "new", "x": 200, "y": 150, "cx": 20, "cy": 180},
+                             {"eq": "mon", "kind": "new", "x": 80, "y": 60}]}
+            im = render_layout(prj, lay, tmp, scale=1)
+        self.assertEqual(validate_layout(lay, prj), [])
+        self.assertEqual(im.getpixel((200 + 3, 150 + 3)), (0, 176, 80))      # 설치 자리에 카드(설비 그림)
+        self.assertEqual(im.getpixel((80 + 3, 60 + 3)), (0, 176, 80))        # 카드 미포함 표시가 없어도 카드로 그린다
+        self.assertEqual(im.getpixel((20, 180)), (192, 192, 192))            # 남은 카드 위치(cx, cy)에는 아무것도 없다
+        line = [im.getpixel((x, 95)) for x in range(90, 180)]
+        self.assertEqual(line.count(purple), 0)                              # 지시선이 없다
+        boxes = content_boxes(prj, lay, 300)
+        self.assertEqual(len(boxes), 2)                                      # 카드 둘(지시선·위치점 상자 없음)
+        self.assertTrue(all(abs((b[0] + b[2]) / 2 - 200) < 3 or abs((b[0] + b[2]) / 2 - 80) < 3 for b in boxes))
+
     def test_leader_shape_dash_or_solid(self):
         """지시선 모양(2026-11-20 사용자 요청): 정하지 않았으면 점선, solid 이면 끊김 없는 직선. 모르는 값은 거부하거나 지운다."""
         from layout import leader_of

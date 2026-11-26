@@ -134,7 +134,8 @@ def create_company(root: Path, data: dict) -> str:
 
 
 def update_company(pdir: Path, data: dict) -> None:
-    """업체명·사업명·공정을 고친다. 설비 수량에 쓰이고 있는 공정은 뺄 수 없다(이전 판의 공정 구역은 따지지 않는다)."""
+    """업체명·사업명·공정을 고친다. 설비 수량에 쓰이고 있는 공정은 뺄 수 없다(이전 판의 공정 구역은 따지지 않는다).
+    설치 위치를 정한 고객사(2026-11-25)는 수량의 키가 설치 위치라 공정을 자유롭게 고친다."""
     from master_edit import save_master
     prj = Project.load(pdir / "project.json")
     name = _name(data.get("name", prj.company), "고객사명")
@@ -144,7 +145,7 @@ def update_company(pdir: Path, data: dict) -> None:
     used = set()
     for e in prj.equipment:
         used |= {k for k, v in {**e.qty_new, **e.qty_existing}.items() if v}
-    busy = [p for p in removed if p in used]
+    busy = [p for p in removed if p in used] if prj.locations is None else []
     if busy:
         raise WorkspaceError("설비 수량에 쓰이고 있어 뺄 수 없는 공정: " + ", ".join(busy))
     prj.company, prj.business, prj.processes = name, business, processes

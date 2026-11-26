@@ -163,9 +163,11 @@ def _item_box(layout: dict, it: dict, card: float) -> tuple:
     """설비가 설치된 곳의 상자(도면 좌표): 번호 점, 카드 방식이면 설치 지점(색 사각형).
 
     카드 자리는 보기 좋게 옮겨 둔 것이어서 실제 위치가 아니다. 그래서 카드 방식에서도 설치 지점을 감싼다."""
-    from layout import CARD, DOT_R, has_card, point_of
+    from layout import CARD, DOT_R, has_card, point_of, style_of
     u = card / CARD
     x, y = point_of(it)
+    if style_of(layout) == "photo":                  # 번호+사진: 설치 자리의 카드를 감싼다(지시선 없음)
+        return (x - card / 2, y - card / 2, x + card / 2, y + card / 2)
     r = (8 if has_card(layout, it) else DOT_R + 1) * u
     return (x - r, y - r, x + r, y + r)
 
@@ -381,7 +383,7 @@ def _geo(w, h, band, f, bounds, view, areas, uppers, notes, handles, lines, labe
 
 
 # ---------- 그리기 ----------
-def draw_collect(prj: Project, col: dict, geo: dict, project_dir, color: str | None = None) -> Image.Image:
+def draw_collect(prj: Project, col: dict, geo: dict, project_dir, color: str | None = None, draw_items: bool = True) -> Image.Image:
     """layout_collect 의 좌표로 그린다(흰 바탕 RGB, 너비 W). 집계 영역은 도면 위·설비 표시 아래에 반투명으로 깐다."""
     from layout import render_layout
 
@@ -402,7 +404,7 @@ def draw_collect(prj: Project, col: dict, geo: dict, project_dir, color: str | N
             d.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=fill, outline=line, width=max(2, round(3 * k)))
         im.alpha_composite(layer)
 
-    base = render_layout(prj, geo["view"], project_dir, scale=s, color=color, underlay=under)
+    base = render_layout(prj, geo["view"], project_dir, scale=s, color=color, underlay=under, draw_items=draw_items)
     base = base.resize((W, geo["h"] - band), Image.LANCZOS)
     im = Image.new("RGBA", (W, geo["h"]), (255, 255, 255, 255))
     im.paste(base, (0, band))
@@ -411,11 +413,13 @@ def draw_collect(prj: Project, col: dict, geo: dict, project_dir, color: str | N
 
 
 def render(prj: Project, col: dict, layout: dict, project_dir, color: str | None = None, offsets: dict | None = None,
-           drawing_id: str | None = None, skip=()) -> Image.Image:
-    """데이터 집계 포인트 그림. offsets 가 없으면 고객사 폴더의 collect_layout.json 에서 drawing_id 도면의 값을 쓴다."""
+           drawing_id: str | None = None, skip=(), draw_items: bool = True) -> Image.Image:
+    """데이터 집계 포인트 그림. offsets 가 없으면 고객사 폴더의 collect_layout.json 에서 drawing_id 도면의 값을 쓴다.
+    draw_items 가 거짓이면 설비 표시를 빼고 그린다(화면 작업판: 설비는 화면이 그린다)."""
     if offsets is None:
         offsets = load_offsets(project_dir, drawing_id)
-    return draw_collect(prj, col, layout_collect(prj, col, layout, project_dir, offsets, color, skip), project_dir, color)
+    return draw_collect(prj, col, layout_collect(prj, col, layout, project_dir, offsets, color, skip), project_dir, color,
+                        draw_items)
 
 
 def geometry_for_screen(prj: Project, col: dict, layout: dict, project_dir, drawing_id: str | None, skip=()) -> dict:

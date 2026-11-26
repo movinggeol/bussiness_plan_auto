@@ -74,12 +74,15 @@ def _find(prj: Project, eq_id: str, any_cost: bool = False) -> Equipment:
     return e
 
 
-def _qty(raw, processes: list[str], label: str) -> dict[str, int]:
-    """공정별 수량 입력을 확인한다. 0 인 공정은 빼고 돌려준다."""
+NO_PROCESS = "-"            # 공정에 속하지 않는 수량(사무실 PC·모바일 등, 2026-11-24 사용자 요청). N/W 항목의 수량 키와 같다
+
+
+def _qty(raw, processes: list[str], label: str, what: str = "공정") -> dict[str, int]:
+    """열(설치 위치 또는 공정)별 수량 입력을 확인한다. 0 인 열은 빼고 돌려준다. 공정 없음(NO_PROCESS)도 받는다."""
     out: dict[str, int] = {}
     for proc, n in (raw or {}).items():
-        if proc not in processes:
-            raise MasterError(f"{label} 수량: 없는 공정입니다: {proc}")
+        if proc not in processes and proc != NO_PROCESS:
+            raise MasterError(f"{label} 수량: 없는 {what}입니다: {proc}")
         try:
             n = int(n)
         except (TypeError, ValueError):
@@ -122,10 +125,11 @@ def _apply(prj: Project, e: Equipment, data: dict, is_new: bool) -> None:
         e.model = str(data.get("model", e.model)).strip()
         e.spec = str(data.get("spec", e.spec)).replace("\r\n", "\n").strip()
         e.maker = str(data.get("maker", e.maker)).strip()
+    what = "공정" if prj.locations is None else "설치 위치"
     if "qty_new" in data:
-        e.qty_new = _qty(data["qty_new"], prj.processes, "신규")
+        e.qty_new = _qty(data["qty_new"], prj.columns, "신규", what)
     if "qty_existing" in data:
-        e.qty_existing = _qty(data["qty_existing"], prj.processes, "기존")
+        e.qty_existing = _qty(data["qty_existing"], prj.columns, "기존", what)
 
 
 def backup_master(pdir: Path, reason: str) -> Path | None:
@@ -246,9 +250,55 @@ def save_master(pdir: Path, prj: Project, reason: str | None = None, edit=None) 
             ov[key] = value
         else:
             ov.pop(key, None)
+    if prj.locations is None:                  # 설치 위치(2026-11-25): 정한 고객사만 적는다(빈 목록도 정한 것이다)
+        ov.pop("locations", None)
+    else:
+        ov["locations"] = list(prj.locations)
     if edit:
         edit(ov)
     atomic_write(ov_path, json.dumps(ov, ensure_ascii=False, indent=2))
+
+
+LOCATION_MAX = 30          # 설치 위치 이름 글자 수
+
+
+def set_locations(pdir: Path, names, renamed=None) -> Project:
+    """설치 위치(2.2 설치 수량 열) 목록을 정한다(2026-11-25 사용자 결정, docs/location_table.md).
+
+    names: 새 목록(순서가 2.2 열 순서). renamed: {이전 이름: 새 이름}. 이름을 바꾼 위치는 설비 수량의 키도 옮긴다.
+    공정 목록을 쓰던 고객사는 처음 정할 때 그 이름들이 이전 이름이다. 수량이 있는 위치를 목록에서 빼면 받지 않는다.
+    """
+    prj = _load(pdir)
+    if not isinstance(names, list):
+        raise MasterError("설치 위치 목록이 올바르지 않습니다.")
+    clean: list[str] = []
+    for raw in names:
+        name = " ".join(str(raw).split())
+        if not name:
+            raise MasterError("설치 위치 이름을 입력하십시오.")
+        if name == NO_PROCESS or "," in name or len(name) > LOCATION_MAX:
+            raise MasterError(f"설치 위치 이름은 쉼표 없이 {LOCATION_MAX}자 이내로 적으십시오: {name}")
+        if norm(name) in {norm(x) for x in clean}:
+            raise MasterError(f"같은 설치 위치가 두 번 있습니다(띄어쓰기는 구분하지 않습니다): {name}")
+        clean.append(name)
+    moves = {str(o): " ".join(str(n).split()) for o, n in (renamed or {}).items() if str(o) != " ".join(str(n).split())}
+    for old, new in moves.items():
+        if old not in prj.columns:
+            raise MasterError(f"없는 설치 위치입니다: {old}")
+        if new not in clean:
+            raise MasterError(f"바꾼 이름이 목록에 없습니다: {new}")
+    for e in prj.equipment:
+        for qty in (e.qty_new, e.qty_existing):
+            taken = {old: qty.pop(old) for old in moves if old in qty}      # 먼저 모두 빼고 넣는다(두 이름을 맞바꿔도 섞이지 않는다)
+            for old, n in taken.items():
+                qty[moves[old]] = qty.get(moves[old], 0) + n
+    lost = sorted({k for e in prj.hw_items for q in (e.qty_new, e.qty_existing) for k, n in q.items()
+                   if n and k != NO_PROCESS and k not in clean})
+    if lost:
+        raise MasterError("수량이 있는 설치 위치는 뺄 수 없습니다. 먼저 수량을 옮기십시오: " + ", ".join(lost))
+    prj.locations = clean
+    save_master(pdir, prj, "설치 위치")
+    return prj
 
 
 def add_equipment(pdir: Path, data: dict) -> Equipment:
@@ -288,27 +338,75 @@ def delete_equipment(pdir: Path, eq_id: str) -> int:
     prj = _load(pdir)
     e = _find(prj, eq_id)
     prj.equipment.remove(e)
+    changes, placed, edit = _removal(pdir, [e])
+    save_master(pdir, prj, "설비 삭제", edit)        # 사본에는 지우기 전의 배치가 들어간다
+    _drop_placements(pdir, changes)
+    return placed[e.id]
+
+
+def placed_counts(pdir: Path) -> dict[str, int]:
+    """설비 식별자 -> 모든 도면에 놓인 수."""
     from workspace import list_drawings
-    changes = []                                     # (배치 파일, 남길 표시) — 지울 것이 있는 도면만
+    out: dict[str, int] = {}
+    for meta in list_drawings(pdir):
+        for it in load_layout(pdir, meta["layout"]).get("items", []):
+            out[it["eq"]] = out.get(it["eq"], 0) + 1
+    return out
+
+
+def _removal(pdir: Path, removed: list[Equipment]):
+    """설비를 지울 때 함께 할 일: (지울 표시가 있는 도면 [(배치 파일, 배치, 남길 표시)], {식별자: 지운 표시 수},
+    overrides.json 고치기 함수). 견적서 설비는 removed 에, 지운 값은 removed_detail 에 적어 되살릴 수 있게 한다."""
+    from workspace import list_drawings
+    ids = {e.id for e in removed}
+    changes, placed = [], {e.id: 0 for e in removed}
     for meta in list_drawings(pdir):
         lay = load_layout(pdir, meta["layout"])
-        kept = [it for it in lay.get("items", []) if it["eq"] != eq_id]
+        kept = [it for it in lay.get("items", []) if it["eq"] not in ids]
+        for it in lay.get("items", []):
+            if it["eq"] in ids:
+                placed[it["eq"]] += 1
         if len(kept) != len(lay.get("items", [])):
             changes.append((meta["layout"], lay, kept))
-    dropped = sum(len(lay["items"]) - len(kept) for _, lay, kept in changes)
     stamp = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
 
     def edit(ov: dict) -> None:
-        if not is_manual(e):
-            ov["removed"] = sorted(set(ov.get("removed", [])) | {e.quote_label})   # 견적서의 명칭으로 적는다
-        ov.setdefault("removed_detail", []).append(
-            {"trash_id": f"{e.id}@{stamp}", "deleted_at": stamp, "placed": dropped, "equipment": asdict(e)})
+        for e in removed:
+            if not is_manual(e):
+                ov["removed"] = sorted(set(ov.get("removed", [])) | {e.quote_label})   # 견적서의 명칭으로 적는다
+            ov.setdefault("removed_detail", []).append(
+                {"trash_id": f"{e.id}@{stamp}", "deleted_at": stamp, "placed": placed[e.id], "equipment": asdict(e)})
+    return changes, placed, edit
 
-    save_master(pdir, prj, "설비 삭제", edit)        # 사본에는 지우기 전의 배치가 들어간다
+
+def _drop_placements(pdir: Path, changes) -> None:
     for file, lay, kept in changes:
         lay["items"] = kept
         save_layout(pdir, lay, file)
-    return dropped
+
+
+def apply_edits(pdir: Path, edits: dict[str, dict], adds: list[dict], deletes: list[str], reason: str) -> dict:
+    """여러 설비를 한 번에 고치고 사본 하나를 남긴다(사업계획서 값 가져오기, docs/doc_import.md 5장).
+
+    edits: {설비 식별자: 설비 정보 창과 같은 입력(_apply)}, adds: 추가할 설비 입력 목록, deletes: 지울 설비 식별자.
+    하나라도 받을 수 없으면 아무것도 저장하지 않고 MasterError. 돌려주는 값: {"added": [식별자], "placed_removed": 지운 표시 수}"""
+    prj = _load(pdir)
+    gone = [_find(prj, eq_id) for eq_id in deletes]
+    for e in gone:                                   # 먼저 지운다(지운 설비의 명칭을 다른 설비가 받을 수 있게)
+        prj.equipment.remove(e)
+    for eq_id, data in edits.items():
+        _apply(prj, _find(prj, eq_id), data, is_new=False)
+    added = []
+    for data in adds:
+        e = Equipment(id=_next_id(prj), name="", source=MANUAL_SOURCE)
+        _apply(prj, e, data, is_new=True)
+        at = max((i for i, x in enumerate(prj.equipment) if x.cost_type == "HW"), default=-1) + 1
+        prj.equipment.insert(at, e)
+        added.append(e.id)
+    changes, placed, edit = _removal(pdir, gone) if gone else ([], {}, None)
+    save_master(pdir, prj, reason, edit)
+    _drop_placements(pdir, changes)
+    return {"added": added, "placed_removed": sum(placed.values())}
 
 
 def list_removed(pdir: Path) -> list[dict]:

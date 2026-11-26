@@ -35,6 +35,53 @@ def norm(s: str | None) -> str:
 
 
 _NUMBERED = re.compile(r"^\s*\d+\.\d+(\.\d+)*\.?\s+\S")      # 번호 제목: "2.4 …", "2.7.1 …"
+_TOP_NUMBERED = re.compile(r"^\s*\d+\.\s+\S")                 # 장 제목: "5. 추진조직 및 업무분장"
+TOP_HEADING_MAX = 40          # 장 제목으로 볼 문단의 최대 글자 수(번호로 시작하는 긴 문장은 제목이 아니다)
+_TOC_LINE = re.compile(r"^\s*\d+(\.\d+)*\.?\s+\S.*\D\s*\d{1,3}\s*$")   # 차례 줄: 번호 제목 뒤에 쪽 번호("2.3. 시설·장비 구축·도입계획 00")
+TOC_RUN = 4                   # 차례 줄이 이만큼 이어지면 차례(목차)로 본다
+BULLETS = "□■○●◦❍▢◇◆▶▷"      # 제목 앞의 글머리표(양식의 소제목)
+BULLET_RANK = {**dict.fromkeys("□■▢◇◆", 1), **dict.fromkeys("○●◦❍", 2), **dict.fromkeys("▶▷", 3)}   # 작을수록 큰 제목
+PRINT_DPI = 300               # 문서에 넣는 그림 파일에 적는 해상도 정보(print_ready)
+
+
+def print_ready(payload: bytes, dpi: int = PRINT_DPI) -> bytes:
+    """그림 파일(PNG, BMP, JPEG)에 해상도 정보(dpi)를 적어 돌려준다. 화소는 그대로이고 형식을 모르면 그대로 돌려준다.
+
+    한글의 PDF 저장은 그림을 "문서에 놓인 크기 × 그림 파일에 적힌 해상도"의 화소로 다시 만든다(원래 화소보다 늘리지는 않는다).
+    해상도 정보가 없는 PNG·BMP 는 96dpi(JPEG 는 72dpi)로 보아, 도구가 2000px 로 그린 HW 구성도가 PDF 에서 563px 로 줄어
+    그림 안 글자를 읽을 수 없었다(2026-11-25 2027 양식 PDF 확인: 양식 원본 그림은 144dpi 가 적혀 있어 줄지 않았다).
+    300dpi 로 적으면 놓인 크기에서 300dpi 까지 원래 화소가 남는다. 문서에서의 그림 크기는 XML(hp:sz 등)이 정하므로 바뀌지 않는다.
+    """
+    import struct
+    import zlib
+    ppm = round(dpi / 0.0254)                       # 1m 당 화소 수
+    try:
+        if payload[:8] == b"\x89PNG\r\n\x1a\n":    # PNG: IHDR 바로 뒤에 pHYs 를 넣는다(이미 있으면 바꾼다)
+            out, pos, done = [payload[:8]], 8, False
+            while pos + 8 <= len(payload):
+                size = struct.unpack(">I", payload[pos:pos + 4])[0]
+                kind, chunk = payload[pos + 4:pos + 8], payload[pos:pos + 12 + size]
+                pos += 12 + size
+                if kind == b"pHYs":
+                    continue
+                out.append(chunk)
+                if kind == b"IHDR" and not done:
+                    data = struct.pack(">IIB", ppm, ppm, 1)
+                    out.append(struct.pack(">I", len(data)) + b"pHYs" + data + struct.pack(">I", zlib.crc32(b"pHYs" + data) & 0xFFFFFFFF))
+                    done = True
+            return b"".join(out) if done else payload
+        if payload[:2] == b"BM" and len(payload) > 46 and struct.unpack("<I", payload[14:18])[0] >= 40:   # BMP: 정보 머리의 가로·세로 해상도
+            return payload[:38] + struct.pack("<ii", ppm, ppm) + payload[46:]
+        if payload[:4] == b"\xff\xd8\xff\xe0" and payload[6:11] == b"JFIF\x00":                         # JPEG(JFIF): 밀도 단위와 값
+            return payload[:13] + struct.pack(">BHH", 1, dpi, dpi) + payload[18:]
+    except (struct.error, IndexError):
+        pass
+    return payload
+
+
+def is_section_break(text: str) -> bool:
+    """절이 바뀌는 제목 문단의 글자인가: "2.4 …" 같은 번호 제목이거나 짧은 장 제목("5. 추진조직 및 업무분장")."""
+    return bool(_NUMBERED.match(text) or (_TOP_NUMBERED.match(text) and len(text.strip()) <= TOP_HEADING_MAX))
 
 
 def para_text(p) -> str:
@@ -285,6 +332,19 @@ def set_picture_tag(pic, tag: str, note: str = "") -> None:
     if com is None:
         com = etree.SubElement(pic, HP + "shapeComment")
     com.text = tag + ("\n" + note if note else "")
+
+
+def add_bookmark(p, name: str) -> None:
+    """문단 p 의 끝(줄 배치 정보 앞)에 책갈피 name 을 넣는다. 화면에는 보이지 않는다.
+    한글 2024 에서 열어 .hwpx 로 저장해도, .hwp 를 거쳐 다시 .hwpx 로 바꿔도 남는 것을 확인했다(2026-11-25, docs/doc_import.md 3.1)."""
+    first = p.find(HP + "run")
+    run = etree.Element(HP + "run", charPrIDRef=first.get("charPrIDRef", "0") if first is not None else "0")
+    etree.SubElement(etree.SubElement(run, HP + "ctrl"), HP + "bookmark", name=name)
+    ls = p.find(HP + "linesegarray")
+    if ls is not None:
+        ls.addprevious(run)
+    else:
+        p.append(run)
 
 
 def drop_lineseg(p) -> None:
@@ -757,6 +817,7 @@ class HwpxDoc:
         self.manifest = etree.fromstring(self.data["Contents/content.hpf"], parser)
         self._header = None          # Contents/header.xml(글자 모양 등). 필요할 때 읽는다
         self._plain: dict[str, str] = {}
+        self._toc: set | None = None  # 차례(목차) 문단. 필요할 때 찾는다(toc_paragraphs)
 
     # ---------- 읽기 ----------
     def iter_paragraphs(self):
@@ -765,8 +826,32 @@ class HwpxDoc:
             for p in self.sections[name].iter(HP + "p"):
                 yield name, p
 
+    def toc_paragraphs(self) -> set:
+        """차례(목차)의 줄로 보이는 문단들: 표 밖에서 '번호 제목 + 쪽 번호' 문단이 TOC_RUN 개 이상 이어진 묶음(빈 문단은 건너뛴다).
+
+        차례가 있는 양식(2027 자율형공장)은 차례의 "2.3. 시설·장비 구축·도입계획 00"이 본문 제목보다 먼저 나와, 제목을 찾으면
+        차례 줄이 잡히고 그 뒤 첫 표(엉뚱한 표)를 그 절의 표로 읽었다. 제목 검색(find_paragraph 의 표 밖 검색)은 이 문단을 건너뛴다."""
+        if self._toc is None:
+            toc, run = set(), []
+            for _, p in self.iter_paragraphs():
+                if next(p.iterancestors(HP + "tc"), None) is not None:
+                    continue
+                text = para_text(p)
+                if not text.strip():
+                    continue
+                if _TOC_LINE.match(text):
+                    run.append(p)
+                    continue
+                if len(run) >= TOC_RUN:
+                    toc.update(run)
+                run = []
+            if len(run) >= TOC_RUN:
+                toc.update(run)
+            self._toc = toc
+        return self._toc
+
     def find_paragraph(self, heading: str, outside_table: bool = True):
-        """heading 글자(띄어쓰기 무시)가 든 첫 문단. 기본값은 표 밖 문단만 본다(제목 검색용).
+        """heading 글자(띄어쓰기 무시)가 든 첫 문단. 기본값은 표 밖 문단만 본다(제목 검색용). 표 밖 검색은 차례 줄(toc_paragraphs)을 건너뛴다.
         _find_cache(dict)가 붙어 있으면 결과를 기억한다(양식 판별이 여러 설정으로 같은 제목을 거듭 찾을 때, 문서를 고치지 않는 동안만)."""
         cache = getattr(self, "_find_cache", None)
         if cache is not None:
@@ -779,15 +864,20 @@ class HwpxDoc:
                     self._find_cache = cache
             return cache[ck]
         key = norm(heading)
+        toc = self.toc_paragraphs() if outside_table else ()
         for name, p in self.iter_paragraphs():
             if outside_table and next(p.iterancestors(HP + "tc"), None) is not None:
                 continue
-            if key in norm(para_text(p)):
+            if key in norm(para_text(p)) and p not in toc:
                 return name, p
         return None, None
 
     def table_after(self, heading: str) -> Table | None:
-        """heading 글자가 든 제목 문단 다음에 처음 나오는 표. _find_cache 가 있으면 결과를 기억한다(find_paragraph 참고)."""
+        """heading 글자가 든 제목 문단 다음에 처음 나오는 표. 표보다 다음 절의 제목(is_section_break)이 먼저 나오면 그 절에는 표가 없는
+        것으로 본다(None). 전에는 절을 넘어 다음 표를 돌려줘, 표가 없는 절의 제목으로 찾으면 다른 절의 표를 읽고 고칠 수 있었다
+        (2026-11-25 조사: 충남 소기업형 양식의 '데이터 집계 포인트' 제목이 2.6 절의 AS-IS·TO-BE 표를 잡았다. 작성된 문서와 그 문서의
+        양식 설정 조합에서는 결과가 달라지지 않는 것을 확인했다, docs/form_setup.md).
+        _find_cache 가 있으면 결과를 기억한다(find_paragraph 참고)."""
         cache = getattr(self, "_find_cache", None)
         if cache is not None:
             ck = ("table_after", norm(heading))
@@ -799,14 +889,18 @@ class HwpxDoc:
                     self._find_cache = cache
             return cache[ck]
         name, p = self.find_paragraph(heading)
-        if p is None:
-            return None
+        return None if p is None else self.table_after_para(name, p)
+
+    def table_after_para(self, name: str, p) -> Table | None:
+        """구역 name 의 문단 p 다음에 처음 나오는 표. 표보다 다음 절의 제목이 먼저 나오면 None(table_after 참고)."""
         found = False
         for el in self.sections[name].iter(HP + "p", HP + "tbl"):
             if el is p:
                 found = True
             elif found and el.tag == HP + "tbl":
                 return Table(el)
+            elif found and next(el.iterancestors(HP + "tc"), None) is None and is_section_break(para_text(el)):
+                return None
         return None
 
     def pictures_after(self, heading: str, limit: int = 3):
@@ -830,18 +924,29 @@ class HwpxDoc:
     def pictures_in_section(self, heading: str):
         """heading 제목의 절에 든 그림(hp:pic, binaryItemIDRef, BinData 경로, 설명문). 다음 번호 제목(예: 2.4) 앞에서 멈춘다.
 
-        번호 제목은 표 밖 문단 가운데 "숫자.숫자 글자"로 시작하는 것이다.
+        번호 제목은 표 밖 문단 가운데 "숫자.숫자 글자"로 시작하는 것이다. 제목이 글머리표(□ 등)로 시작하면 같은 글머리표로
+        시작하는 다음 제목에서도 멈춘다(pictures_in_section_para).
         """
         name, p = self.find_paragraph(heading)
-        if p is None:
-            return []
+        return [] if p is None else self.pictures_in_section_para(name, p)
+
+    def pictures_in_section_para(self, name: str, p):
+        """구역 name 의 제목 문단 p 의 절에 든 그림(pictures_in_section 과 같은 값). 양식의 제목 후보를 문단으로 견줄 때 쓴다.
+
+        제목이 글머리표로 시작하는 양식(경기도형 "□ H/W구성도", 2027 자율형공장 "□ 주요 장비 설치 위치")은 번호 제목이 드물어, 번호
+        제목에서만 끊으면 뒤 절의 그림까지 이 절의 그림으로 읽는다(지디알 v5: H/W구성도 절의 그림 8개 가운데 6개가 다음 절의 것).
+        그림이 없는 절에서 뒤 절의 그림을 자리로 잡지 않도록, 같거나 더 큰 글머리표(BULLET_RANK: □ 가 ○·◦ 보다 크다)로 시작하는
+        다음 문단에서도 끊는다(2026-11-25)."""
         items = {it.get("id"): it.get("href") for it in self.manifest.iter("{%s}item" % NS["opf"])}
+        rank = BULLET_RANK.get(para_text(p).strip()[:1])
         out, found = [], False
         for el in self.sections[name].iter(HP + "p", HP + "pic"):
             if el is p:
                 found = True
-            elif (found and el.tag == HP + "p" and _NUMBERED.match(para_text(el))
-                  and next(el.iterancestors(HP + "tc"), None) is None and el.find(".//hp:pic", NS) is None):
+            elif (found and el.tag == HP + "p" and next(el.iterancestors(HP + "tc"), None) is None
+                  and el.find(".//hp:pic", NS) is None
+                  and (_NUMBERED.match(para_text(el))
+                       or (rank and BULLET_RANK.get(para_text(el).strip()[:1], 99) <= rank))):
                 break
             elif found and el.tag == HP + "pic":
                 img = el.find(".//hc:img", NS)
@@ -887,6 +992,28 @@ class HwpxDoc:
                 return pic, ref, href
         return None
 
+    def bookmarks(self, prefix: str = "") -> list[str]:
+        """문서의 책갈피 이름 중 prefix 로 시작하는 것(문서 순서)."""
+        return [b.get("name", "") for root in self.sections.values() for b in root.iter(HP + "bookmark")
+                if b.get("name", "").startswith(prefix)]
+
+    def remove_bookmarks(self, prefix: str) -> int:
+        """prefix 로 시작하는 책갈피를 지운다(책갈피만 든 글자 묶음은 묶음째). 지운 수."""
+        n = 0
+        for root in self.sections.values():
+            for b in list(root.iter(HP + "bookmark")):
+                if not b.get("name", "").startswith(prefix):
+                    continue
+                ctrl = b.getparent()
+                ctrl.remove(b)
+                n += 1
+                if ctrl.tag == HP + "ctrl" and len(ctrl) == 0:
+                    run = ctrl.getparent()
+                    run.remove(ctrl)
+                    if run.tag == HP + "run" and len(run) == 0 and not (run.text or "").strip():
+                        run.getparent().remove(run)
+        return n
+
     # ---------- 쓰기 ----------
     def _add_png(self, payload: bytes) -> str:
         """PNG 를 BinData 에 넣고 목록(content.hpf)에 항목을 더한다. 새 binaryItemIDRef 를 돌려준다."""
@@ -898,7 +1025,7 @@ class HwpxDoc:
         ref, href = f"image{n}", f"BinData/image{n}.png"
         etree.SubElement(self.manifest.find(f".//{opf}manifest"), opf + "item",
                          {"id": ref, "href": href, "media-type": "image/png", "isEmbeded": "1"})
-        self.data[href] = payload
+        self.data[href] = print_ready(payload)
         info = zipfile.ZipInfo(href, date_time=time.localtime()[:6])
         info.compress_type = zipfile.ZIP_DEFLATED
         self.infos.append(info)
@@ -928,11 +1055,12 @@ class HwpxDoc:
         new_pic.find(".//hc:img", NS).set("binaryItemIDRef", ref)
         set_picture_tag(new_pic, tag, note)
 
-    def add_picture_after(self, pic, payload: bytes, size: tuple[int, int], tag: str, note: str = ""):
+    def add_picture_after(self, pic, payload: bytes, size: tuple[int, int], tag: str, note: str = "", after=None):
         """pic 이 든 문단 바로 뒤에 새 문단을 만들어 그림(PNG payload)을 하나 더 넣는다. 새 hp:pic 을 돌려준다.
 
         표준 초안 양식에 그림 자리(예: 범례)를 미리 만들 때 쓴다. 그림 틀 모양(글자처럼 취급, 여백 등)은 pic 을 따르고,
         크기 size(HWPUNIT 가로, 세로)와 그림 파일만 바꾼다. 그림 설명문 첫 줄에 tag 를 남긴다.
+        after: 새 문단을 넣을 자리(그 문단 바로 뒤). 주면 pic 은 틀 모양을 본뜨는 데만 쓴다(그림이 없는 절에 그림 자리를 만들 때).
         """
         ref = self._add_png(payload)
         p = next(pic.iterancestors(HP + "p"))
@@ -947,7 +1075,7 @@ class HwpxDoc:
                 run.remove(child)
         drop_lineseg(new_p)
         self._shape_picture(new_pic, ref, payload, size, tag, note)
-        p.addnext(new_p)
+        (after if after is not None else p).addnext(new_p)
         return new_pic
 
     def add_picture_in_cell(self, tc, proto_pic, payload: bytes, width: int, tag: str, note: str = ""):
@@ -978,8 +1106,11 @@ class HwpxDoc:
         sub.append(new_p)
         return new_pic
 
-    def grow_picture(self, pic, px_size: tuple[int, int], max_height: float = 0.75) -> tuple[int, int] | None:
+    def grow_picture(self, pic, px_size: tuple[int, int], max_height: float = 0.75, width_ratio: float = 1.0) -> tuple[int, int] | None:
         """그림 틀을 본문 너비에 맞춰 키운다(세로는 그림 비율, 본문 높이의 max_height 배까지). 바꾼 크기(HWPUNIT)를 돌려준다.
+
+        width_ratio: 본문 너비에 대한 그림 너비(0~1). 내용이 좁은 그림(표준연계 한 열)을 본문 너비까지 키우면 양식 예시의 두 배가
+        넘어 한 쪽을 다 차지했다(2026-11-25 한글 PDF 확인). 본문보다 좁게 들어간 그림은 문단을 가운데 정렬로 둔다.
 
         양식 초안에서 쓴다. 공고 양식의 예시 그림 틀은 작아서, 그 크기를 따르면 설치 위치도·HW 구성도가 실제 제출본보다 작고
         글자를 읽기 어렵다(2026-11-24 사용자 결정, docs/company_tests.md). px_size: 새 그림 파일의 화소 크기.
@@ -998,26 +1129,79 @@ class HwpxDoc:
         px_w, px_h = px_size
         if text_w <= 0 or text_h <= 0 or px_w <= 0 or px_h <= 0:
             return None
-        w = text_w
+        w = int(text_w * min(1.0, max(0.1, width_ratio)))
         h = int(w * px_h / px_w)
         if h > text_h * max_height:
             h = int(text_h * max_height)
             w = int(h * px_w / px_h)
         for tag_name in ("hp:orgSz", "hp:curSz", "hp:sz"):
             pic.find(tag_name, NS).attrib.update(dict(width=str(w), height=str(h)))
+        # 틀 안에서 그림을 옮겨 둔 값(offset)을 없앤다. 양식의 작은 예시 그림에 가로 옮김이 있으면 본문 너비로 키운 그림이 그만큼
+        # 오른쪽으로 밀려 쪽 밖에서 잘린다(2027 자율형공장 양식의 데이터 집계포인트 그림: offset x=7415, 2026-11-25 한글 PDF 확인)
+        off = pic.find("hp:offset", NS)
+        if off is not None:
+            off.attrib.update(dict(x="0", y="0"))
+        rot = pic.find("hp:rotationInfo", NS)
+        if rot is not None:
+            rot.attrib.update(dict(centerX=str(w // 2), centerY=str(h // 2)))
         for m in pic.find("hp:renderingInfo", NS):
             m.attrib.update(dict(e1="1", e2="0", e3="0", e4="0", e5="1", e6="0"))
         for k, (x, y) in enumerate(((0, 0), (w, 0), (w, h), (0, h))):
             pic.find(f"hp:imgRect/hc:pt{k}", NS).attrib.update(dict(x=str(x), y=str(y)))
         pic.find("hp:imgClip", NS).attrib.update(dict(left="0", top="0", right=str(px_w * 75), bottom=str(px_h * 75)))
         pic.find("hp:imgDim", NS).attrib.update(dict(dimwidth=str(px_w * 75), dimheight=str(px_h * 75)))
-        drop_lineseg(next(pic.iterancestors(HP + "p")))
+        p = next(pic.iterancestors(HP + "p"))
+        if not para_text(p).strip() and len(p.findall(".//hp:pic", NS)) == 1 and p.get("paraPrIDRef") is not None:
+            # 그림만 든 문단: 들여쓰기·여백을 없앤다. 본문보다 좁은 그림(세로가 길어 높이 한도에 걸린 그림 등)은 가운데에 둔다
+            p.set("paraPrIDRef", self.flat_para_pr(p.get("paraPrIDRef"), center=w < text_w))
+        drop_lineseg(p)
         return w, h
 
+    def flat_para_pr(self, pid: str, center: bool = False) -> str:
+        """문단 모양 pid 에서 들여쓰기·내어쓰기와 왼쪽·오른쪽 여백을 0 으로 한 문단 모양의 id. 이미 0 이면 pid 를, 같은 정의가
+        있으면 그 id 를, 없으면 header.xml 에 새로 더한 id 를 돌려준다. center: 가로 정렬도 가운데로 한다(양식의 그림 문단은
+        양쪽·오른쪽 정렬이 섞여 있어, 본문보다 좁은 그림이 한쪽에 붙었다, 2026-11-25 한글 PDF 확인).
+
+        본문 너비로 키운 그림의 문단에 쓴다(grow_picture). 양식의 그림 문단에 내어쓰기나 여백이 있으면 본문 너비의 그림이 그만큼
+        밀려 쪽 밖으로 잘린다(2027 자율형공장 양식의 데이터 집계포인트 그림: 내어쓰기 문단이라 오른쪽이 잘렸다, 2026-11-25 한글 PDF)."""
+        props = self.header.find(".//hh:paraProperties", NS)
+        by_id = {c.get("id"): c for c in props.findall("hh:paraPr", NS)} if props is not None else {}
+        src = by_id.get(pid)
+        if src is None:
+            return pid
+
+        def margins(el):
+            return [x for m in el.iter("{%s}margin" % NS["hh"]) for x in m
+                    if etree.QName(x).localname in ("intent", "left", "right")]
+        aligns = lambda el: list(el.iter("{%s}align" % NS["hh"]))      # noqa: E731
+        if all(x.get("value") in (None, "0") for x in margins(src)) and (
+                not center or all(a.get("horizontal") == "CENTER" for a in aligns(src))):
+            return pid
+        want = copy.deepcopy(src)
+        for x in margins(want):
+            x.set("value", "0")
+        if center:
+            for a in aligns(want):
+                a.set("horizontal", "CENTER")
+
+        def shape(el) -> bytes:
+            el = copy.deepcopy(el)
+            el.attrib.pop("id", None)
+            return etree.tostring(el)
+        key = shape(want)
+        hit = next((i for i, c in by_id.items() if shape(c) == key), None)
+        if hit is None:
+            hit = str(max(int(i) for i in by_id) + 1)
+            want.set("id", hit)
+            props.append(want)
+            props.set("itemCnt", str(len(props.findall("hh:paraPr", NS))))
+        return hit
+
     def replace_bin(self, href: str, payload: bytes) -> None:
+        """그림 파일을 바꾼다. 인쇄·PDF 에서 화소가 줄지 않게 해상도 정보를 적는다(print_ready)."""
         if href not in self.data:
             raise KeyError(href)
-        self.data[href] = payload
+        self.data[href] = print_ready(payload)
 
     @property
     def header(self):

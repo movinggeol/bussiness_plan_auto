@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from PIL import Image
 
-from collection import (CollectionError, check_collection, free_names, group_label, load_collection, save_input,
+from collection import (CollectionError, check_collection, free_names, group_label, load_collection, missing_parts, save_input,
                         set_picture)
 from diagrams import render_hw
 from equipment import EXISTING_COLORS, NEW_COLORS, Project, import_quote, project_colors, zero_price_notes
@@ -46,7 +46,7 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, cat
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 16
+API_VERSION = 19
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -66,6 +66,9 @@ class App:
         self._review_lock = threading.Lock()
         self._check: dict[str, tuple] = {}         # 버전별 도구 대조 결과(찾기 결과 시각, check_items)
         self._review = {"state": "idle", "step": "", "doc": "", "action": "", "error": ""}
+        self._rooms_lock = threading.Lock()
+        self._rooms = {"state": "idle", "step": "", "error": ""}   # 도면에서 장소 찾기(Claude, room_find.py)
+        self.rooms_runner = None             # 장소 찾기 함수(room_find.call_rooms 와 같은 꼴). 시험에서 바꿔 끼운다
         self.drawing_id: str | None = None   # 지금 보는 도면(없으면 첫 도면)
 
     # ---- 지금 보는 도면
@@ -123,6 +126,7 @@ class App:
         # 그림 영역(도면과 여백, 그 밖에 놓인 것까지). 화면이 같은 규칙으로 계산한 값과 같아야 한다.
         bounds = {"layout": canvas_bounds(prj, lay, (size["w"], size["h"]))} if size else None
         checks += ["데이터 수집 구성: " + m for m in check_collection(prj, col)]
+        checks += ["빠진 것: " + m for m in missing_parts(prj, col)] if col["groups"] or col.get("office") else []
         checks += ["기준정보: " + m for m in zero_price_notes(prj)]
         return {
             "api_version": API_VERSION, "bounds": bounds, "company_id": self.dir.name, "max_upload": MAX_UPLOAD,
@@ -131,6 +135,8 @@ class App:
                           "has_image": bool(ly.get("drawing")) and (self.dir / ly["drawing"]).exists()} for m, ly in all_lays],
             "placed_elsewhere": placed_elsewhere, "plans": list_plans(self.dir), "business": prj.business,
             "company": prj.company, "processes": prj.processes, "new_color": new_hex, "existing_color": existing_hex,
+            # 설비 표의 열(2.2 설치 수량 열): 설치 위치, 정하지 않았으면 공정. locations 가 null 이면 아직 정하지 않았다(2026-11-25)
+            "columns": prj.columns, "locations": prj.locations,
             "presets": {**NEW_COLORS, **EXISTING_COLORS}, "drawing": size, "layout": lay,
             "card": card_size(lay, size["w"] if size else None), "style": style_of(lay),
             "auto_card": card_size({}, size["w"] if size else None),     # 카드 크기를 정하지 않았을 때 쓰는 값
@@ -217,6 +223,43 @@ class App:
             return {"ok": False, "errors": [str(e)]}
         return {"ok": True}
 
+    def hw_preview(self, data: dict) -> bytes:
+        """데이터 수집 구성 창의 미리 보기: 저장하지 않은 구성으로 2.1 HW 구성도를 그린다(PNG, 파일은 바꾸지 않는다).
+        창이 보내지 않는 값(pictures, headings, renamed)은 파일의 값을 쓴다. 입력이 틀리면 CollectionError."""
+        from collection import check_input
+        cur = load_collection(self.dir)
+        data = dict(data)
+        for key in ("pictures", "headings", "renamed"):
+            if key not in data and key in cur:
+                data[key] = cur[key]
+        prj = self.project()
+        buf = io.BytesIO()
+        render_hw(prj, check_input(data, prj), width=1600).save(buf, "PNG")
+        return buf.getvalue()
+
+    def collect_preview(self, data: dict) -> bytes:
+        """데이터 수집 구성 창(데이터 집계 포인트 모양)의 미리 보기: 저장하지 않은 구성으로 지금 도면의 2.7.1 그림(PNG, 너비 1600).
+        도면 그림이 없거나 입력이 틀리면 CollectionError."""
+        from collect_diagram import groups_elsewhere, render as render_collect
+        from collection import check_input
+        cur = load_collection(self.dir)
+        data = dict(data)
+        for key in ("pictures", "headings", "renamed"):
+            if key not in data and key in cur:
+                data[key] = cur[key]
+        prj = self.project()
+        col = check_input(data, prj)
+        meta, lay = self.meta(), self.load()
+        f = self.drawing_file(lay)
+        if meta is None or f is None or not f.exists():
+            raise CollectionError("도면 그림이 없어 데이터 집계 포인트를 그릴 수 없습니다.")
+        others = [ly for m, ly in layouts(self.dir) if m["id"] != meta["id"]]
+        im = render_collect(prj, col, lay, self.dir, None, None, meta["id"], groups_elsewhere(prj, col, lay, others))
+        im = im.resize((1600, max(1, round(im.height * 1600 / im.width))), Image.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
     def collection_picture(self, name: str, filename: str, body: bytes) -> dict:
         try:
             return {"ok": True, "file": set_picture(self.dir, name, filename, body)}
@@ -224,10 +267,28 @@ class App:
             return {"ok": False, "errors": [str(e)]}
 
     # ---- 2.1 HW 구성도 작업판: 자동 배치 + 상자 위치 조정(hw_layout.json)
-    def hw_geometry(self) -> dict:
+    def hw_geometry(self, slots: bool = False) -> dict:
+        """slots: 작업판 "구성" 모드(빈 자리도 준다, docs/diagram_editor_design.md)"""
         from hw_diagram import geometry_for_screen
         prj, col = self.project(), self.collection()
-        return {"ok": True, "has_groups": bool(col["groups"]), **geometry_for_screen(prj, col)}
+        return {"ok": True, "has_groups": bool(col["groups"]), "slots": slots, **geometry_for_screen(prj, col, slots)}
+
+    def edit_collection(self, data: dict) -> dict:
+        """작업판 "구성" 모드의 고치기 하나(collection.apply_edit)를 저장하고, 순번으로 가리키던 위치 조정을 새 순번으로 옮긴다.
+        돌려주는 값: {"ok", "collection": 고친 구성} 또는 {"ok": False, "errors"}."""
+        from collection import apply_edit, check_input
+        from hw_diagram import load_offsets, remap_offsets, save_offsets
+        prj, old = self.project(), self.collection()
+        try:
+            new = check_input(apply_edit(old, prj, data), prj)
+            save_input(self.dir, new, prj)
+        except CollectionError as e:
+            return {"ok": False, "errors": [str(e)]}
+        offsets = load_offsets(self.dir)
+        moved = remap_offsets(offsets, old, new)
+        if moved != offsets:
+            save_offsets(self.dir, moved)
+        return {"ok": True, "collection": self.collection()}
 
     def save_hw_layout(self, data: dict) -> dict:
         """상자 위치 조정을 통째로 저장한다. boxes: {식별자: {dx, dy}}. 지금 구성에 없는 식별자는 버린다."""
@@ -238,7 +299,7 @@ class App:
             return {"ok": False, "errors": ["상자 위치 값이 올바르지 않습니다."]}
         known = {b["id"] for b in geometry_for_screen(self.project(), self.collection())["boxes"]}
         save_offsets(self.dir, {k: v for k, v in boxes.items() if k in known})
-        return self.hw_geometry()
+        return self.hw_geometry(bool(data.get("slots")))
 
     def render_hw_file(self) -> dict:
         """2.1 HW 구성도 그림(hw.png)을 업체 폴더에 만든다."""
@@ -249,10 +310,11 @@ class App:
         render_hw(self.project(), col).save(out)
         return {"ok": True, "file": str(out)}
 
-    def hw_png(self) -> bytes:
-        """2.1 HW 구성도 미리 보기(PNG)."""
+    def hw_png(self, slots: bool = False) -> bytes:
+        """2.1 HW 구성도 미리 보기(PNG). slots: 구성 모드(빈 자리만큼 비운 그림)"""
+        from hw_diagram import render
         buf = io.BytesIO()
-        render_hw(self.project(), self.collection()).save(buf, "PNG")
+        render(self.project(), self.collection(), slots=slots).save(buf, "PNG")
         return buf.getvalue()
 
     # ---- 데이터 집계 포인트 작업판(도면 작업판의 탭): 설치 위치도 + 집계 영역·상위 시스템·통신 방식(collect_diagram.py)
@@ -289,14 +351,15 @@ class App:
         save_offsets(self.dir, did, {k: v for k, v in boxes.items() if k in known})
         return self.collect_geometry()
 
-    def collect_png(self) -> bytes | None:
-        """지금 도면의 데이터 집계 포인트 그림(PNG, 파일로 저장하지 않는다). 도면 그림이 없으면 None."""
+    def collect_png(self, draw_items: bool = True) -> bytes | None:
+        """지금 도면의 데이터 집계 포인트 그림(PNG, 파일로 저장하지 않는다). 도면 그림이 없으면 None.
+        draw_items 가 거짓이면 설비 표시를 뺀다(작업판은 설비를 화면에서 그려 끄는 동안 바로 움직인다)."""
         from collect_diagram import render as render_collect
         prj, col, lay, did, skip = self._collect_args()
         if lay is None:
             return None
         buf = io.BytesIO()
-        render_collect(prj, col, lay, self.dir, None, None, did, skip).save(buf, "PNG")
+        render_collect(prj, col, lay, self.dir, None, None, did, skip, draw_items).save(buf, "PNG")
         return buf.getvalue()
 
     def collect_out_name(self) -> str:
@@ -319,6 +382,68 @@ class App:
                 draw_element(prj, el, new_hex, existing_hex, ELEMENT_SCALE, style_of(lay)).save(buf, "PNG")
                 return buf.getvalue()
         return None
+
+    # ---- 도면에서 장소 찾기와 자동 배치(room_find.py, 2026-11-25 사용자 결정 docs/location_table.md)
+    def rooms_status(self) -> dict:
+        """진행 상태와, 지금 도면에서 찾아 둔 장소·설치 위치 맞춤. {"state", "step", "error", "found", "names", "mapping"}"""
+        from room_find import cached_rooms, match_rooms
+        drawing = self.drawing_file()
+        found = cached_rooms(self.dir, drawing) if drawing is not None and drawing.exists() else None
+        names = self.project().columns
+        return {"ok": True, **self._rooms, "has_drawing": drawing is not None and drawing.exists(), "found": found,
+                "names": names, "mapping": match_rooms(names, found["rooms"]) if found else {}}
+
+    def rooms_find(self) -> dict:
+        """지금 도면 그림을 Claude 로 읽는다(사용자가 "도면 읽기"를 눌렀을 때만, 따로 실행하고 화면은 상태를 묻는다)."""
+        drawing = self.drawing_file()
+        if drawing is None or not drawing.exists():
+            return {"ok": False, "errors": ["도면 그림이 없습니다. 도면 그림을 올려 주십시오."]}
+        names = self.project().columns
+        with self._rooms_lock:
+            if self._rooms["state"] == "running":
+                return {"ok": False, "errors": ["도면을 읽는 중입니다. 끝난 뒤 다시 하십시오."]}
+            self._rooms = {"state": "running", "step": "시작하는 중", "error": ""}
+
+        def work() -> None:
+            from room_find import RoomError, find_rooms
+            try:
+                find_rooms(self.dir, drawing, names, runner=self.rooms_runner, progress=lambda t: self._rooms.update(step=t))
+                self._rooms = {"state": "done", "step": "", "error": ""}
+            except RoomError as e:
+                self._rooms = {"state": "error", "step": "", "error": str(e)}
+            except Exception as e:                  # noqa: BLE001  (화면에 실패를 알린다)
+                self._rooms = {"state": "error", "step": "", "error": f"{type(e).__name__}: {e}"}
+
+        threading.Thread(target=work, daemon=True).start()
+        return {"ok": True}
+
+    def rooms_place(self, mapping) -> dict:
+        """찾아 둔 장소에 설치 위치별 남은 수량을 놓을 자리(room_find.plan_placements). 배치는 화면이 더한다(실행 취소 한 번).
+        mapping: {설치 위치: 장소 번호 또는 null}. 없으면 자동으로 맞춘 것을 쓴다."""
+        from room_find import cached_rooms, match_rooms, plan_placements
+        prj, lay, meta = self.project(), self.load(), self.meta()
+        drawing = self.drawing_file(lay)
+        found = cached_rooms(self.dir, drawing) if drawing is not None and drawing.exists() else None
+        if not found:
+            return {"ok": False, "errors": ["먼저 '도면 읽기'로 도면의 장소를 찾으십시오."]}
+        rooms = found["rooms"]
+        if isinstance(mapping, dict):
+            maps = {str(k): (int(v) if isinstance(v, int) or (isinstance(v, str) and v.isdigit()) else None) for k, v in mapping.items()}
+        else:
+            maps = match_rooms(prj.columns, rooms)
+        others = [it for m, ly in layouts(self.dir) if not meta or m["id"] != meta["id"] for it in ly.get("items", [])]
+        with Image.open(drawing) as im:
+            r = plan_placements(prj, lay, rooms, maps, im, card_size(lay, im.width), others)
+        return {"ok": True, **r}
+
+    def set_locations(self, names, renamed) -> dict:
+        """설치 위치(설비 표의 열, 2.2 설치 수량 열)를 정한다(master_edit.set_locations). 입력 오류는 화면 문장으로 돌려준다."""
+        from master_edit import set_locations
+        try:
+            prj = set_locations(self.dir, names, renamed if isinstance(renamed, dict) else None)
+        except MasterError as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": True, "locations": prj.locations}
 
     def edit_equipment(self, action: str, eq_id: str | None, data: dict | None = None,
                        filename: str = "", body: bytes = b"") -> dict:
@@ -472,6 +597,26 @@ class App:
             self._quote_qty, self._check = None, {}    # 기준정보가 바뀌었으므로 견적 수량과 도구 대조를 다시 만든다
         return {"ok": True, **r}
 
+    # ---- 사업계획서 값 가져오기(docs/doc_import.md): 문서에서 고친 설비 값을 기준정보로
+    def plan_import(self, doc: str, picks: list | None = None) -> dict:
+        """picks 가 None 이면 후보만(저장하지 않는다), 목록이면 그 후보를 가져온다. doc: 사업계획서 버전 id."""
+        from doc_import import DocImportError, apply, candidates
+        from form_config import open_doc
+        src = plan_hwpx(self.dir, doc)
+        if src is None:
+            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 고르십시오."]}
+        d = open_doc(src, self.dir)
+        if picks is None:
+            return {"ok": True, **candidates(d, self.project(), self.dir)}
+        if self._sync["state"] == "running":
+            return {"ok": False, "errors": ["문서 반영이 끝난 뒤 가져오십시오."]}
+        try:
+            r = apply(self.dir, d, [p for p in picks if isinstance(p, dict)])
+        except DocImportError as e:
+            return {"ok": False, "errors": [str(e)]}
+        self._quote_qty, self._check = None, {}        # 기준정보가 바뀌었으므로 견적 수량과 도구 대조를 다시 만든다
+        return {"ok": True, **r}
+
     # ---- 문서 반영: 오래 걸릴 수 있어 따로 돌리고, 화면이 진행 상태를 물어본다
     def sync_plan(self, doc: str) -> dict:
         """문서 반영 창의 항목 목록(sync_plan.plan). doc: 사업계획서 버전 id."""
@@ -504,9 +649,12 @@ class App:
                 stem = src.stem if not plan["file"].startswith("plans/") else re.sub(r'[<>:"/\\|?*\s]+', "_", plan["version"])
                 out = self.dir / OUT_DIR / f"{stem}_synced.hwpx"
                 r = run_sync(self.dir, src, out, change_table=template, pdf=pdf, pdf_required=False,
-                             progress=lambda text: self._sync.update(step=text), only=only, state_key=doc)
+                             progress=lambda text: self._sync.update(step=text), only=only, state_key=doc,
+                             fill_pictures=True)
+                # doc·version·at: 반영 창을 다시 열었을 때 어느 문서를 언제 반영한 결과인지 보인다(2026-11-25)
                 result = {"changes": r["changes"], "notes": r["notes"], "applied": r["applied"], "budget": r["budget"],
-                          "files": {k: (v.name if v else None) for k, v in r["files"].items()}}
+                          "files": {k: (v.name if v else None) for k, v in r["files"].items()},
+                          "doc": doc, "version": plan["version"], "at": time.strftime("%m-%d %H:%M")}
                 self._sync.update(state="done", step="끝났습니다", result=result)
             except Exception as e:     # 화면에 원인을 보여 준다
                 self._sync.update(state="error", step="", error=f"{type(e).__name__}: {e}")
@@ -694,6 +842,22 @@ class Studio:
             app.drawing_id = drawing
         return {"ok": True}
 
+    def stale(self, app, company: str, drawing: str) -> str:
+        """화면이 보낸 고객사·도면(머리글 X-Company, X-Drawing)이 서버가 지금 여는 것과 다르면 거부 이유, 같으면 "".
+
+        서버의 '지금 고객사·도면'은 창마다 따로가 아니라 하나뿐이다. 고객사를 바꾸는 사이(연속 클릭, 창 두 개, 늦게 도는 저장)에
+        이전 화면이 보낸 저장이 새 고객사에 쓰이면 안 된다(2026-11-24 티니호박 배치가 담꽃에 저장된 일). 머리글이 없으면(명령줄,
+        시험) 확인하지 않는다."""
+        if app is None or not company:
+            return ""
+        if company != app.dir.name:
+            return (f"화면은 '{company}' 고객사를, 서버는 '{app.dir.name}' 고객사를 열고 있어 저장하지 않았습니다"
+                    "(다른 창이나 연속 클릭으로 고객사가 바뀌었습니다). 화면을 새로 고치십시오.")
+        meta = app.meta()
+        if drawing and meta is not None and drawing != meta["id"]:
+            return ("화면과 서버가 여는 도면이 달라 저장하지 않았습니다(다른 창에서 도면을 바꿨습니다). 화면을 새로 고치십시오.")
+        return ""
+
     def create_company(self, data: dict) -> dict:
         cid = create_company(self.root, data)
         self.current = cid
@@ -823,6 +987,8 @@ def make_handler(studio: Studio):
                     self._json(app.quotes())
                 elif path == "/api/sync":
                     self._json(app.sync_status())
+                elif path == "/api/rooms":                # 도면에서 장소 찾기의 상태와 찾아 둔 장소(room_find.py)
+                    self._json(app.rooms_status())
                 elif path == "/api/sync/plan":           # 반영할 항목(바뀐 항목 미리 고름, 처음 바꾸는 그림)
                     self._json(app.sync_plan((parse_qs(url.query).get("doc") or [""])[0]))
                 elif path == "/api/library":             # 라이브러리 사진 목록(설비 이름과 맞는 것 먼저)
@@ -833,6 +999,8 @@ def make_handler(studio: Studio):
                         self._json({"ok": False, "errors": ["라이브러리 사진이 없습니다"]}, 404)
                     else:
                         self._send(200, body, mimetypes.guess_type(path)[0] or "application/octet-stream")
+                elif path == "/api/plan/import":         # 사업계획서에서 고친 설비 값 후보(저장하지 않는다)
+                    self._json(app.plan_import((parse_qs(url.query).get("doc") or [""])[0]))
                 elif path == "/api/collection/import":   # 사업계획서의 수집 표에서 수집 그룹 초안(저장하지 않는다)
                     self._json(app.collection_import((parse_qs(url.query).get("doc") or [""])[0]))
                 elif path.startswith("/out/"):
@@ -848,14 +1016,14 @@ def make_handler(studio: Studio):
                         self._json({"ok": False, "errors": ["그림이 없습니다"]}, 404)
                     else:
                         self._send(200, png, "image/png")
-                elif path == "/api/hw":                   # HW 구성도 작업판의 상자 자리
-                    self._json(app.hw_geometry())
-                elif path == "/img/hw":                  # 2.1 HW 구성도 미리 보기(파일로 저장하지 않는다)
-                    self._send(200, app.hw_png(), "image/png")
+                elif path == "/api/hw":                   # HW 구성도 작업판의 상자 자리(?slots=1: 구성 모드의 빈 자리도)
+                    self._json(app.hw_geometry(parse_qs(url.query).get("slots") == ["1"]))
+                elif path == "/img/hw":                  # 2.1 HW 구성도 미리 보기(파일로 저장하지 않는다, ?slots=1: 구성 모드)
+                    self._send(200, app.hw_png(parse_qs(url.query).get("slots") == ["1"]), "image/png")
                 elif path == "/api/collect":             # 데이터 집계 포인트 작업판의 상자 자리(지금 도면)
                     self._json(app.collect_geometry())
                 elif path == "/img/collect":             # 데이터 집계 포인트 미리 보기(지금 도면, 파일로 저장하지 않는다)
-                    png = app.collect_png()
+                    png = app.collect_png((parse_qs(url.query).get("items") or ["1"])[0] != "0")   # items=0: 설비 표시 없이
                     if png is None:
                         self._json({"ok": False, "errors": ["도면 그림이 없습니다"]}, 404)
                     else:
@@ -897,8 +1065,11 @@ def make_handler(studio: Studio):
                     self._json(studio.update_company(unquote(path)[len("/api/companies/"):], data))
                     return
                 app = studio.app()
+                stale = studio.stale(app, header("X-Company"), header("X-Drawing"))
                 if app is None:
                     self._json(NO_COMPANY)
+                elif stale:                                 # 다른 고객사·도면을 보던 화면의 쓰기는 받지 않는다
+                    self._json({"ok": False, "stale": True, "errors": [stale]}, 409)
                 elif path == "/api/drawings":
                     self._json(studio.drawing_action(app, None, "add", {"name": header("X-Name")}, header("X-Filename"), body))
                 elif path.startswith("/api/drawings/"):
@@ -913,6 +1084,11 @@ def make_handler(studio: Studio):
                     self._json(app.save_layout(json.loads(body.decode("utf-8"))))
                 elif path == "/api/hw/layout":
                     self._json(app.save_hw_layout(data))
+                elif path in ("/api/hw/preview", "/api/collect/preview"):   # 데이터 수집 구성 창의 미리 보기(저장하지 않은 구성)
+                    try:
+                        self._send(200, app.hw_preview(data) if path == "/api/hw/preview" else app.collect_preview(data), "image/png")
+                    except CollectionError as e:
+                        self._json({"ok": False, "errors": [str(e)]}, 400)
                 elif path == "/api/hw/render":
                     self._json(app.render_hw_file())
                 elif path == "/api/collect/layout":       # 데이터 집계 포인트 위치 조정(지금 도면, collect_layout.json)
@@ -936,8 +1112,15 @@ def make_handler(studio: Studio):
                 elif path == "/api/review/adopt":
                     req = json.loads(body.decode("utf-8"))
                     self._json(app.review_adopt(str(req.get("doc", "")), str(req.get("version", ""))))
+                elif path == "/api/plan/import":         # {"doc", "picks": [{"key", "value"}]} 고른 값을 기준정보로 가져온다
+                    req = json.loads(body.decode("utf-8"))
+                    picks = req.get("picks")
+                    self._json(app.plan_import(str(req.get("doc", "")), picks if isinstance(picks, list) else []))
                 elif path == "/api/collection":
                     self._json(app.save_collection(json.loads(body.decode("utf-8"))))
+                elif path == "/api/collection/edit":     # 작업판 "구성" 모드의 고치기 하나 {"op", ...}
+                    req = json.loads(body.decode("utf-8"))
+                    self._json(app.edit_collection(req if isinstance(req, dict) else {}))
                 elif path == "/api/collection/picture":
                     self._json(app.collection_picture(unquote(self.headers.get("X-Name", "")),
                                                       unquote(self.headers.get("X-Filename", "")), body))
@@ -957,6 +1140,14 @@ def make_handler(studio: Studio):
                     self._json(app.quote_action(action, file, data))
                 elif path == "/api/master/rebuild":        # {"apply": false} 바뀔 내용만, true 면 다시 만들어 저장
                     self._json(app.rebuild_master(bool(data.get("apply"))))
+                elif path == "/api/rooms/find":           # 지금 도면을 Claude 로 읽는다(누를 때만, 따로 실행)
+                    self._json(app.rooms_find())
+                elif path == "/api/rooms/place":          # {"mapping": {설치 위치: 장소 번호}} 남은 수량을 놓을 자리
+                    req = json.loads(body.decode("utf-8")) if body else {}
+                    self._json(app.rooms_place(req.get("mapping")))
+                elif path == "/api/locations":          # 설치 위치(설비 표의 열) {"locations": [...], "renamed": {이전: 새}}
+                    req = json.loads(body.decode("utf-8")) if body else {}
+                    self._json(app.set_locations(req.get("locations"), req.get("renamed")))
                 elif path == "/api/equipment":
                     self._json(app.edit_equipment("add", None, json.loads(body.decode("utf-8"))))
                 elif path.startswith("/api/equipment/"):

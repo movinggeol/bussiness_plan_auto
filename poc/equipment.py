@@ -95,13 +95,21 @@ class Equipment:
 class Project:
     company: str
     business: str
-    processes: list[str]          # 2.2 설치 수량 열(제조공정도 기준) 순서
+    processes: list[str]          # 업무 공정(제조공정도 순서). 1.4 대조·수집 그룹·공정 목록 주고받기. 설치 위치가 없으면 2.2 열도 이것
     equipment: list[Equipment]
     new_color: str = DEFAULT_NEW_COLOR       # 신규 장비 색: 미리 정한 색 이름 또는 #RRGGBB
     existing_color: str = EXISTING_COLOR     # 기존 장비 색: 미리 정한 색 이름 또는 #RRGGBB
     numbering: list[str] = field(default_factory=list)   # 범례 번호 순서(설비 식별자). 없는 설비는 기본 순서로 뒤에 붙는다
     legend: dict = field(default_factory=dict)           # 범례 모양(legend.LEGEND_DEFAULTS 의 키). 없는 값은 기본값
+    # 설치 위치(2.2 설치 수량 열 순서, 설비 수량의 키, 2026-11-25 사용자 결정 docs/location_table.md). None 이면 아직 정하지 않은
+    # 고객사로 보고 공정 목록을 2.2 열로 쓴다(이전과 같다). 화면의 설비 표에서 위치를 고치면 목록이 생긴다
+    locations: list[str] | None = None
     base_dir: Path | None = None             # 프로젝트 폴더(load 때 정해진다. 파일에는 저장하지 않는다)
+
+    @property
+    def columns(self) -> list[str]:
+        """2.2 설치 수량 열이자 설비 수량(qty_new·qty_existing)의 키: 설치 위치, 정하지 않았으면 공정."""
+        return self.processes if self.locations is None else self.locations
 
     def image_path(self, e: Equipment) -> Path | None:
         """설비 그림의 실제 경로. 상대 경로(예: images/col.png)는 프로젝트 폴더 기준으로 본다."""

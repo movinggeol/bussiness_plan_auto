@@ -9,8 +9,10 @@
   잡히지 않게 하기 위해서다.
 - 문서가 작성 전 공고 양식(4.1 총사업비가 비어 있음)이면 "양식 초안"(draft) 항목을 맨 앞에 두고 미리 고른다(docs/form_draft.md).
 
-sync_state.json (고객사 폴더): {"sources": {"<버전 키>": {"pictures": {항목: 확인한 그림 파일}, "at": "시각", "doc": "문서 이름"}}}
+sync_state.json (고객사 폴더): {"sources": {"<버전 키>": {"pictures": {항목: 확인한 그림 파일}, "at": "시각", "doc": "문서 이름"}},
+                                "written": {"<반영 표시>": {"at", "source", "doc", "rows", "names", "processes"}}}
 버전 키: 화면은 사업계획서 버전 id(p1 …), 명령줄은 "file:<문서 파일 이름>".
+written: 표를 반영할 때 결과 문서에서 읽은 설비 값(기준 값). 사업계획서 값 가져오기가 세 값 비교에 쓴다(docs/doc_import.md 6.1).
 설계: docs/hw_diagram_legend_plan.md 7.3.
 """
 from __future__ import annotations
@@ -20,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 
 from equipment import Project, atomic_write
-from form_config import heading, open_doc
+from form_config import absent, find_table, heading, open_doc
 
 STATE_FILE = "sync_state.json"
 LABELS = {
@@ -29,8 +31,8 @@ LABELS = {
     "t16": "1.6 SW·HW 보유현황 표",
     "legend": "범례 그림",
     "hw": "2.1 HW 구성도",
-    "collect": "데이터 집계 포인트 그림(양식 초안)",
-    "standard": "표준연계 그림(양식 초안)",
+    "collect": "데이터 집계 포인트 그림",
+    "standard": "표준연계 그림",
     "text": "검토한 문장(설비 값)",
 }
 
@@ -41,17 +43,18 @@ def drawn(pdir: Path, lay: dict) -> bool:
 
 
 def item_keys(lays: list[tuple[dict, dict]], col: dict, doc=None) -> list[str]:
-    """반영 항목 키(표시 순서): 표, 1.6 표, 범례, 도면별 2.3, 수집 구성이 있으면 2.1.
-    doc 이 작성 전 공고 양식(draft.is_blank_form)이면 맨 앞에 양식 초안(draft)을 두고, 수집 구성이 있으면 맨 뒤에
-    데이터 집계 포인트 그림(collect, 양식 초안에서만 그린다, docs/collect_point_plan.md)을, OPC-UA 표준연계 그룹이 있으면
-    그 뒤에 표준연계 그림(standard, 양식 초안에서만 그린다, docs/collection.md 6.1)을 둔다."""
+    """반영 항목 키(표시 순서): 표, 1.6 표, 범례, 도면별 2.3, 수집 구성이 있으면 2.1 과 데이터 집계 포인트 그림(collect),
+    OPC-UA 표준연계 그룹이 있으면 표준연계 그림(standard, docs/collection.md 6.1).
+    doc 이 작성 전 공고 양식(draft.is_blank_form)이면 맨 앞에 양식 초안(draft)을 둔다.
+    데이터 집계 포인트·표준연계 그림은 2026-11-25 사용자 요청으로 작성된 사업계획서에도 반영한다(전에는 양식 초안에서만 그렸다.
+    사용자가 데이터 집계 포인트 탭과 수집 구성에서 작업한 것이 반영되지 않았다, docs/collect_point_plan.md)."""
     from draft import DRAFT_KEY, is_blank_form
     from standard_diagram import standard_groups
     blank = doc is not None and is_blank_form(doc)
     head = [DRAFT_KEY] if blank else []
     groups = bool(col.get("groups"))
-    return (head + ["tables", "t16", "legend", *[f"layout:{m['id']}" for m, _ in lays]] + (["hw"] if groups else [])
-            + (["collect"] if blank and groups else []) + (["standard"] if blank and standard_groups(col) else []))
+    return (head + ["tables", "t16", "legend", *[f"layout:{m['id']}" for m, _ in lays]] + (["hw", "collect"] if groups else [])
+            + (["standard"] if standard_groups(col) else []))
 
 
 def picture_slots(doc, prj: Project, pdir: Path, lays: list[tuple[dict, dict]], col: dict) -> dict[str, tuple | None]:
@@ -75,16 +78,13 @@ def picture_slots(doc, prj: Project, pdir: Path, lays: list[tuple[dict, dict]], 
         out["hw"] = doc.slot_picture(HW_TAG, headings(col, doc)["hw"], 0, exclude=used)
         if out["hw"]:
             used.add(out["hw"][2])
-        from diagrams import COLLECT_TAG
-        from draft import is_blank_form
-        if is_blank_form(doc):
-            out["collect"] = doc.slot_picture(COLLECT_TAG, headings(col, doc)["collect"], 0, exclude=used)
-            if out["collect"]:
-                used.add(out["collect"][2])
-            from diagrams import STANDARD_TAG
-            from standard_diagram import standard_groups
-            if standard_groups(col):
-                out["standard"] = doc.slot_picture(STANDARD_TAG, headings(col, doc)["standard"], 0, exclude=used)
+        from diagrams import COLLECT_TAG, STANDARD_TAG
+        from standard_diagram import standard_groups
+        out["collect"] = doc.slot_picture(COLLECT_TAG, headings(col, doc)["collect"], 0, exclude=used)
+        if out["collect"]:
+            used.add(out["collect"][2])
+        if standard_groups(col):
+            out["standard"] = doc.slot_picture(STANDARD_TAG, headings(col, doc)["standard"], 0, exclude=used)
     return out
 
 
@@ -105,7 +105,19 @@ def record(pdir: Path, key: str, pictures: dict[str, str], doc_name: str) -> Non
     src.update(at=f"{datetime.now():%Y-%m-%d %H:%M:%S}", doc=doc_name)
     for v in srcs.values():
         v.pop("applied", None)
-    atomic_write(Path(pdir) / STATE_FILE, json.dumps({"sources": srcs}, ensure_ascii=False, indent=2))
+    state["sources"] = srcs
+    state.pop("last", None)
+    atomic_write(Path(pdir) / STATE_FILE, json.dumps(state, ensure_ascii=False, indent=2))
+
+
+def record_written(pdir: Path, mark: str, key: str, doc_name: str, values: dict) -> None:
+    """반영 표시 mark 의 기준 값(doc_import.snapshot)을 남긴다. 고객사마다 최근 KEEP_WRITTEN 개만 둔다."""
+    from doc_import import KEEP_WRITTEN
+    state = load_state(pdir)
+    written = state.get("written") or {}
+    written[mark] = {"at": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "source": key, "doc": doc_name, **values}
+    state["written"] = {k: written[k] for k in sorted(written)[-KEEP_WRITTEN:]}
+    atomic_write(Path(pdir) / STATE_FILE, json.dumps(state, ensure_ascii=False, indent=2))
 
 
 def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
@@ -114,8 +126,13 @@ def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
     {"items": [{"key", "label", "available", "reason", "check", "picture": {"href", "how", "tagged", "confirmed"} 또는 None}],
      "findings": 반영 전 점검 결과, "findings_note": 점검하지 않은 이유(precheck)}
     check(미리 고름) = 쓸 수 있고, 그림이면 표시가 있거나 이 원본에서 확인한 그림.
+    고객사에 양식 설정(form.json)이 없으면 문서에 더 맞는 설정을 정해 적는다(form_probe.auto_base, 양식 한 줄에 알린다).
+    작성 전 공고 양식이면 반영할 때처럼 그림 자리를 먼저 정한다(draft.prepare_form, 열어 둔 문서만): 양식의 예시 그림은
+    처음 바꾸는 그림 확인 없이 미리 고르고, 범례 자리가 없으면 설치 위치도 뒤에 만든다(2026-11-25 사용자 요청).
     """
     from collection import load_collection
+    from draft import is_blank_form, prepare_form
+    from form_probe import auto_base
     from workspace import layouts
 
     pdir = Path(pdir)
@@ -124,25 +141,51 @@ def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
     col = load_collection(pdir)
     src = (load_state(pdir).get("sources") or {}).get(key) or {}
     doc = open_doc(doc_path, pdir)
+    probed, chosen = None, ""
+    try:
+        probed, chosen = auto_base(doc, pdir)
+    except Exception:               # noqa: BLE001  (판별은 안내일 뿐이다. 못 해도 반영 창은 연다)
+        pass
+    if chosen:
+        doc, probed = open_doc(doc_path, pdir), None        # 새 설정으로 다시 연다
+    fixed = []
+    try:                            # 고른 설정으로도 찾지 못하는 필수 항목의 제목을 문서에서 찾아 form.json 에 적는다(새 공고 양식)
+        from form_setup import complete
+        fixed = complete(doc, pdir)
+    except Exception:               # noqa: BLE001  (찾지 못해도 반영 창은 연다)
+        pass
+    if fixed:
+        doc, probed = open_doc(doc_path, pdir), None
+    if is_blank_form(doc):
+        prepare_form(doc)
     slots = picture_slots(doc, prj, pdir, lays, col)
+    gone = absent(doc)
     names = {f"layout:{m['id']}": m["name"] for m, _ in lays}
     keys = item_keys(lays, col, doc)
     items = []
     for k in [*keys, *([] if "hw" in keys else ["hw"])]:
         label = LABELS.get(k) or f"2.3 설치 위치도: {names[k]}"
         it = {"key": k, "label": label, "available": True, "reason": "", "picture": None}
-        if k == "hw" and k not in keys:
+        if ("layout" if k == "legend" or k.startswith("layout:") else k) in gone:      # 양식 설정의 absent(2027 자율형공장의 1.6·HW 구성도)
+            it.update(available=False, reason="이 양식에는 없는 항목입니다")
+        elif k == "hw" and k not in keys:
             it.update(available=False, reason="데이터 수집 구성이 없습니다")
         elif k == "tables" and unreadable_22(doc):
             it.update(available=False, reason=unreadable_22(doc))
+        elif k == "tables" and not any(find_table(doc, t) is not None for t in ("t22", "t43", "t44", "t41")):
+            it.update(available=False, reason="문서에서 설비 표(2.2, 4.1, 4.3, 4.4)를 찾지 못했습니다(양식 설정의 절 제목을 확인하십시오)")
         elif k == "t16" and unreadable_16(doc):
             it.update(available=False, reason=unreadable_16(doc))
+        elif k == "t16" and find_table(doc, "t16") is None:      # 1.6 표가 없는 양식(2027 자율형공장): 고를 수 없게 하고 이유를 보인다
+            it.update(available=False, reason=f"이 문서에는 '{heading(doc, 't16')}' 표가 없습니다")
         elif k.startswith("layout:") and k not in slots:
             it.update(available=False, reason="도면 그림이나 놓인 설비가 없습니다")
+        elif k == "collect" and not any(drawn(pdir, ly) for _, ly in lays):
+            it.update(available=False, reason="설비를 놓은 도면이 없습니다")
         elif k in ("legend", "hw", "collect", "standard") or k.startswith("layout:"):
             hit = slots.get(k)
             if hit is None:
-                it.update(available=False, reason="문서에서 바꿀 그림 자리를 찾지 못했습니다")
+                it.update(available=False, reason=slot_reason(doc, k, col))
             else:
                 how = hit[-1]
                 it["picture"] = {"href": hit[2], "how": how, "tagged": how == "표시",
@@ -150,30 +193,76 @@ def plan(pdir: Path, doc_path: str | Path, key: str) -> dict:
         pic = it["picture"]
         it["check"] = it["available"] and (pic is None or pic["tagged"] or pic["confirmed"])
         items.append(it)
-    return {"items": items, **precheck(doc, prj, pdir), "form": form_line(doc, pdir)}
+    return {"items": items, **precheck(doc, prj, pdir), "form": form_line(doc, pdir, probed, chosen, fixed),
+            **import_count(doc, prj, pdir)}
 
 
-def form_line(doc, pdir) -> dict | None:
-    """반영 창·찾기 창 위쪽의 양식 한 줄(form_probe.summary). 판별하지 못해도 창은 연다."""
+def slot_reason(doc, key: str, col: dict) -> str:
+    """그림 자리를 찾지 못한 이유(반영 창에 보인다): 절 제목이 문서에 없는지, 제목은 있는데 절에 그림이 없는지를 가른다.
+    전에는 둘 다 "문서에서 바꿀 그림 자리를 찾지 못했습니다"여서 무엇을 고쳐야 하는지 알 수 없었다(2026-11-25 새 양식 시험)."""
+    from collection import headings
+    from hwpx_doc import para_text
+    h = headings(col, doc)[key] if key in ("hw", "collect", "standard") else heading(doc, "layout")
+    _, p = doc.find_paragraph(h)
+    if p is None:
+        return f"문서에서 '{h}' 제목을 찾지 못했습니다(양식 설정의 절 제목을 확인하십시오)"
+    title = " ".join(para_text(p).split())[:30]
+    if key == "legend":
+        return f"'{title}' 절에서 범례 그림 자리를 찾지 못했습니다"
+    if key == "standard":
+        return f"'{title}' 절에 구성도 그림 자리가 없습니다"
+    return f"'{title}' 절에 바꿀 그림이 없습니다"
+
+
+def import_count(doc, prj: Project, pdir: Path) -> dict:
+    """사업계획서 값 가져오기 후보 수(반영 창 알림, docs/doc_import.md 7.1). {"import_count": 문서에서 고친 값 수,
+    "import_diff": 후보 수, "import_base": 비교 기준이 있는가}. 읽지 못해도 반영 창은 연다."""
+    from doc_import import candidates
+    try:
+        c = candidates(doc, prj, pdir)
+    except Exception:                # noqa: BLE001  (가져오기 후보를 못 만들어도 반영은 할 수 있어야 한다)
+        return {"import_count": 0, "import_diff": 0, "import_base": False}
+    return {"import_count": c["count"], "import_diff": len(c["items"]), "import_base": c["base"] is not None}
+
+
+def form_line(doc, pdir, probed: dict | None = None, chosen: str = "", fixed: list[str] | None = None) -> dict | None:
+    """반영 창·찾기 창 위쪽의 양식 한 줄(form_probe.summary). 판별하지 못해도 창은 연다.
+    probed: 이미 한 판별 결과(다시 하지 않는다). chosen: 방금 form.json 에 정한 설정 이름(한 줄 아래에 알린다).
+    fixed: 방금 문서에서 찾아 form.json 에 적은 제목(form_setup.complete 의 문장들)."""
     from form_probe import probe, summary
     try:
-        return summary(probe(doc, pdir))
+        line = summary(probed or probe(doc, pdir))
     except Exception:          # 판별은 안내일 뿐이다
         return None
+    if fixed:
+        line["advice"] = ("이 문서에서 제목을 찾아 양식 설정에 적었습니다(" + "; ".join(fixed) + ")."
+                          + (" " + line["advice"] if line["advice"] else ""))
+    if chosen:
+        line["advice"] = f"문서에 맞춰 양식 설정을 '{chosen}'(으)로 정했습니다." + (" " + line["advice"] if line["advice"] else "")
+    return line
 
 
 def unreadable_22(doc) -> str:
     """표 반영을 지원하지 않는 양식이면 그 이유(반영 창에 보인다), 지원하거나 표가 없으면 "". 2.2 를 읽지 못하면 막는다
-    (한 칸 + 괄호 표기 양식은 5단계부터 반영한다). docs/form_generalization.md 결정 4"""
+    (한 칸 + 괄호 표기 양식은 5단계부터 반영한다). docs/form_generalization.md 결정 4
+
+    작성 전 공고 양식(양식 초안)은 막지 않는다. 초안은 2.2 를 읽지 못해도 다른 표(4.3·4.4·4.1)를 채우고, 쓰지 못한 표는 표마다
+    알린다(sync._sync_tables). 전에는 반영 창이 예시 행의 합계가 맞지 않는 양식(2027 구축지원사업 계열 11종)의 표 항목을 막아,
+    화면으로 반영하면 표가 하나도 채워지지 않았다(명령줄 반영은 막지 않아 서로 달랐다, 2026-11-25)."""
+    from draft import is_blank_form
     from table_layout import unsupported
+    if is_blank_form(doc):
+        return ""
     why = unsupported(doc)
     return f"반영할 수 없습니다: {why}" if why else ""
 
 
 def unreadable_16(doc) -> str:
-    """1.6 표를 반영할 수 없으면 그 이유(반영 창에 보인다). 표 반영을 지원하지 않는 양식(2.2 를 읽지 못함)이거나 1.6 머리글이 다르다."""
+    """1.6 표를 반영할 수 없으면 그 이유(반영 창에 보인다). 표 반영을 지원하지 않는 양식(2.2 를 읽지 못함)이거나 1.6 머리글이 다르다.
+    작성 전 공고 양식은 1.6 표의 머리글만 본다(unreadable_22 와 같은 이유)."""
+    from draft import is_blank_form
     from sync import _t16_blocked
-    why = _t16_blocked(doc)
+    why = _t16_blocked(doc, draft=is_blank_form(doc))
     return f"이 양식의 1.6 표는 반영할 수 없습니다({why})" if why else ""
 
 

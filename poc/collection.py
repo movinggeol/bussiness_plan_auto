@@ -10,7 +10,9 @@ collection.json (프로젝트 폴더에 둔다)
   "office_link": "TCP-IP",                        상위 시스템과 사무실 기기 사이 선의 표기
   "office": ["control_monitor", "PC - 생산량"],   사무실 기기(HW 구성도 오른쪽 열). 마스터 설비 식별자·명칭 또는 자유 글자
   "lines": [{"name": "두부라인_제조실", "groups": ["g1", "g2"]}],   라인 묶음(HW 구성도의 머리 띠). 그룹 순서가 열 순서다
-  "columns": "group",                             HW 구성도의 열 기준: group(수집 그룹마다, 기본) | process(공정마다, 담꽃 v3.1 2.1)
+  "per_row": 3,                                   HW 구성도 한 줄의 칸 수(선택, 1~12). 없으면 그림 너비에 맞춰 자동으로 나눈다
+  "columns": "group",                             HW 구성도의 열 기준: group(수집 그룹마다) | process(공정마다, 담꽃 v3.1 2.1, Figma 양식).
+                                                  적지 않은 파일은 group. 파일이 없는 새 고객사는 process 로 시작한다(2026-11-24)
   "groups": [{                                    수집 그룹: 집계 장치 1대와 그 장치가 모으는 설비·데이터
      "id": "g1",                                  배치 자료(layout.json)의 items[].group 이 가리키는 식별자
      "collector": "data_collector",               집계 장치(마스터 H/W 설비 식별자)
@@ -67,8 +69,10 @@ class CollectionError(ValueError):
 
 
 def empty_collection() -> dict:
+    """수집 구성 파일이 없는 고객사의 처음 값. HW 구성도의 열 기준은 양식(Figma HW구성도_양식)대로 공정별로 시작한다.
+    이미 있는 파일은 적힌 대로 읽는다(normalize: columns 가 없으면 수집 그룹별)."""
     return {"upper": list(DEFAULT_UPPER), "upper_link": DEFAULT_UPPER_LINK, "office_link": DEFAULT_OFFICE_LINK,
-            "office": [], "groups": []}
+            "office": [], "columns": "process", "groups": []}
 
 
 def headings(col: dict, doc=None) -> dict[str, str]:
@@ -119,6 +123,7 @@ def _lines(v) -> list[str]:
 def normalize(col: dict) -> dict:
     """빠진 값을 기본값으로 채우고 글자 앞뒤 공백을 지운다(형식 확인은 validate 가 한다)."""
     out = empty_collection()
+    del out["columns"]                              # 새 고객사의 처음 값일 뿐이다. 파일에 적힌 값만 따른다
     out["upper"] = _texts(col.get("upper")) or list(DEFAULT_UPPER)
     out["upper_link"] = _text(col.get("upper_link"), DEFAULT_UPPER_LINK)
     out["office_link"] = _text(col.get("office_link"), DEFAULT_OFFICE_LINK)
@@ -127,6 +132,12 @@ def normalize(col: dict) -> dict:
                     for ln in col.get("lines") or [] if isinstance(ln, dict) and _text(ln.get("name"))]
     if _text(col.get("columns")) == "process":    # 기본(수집 그룹마다)은 적지 않는다(이전 파일과 같게)
         out["columns"] = "process"
+    try:                                            # HW 구성도 한 줄의 칸 수(선택, 1~12). 없으면 그림 너비에 맞춰 자동(2026-11-24 사용자 요청)
+        per_row = int(col.get("per_row") or 0)
+    except (TypeError, ValueError):
+        per_row = 0
+    if 1 <= per_row <= 12:
+        out["per_row"] = per_row
     groups = []
     for g in col.get("groups") or []:
         if not isinstance(g, dict):
@@ -237,9 +248,14 @@ def save_input(project_dir: str | Path, data: dict, prj: Project) -> dict:
     return col
 
 
+def picture_file_name(name: str, ext: str) -> str:
+    """자유 글자 설비 그림의 파일 이름: 한글 명칭 대신 요약 값으로 짓는다(c_<요약 10자><확장자>)."""
+    import hashlib
+    return f"c_{hashlib.md5(name.encode('utf-8')).hexdigest()[:10]}{ext}"
+
+
 def set_picture(project_dir: str | Path, name: str, filename: str, body: bytes) -> str:
     """자유 글자 설비(침지조 등)의 그림을 images/ 에 저장하고 collection.json 의 pictures 에 상대 경로를 적는다."""
-    import hashlib
     import io
 
     from PIL import Image
@@ -261,7 +277,7 @@ def set_picture(project_dir: str | Path, name: str, filename: str, body: bytes) 
     col = load_collection(pdir)
     folder = pdir / IMAGE_DIR
     folder.mkdir(exist_ok=True)
-    path = folder / f"c_{hashlib.md5(name.encode('utf-8')).hexdigest()[:10]}{ext}"   # 한글 명칭 대신 요약 값으로 파일 이름을 짓는다
+    path = folder / picture_file_name(name, ext)
     backup_master(pdir, "그림 올리기")
     path.write_bytes(body)
     col.setdefault("pictures", {})[name] = f"{IMAGE_DIR}/{path.name}"
@@ -391,6 +407,10 @@ def _plan_table_findings(doc: HwpxDoc, prj: Project, col: dict, key: str) -> lis
     집계 장치 행만 본다."""
     t = doc.table_after(key)
     if t is None:
+        # 절은 있는데 그 절에 표가 없으면 대조할 것이 없다(2027 정부일반형 2.5 데이터 집계 포인트: 그림만 있고 수집 표가 없는 양식).
+        # 전에는 이런 양식마다 "표를 찾지 못했습니다"를 알렸다. 제목 자체가 없으면(양식 설정이 맞지 않음) 지금처럼 알린다
+        if doc.find_paragraph(key)[1] is not None:
+            return []
         return [f"[2.7.3] '{key}' 다음의 표를 찾지 못했습니다"]
     pc = form_of(doc)["plan_columns"]
     eq_h, dev_h = norm(pc["equipment"]), norm(pc["device"])
@@ -637,3 +657,201 @@ def import_from_doc(doc: HwpxDoc, prj: Project, col: dict) -> tuple[list[dict], 
         notes.append(f"수집 그룹이 {len(out)}개라 앞의 {GROUPS_MAX}개만 가져왔습니다")
         out = out[:GROUPS_MAX]
     return out, list(dict.fromkeys(notes))
+
+
+# ---------- 작업판 "구성" 모드에서 고치기(2026-11-25, docs/diagram_editor_design.md 8.2) ----------
+EDIT_OPS = ("add_upper", "move_upper", "remove_upper", "add_group", "remove_group", "move_group", "set_collector",
+            "add_target", "remove_target", "move_target", "set_plc", "set_port", "set_data", "add_input", "remove_group_input",
+            "add_office", "remove_office", "move_office", "set_link")
+
+
+def _new_group_id(col: dict) -> str:
+    ids = {g["id"] for g in col["groups"]}
+    n = len(ids) + 1
+    while f"g{n}" in ids:
+        n += 1
+    return f"g{n}"
+
+
+def _kind_for(prj: Project, col: dict, ref: str, want: str = "") -> str:
+    """새 수집 그룹의 신규·기존: 정해 주면 그 값, 아니면 아직 그룹에 들지 않은 신규 대수가 있으면 신규, 그다음 기존."""
+    if want in KINDS:
+        return want
+    e = resolve(prj, ref)
+    if e is None:
+        return "new"
+    used = sum(1 for g in col["groups"] if resolve(prj, g["collector"]) is e and g["kind"] == "new")
+    return "new" if e.new_total > used or not e.existing_total else "existing"
+
+
+def _move(items: list, i: int, to: int) -> None:
+    """items[i] 를 to 자리(옮기기 전 기준, 0..len)에 끼운다."""
+    x = items.pop(i)
+    items.insert(to - 1 if to > i else to, x)
+
+
+def _column_order(col: dict) -> list[str]:
+    """수집 그룹별 열의 순서(hw_diagram.layout_hw 와 같다): 라인 묶음의 그룹 순서, 그다음 나머지."""
+    auto = [g["id"] for g in col["groups"] if not g.get("manual")]
+    order: list[str] = []
+    for ln in col.get("lines") or []:
+        order += [gid for gid in ln["groups"] if gid in auto and gid not in order]
+    return order + [gid for gid in auto if gid not in order]
+
+
+def apply_edit(col: dict, prj: Project, op: dict) -> dict:
+    """구성 하나를 고친 새 구성(저장 전, 형식 확인은 check_input). 틀린 요청이면 CollectionError.
+
+    op: {"op": 이름, ...}. 상위 시스템·사무실 기기는 순번(index), 수집 그룹은 식별자(id), 대상 설비는 그룹 안 순번으로 가리킨다."""
+    import copy
+    col = copy.deepcopy(normalize(col))
+    name = op.get("op")
+    if name not in EDIT_OPS:
+        raise CollectionError(f"알 수 없는 작업입니다({name})")
+
+    def idx(key: str, items: list, extra: int = 0) -> int:
+        try:
+            i = int(op.get(key))
+        except (TypeError, ValueError):
+            raise CollectionError("순번이 올바르지 않습니다") from None
+        if not 0 <= i < len(items) + extra:
+            raise CollectionError("순번이 범위를 벗어났습니다")
+        return i
+
+    def group(key: str = "id") -> dict:
+        g = next((x for x in col["groups"] if x["id"] == op.get(key)), None)
+        if g is None:
+            raise CollectionError("수집 그룹을 찾지 못했습니다")
+        return g
+
+    def text(key: str) -> str:
+        v = _text(op.get(key))
+        if not v:
+            raise CollectionError("이름을 적으십시오")
+        return v
+
+    if name == "add_upper":
+        v = text("name")
+        if any(norm(u) == norm(v) for u in col["upper"]):
+            raise CollectionError("같은 상위 시스템이 이미 있습니다")
+        col["upper"].insert(idx("index", col["upper"], 1) if op.get("index") is not None else 0, v)
+    elif name == "move_upper":
+        _move(col["upper"], idx("index", col["upper"]), idx("to", col["upper"], 1))
+    elif name == "remove_upper":
+        if len(col["upper"]) <= 1:
+            raise CollectionError("상위 시스템은 하나 이상 있어야 합니다")
+        col["upper"].pop(idx("index", col["upper"]))
+    elif name in ("add_group", "add_input"):
+        ref = text("ref")
+        e = resolve(prj, ref)
+        if e is None or e.id not in {x.id for x in prj.hw_items}:
+            raise CollectionError("기준정보의 H/W 설비만 " + ("집계 장치" if name == "add_group" else "입력 장치") + "로 둘 수 있습니다")
+        process = _text(op.get("process"))
+        g = {"id": _new_group_id(col), "collector": e.id, "kind": _kind_for(prj, col, e.id, _text(op.get("kind"))), "link": "유선",
+             "process": process, "location": "", "targets": [], "plc": False, "port": "", "port_down": "", "inputs": [],
+             "standard": "", "manual": name == "add_input", "data": [], "data_type": "", "cycle": ""}
+        col["groups"].append(g)
+    elif name == "remove_group":
+        g = group()
+        col["groups"].remove(g)
+        for ln in col.get("lines") or []:
+            ln["groups"] = [x for x in ln["groups"] if x != g["id"]]
+        col["lines"] = [ln for ln in col.get("lines") or [] if ln["groups"]]
+    elif name == "move_group":                       # 수집 그룹별 열의 순서. 라인 묶음이 있으면 같은 라인 안에서만 바꾼다
+        g, order = group(), _column_order(col)       # to: 끼울 자리(0..열 수), 또는 before / after: 그 열의 앞·뒤
+        if op.get("before") in order or op.get("after") in order:
+            to = order.index(op.get("before")) if op.get("before") in order else order.index(op["after"]) + 1
+        else:
+            to = idx("to", order, 1)
+        if g["id"] not in order:
+            raise CollectionError("열이 아닌 수집 그룹입니다")
+        line_of = {gid: ln for ln in col.get("lines") or [] for gid in ln["groups"]}
+        ref_id = order[to] if to < len(order) else order[-1]
+        ln = line_of.get(g["id"])
+        if ln is not line_of.get(ref_id):
+            raise CollectionError("라인 묶음이 다른 열과는 순서를 바꿀 수 없습니다. 라인 묶음은 '데이터 수집 구성'에서 고칩니다")
+        seq = ln["groups"] if ln is not None else col["groups"]
+        key = (lambda x: x) if ln is not None else (lambda x: x["id"])
+        ids = [key(x) for x in seq]
+        i = ids.index(g["id"])
+        j = ids.index(ref_id) + (1 if to >= len(order) else 0)
+        _move(seq, i, j)
+    elif name == "set_collector":
+        g, ref = group(), text("ref")
+        e = resolve(prj, ref)
+        if e is None or e.id not in {x.id for x in prj.hw_items}:
+            raise CollectionError("기준정보의 H/W 설비만 집계 장치로 둘 수 있습니다")
+        g["collector"] = e.id
+    elif name == "add_target":
+        g, ref = group(), text("ref")
+        e = resolve(prj, ref)
+        ref = e.id if e is not None else ref
+        if ref == g["collector"] or any(resolve(prj, t) is not None and resolve(prj, t) is e or t == ref for t in g["targets"]):
+            raise CollectionError("이미 이 열에 있는 설비입니다")
+        g["targets"].append(ref)
+    elif name == "remove_target":
+        g = group()
+        g["targets"].pop(idx("index", g["targets"]))
+    elif name == "move_target":
+        g, to = group(), group("to")
+        i = idx("index", g["targets"])
+        if to is g:
+            return col
+        ref = g["targets"][i]
+        if ref in to["targets"] or ref == to["collector"]:
+            raise CollectionError("이미 그 열에 있는 설비입니다")
+        g["targets"].pop(i)
+        to["targets"].append(ref)
+    elif name == "set_plc":
+        g = group()
+        g["plc"] = bool(op.get("on"))
+        if g["plc"] and not g["port"]:
+            g["port"] = "RS485"
+    elif name == "set_port":
+        group()["port"] = _text(op.get("text"))
+    elif name == "set_data":
+        g, v = group(), op.get("lines")
+        g["data"] = _lines(v) if v is not None else []
+    elif name == "remove_group_input":
+        g = group()
+        g["inputs"].pop(idx("index", g["inputs"]))
+    elif name == "add_office":
+        ref = text("ref")
+        e = resolve(prj, ref)
+        ref = e.id if e is not None else ref
+        if any(norm(o) == norm(ref) or (e is not None and resolve(prj, o) is e) for o in col["office"]):
+            raise CollectionError("이미 사무실 기기에 있습니다")
+        col["office"].append(ref)
+    elif name == "remove_office":
+        col["office"].pop(idx("index", col["office"]))
+    elif name == "move_office":
+        _move(col["office"], idx("index", col["office"]), idx("to", col["office"], 1))
+    elif name == "set_link":
+        which = op.get("which")
+        if which not in ("upper", "office"):
+            raise CollectionError("선 종류가 올바르지 않습니다")
+        col["upper_link" if which == "upper" else "office_link"] = _text(op.get("text"))
+    return col
+
+
+def missing_parts(prj: Project, col: dict) -> list[str]:
+    """빠진 것 확인(2026-11-25): 2.1 HW 구성도를 마치기 전에 채울 것. 수집 그룹이 없으면 그것 하나만 알린다."""
+    auto = [g for g in col["groups"] if not g.get("manual")]
+    if not auto:
+        return ["집계 장치가 없습니다. HW 구성도의 '+ 집계 장치' 자리에 설비를 놓으십시오."]
+    out = []
+    order = _column_order(col) if col.get("columns") != "process" else [g["id"] for g in auto]
+    for n, gid in enumerate(order, start=1):
+        g = next(x for x in auto if x["id"] == gid)
+        tag = f"{n}열({display_name(prj, g['collector'])})"
+        if not g["targets"]:
+            out.append(f"{tag}에 대상 설비가 없습니다")
+        if not g["data"]:
+            out.append(f"{tag}에 데이터 항목이 없습니다")
+        if g["plc"] and not g["port"]:
+            out.append(f"{tag}의 PLC 통신 방식이 없습니다")
+    if not col["office"] and not any(g.get("manual") or g.get("inputs") for g in col["groups"]):
+        out.append("입력 장치와 사무실 기기가 없습니다")
+    if not col["upper_link"]:
+        out.append("집계 선 표기가 없습니다")
+    return out

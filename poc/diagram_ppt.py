@@ -85,8 +85,8 @@ def _element(s: Slide, prj: Project, el: dict, x: float, y: float, new_hex: str,
 
 def add_layout_slide(deck: Deck, prj: Project, layout: dict, pdir: Path, title: str, color: str | None = None) -> Slide:
     """설치 위치도 한 장. 좌표 단위는 도면 픽셀이고 그림 영역(canvas_bounds) 전체를 슬라이드에 맞춘다."""
-    from layout import (CARD, DOT_R, canvas_bounds, card_center, card_size, elements_of, has_card, leader_of, point_of,
-                        route_of, style_of)
+    from layout import (CARD, DOT_R, canvas_bounds, card_at, card_size, elements_of, leader_of, point_of, route_of, shows_card,
+                        style_of)
     new_hex, old_hex = project_colors(prj, color)
     drawing = Path(pdir) / layout["drawing"]
     with Image.open(drawing) as im:
@@ -113,21 +113,23 @@ def add_layout_slide(deck: Deck, prj: Project, layout: dict, pdir: Path, title: 
     for it, e, col in items:
         n = number.get(e.id, "?")
         label = f"{n} {e.name}({'신규' if it['kind'] == 'new' else '기존'})"
-        if not has_card(layout, it):
+        if not shows_card(layout, it):
             x, y = point_of(it)
             r = DOT_R * u
             s.ellipse(X(x) - r, Y(y) - r, 2 * r, 2 * r, fill=col, line="#FFFFFF", line_w=1.5 * u, text=str(n),
                       size=r * 1.15, bold=True, color=_ink_on(col), name=label)
+            continue
+        if style != "card":                           # 번호+사진(photo)은 지시선·위치점이 없다
             continue
         pts = [(X(px), Y(py)) for px, py in route_of(it)]
         s.polyline(pts, col, width=2 * u, dash=leader_of(layout) == "dash", name=f"지시선 {label}")
         ax, ay = pts[-1]
         s.rect(ax - 6 * u, ay - 6 * u, 12 * u, 12 * u, fill=col, line="#FFFFFF", line_w=u, name=f"위치점 {label}")
     for it, e, col in items:                         # 카드는 선 위에 둔다
-        if not has_card(layout, it):
+        if not shows_card(layout, it):
             continue
         n = number.get(e.id, "?")
-        cx, cy = card_center(it)
+        cx, cy = card_at(layout, it)
         x0, y0 = X(cx) - card / 2, Y(cy) - card / 2
         s.begin_group()
         s.rect(x0, y0, card, card, fill="#FFFFFF", line=col, line_w=2 * u, dash=True, name="카드 틀")
@@ -210,8 +212,8 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     """2.1 HW 구성도(hw_diagram.draw_hw 와 같은 배치). 좌표 단위는 너비 2400 의 그림 픽셀이다."""
     from collection import display_name
     from diagrams import _qty_suffix
-    from hw_diagram import (FRAME, INK, NET, UPPER_PIC_W, W, _any, _pic, _tint, layout_hw, link_fill, link_pill, load_offsets,
-                            part_boxes, qty_mark)
+    from hw_diagram import (FRAME, INK, NET, UPPER_PIC_W, W, _any, _pic, _tint, input_label, layout_hw, link_fill, link_pill,
+                            load_offsets, name_lines, part_boxes, qty_mark)
 
     new_hex, old_hex = project_colors(prj, color)
 
@@ -219,7 +221,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
         return new_hex if k == "new" else old_hex
 
     geo = layout_hw(prj, col, 1.0, load_offsets(prj.base_dir))
-    s = deck.slide(W, geo["h"], "2.1 HW 구성도")
+    s = deck.slide(geo["w"], geo["h"], "2.1 HW 구성도")
     lw = 4
     for b in geo["boxes"]:
         if b["kind"] == "frame":
@@ -300,7 +302,8 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             name = (e.name if e else b["ref"]) + (_qty_suffix(e) if k == "target" else qty_mark(prj, b, geo["boxes"]))
             pic = _pic(prj, col, b["ref"])
             if k == "target":
-                s.text(*at("name"), name, size=28, bold=True, color=INK, name="명칭")
+                s.text(*at("name"), NL.join(name_lines(name, at("name")[2]) if "name_rows" in b else [name]), size=28, bold=True,
+                       color=INK, name="명칭")
                 if pic is not None:
                     s.picture(pic, *at("pic"), name="사진")
             elif k == "office":
@@ -312,8 +315,9 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             else:
                 if pic is not None:
                     s.picture(pic, *at("pic"), name="사진")
-                title = b.get("title")
-                s.text(*at("name"), name + (f" ({title})" if title else ""), size=28, bold=True, color=INK, name="명칭")
+                label = input_label(prj, b, geo["boxes"])     # 그림과 같은 줄로 나눈다(좁은 상자는 여러 줄)
+                s.text(*at("name"), NL.join(name_lines(label, at("name")[2]) if "name_rows" in b else [label]), size=28, bold=True,
+                       color=INK, name="명칭")
                 if "text" in pt:
                     s.text(*at("text"), NL.join(b["lines"]), size=22, color=INK, anchor="t", name="데이터 항목")
         s.end_group(name)

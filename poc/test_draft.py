@@ -21,6 +21,13 @@ PULIP = SAMPLES / "pulip"
 HAVE = FORM.exists() and (PULIP / "plan_v5.hwpx").exists() and (PULIP / "project_fixture.json").exists()
 
 
+def form_copy(name: str) -> Path:
+    """공고 양식 사본 경로. 폴더 이름 앞에 번호가 붙어도 찾는다(2026-11-25 양식 폴더를 "26 충남소기업형_2026"처럼 정리했다)."""
+    root = SAMPLES / "templates" / "forms"
+    hits = sorted(p for p in root.glob(f"*{name}/form.hwpx") if p.parent.name.endswith(name))
+    return hits[0] if hits else root / name / "form.hwpx"
+
+
 def grid_errors(t) -> list[str]:
     """표 칸이 겹치거나 비거나 표 밖으로 나가면 그 위치를, 셀 너비가 열 너비 합과 다르면 그 셀을 돌려준다(한글이 열지 못하는 표)."""
     out, seen = [], set()
@@ -111,6 +118,22 @@ class TestDraft(unittest.TestCase):
             self.assertEqual(sum(col_widths(t)), width)        # 설치 수량 열 전체 너비를 지킨다
             self.assertEqual(changes[0].field, "공정 열")
 
+    def test_22_columns_follow_locations(self):
+        """설치 위치를 정하면 2.2 설치 수량 열은 설치 위치다(2026-11-25 사용자 결정). 공정 목록은 바뀌지 않고, 반영 직후 점검은 0건."""
+        from checker import check_22
+        from master_edit import set_locations
+        from sync_run import run_sync
+        procs = self.prj().processes
+        locs = [p + "실" for p in procs]
+        set_locations(self.dir, locs, {p: p + "실" for p in procs})
+        prj = self.prj()
+        self.assertEqual((prj.processes, prj.columns), (procs, locs))
+        r = run_sync(self.dir, FORM, self.dir / "out" / "loc.hwpx", state_key="p1")
+        doc = HwpxDoc(str(r["files"]["hwpx"]))
+        t = table22(doc)
+        self.assertEqual(process_names(t), locs + ["합계"])
+        self.assertEqual([str(f) for f in check_22(doc, prj)], [])
+
     def test_no_processes_is_reported(self):
         from draft import set_processes_22
         notes = []
@@ -182,8 +205,12 @@ class TestDraft(unittest.TestCase):
         self.assertEqual(r["findings"], [])                   # 작성 전 양식은 점검하지 않고 이유를 보인다
         self.assertIn("작성 전 양식", r["findings_note"])
         self.assertEqual((items[0]["key"], items[0]["check"]), ("draft", True))
-        legend = next(it for it in items if it["key"] == "legend")
-        self.assertFalse(legend["available"])                 # 양식 2.3 에는 범례 자리가 없다
+        # 회귀(2026-11-25): 양식 2.3 에는 범례 자리가 없어 범례를 고를 수 없었고, 양식의 예시 그림도 "처음 바꾸는 그림"이라
+        # 미리 고르지 않아 그림이 반영되지 않았다. 반영 계획이 표준 초안 양식처럼 그림 자리를 먼저 정한다(draft.prepare_form)
+        by = {it["key"]: it for it in items}
+        self.assertEqual((by["legend"]["available"], by["legend"]["check"], by["legend"]["picture"]["how"]), (True, True, "표시"))
+        self.assertTrue(by["layout:d1"]["check"])
+        self.assertFalse(HwpxDoc(str(FORM)).find_picture("bpa:legend"))        # 계획은 양식 파일을 바꾸지 않는다
         self.assertNotIn("draft", [it["key"] for it in plan(self.dir, PULIP / "plan_v5.hwpx", "p1")["items"]])
 
     def test_draft_from_form(self):
@@ -232,7 +259,11 @@ class TestDraft(unittest.TestCase):
         self.assertEqual(shrink_for_page(Image.new("RGB", (800, 600), "white")).size, (800, 600))
         notes = "\n".join(r["notes"])
         self.assertNotIn("삭제된 설비", notes)                  # 양식 예시 설비를 지운 설비로 알리지 않는다
-        self.assertIn("범례 그림 자리가 없어", notes)
+        # 범례 자리가 없는 공고 양식도 설치 위치도 바로 뒤에 범례를 넣는다(2026-11-25, 전에는 알리기만 했다)
+        self.assertNotIn("범례 그림 자리가 없어", notes)
+        self.assertIn("legend", r["applied"])
+        sec = doc.pictures_in_section("주요 장비 설치 위치도")
+        self.assertEqual([x[3].split("\n", 1)[0] for x in sec][:2], ["bpa:layout", "bpa:legend"])
         self.assertIn("반영한 항목: 양식 초안", r["lines"][1])
 
     def test_standard_form_has_tagged_slots_and_draft_fills_legend(self):
@@ -261,8 +292,9 @@ class TestDraft(unittest.TestCase):
         self.assertIn("legend", r["applied"])
         self.assertFalse(any("범례 그림 자리가 없어" in n for n in r["notes"]))
 
-    def test_draft_draws_collect_points_only_for_blank_form(self):
-        """데이터 집계 포인트(2.7.1)는 양식 초안에서만 그린다(2026-11-23 결정, docs/collect_point_plan.md 방안 A)."""
+    def test_draft_draws_collect_points(self):
+        """데이터 집계 포인트(2.7.1)를 양식 초안에 그린다(docs/collect_point_plan.md 방안 A). 2026-11-25 사용자 요청으로 작성된
+        사업계획서에도 반영 항목으로 나온다(전에는 양식 초안에서만, 2026-11-23 결정)."""
         from diagrams import COLLECT_TAG, collect_points, render_collect
         from draft import make_standard_form
         from sync_plan import plan
@@ -283,10 +315,11 @@ class TestDraft(unittest.TestCase):
         self.assertTrue(any("도면에 놓지 않은 그룹" in n and "태블릿 PC" in n for n in r["notes"]))    # 태블릿 PC 를 놓지 않은 그룹
         self.assertIsNotNone(HwpxDoc(str(r["files"]["hwpx"])).find_picture(COLLECT_TAG))
         written = {it["key"] for it in plan(self.dir, PULIP / "plan_v5.hwpx", "p1")["items"]}
-        self.assertNotIn("collect", written)                                  # 작성된 사업계획서에는 없다
+        self.assertIn("collect", written)                                     # 작성된 사업계획서에도 나온다(2026-11-25)
 
-    def test_draft_draws_standard_link_only_for_blank_form(self):
-        """2.8 표준연계 그림은 OPC-UA 표준연계 그룹이 있을 때 양식 초안에서만 그린다(2026-11-24, 데이터 집계 포인트와 같은 기준)."""
+    def test_draft_draws_standard_link(self):
+        """2.8 표준연계 그림은 OPC-UA 표준연계 그룹이 있을 때 그린다(2026-11-24 양식 초안, 2026-11-25 사용자 요청으로 작성된
+        사업계획서에도 반영 항목으로 나온다. 데이터 집계 포인트와 같은 기준)."""
         from diagrams import STANDARD_TAG
         from draft import make_standard_form
         from sync_plan import plan
@@ -310,12 +343,45 @@ class TestDraft(unittest.TestCase):
         hit = out.find_picture(STANDARD_TAG)
         self.assertIsNotNone(hit)
         self.assertNotEqual(out.data[hit[2]], HwpxDoc(str(std)).data[hit[2]])  # 예시 그림이 바뀌었다
-        written = {it["key"] for it in plan(self.dir, PULIP / "plan_v5.hwpx", "p1")["items"]}
-        self.assertNotIn("standard", written)                                 # 작성된 사업계획서에는 없다
+        written = {it["key"]: it for it in plan(self.dir, PULIP / "plan_v5.hwpx", "p2")["items"]}
+        self.assertEqual((written["standard"]["available"], written["standard"]["check"]), (True, False))   # 작성된 문서: 확인 후
         for g in col["groups"]:
             g["standard"] = ""
         (self.dir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
         self.assertNotIn("standard", [it["key"] for it in plan(self.dir, std, "p1")["items"]])   # 표준연계 그룹이 없으면 항목도 없다
+
+    def test_draft_fills_missing_pictures_from_library(self):
+        """양식 초안을 만들 때 그림 없는 설비에 라이브러리에서 이름이 같은 그림을 넣는다(2026-11-24). 켠 경우에만, 초안에서만."""
+        import os
+        from sync_run import run_sync
+        prj = self.prj()
+        for e in prj.equipment:
+            e.image = ""
+        prj.save(self.dir / "project.json")
+        name = prj.hw_items[0].name
+        lib = self.dir / "lib" / "images"
+        (lib / name).mkdir(parents=True)
+        Image.new("RGB", (30, 20), "#3060c0").save(lib / name / "1.png")
+        old = os.environ.get("BPA_LIBRARY_DIR")
+        os.environ["BPA_LIBRARY_DIR"] = str(lib)
+        try:
+            r = run_sync(self.dir, FORM, self.dir / "out" / "a.hwpx", state_key="p1")
+            self.assertFalse(any("라이브러리 그림" in n for n in r["notes"]))        # 켜지 않으면 기준정보를 바꾸지 않는다
+            self.assertEqual(self.prj().hw_items[0].image, "")
+            r = run_sync(self.dir, PULIP / "plan_v5.hwpx", self.dir / "out" / "w.hwpx", state_key="p2", fill_pictures=True)
+            self.assertEqual(self.prj().hw_items[0].image, "")                   # 작성된 사업계획서에는 쓰지 않는다
+            r = run_sync(self.dir, FORM, self.dir / "out" / "b.hwpx", state_key="p1", fill_pictures=True)
+            self.assertTrue(any(n.startswith("그림이 없는 설비에 라이브러리 그림을 넣었습니다") and name in n for n in r["notes"]))
+            self.assertTrue(any("같은 이름의 그림이 없어" in n for n in r["notes"]))
+            self.assertTrue((self.dir / self.prj().hw_items[0].image).is_file())
+            os.environ["BPA_LIBRARY_DIR"] = str(self.dir / "없는 폴더" / "images")
+            r = run_sync(self.dir, FORM, self.dir / "out" / "c.hwpx", state_key="p1", fill_pictures=True)
+            self.assertTrue(any("라이브러리 그림을 넣지 못했습니다" in n for n in r["notes"]))   # 연결이 안 되면 멈추지 않고 알린다
+        finally:
+            if old is None:
+                os.environ.pop("BPA_LIBRARY_DIR", None)
+            else:
+                os.environ["BPA_LIBRARY_DIR"] = old
 
     def test_draft_key_is_ignored_for_written_plan(self):
         from sync_run import run_sync
@@ -331,7 +397,7 @@ class TestSingleColumnForms(unittest.TestCase):
         from checker import check_all
         from form_config import open_doc
         from sync_run import run_sync
-        form = SAMPLES / "templates" / "forms" / form_name / "form.hwpx"
+        form = form_copy(form_name)
         if not form.exists():
             self.skipTest(f"{form_name} 공고 양식 사본이 없습니다")
         with tempfile.TemporaryDirectory() as tmp:
@@ -366,6 +432,32 @@ class TestSingleColumnForms(unittest.TestCase):
 
     def test_chungnam_form(self):
         self.draft("충남소기업형_2026", "충남소기업형_2026")
+
+    def test_form_setting_is_chosen_when_missing(self):
+        """회귀(2026-11-25 '테스트' 고객사): form.json 이 없는 고객사가 충남 소기업형 공고 양식을 올리면 기본 설정(제조AI특화)으로
+        4.3 표를 찾지 못하고 작성 전 양식으로도 보지 않아 초안이 되지 않았다. 판별은 form.json 에 넣으라고 안내만 해서 화면에서는
+        바꿀 수 없었다. 반영 창을 열면 더 맞는 설정을 정해 적고 알린다. 이미 정해 둔 설정은 바꾸지 않는다."""
+        from equipment import Equipment
+        from sync_plan import plan
+        form = form_copy("충남소기업형_2026")
+        if not form.exists():
+            self.skipTest("충남소기업형_2026 공고 양식 사본이 없습니다")
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            Project("시험", "사업", ["입고"], [Equipment("tab", "태블릿 PC", unit_price=400000, qty_new={"입고": 1})]
+                    ).save(pdir / "project.json")
+            r = plan(pdir, form, "p1")
+            self.assertEqual(json.loads((pdir / "form.json").read_text(encoding="utf-8")), {"base": "충남소기업형_2026"})
+            self.assertTrue(r["form"]["advice"].startswith("문서에 맞춰 양식 설정을 '충남 소기업형 2026'(으)로 정했습니다."))
+            items = {it["key"]: it for it in r["items"]}
+            self.assertTrue(items["draft"]["check"] and items["tables"]["check"] and items["legend"]["check"])
+            (pdir / "form.json").write_text(json.dumps({"base": "경기도형_2026"}), encoding="utf-8")
+            plan(pdir, form, "p1")
+            own = json.loads((pdir / "form.json").read_text(encoding="utf-8"))
+            self.assertEqual(own["base"], "경기도형_2026")                 # 정해 둔 설정(base)은 바꾸지 않는다
+            # 그 설정으로 찾지 못하는 필수 항목의 제목은 문서에서 찾아 덧붙인다(form_setup.complete, 2026-11-25): 경기도형 설정의
+            # "H/W구성도"·"Data 집계 포인트"·"사업비 내역"은 충남 양식에 없거나 그 절에 표가 없다
+            self.assertEqual(own.get("headings"), {"hw": "HW 구성도", "collect": "데이터 집계 포인트", "t41": "4.1 총괄"})
 
     def test_gyeonggi_form_without_price_columns(self):
         self.draft("경기도형_2026", "경기도형_2026")

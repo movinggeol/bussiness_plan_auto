@@ -125,6 +125,36 @@ class TestGeometry(Base):
 
 
 class TestRenderAndFiles(Base):
+    def test_render_without_items_for_screen(self):
+        """화면 작업판용(2026-11-24): 설비 표시를 빼고 그린다. 그림 크기와 영역은 같고 설비 자리만 다르다."""
+        prj, col, lay = _project(), _collection(), _layout()
+        full = render(prj, col, lay, self.dir, offsets={})
+        bare = render(prj, col, lay, self.dir, offsets={}, draw_items=False)
+        self.assertEqual(full.size, bare.size)
+        geo = layout_collect(prj, col, lay, self.dir, {})
+        it = lay["items"][0]
+        x, y = (it["x"] - geo["bounds"][0]) * geo["f"], (it["y"] - geo["bounds"][1]) * geo["f"] + geo["band"]
+        self.assertNotEqual(full.getpixel((round(x), round(y))), bare.getpixel((round(x), round(y))))   # 설비 표시가 있던 자리
+
+    def test_collect_preview_for_dialog(self):
+        """데이터 수집 구성 창(집계 포인트 모양)의 미리 보기: 저장하지 않은 구성으로 그리고 파일은 바꾸지 않는다(2026-11-24)."""
+        from collection import CollectionError
+        from layout_server import App
+        _project().save(self.dir / "project.json")
+        (self.dir / "collection.json").write_text(json.dumps(_collection(), ensure_ascii=False), encoding="utf-8")
+        (self.dir / "layout.json").write_text(json.dumps(_layout(), ensure_ascii=False), encoding="utf-8")
+        app = App(self.dir)
+        before = (self.dir / "collection.json").read_bytes() if (self.dir / "collection.json").exists() else None
+        col = _collection()
+        col["upper"] = ["MES"]
+        with Image.open(io.BytesIO(app.collect_preview(col))) as im:
+            self.assertEqual((im.format, im.width), ("PNG", 1600))
+        after = (self.dir / "collection.json").read_bytes() if (self.dir / "collection.json").exists() else None
+        self.assertEqual(before, after)
+        col["groups"][0]["collector"] = "없는 설비"
+        with self.assertRaises(CollectionError):
+            app.collect_preview(col)
+
     def test_render_has_no_red_and_tints_areas_under_marks(self):
         prj, col, lay = _project(), _collection(), _layout()
         im = render(prj, col, lay, self.dir, offsets={})

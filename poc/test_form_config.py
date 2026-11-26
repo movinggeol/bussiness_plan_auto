@@ -60,6 +60,12 @@ class TestLoadForm(unittest.TestCase):
         (self.dir / "form.json").write_text("{", encoding="utf-8")
         with self.assertRaises(FormError):
             load_form(self.dir)
+        self.write({"absent": ["t99"]})                 # 없는 항목(absent)은 headings 의 이름만 받는다
+        with self.assertRaises(FormError):
+            load_form(self.dir)
+        self.write({"absent": ["t16", "hw"]})
+        self.assertEqual(load_form(self.dir)["absent"], ["t16", "hw"])
+        self.assertEqual(DEFAULT_FORM["absent"], [])
 
     def test_form_of_and_heading(self):
         class Doc:
@@ -126,6 +132,40 @@ class TestGovernmentForm(unittest.TestCase):
             "[2.7.3] 표에 있는 '태블릿 PC'이(가) 수집 구성에 없습니다"])   # '장비' 열(수집 장치)에서 찾은 데이터 수집장치는 알리지 않는다
         plain = [m for m in check_collection_doc(self.plain, self.prj, col) if m.startswith("[2.7.3]")]
         self.assertEqual(plain, ["[2.7.3] 'AI 제조데이터 수집' 다음의 표를 찾지 못했습니다"])   # 설정이 없으면 찾지 못한다
+
+
+TINY = SAMPLES / "티니호박" / "plans" / "p1.hwpx"
+
+
+@unittest.skipUnless(TINY.exists(), "samples/티니호박 의 충남 소기업형 공고 양식이 있어야 합니다")
+class TestProbeTie(unittest.TestCase):
+    def test_cover_title_wins_a_tie(self):
+        """회귀(2026-11-24): 충남 소기업형 공고 양식에서 '경기도형'과 '충남 소기업형'이 같은 점수(8)였고, 이름 순서로 경기도형을
+        추천했다. 표지 제목이 맞는 양식(cover)을 고른다. 이 추천이 틀려 양식 초안 없이 반영된 일이 있었다.
+        2026-11-25: 제목 다음의 표를 그 절 안에서만 찾게 되어(hwpx_doc.table_after) 경기도형 설정은 이 양식의 4.1 표를 찾지 못하고
+        점수가 갈린다. 그래서 동점일 때의 규칙은 점수를 모두 같게 만들어 확인한다."""
+        import form_probe
+        from form_probe import probe
+        r = probe(TINY, None)
+        self.assertTrue(r["forms"]["충남소기업형_2026"]["cover"])
+        self.assertEqual(r["best"], "충남소기업형_2026")
+        real = form_probe.score_form
+
+        def tied(doc, form, title=None):
+            return {**real(doc, form, title), "score": 5}
+        form_probe.score_form = tied
+        try:
+            self.assertEqual(probe(TINY, None)["best"], "충남소기업형_2026")      # 점수가 모두 같으면 표지 제목이 맞는 설정
+        finally:
+            form_probe.score_form = real
+
+    def test_blank_form_is_detected_only_with_its_setting(self):
+        """기본 설정(제조AI특화)은 충남 4.1 표('금 액' 열)를 작성 전 양식으로 알아보지 못한다. 충남 설정이면 알아본다."""
+        from draft import is_blank_form
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "form.json").write_text(json.dumps({"base": "충남소기업형_2026"}), encoding="utf-8")
+            self.assertTrue(is_blank_form(open_doc(TINY, tmp)))
+        self.assertFalse(is_blank_form(open_doc(TINY, None)))
 
 
 if __name__ == "__main__":

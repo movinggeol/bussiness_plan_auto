@@ -54,6 +54,56 @@ class _TempProject(unittest.TestCase):
         return json.loads((self.dir / "overrides.json").read_text(encoding="utf-8"))
 
 
+class TestLocations(_TempProject):
+    """설치 위치(설비 표의 열, 2.2 설치 수량 열)를 공정과 따로 둔다(2026-11-25 사용자 결정, docs/location_table.md)."""
+
+    def test_columns_follow_processes_until_locations_are_set(self):
+        prj = self.project()
+        self.assertEqual((prj.locations, prj.columns), (None, ["침지", "포장"]))    # 이전 고객사: 공정이 2.2 열
+        from master_edit import set_locations
+        set_locations(self.dir, ["세척실", "포장실", "사무실"], {"침지": "세척실", "포장": "포장실"})
+        prj = self.project()
+        self.assertEqual((prj.locations, prj.columns, prj.processes), (["세척실", "포장실", "사무실"],) * 2 + (["침지", "포장"],))
+        self.assertEqual(prj.find("데이터 수집장치").qty_new, {"세척실": 2})            # 이름을 바꾼 위치로 수량이 옮겨진다
+        ov = self.overrides()
+        self.assertEqual((ov["locations"], ov["equipment"]["데이터 수집장치"]["qty_new"]), (["세척실", "포장실", "사무실"], {"세척실": 2}))
+        update_equipment(self.dir, "col", {"qty_new": {"사무실": 1, "세척실": 1}})
+        with self.assertRaises(MasterError) as cm:
+            update_equipment(self.dir, "col", {"qty_new": {"침지": 1}})              # 공정 이름은 이제 열이 아니다
+        self.assertIn("없는 설치 위치", str(cm.exception))
+        import openpyxl
+        from p1_build_master import build
+        cat = openpyxl.Workbook()
+        cat.active.append(["구분", "설비명"])
+        cat.save(self.dir / "catalog.xlsx")
+        self.assertEqual(build(self.dir, str(self.dir / "catalog.xlsx"), say=lambda m: None).locations,
+                         ["세척실", "포장실", "사무실"])                                # 견적서로 다시 만들어도 남는다
+
+    def test_swap_and_refuse_removing_used_location(self):
+        from master_edit import set_locations
+        set_locations(self.dir, ["A", "B"], {"침지": "A", "포장": "B"})
+        update_equipment(self.dir, "col", {"qty_new": {"A": 2}, "qty_existing": {"B": 1}})
+        set_locations(self.dir, ["A", "B"], {"A": "B", "B": "A"})                     # 맞바꿔도 섞이지 않는다
+        e = self.project().find("데이터 수집장치")
+        self.assertEqual((e.qty_new, e.qty_existing), ({"B": 2}, {"A": 1}))
+        with self.assertRaises(MasterError) as cm:
+            set_locations(self.dir, ["B"])
+        self.assertIn("수량이 있는 설치 위치는 뺄 수 없습니다", str(cm.exception))
+        for bad in (["A", "B", " B "], ["A", "B", "A,B"], ["A", "B", ""], ["A", "B", "-"], "A"):   # 겹침, 쉼표, 빈 이름, 예약어, 목록 아님
+            with self.assertRaises(MasterError):
+                set_locations(self.dir, bad)
+        set_locations(self.dir, ["A", "B", "C"])
+        self.assertEqual(self.project().locations, ["A", "B", "C"])
+
+    def test_process_edits_do_not_touch_location_quantities(self):
+        from master_edit import set_locations
+        from workspace import update_company
+        set_locations(self.dir, ["세척실", "포장실"], {"침지": "세척실", "포장": "포장실"})
+        update_company(self.dir, {"processes": ["입고", "출하"]})                       # 공정은 수량과 따로 고친다
+        prj = self.project()
+        self.assertEqual((prj.processes, prj.columns, prj.find("데이터 수집장치").qty_new), (["입고", "출하"], ["세척실", "포장실"], {"세척실": 2}))
+
+
 class TestAddUpdate(_TempProject):
     def test_add_goes_before_network_items_and_into_overrides(self):
         e = add_equipment(self.dir, {"name": "바코드 스캐너", "unit_price": 300000, "qty_new": {"포장": 2, "침지": 0}})
@@ -77,6 +127,14 @@ class TestAddUpdate(_TempProject):
                     {"name": "A", "qty_new": {"침지": "둘"}}):
             with self.subTest(bad), self.assertRaises(MasterError):
                 add_equipment(self.dir, bad)
+
+    def test_quantity_without_process(self):
+        """공정에 속하지 않는 설비(사무실 PC 등)도 수량을 넣는다: 키 "-"(공정 없음, 2026-11-24 사용자 요청). 합계에 든다."""
+        e = add_equipment(self.dir, {"name": "사무실 PC", "qty_existing": {"-": 2}, "qty_new": {"침지": 1, "-": 1}})
+        saved = self.project().find("사무실 PC")
+        self.assertEqual((saved.qty_existing, saved.qty_new, saved.new_total, saved.existing_total),
+                         ({"-": 2}, {"침지": 1, "-": 1}, 2, 2))
+        self.assertEqual(saved.id, e.id)
 
     def test_quote_equipment_takes_quantity_and_name_only(self):
         update_equipment(self.dir, "col", {"name": "데이터 수집장치", "model": "X", "unit_price": 9,

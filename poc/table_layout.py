@@ -63,13 +63,17 @@ def qty_style(t: Table) -> str:
     return PAIR if pairs else SINGLE
 
 
-def read_22(t: Table) -> Layout22:
+def read_22(t: Table, verify: bool = True) -> Layout22:
     """2.2 표의 구조를 판정하고 검증한다. 검증: 설비 행마다 공정 칸의 신규·기존 합이 '합계' 신규·기존 칸과 같은가.
-    어긋난 행이 설비 행의 절반 이상이면 구조를 잘못 읽은 것으로 본다(몇 행만 어긋나면 문서의 계산 문제로 보고 대조는 한다)."""
+    어긋난 행이 설비 행의 절반 이상이면 구조를 잘못 읽은 것으로 본다(몇 행만 어긋나면 문서의 계산 문제로 보고 대조는 한다).
+
+    verify=False: 행의 합계 검증을 하지 않고 머리글 구조만 본다. 작성 전 공고 양식의 설비 행은 지울 예시 행이고 값이 서로 맞지 않는
+    양식이 있다(2027 구축지원사업 계열: 합계 칸에 예전 표 모양의 계산식 "=SUM(B?:H?)"와 그 결과가 남아 9행 모두 어긋난다,
+    2026-11-25). 그런 양식을 '읽지 못함'으로 보면 초안에서 표를 채우지 못한다."""
     from checker import process_cols
     style = qty_style(t)
     if style != PAIR:
-        return _read_single(t)
+        return _read_single(t, verify)
     cells = t.cells()
     proc = process_cols(t)
     lay = Layout22(style, proc)
@@ -82,6 +86,11 @@ def read_22(t: Table) -> Layout22:
     names = {c.row: c.text.strip() for c in cells if c.col == 0}
     lay.data_rows = [r for r in range(first, end) if names.get(r)]
     procs = [c for k, c in proc.items() if k != norm("합계")]
+    if not procs:
+        lay.problems.append("공정 열(신규·기존 두 칸)을 찾지 못했습니다")
+        return lay
+    if not verify:
+        return lay
     grid = _grid(cells)
     bad = []
     for r in lay.data_rows:
@@ -113,14 +122,33 @@ def read_16(t: Table) -> list[str]:
     return [f"1.6 표 머리글에 {', '.join(repr(k) for k in missing)} 열이 없습니다"] if missing else []
 
 
+def read_cost(t: Table) -> list[str]:
+    """4.3 H/W 구입비·4.4 N/W 구축비 표를 반영(sync_43, sync_44)이 쓸 수 있는지. 문제가 없으면 [], 있으면 이유 목록.
+    반영은 첫 줄 머리글의 품명·규격·단가·수량·소계 열과, 첫 칸이 '합계'인 합계 행을 쓴다. 연차별 표(2027 자율형공장: 첫 열이 연차,
+    "(1차년) 합계" 행)는 이 구성이 아니어서, 확인 없이 쓰면 오류로 멈췄다(2026-11-25)."""
+    cells = t.cells()
+    head = [norm(c.text) for c in cells if c.row == 0]
+    out = []
+    need = [k for k in ("품명", "규격", "단가", "수량", "소계") if not any(h.startswith(k) for h in head)]
+    if need:
+        out.append(f"머리글에 {', '.join(need)} 열이 없습니다")
+    elif any(h.startswith("연차") for h in head):
+        out.append("연차별 표입니다(첫 열이 연차)")
+    if not any(c.col == 0 and norm(c.text).startswith("합계") for c in cells):
+        out.append("첫 칸이 '합계'인 합계 행이 없습니다")
+    return out
+
+
 def unsupported(doc) -> str:
     """이 문서의 양식이 아직 표 반영을 지원하지 않으면 그 이유(2.2 표 구조를 읽지 못함), 아니면 "".
-    지원하지 않는 양식은 1.6·2.2·4.x 표를 쓰지 않는다(docs/form_generalization.md 결정 4)."""
+    지원하지 않는 양식은 1.6·2.2·4.x 표를 쓰지 않는다(docs/form_generalization.md 결정 4).
+    작성 전 공고 양식은 설비 행(예시 행)의 합계를 검증하지 않고 머리글 구조만 본다(read_22 의 verify)."""
+    from draft import is_blank_form
     from form_config import find_table
     t = find_table(doc, "t22")
     if t is None:
         return ""
-    lay = read_22(t)
+    lay = read_22(t, verify=not is_blank_form(doc))
     if not lay.ok:
         return f"이 양식의 2.2 표를 읽지 못합니다({lay.reason})"
     return ""                                     # 5단계(2026-11-23): 한 칸 + 괄호 표기 양식도 반영한다
@@ -143,9 +171,10 @@ def _covering(cells, row: int, col: int):
     return next((c for c in cells if c.row <= row < c.row + c.rowspan and c.col <= col < c.col + c.colspan), None)
 
 
-def _read_single(t: Table) -> Layout22:
+def _read_single(t: Table, verify: bool = True) -> Layout22:
     """한 칸 + 괄호 표기의 2.2 표(충남 소기업형, 경기도형). 검증: 설비 행마다 공정 칸 신규·기존의 합이 '신규'·'기존' 열과 같고,
-    '합계' 열이 있으면 신규+기존과 같은가. 숫자로 읽지 못하는 수량 칸이 있으면 읽지 못한 것으로 본다."""
+    '합계' 열이 있으면 신규+기존과 같은가. 숫자로 읽지 못하는 수량 칸이 있으면 읽지 못한 것으로 본다.
+    verify=False 면 행 검증을 하지 않는다(작성 전 양식의 예시 행, read_22 참고)."""
     cells = t.cells()
     lay = Layout22(SINGLE)
     head = next((c for c in cells if c.row == 0 and c.col == 0 and norm(c.text) == "구분"), None)
@@ -185,6 +214,8 @@ def _read_single(t: Table) -> Layout22:
     end = next((c.row for c in cells if c.col == 0 and norm(c.text) == "계"), max(c.row + c.rowspan for c in cells))
     names = {c.row: c.text.strip() for c in cells if c.col == 0}
     lay.data_rows = [r for r in range(depth, end) if names.get(r)]
+    if not verify:
+        return lay
     bad, unreadable = [], []
     grid = _grid(cells)
     for r in lay.data_rows:

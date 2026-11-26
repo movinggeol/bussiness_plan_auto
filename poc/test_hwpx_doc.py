@@ -7,8 +7,8 @@ import unittest
 
 from lxml import etree
 
-from hwpx_doc import (HP, NS, FormulaError, Table, cell_number, clickhere_command, eval_formula, format_result,
-                      norm, recalc_table)
+from hwpx_doc import (HP, NS, PRINT_DPI, FormulaError, Table, cell_number, clickhere_command, eval_formula, format_result,
+                      norm, print_ready, recalc_table)
 
 
 def grid_lookup(grid):
@@ -130,6 +130,53 @@ class TestRecalcTable(unittest.TestCase):
         report = recalc_table(t, apply=False)
         self.assertEqual((report[0]["shown"], report[0]["new"]), ("31", "30"))
         self.assertEqual(t.cells()[2].text, "31")  # 문서는 바뀌지 않는다
+
+
+class TestPrintReady(unittest.TestCase):
+    """회귀(2026-11-25): 한글의 PDF 저장은 그림을 '문서에 놓인 크기 x 그림 파일에 적힌 해상도'의 화소로 다시 만든다. 해상도 정보가
+    없는 PNG·BMP 는 96dpi 로 보아, 2000px 로 그린 HW 구성도가 PDF 에서 563px 로 줄어 그림 안 글자를 읽을 수 없었다."""
+
+    @staticmethod
+    def _file(fmt: str, **kw) -> bytes:
+        import io
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (40, 30), "#336699").save(buf, fmt, **kw)
+        return buf.getvalue()
+
+    def test_dpi_is_written_and_pixels_kept(self):
+        import io
+        from PIL import Image
+        for fmt in ("PNG", "BMP", "JPEG"):
+            raw = self._file(fmt)
+            out = print_ready(raw)
+            with Image.open(io.BytesIO(raw)) as a, Image.open(io.BytesIO(out)) as b:
+                self.assertEqual(a.convert("RGB").tobytes(), b.convert("RGB").tobytes(), fmt)      # 화소는 그대로
+                self.assertEqual([round(v) for v in b.info["dpi"]], [PRINT_DPI, PRINT_DPI], fmt)   # 해상도 정보만 적는다
+            self.assertEqual(print_ready(out), out, fmt)                                           # 두 번 적용해도 같다
+
+    def test_existing_dpi_is_replaced_and_unknown_kept(self):
+        import io
+        from PIL import Image
+        out = print_ready(self._file("PNG", dpi=(96, 96)))
+        self.assertEqual(out.count(b"pHYs"), 1)
+        with Image.open(io.BytesIO(out)) as im:
+            self.assertEqual(round(im.info["dpi"][0]), PRINT_DPI)
+        self.assertEqual(print_ready(b"not a picture"), b"not a picture")
+        self.assertEqual(print_ready(b""), b"")
+
+    def test_document_pictures_get_dpi(self):
+        """문서에 넣는 그림(바꾸기 replace_bin, 새로 넣기 _add_png)에 해상도 정보가 적힌다."""
+        import io
+        from PIL import Image
+        from hwpx_doc import HwpxDoc
+        doc = HwpxDoc.__new__(HwpxDoc)
+        doc.data = {"BinData/image1.png": b"old"}
+        doc.replace_bin("BinData/image1.png", self._file("PNG"))
+        with Image.open(io.BytesIO(doc.data["BinData/image1.png"])) as im:
+            self.assertEqual(round(im.info["dpi"][0]), PRINT_DPI)
+        with self.assertRaises(KeyError):
+            doc.replace_bin("BinData/none.png", b"")
 
 
 if __name__ == "__main__":

@@ -63,7 +63,11 @@ class TestSyncPlan(unittest.TestCase):
         legend_href = plan0["legend"]["picture"]["href"]
         self.assertEqual(out.data[legend_href], src.data[legend_href])                # 고르지 않은 범례 그림은 그대로
         self.assertNotEqual(out.data[plan0["layout:d1"]["picture"]["href"]], src.data[plan0["layout:d1"]["picture"]["href"]])
-        self.assertEqual(r["changes"], [])                                            # 표도 고치지 않았다
+        # 표는 고치지 않았고, 다시 그린 설치 위치도만 변경으로 남는다(2026-11-25: 그림 반영도 결과와 대비표에 보인다)
+        self.assertEqual(r["changes"], ["2.3 주요 장비 설치 위치도 | 설치 위치도(도면 1) | 그림: '이전 그림' -> '다시 그린 그림'"])
+        from sync_run import run_sync
+        again = run_sync(self.dir, r["files"]["hwpx"], self.dir / "out" / "again.hwpx", only=["layout:d1"], state_key="p9")
+        self.assertEqual((again["applied"], again["changes"]), (["layout:d1"], []))   # 같은 그림으로 다시 그리면 변경이 아니다
         items = self.plan()
         lay = items["layout:d1"]
         self.assertEqual((lay["picture"]["confirmed"], lay["check"]), (True, True))   # 확인한 그림은 다음부터 미리 고른다
@@ -76,7 +80,25 @@ class TestSyncPlan(unittest.TestCase):
         self.assertTrue(items["tables"]["check"] and items["t16"]["check"])
         self.assertFalse(any("changed" in it or "again" in it for it in items.values()))
         state = json.loads((self.dir / "sync_state.json").read_text(encoding="utf-8"))
-        self.assertEqual(list(state), ["sources"])                                    # 요약값 기록(last)을 남기지 않는다
+        # 요약값 기록(last)을 남기지 않는다. written 은 사업계획서 값 가져오기의 기준 값이며 반영 항목 고르기에는 쓰지 않는다(docs/doc_import.md 6.1)
+        self.assertEqual(sorted(state), ["sources", "written"])
+
+    def test_written_plan_offers_collect_picture(self):
+        """2026-11-25 사용자 요청: 데이터 집계 포인트 탭에서 작업한 그림을 작성된 사업계획서에도 반영한다(전에는 양식 초안에서만).
+        표시 없는 그림이므로 처음에는 그림을 보여 주고 확인을 받는다. 범례와 같은 그림 파일(image47)은 자리로 잡지 않는다."""
+        shutil.copy2(PULIP / "collection_fixture.json", self.dir / "collection.json")
+        items = self.plan()
+        self.assertEqual((items["collect"]["available"], items["collect"]["check"]), (True, False))
+        self.assertEqual((items["collect"]["picture"]["href"], items["collect"]["picture"]["how"]), ("BinData/image56.png", "위치"))
+        r = self.sync(["collect"])
+        self.assertEqual(r["applied"], ["collect"])
+        self.assertEqual(r["changes"], ["2.7.1 데이터 집계 포인트 | 데이터 집계 포인트 | 그림: '이전 그림' -> '다시 그린 그림'"])
+        out, src = HwpxDoc(str(r["files"]["hwpx"])), HwpxDoc(str(self.src))
+        self.assertNotEqual(out.data["BinData/image56.png"], src.data["BinData/image56.png"])
+        self.assertEqual(out.data["BinData/image47.png"], src.data["BinData/image47.png"])      # 범례 그림은 그대로
+        self.assertTrue(self.plan()["collect"]["check"])                                    # 확인한 그림은 다음부터 미리 고른다
+        (self.dir / "layout.json").write_text(json.dumps({"drawing": "drawing.png", "zones": [], "items": []}), encoding="utf-8")
+        self.assertEqual(self.plan()["collect"]["reason"], "설비를 놓은 도면이 없습니다")
 
     def test_sync_16_keeps_rows_the_tool_did_not_make(self):
         from sync import Change, sync_16

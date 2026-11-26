@@ -42,6 +42,7 @@ BACKENDS = ("cli", "api")                     # cli: Claude Code 구독 로그�
 CLI_PAGES = 10
 CLI_TIMEOUT = 40 * 60                         # 초
 CLI_DROP_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_PID", "CLAUDE_AGENT_SDK_VERSION", "CLAUDE_EFFORT")
+CLI_KEEP_ENV = ("CLAUDE_CODE_OAUTH_TOKEN",)   # 서버의 구독 토큰(claude setup-token). CLAUDE_CODE_* 를 빼도 이것은 넘긴다
 # 모델별 가격(달러 / 100만 토큰, 2026-11 기준, 캐시는 5분 쓰기·읽기)과 요청에서 쓸 수 있는 기능
 MODELS = {
     "claude-opus-5-5": {"price": (4.0, 20.0, 5.0, 0.20), "effort": True, "fallbacks": True, "max_tokens": 64000},
@@ -87,13 +88,17 @@ class ReviewError(ValueError):
 
 # ---------- 보낼 자료 ----------
 def master_summary(prj: Project, col: dict | None = None) -> dict:
-    """Claude 에 보내는 설비 기준정보 요약(원 단위 금액, 공정별 수량, 수집 구성의 그룹)."""
+    """Claude 에 보내는 설비 기준정보 요약(원 단위 금액, 열별 수량, 수집 구성의 그룹). 수량의 열은 설치 위치를 정한 고객사면
+    설치 위치(2.2 설치 수량 열, 2026-11-25), 아니면 공정이다."""
+    by = "설치 위치별" if prj.locations is not None else "공정별"
     eqs = []
     for e in prj.equipment:
         eqs.append({"명칭": e.name, "구분": e.group, "세부 구분": e.subgroup, "비용 구분": e.cost_type,
-                    "규격": e.spec, "단가(원)": e.unit_price, "신규 수량(공정별)": e.qty_new,
-                    "기존 수량(공정별)": e.qty_existing, "신규 합계": e.new_total, "기존 합계": e.existing_total})
+                    "규격": e.spec, "단가(원)": e.unit_price, f"신규 수량({by})": e.qty_new,
+                    f"기존 수량({by})": e.qty_existing, "신규 합계": e.new_total, "기존 합계": e.existing_total})
     out = {"고객사": prj.company, "사업": prj.business, "공정(제조공정도 순서)": prj.processes, "설비": eqs}
+    if prj.locations is not None:
+        out["설치 위치(2.2 설치 수량 열 순서)"] = prj.locations
     if col and col.get("groups"):
         out["데이터 수집 그룹"] = [{k: v for k, v in g.items() if v not in (None, "", [], {})} for g in col["groups"]]
         if col.get("renamed"):
@@ -201,9 +206,13 @@ def find_cli() -> str:
 
 
 def cli_env() -> dict:
-    """CLI 에 넘길 환경변수. API 키가 넘어가면 CLI 도 API 로 과금되므로 빼고, 이 도구를 띄운 Claude Code 세션의 정보도 뺀다."""
+    """CLI 에 넘길 환경변수. API 키가 넘어가면 CLI 도 API 로 과금되므로 빼고, 이 도구를 띄운 Claude Code 세션의 정보도 뺀다.
+    구독 토큰(CLI_KEEP_ENV)은 넘긴다(서버에서 로그인 대신 쓴다)."""
+    load_env()
     env = dict(os.environ)
     for k in list(env):
+        if k in CLI_KEEP_ENV:
+            continue
         if k in CLI_DROP_ENV or k.startswith(("CLAUDE_CODE_", "CLAUDECODE")):
             env.pop(k)
     return env
@@ -239,7 +248,8 @@ def _cli_prompt(parts: list[tuple[str, int, int]], summary: dict) -> str:
 def _cli_error(text: str) -> str:
     t = (text or "").lower()
     if "login" in t or "log in" in t or "authenticat" in t:
-        return "Claude Code 에 로그인되어 있지 않습니다. VS Code 의 Claude Code 에서 로그인한 뒤 다시 하십시오."
+        return ("Claude Code 에 로그인되어 있지 않습니다. VS Code 의 Claude Code 에서 로그인한 뒤 다시 하십시오"
+                "(서버는 .env 의 CLAUDE_CODE_OAUTH_TOKEN 을 확인하십시오).")
     if "limit" in t:
         return "구독 사용 한도에 걸렸습니다. 한도가 풀린 뒤 다시 하십시오."
     return ""

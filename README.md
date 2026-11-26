@@ -5,7 +5,8 @@
 모두 이 마스터와 대조한다.
 
 현재 상태: P0(HWPX 기술 검증), P1(마스터·점검·동기화·범례·대비표), P2(명령줄 도구, 설치 위치도 배치 도구)까지 만들었고,
-P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성, 2.7.3·1.4·2.8 대조를 만들었다(2.7.1 그림 교체는 2026-11-18 사용자 결정으로 없앴다).
+P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성, 2.7.3·1.4·2.8 대조를 만들었다(2.7.1 그림 교체는 2026-11-18 사용자 결정으로 없앴다가
+2026-11-25 사용자 요청으로 데이터 집계 포인트 탭의 그림을 반영하게 했다).
 공고 양식(작성 전 사업계획서)에서 설비 항목 초안을 만들고, 그 뒤의 수정은 같은 반영으로 하는 경로를 만들었다([docs/form_draft.md](docs/form_draft.md)).
 결정이 필요한 항목은 [docs/open_issues.md](docs/open_issues.md)에 모았다.
 
@@ -14,7 +15,7 @@ P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성,
 | 폴더 | 내용 |
 |---|---|
 | `poc/` | 코드와 테스트 |
-| `docs/` | 설계 문서. 설치 위치도 배치 도구는 [docs/layout_tool.md](docs/layout_tool.md), 데이터 수집 구성과 2.1 HW 구성도는 [docs/collection.md](docs/collection.md), 번호·범례·반영 규칙은 [docs/hw_diagram_legend_plan.md](docs/hw_diagram_legend_plan.md), 공고 양식에서 초안 만들기는 [docs/form_draft.md](docs/form_draft.md), 다른 사업 양식 설정(`form.json`)은 [docs/form_config.md](docs/form_config.md), 양식 초안의 2.7.1 데이터 집계 포인트 그림은 [docs/collect_point_plan.md](docs/collect_point_plan.md), 설비 부분 찾기(Claude Code 구독 또는 API)는 [docs/plan_review.md](docs/plan_review.md), 도면 PPT 내보내기는 [docs/ppt_export.md](docs/ppt_export.md), 협의 항목은 [docs/open_issues.md](docs/open_issues.md) |
+| `docs/` | 설계 문서. 설치 위치도 배치 도구는 [docs/layout_tool.md](docs/layout_tool.md), 데이터 수집 구성과 2.1 HW 구성도는 [docs/collection.md](docs/collection.md), 번호·범례·반영 규칙은 [docs/hw_diagram_legend_plan.md](docs/hw_diagram_legend_plan.md), 공고 양식에서 초안 만들기는 [docs/form_draft.md](docs/form_draft.md), 다른 사업 양식 설정(`form.json`)은 [docs/form_config.md](docs/form_config.md), 2.7.1 데이터 집계 포인트 그림은 [docs/collect_point_plan.md](docs/collect_point_plan.md), 설치 위치별 설비 표와 도면 장소 이름으로 자동 배치(설계안, 결정 대기)는 [docs/location_table.md](docs/location_table.md), 설비 부분 찾기(Claude Code 구독 또는 API)는 [docs/plan_review.md](docs/plan_review.md), 도면 PPT 내보내기는 [docs/ppt_export.md](docs/ppt_export.md), 2.1·2.7.1 그림 편집 화면의 시안 비교(아직 도구에 넣지 않음)는 [docs/diagram_editor_design.md](docs/diagram_editor_design.md), 협의 항목은 [docs/open_issues.md](docs/open_issues.md) |
 | `samples/pulip/` | 검증용 사본(풀잎라인 v4.0·v5.0 사업계획서, 견적서, 도면)과 설비 마스터·배치 자료 |
 | `samples/templates/` | 라이브러리 양식 사본(수정전후 대비표), 공고 양식 사본(`forms/<사업>_2026/form.hwpx`: 제조AI특화, 전북지역특화형, 정부일반형, 경기도형 유형1, 충남 소기업형 사업계획서 양식을 HWPX로 바꾼 것) |
 | `out/` | 실행 산출물(HWPX, PDF, 확인용 그림). 다시 만들 수 있으므로 지워도 된다 |
@@ -69,9 +70,15 @@ python bpa.py sync ../samples/pulip ../samples/pulip/plan_v5.hwpx -o ../out/resu
 #    색은 마스터 값을 쓴다. 이번 실행에만 바꾸려면 --color(신규), --existing-color(기존)에 이름이나 #RRGGBB 를 준다
 #    수집 구성이 있으면 2.1 HW 구성도도 다시 그린다(--no-collect 로 끈다). 명령줄은 모든 항목을 반영하고, 화면은 작업한 항목만 고른다
 
+# 5-1) 반영 결과를 한글에서 고쳤으면, 고친 설비 값(2.2 수량·단가·명칭, 4.3 단가·수량 등)을 기준정보로 가져온 뒤 다시 반영한다.
+#      반영은 기준정보로 문서를 맞추므로, 가져오지 않고 반영하면 고친 값이 기준정보 값으로 돌아간다(docs/doc_import.md)
+#      결과 문서의 반영 표시로 "문서에서 고친 값"만 미리 고른다. --apply 면 그 값을, --all 이면 가져올 수 있는 값을 모두 가져온다
+python bpa.py import ../samples/pulip ../out/result_고침.hwpx --apply
+
 # 6) 공고 양식에서 설비 항목 초안을 만든다. 문서가 작성 전 양식(4.1 총사업비가 비어 있음)이면 sync 가 "양식 초안"으로 처리한다
 #    (2.2 공정 열을 기준정보 공정으로, 1.6 기존 설비 행, 양식 예시 글자 모양 정리). 화면에서는 양식을 사업계획서 버전으로 등록하고 반영한다
-#    공고 양식에는 범례 자리가 없으므로, 먼저 표준 초안 양식(범례 자리와 그림 표시를 넣은 양식)을 만들어 그것을 쓴다(docs/form_draft.md 10장)
+#    공고 양식에는 범례 자리가 없지만, 반영이 설치 위치도 뒤에 범례 자리를 만들고 예시 그림에 표시를 붙인다(2026-11-25, docs/form_draft.md 10장).
+#    표준 초안 양식(그 일을 미리 해 둔 양식)을 만들어 써도 된다
 python bpa.py standard-form ../samples/templates/forms/제조AI특화_2026/form.hwpx -o ../samples/templates/forms/제조AI특화_2026/standard.hwpx
 python bpa.py sync ../samples/pulip ../samples/templates/forms/제조AI특화_2026/standard.hwpx -o ../out/draft.hwpx --pdf
 
@@ -81,14 +88,20 @@ python bpa.py hw ../samples/pulip -o ../out/hw.png
 # 본문에서 설비가 언급된 절 보기
 python bpa.py mentions ../samples/pulip ../samples/pulip/plan_v5.hwpx
 
-# 다른 사업 양식의 문서: 맞는 사업별 설정을 고르고 표마다 읽은 결과를 본다(--write 면 고객사 form.json 에 base 를 적는다)
+# 다른 사업 양식의 문서: 맞는 사업별 설정을 고르고 표마다 읽은 결과를 본다
+# (--write 면 고객사 form.json 에 base 와, 그 설정으로 찾지 못하는 필수 항목의 제목을 문서에서 찾아 적는다)
 python bpa.py form ../samples/gdr ../samples/gdr/plan_v5.hwpx
+
+# 새 공고 양식: 설비 표·그림 절의 자리를 문서에서 찾아 본다(docs/form_setup.md). 화면에서는 반영 창을 열 때 같은 일을 한다
+python bpa.py form-setup "../samples/templates/forms/2027/2027년 자율형공장 사업계획서 양식.hwpx"            # 항목별 자리와 설정 초안
+python bpa.py form-setup "../samples/templates/forms/2027/2027년 자율형공장 사업계획서 양식.hwpx" --outline  # 차례(제목, 표, 그림)
+#   같은 사업의 양식을 여러 고객사에 쓸 것이면 사업별 설정으로 남긴다: --name <사업>_<연도> --write (poc/forms/<이름>.json)
 
 # 프로젝트 폴더 밖(NAS 등)의 설비 그림을 프로젝트 폴더의 images/ 로 모은다(마스터에는 상대 경로로 적는다)
 python bpa.py images ../samples/pulip
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_standard_diagram
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup
 ```
 
 ## 규칙
@@ -118,6 +131,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | 4.2 할인 | 4.1에서 줄인 만큼 4.2 표 "할인" 행 금액을 고치고, 고친 열의 합계만 다시 계산한다(그 밖의 칸은 양재혁 님 영역). SW개발비 산출내역서(엑셀)도 고치라고 알린다. 할인 행이 없는 양식이거나 할인이 0보다 커져야 하면 총사업비가 바뀌고, 배분 확인과 이전 총액이 남은 곳을 알린다 |
 | 본문 문장 | 이전 모델 코드, 문장 속 이전 수량, 6.2 "설치 하드웨어" 목록을 고친다. 목록은 이번 반영에서 뺀 설비를 빼고 넣은 자동화 설비를 끝에 붙이며, 넣고 뺀 것이 없으면 사람이 쓴 문장을 그대로 둔다. 삭제된 설비의 언급과 그림을 고쳐야 하는 절은 알린다 |
 | PDF | 문서의 인쇄 방식이 모아 찍기여도 한 장에 한 쪽씩 만든다(쪽 번호 찾기와 절 그림이 어긋나지 않게, `hwp_auto.single_page_copy`) |
+| 반영 표시 | 표를 반영하면 결과 문서의 2.2 제목 문단에 보이지 않는 책갈피 `bpa_sync_<시각>`을 넣고(이전 것은 지운다), 그때 쓴 설비 값을 `sync_state.json`의 `written`에 남긴다. 사업계획서 값 가져오기가 문서에서 고친 값을 가리는 데 쓴다([docs/doc_import.md](docs/doc_import.md) 3.1) |
 | 범례 | 마스터의 번호 순서·범례 포함·모양으로 다시 그린다. 그림 설명문의 표시(`bpa:legend`) → 원본 파일 이름 → 2.3 절 안 두 번째 그림 순서로 찾는다(절 밖의 그림은 고르지 않는다) |
 | 설치 위치도 | 도면마다 배치로 다시 그린다. 표시(`bpa:layout`, `bpa:layout#2` …) → 2.3 절 안의 그림(범례 제외)을 도면 순서대로 찾는다. 자리가 모자라면 알린다 |
 | 2.1 HW 구성도 | 수집 구성(`collection.json`)과 상자 위치 조정(`hw_layout.json`)으로 다시 그린다. 모양은 Figma "HW구성도_양식"(2026-11-24: 집계 장치·PLC 묶음 상자, 틀 안 입력 장치, 색은 신규 장비 색)을 따른다. 열은 수집 그룹별(풀잎라인) 또는 공정별(담꽃, `columns: process`, 한 공정의 사슬은 가로로 나란히)이고, 열이 많으면 여러 줄로 나눈다. 그림 틀 비율에 맞춰 세로 간격을 늘린다. 표시(`bpa:hw`) → 2.1 절에서 범례·설치 위치도 자리를 뺀 첫 그림 |
@@ -129,7 +143,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | H/W 견적서(엑셀) | 고치지 않는다. 표(4.3)를 반영하면 견적서에서 기준정보와 다른 행(파일·시트·행 번호, 수량·단가, 넣거나 뺄 행)을 알린다. 수량은 신규 수량과 비교한다 |
 | 사업비 요약 | 반영 결과와 변경 내역 파일에 4.1 H/W·N/W·S/W·총사업비와 4.2 할인의 반영 전후 값을 남긴다 |
 | 표 배치 | 행이 늘어난 표가 "글자처럼 취급"이면 쪽 경계에서 나뉘지 않아 제목만 남는 쪽이 생긴다. 이때 나뉘는 표 설정으로 바꾸고 변경 목록에 남긴다 |
-| 양식 초안(작성 전 양식일 때) | 2.2 설치 수량 열의 공정을 기준정보 공정으로 바꾸고 열 쌍 수를 맞춘다. 1.6에 기존 수량만 있는 설비도 보유 O·미도입으로 넣는다(설비 칸 끝의 "기타" 행 앞). 도구가 값을 쓴 2.2 본문과 4.1 H/W·N/W 행의 예시 글자 모양(기울임, 회색)을 본문 글자로 바꾼다. 2.2 행은 범례 번호 순서로 쓰고, 도구가 그린 그림(범례, 설치 위치도, HW 구성도, 데이터 집계 포인트)은 양식의 예시 그림 틀을 본문 너비로 키워 넣는다(2026-11-24). 본문 문장은 양식 예시이므로 고치지 않고, 범례 자리가 없으면 알린다. 대비표는 만들지 않는다 |
+| 양식 초안(작성 전 양식일 때) | 2.2 설치 수량 열의 공정을 기준정보 공정으로 바꾸고 열 쌍 수를 맞춘다. 1.6에 기존 수량만 있는 설비도 보유 O·미도입으로 넣는다(설비 칸 끝의 "기타" 행 앞). 도구가 값을 쓴 2.2 본문과 4.1 H/W·N/W 행의 예시 글자 모양(기울임, 회색)을 본문 글자로 바꾼다. 2.2 행은 범례 번호 순서로 쓰고, 도구가 그린 그림(범례, 설치 위치도, HW 구성도, 데이터 집계 포인트)은 양식의 예시 그림 틀을 본문 너비로 키워 넣는다(2026-11-24). 본문 문장은 양식 예시이므로 고치지 않고, 범례 자리가 없으면 알린다. 대비표는 만들지 않는다 그림이 없는 설비와 수집 구성의 자유 글자 장치(PLC 등)에는 기획팀 라이브러리에서 이름이 같은 그림을 넣는다(기준정보에 저장, 명령줄은 `--no-pictures`로 끔, [docs/form_draft.md](docs/form_draft.md) 5.5). 수집 구성이 없는 새 고객사의 2.1 열 기준은 공정별로 시작한다 |
 
 수정전후 대비표 초안은 변경 목록을 절별로 묶어 쪽 순서대로 라이브러리 양식에 채운다. 쪽 번호는 결과 PDF에서 절 제목(본문 문장을 고친 절 포함)을 찾아 그 쪽의 바닥글에서 읽고, 찾지 못하면 "OOp"로 남긴다.
 변경 사유는 사람이 써야 하므로 빨간 글씨 "(변경 사유: 나중에 작성)"으로 남긴다. 수정 전·후 칸에는 원본과 결과 PDF에서 절 제목부터 잘라 낸 그림을 넣는다([docs/change_table.md](docs/change_table.md)).
@@ -144,23 +158,35 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 - **왼쪽 패널**: 고객사 → [사업계획서, 도면(2.3), HW 구성도(2.1)]. 고객사마다 사업계획서를 버전별로 등록하고(`.hwp`는 한글로
   `.hwpx`로 바꿔 둔다), 도면을 여러 개 올린다. 도면을 누르면 설치 위치도, HW 구성도를 누르면 HW 구성도가 가운데 작업판에 나온다.
   목록 머리글을 누르면 접고 편다. 파일은 고르는 대신 끌어 놓아도 된다(사업계획서·도면 목록, 등록·추가 창, 설비 그림).
-- **설치 위치도 배치**: 오른쪽 설비 목록의 "신규"·"기존"을 누른 뒤 도면을 누르면 그 자리에 하나씩 배치된다. 기준정보 수량까지만
-  배치되고 수량은 모든 도면의 합으로 따진다. 표시 형식은 "번호 표시"와 "번호+사진(지시선)"이다. 도면 둘레에 기본 여백이 있고,
+- **설비 표(2026-11-25)**: 오른쪽은 2.2 도입예정 장비 세부내역과 같은 표다. 행은 설비, 열은 설치 위치(사무실, 세척실 등)마다 신규·기존
+  수량이고, 칸에 수량을 넣으면 바로 저장한다. 열은 "설치 위치" 창에서 더하고 이름을 바꾸고(수량이 따라감) 끌어서 순서를 바꾼다. 설치 위치는
+  공정 목록과 따로 두며, 2.2 설치 수량 열이 된다(정하지 않은 고객사는 지금처럼 공정이 열이다). "넓게"로 표를 넓게 본다
+  ([docs/location_table.md](docs/location_table.md)).
+- **장소로 놓기(2026-11-25)**: 도면 위 도구 줄의 "장소로 놓기" 창에서 "도면 읽기"를 누르면 도면 그림과 설치 위치 이름을 Claude로 보내
+  장소 이름과 자리를 찾는다(누를 때만 보낸다, 같은 그림은 다시 묻지 않는다). 설치 위치와 장소를 맞추고(고칠 수 있다) "자동 배치"를 누르면
+  아직 놓지 않은 수량을 그 방 안에 놓는다. 그 뒤는 끌어서 다듬고, 실행 취소 한 번으로 되돌린다.
+- **설치 위치도 배치**: 설비 표 놓기 칸의 "신규"·"기존"을 누른 뒤 도면을 누르면 그 자리에 하나씩 배치된다. 기준정보 수량까지만
+  배치되고 수량은 모든 도면의 합으로 따진다. 표시 형식은 "번호 표시", "번호+사진"(설치 자리에 사진 카드), "번호+사진(지시선)"이다. 도면 둘레에 기본 여백이 있고,
   그림에는 배치한 것이 있는 곳까지만 들어간다. 빈 곳을 끌면 범위 안의 설비·도면 요소를 함께 고르고 함께 옮긴다(화면 이동은 Space·가운데 단추).
   번호+사진(지시선) 방식에서 여러 설비를 골라 "지시선 병합"을 누르면 나란히 겹친 지시선을 한 줄로 합친다.
   지시선은 점선·직선 중에 고르고, 지시선을 눌러도 그 설비가 골라진다. 끄는 중 0.5초 멈추면 가까운 카드·지시선 줄에 맞춰 붙는다.
-- **범례(번호)**: 설비 목록의 "범례" 창에서 고객사 단위 설비 번호 순서, 범례에 넣을 설비(N/W 항목 포함), 범례 모양(단 수, 머리줄 색,
-  번호 원 색, 수량 띄어쓰기)을 정한다. 문서의 범례 그림에서 색과 단 수를 가져올 수 있다. 번호는 설비 목록 카드의 번호를 눌러
+- **범례(번호)**: 설비 표의 "범례" 창에서 고객사 단위 설비 번호 순서, 범례에 넣을 설비(N/W 항목 포함), 범례 모양(단 수, 머리줄 색,
+  번호 원 색, 수량 띄어쓰기)을 정한다. 문서의 범례 그림에서 색과 단 수를 가져올 수 있다. 번호는 설비 표의 번호를 눌러
   바로 고칠 수도 있다. 번호를 정하지 않은 설비는 기준정보 순서로 번호를 받는다(신규·기존으로 나누지 않는다).
 - **HW 구성도(2.1)**: "데이터 수집 구성"(상위 시스템, 라인 묶음, 수집 그룹, PLC 통신, 입력 장치, 사무실 기기)으로 첨부 예시와 같은
   라인 묶음 양식을 자동 배치하고, 작업판에서 상자를 끌어 옮긴다(옮긴 거리는 `hw_layout.json`). 열 기준은 수집 그룹별(풀잎라인)과
   공정별(담꽃: 공정명 띠, 설치 위치, 그 공정의 장비·태블릿을 한 열에)이 있고, 열이 많으면 여러 줄로 나눈다.
 - **데이터 집계 포인트(탭)**: 도면 작업판의 "데이터 집계 포인트" 탭은 그 도면의 배치 위에 집계 영역(수집 그룹의 장비를 감싸는 반투명 타원),
   상위 시스템, 통신 방식(OPC-UA, TCP-IP)을 그린다. 영역과 상위 시스템을 끌어 옮기고(도면별 `collect_layout.json`), 이미지 생성은
-  설치 위치도와 함께 만든다. 양식 초안의 2.7.1 그림이 이 그림이다([docs/collect_point_plan.md](docs/collect_point_plan.md) 7장).
-- **사업계획서 반영**: 버전을 고르면 반영할 수 있는 설비 항목(표, 1.6 표, 범례, 도면별 2.3, 2.1)을 모두 미리 골라 최신 기준정보로
-  맞춘다. 표시가 없는 그림은 그림을 보여 주어 확인한 뒤 바꾼다. 도구가 다루지 않는 원본 내용은 없애거나 대체하지 않으며, 원본은 바꾸지 않고
-  `out/`에 새 파일로 쓴다. 2.7.1 그림은 바꾸지 않는다. 고른 버전이 작성 전 공고 양식이면 "양식 초안" 항목이 맨 앞에 미리 골라진다.
+  설치 위치도와 함께 만든다. 사업계획서의 2.7.1 그림이 이 그림이다([docs/collect_point_plan.md](docs/collect_point_plan.md) 7장).
+- **사업계획서 반영**: 버전을 고르면 반영할 수 있는 설비 항목(표, 1.6 표, 범례, 도면별 2.3, 2.1, 데이터 집계 포인트)을 모두 미리 골라
+  최신 기준정보로 맞춘다. 표시가 없는 그림은 그림을 보여 주어 확인한 뒤 바꾼다. 도구가 다루지 않는 원본 내용은 없애거나 대체하지 않으며,
+  원본은 바꾸지 않고 `out/`에 새 파일로 쓴다. 다시 그려 달라진 그림도 변경 목록과 대비표에 나온다(2026-11-25). 고른 버전이 작성 전 공고
+  양식이면 "양식 초안" 항목이 맨 앞에 미리 골라지고, 예시 그림도 확인 없이 미리 골라지며, 범례 자리가 없으면 설치 위치도 뒤에 만든다.
+  고객사에 양식 설정(`form.json`)이 없으면 문서에 더 맞는 설정을 정해 적고 알린다.
+- **사업계획서 값 가져오기**: 반영 결과를 한글에서 고쳐 새 버전으로 등록하면, 반영 창이 "문서에서 고친 값 N건"을 알리고 "사업계획서 값 가져오기"
+  창에서 고친 값을 골라 기준정보로 가져온다. 반영할 때 결과 문서에 남긴 반영 표시(책갈피)와 그때 쓴 값으로, 문서에서 고친 값과 기준정보에서
+  고친 값을 구분한다. 견적서에서 온 설비의 단가·규격은 가져오지 않고 견적서를 고치라고 알린다([docs/doc_import.md](docs/doc_import.md)).
 - **설비 부분 찾기**: 사업계획서 버전의 "설비 찾기"를 누르면 Claude가 문서 전체에서 설비 관련 부분(표, 그림, 문장)을 찾아 쪽, 캡처,
   기준정보와의 차이를 보여 준다. 고칠 곳을 고르고 "고친 결과 보기"로 전후 그림을 본 뒤 새 버전으로 등록한다. 양식과 목차가 달라도 찾도록
   지침을 `poc/review_prompt.md`에 따로 두었다([docs/plan_review.md](docs/plan_review.md)). 기본은 Claude Code 구독으로 처리해 추가 비용이 없고,
@@ -168,7 +194,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
   표 대조 결과(1.6·2.2·4.3·4.4)를 찾기 전에도 보이고, Claude가 짚지 않은 차이는 "도구 대조만"으로 표시한다. 묶음을 골라 함께 고칠 수 있다.
 - **PPT 내보내기**: 설치 위치도·HW 구성도 도구 줄의 "PPT 내보내기"로 모든 도면의 설치 위치도, 범례, HW 구성도를 PowerPoint에서
   도형 하나씩 고칠 수 있는 `out/도면.pptx`로 받는다([docs/ppt_export.md](docs/ppt_export.md)).
-- **견적서**: 설비 목록의 "견적서" 창에서 H/W 견적서(엑셀)를 올리고, 바뀔 내용을 본 뒤 "적용"으로 기준정보를 다시 만든다
+- **견적서**: 설비 표의 "견적서" 창에서 H/W 견적서(엑셀)를 올리고, 바뀔 내용을 본 뒤 "적용"으로 기준정보를 다시 만든다
   (`bpa.py master`와 같다). 견적서에서 온 모델명·단가·규격은 이렇게만 바뀐다(명칭은 설비 정보 창에서 고칠 수 있다). 설비규격(4.3 구분 분류표)은 기획팀 라이브러리에서 읽고,
   읽지 못하면 다시 만들지 않는다([docs/web_only.md](docs/web_only.md)).
 - **설비 정보·색·데이터 관리**: 설비 카드로 공정별 수량과 사진, 명칭(문서에 쓰는 표기)을 고치고, "설비 색상"에서 신규·기존 색(빨간색 거부)을, "데이터 관리"에서
@@ -191,12 +217,16 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `table_layout.py` | 2.2 표 구조 판정(공정마다 신규·기존 두 칸 / 한 칸 + 괄호 표기)과 문서 합계로 하는 자기 검증. 읽지 못하거나 아직 반영을 지원하지 않는 양식이면 표 반영을 막는다([docs/form_generalization.md](docs/form_generalization.md)) |
 | `name_match.py` | 설비명 대조: 고객사 `form.json`의 별칭(`aliases`)·묶은 행(`grouped_rows`), 이름이 다른 같은 설비 후보(오타 수준, 분류 행, 같은 금액). 대조와 1.6 반영이 함께 쓴다 |
 | `form_probe.py` | 양식 판별: 사업별 설정을 하나씩 대어 설비 표를 찾고 읽어 본 뒤 맞는 설정을 고른다(표지의 사업 이름, 표 구조, 금액 단위, 수집 표 열). `bpa.py form`, 반영 창·찾기 창의 "양식:" 한 줄 |
+| `form_setup.py` | 새 공고 양식의 자리 찾기: 설정에 기대지 않고 문서에서 설비 표·그림 절의 제목을 찾아 양식 설정 초안을 만든다. 반영 창을 열 때 판별 다음에, 그 설정으로 찾지 못하는 필수 항목의 제목을 고객사 `form.json`에 적는다. `bpa.py form-setup`([docs/form_setup.md](docs/form_setup.md)) |
 | `sync.py`, `text_sync.py` | 표 동기화, 본문 문장 감지·수정 |
+| `doc_import.py` | 사업계획서 값 가져오기: 반영 표시(책갈피)와 기준 값, 문서의 2.2·4.3 값 읽기, 세 값 비교, 기준정보로 가져오기(`bpa.py import`, [docs/doc_import.md](docs/doc_import.md)) |
+| `exchange.py` | 텍스트·AI 모듈과 주고받는 파일: 설비 목록 내보내기(`bpa.py export`), 공정 목록 받기(`bpa.py processes`), 공정 교차 점검([docs/exchange.md](docs/exchange.md)) |
 | `change_table.py` | 수정전후 대비표 초안(수정 전후 쪽 그림 포함) |
-| `library.py` | 기획팀 라이브러리(NAS, 읽기만)에서 설비 사진 고르기: 범례 생성기 사진 폴더와 아이콘 모음(`아이콘모음.pptx`). 위치는 환경변수 `BPA_LIBRARY_DIR`, `BPA_ICON_DECK`로 바꾼다 |
+| `library.py` | 기획팀 라이브러리(NAS, 읽기만)에서 설비 사진 고르기: 범례 생성기 사진 폴더와 아이콘 모음(`아이콘모음.pptx`), 양식 초안의 그림 자동 채우기(`fill_pictures`). 위치는 환경변수 `BPA_LIBRARY_DIR`, `BPA_ICON_DECK`로 바꾼다 |
 | `legend.py` | 범례 번호 순서·범례 포함·모양, 범례 그림, 문서 범례 분석 |
-| `sync_plan.py` | 사업계획서 반영 계획(반영 항목, 그림 자리, 확인한 그림 기록 `sync_state.json`) |
+| `sync_plan.py` | 사업계획서 반영 계획(반영 항목, 그림 자리, 확인한 그림 기록과 반영 때 쓴 설비 값 `sync_state.json`) |
 | `plan_review.py`, `review_prompt.md` | 설비 부분 찾기: Claude 호출(Claude Code CLI 또는 API)과 지침, 위치 찾기·캡처, 고친 결과 미리 보기, 새 버전 등록 |
+| `room_find.py` | 장소로 놓기: 도면에서 장소 이름·자리 찾기(Claude Code CLI, 누를 때만), 설치 위치와 맞추기, 방 영역 찾기, 남은 수량을 놓을 자리(`rooms.json`, [docs/location_table.md](docs/location_table.md)) |
 | `pptx_writer.py`, `diagram_ppt.py` | PPTX 직접 작성(도형·글자·선·그림·묶음), 설치 위치도·범례·HW 구성도를 도형으로 내보내기 |
 | `hw_diagram.py` | 2.1 HW 구성도(라인 묶음 양식, 수집 그룹별·공정별 열) 자동 배치·위치 조정(`hw_layout.json`)·그리기 |
 | `standard_diagram.py` | 2.8 표준연계 그림(OPC-UA 표준연계 그룹의 설비 → 게이트웨이 → HUB → 상위 시스템, 양식 초안에만 넣는다). HUB 아이콘은 `assets/hub.png` |
@@ -241,19 +271,23 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
   대신 `samples/pulip/project_fixture.json`(고정 마스터)과 테스트가 새로 만드는 도면·배치를 쓴다.
 - `Table.insert_row_after()`는 복제할 행에서 시작하는 세로 병합 셀을 지원하지 않는다(2.2·4.3은 행을 다시 만드는 방식이라 해당 없음).
 - 본문 문장 속 수량은 "설비명 2대"처럼 설비명 바로 뒤에 숫자와 단위가 붙은 경우만 찾는다.
-- 2.1 HW 구성도는 수집 구성이 있을 때만 다시 그린다. 2.7.1 그림은 바꾸지 않는다. 2.8 표준연계 그림은 양식 초안에서만 그리고 작성된 사업계획서에서는 대조만 한다
+- 2.1 HW 구성도와 2.7.1 데이터 집계 포인트 그림은 수집 구성이 있을 때만 다시 그린다(2.7.1 은 설비를 놓은 도면도 있어야 한다).
+  2.8 표준연계 그림은 양식 초안에서만 그리고 작성된 사업계획서에서는 대조만 한다
   (설비 구성이 바뀌면 그림을 고쳐야 하는 절로 알린다). 수집 구성의 한계는 [docs/collection.md](docs/collection.md) 11장.
-- 대비표 초안은 글자만 채운다. 실제 제출본처럼 수정 전후 화면 그림을 넣지는 않는다.
-- 문서 구조는 풀잎라인 v5.0(제조AI특화 양식)의 제목을 기준으로 찾는다. 다른 사업 양식은 제목이 다르면 조정이 필요하다.
+- 대비표 초안은 바뀐 절마다 글자 변경과 수정 전후 쪽 그림을 넣는다. 다시 그린 그림은 "그림: 이전 그림 -> 다시 그린 그림" 한 줄로 적는다.
+- 문서 구조는 풀잎라인 v5.0(제조AI특화 양식)의 제목을 기준으로 찾는다. 다른 사업 양식은 사업별 설정으로 찾고, 설정에 없는 새 양식은
+  문서에서 제목을 찾아 고객사 `form.json` 에 적는다(필수 항목만, [docs/form_setup.md](docs/form_setup.md)).
+- 2027 공고 양식 24종(`samples/templates/forms/2027`)에서 양식 초안을 확인했다(2026-11-25): 제조AI특화 계열 10종과 정부일반형 계열 13종은
+  표와 그림이 모두 채워지고, 자율형공장은 2.3 표·설치 위치도·범례·데이터 집계포인트 그림만 채운다(연차별 H/W·N/W 표와 사업비 총괄은
+  채우지 않고 알린다). 지역전략 2종은 표준연계 절에 구성도 그림 자리가 없어 그 그림을 넣지 않는다.
 - 설비 부분 찾기는 Claude Code CLI 방식으로 풀잎라인 v5.0을 세 번(Haiku 5.5, Sonnet 5.5, Opus 5.5) 실제 실행해 확인했다. API 방식은 크레딧이 없어
   실제로 실행하지 못했다. 찾은 곳이 모두 맞는지는 사람이 문서와 대조해야 한다. 다른 양식 3건(전북 지역특화형, 경기도형, 충남 소기업형)에서도
   설비 관련 부분을 찾았다([docs/plan_review.md](docs/plan_review.md) 8절).
 - 다른 사업 양식(정부일반형, 전북 지역특화형, 충남 소기업형, 경기도형)은 사업별 설정(`form.json`의 `base`, `bpa.py form`으로 판별)으로 대조·반영한다.
   충남 소기업형·경기도형의 사업비 총괄(4.1, 7.)은 표 구성이 달라 반영하지 않고 알린다. 2.2 표를 읽지 못하는 문서는 표를 반영하지 않는다
   ([docs/form_generalization.md](docs/form_generalization.md)).
-- 양식 초안은 5개 공고 양식(제조AI특화, 전북지역특화형, 정부일반형, 경기도형 유형1, 충남 소기업형)에서 확인했다(2026-11-23). 표준 초안 양식은
-  제조AI특화와 전북만 있고, 나머지 공고 양식의 2.3에는 범례 그림 자리가 없어 범례가 들어가지 않는다(한글에서 그림을
-  하나 넣으면 다음 반영부터 들어간다, 표준 초안 양식은 자리가 있다). 초안의 그림은 본문 너비로 들어가지만(2026-11-24),
+- 양식 초안은 5개 공고 양식(제조AI특화, 전북지역특화형, 정부일반형, 경기도형 유형1, 충남 소기업형)에서 확인했다(2026-11-23). 공고 양식의
+  2.3에는 범례 그림 자리가 없지만 반영이 설치 위치도 뒤에 자리를 만든다(2026-11-25). 초안의 그림은 본문 너비로 들어가지만(2026-11-24),
   2.1 HW 구성도와 2.7.1 그림은 실제 제출본의 표현 수준(영역 구분, 공정 띠)에 미치지 못한다([docs/company_tests.md](docs/company_tests.md) 4장). 2.7.1 그림은 수집 구성이 있으면 그린다. 2.7.2·2.7.3 표의 예시 행, 본문 문장은 양식 그대로 둔다([docs/form_draft.md](docs/form_draft.md) 6장).
 
 ## 이후 단계
@@ -264,6 +298,6 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 
 | 단계 | 내용 |
 |---|---|
-| P3 | 완료: 수집 구성, 2.1 HW 구성도 자동 생성·편집, 2.7.3·1.4·2.8 대조(2.7.1 그림 교체는 없앰). 2.8 표준연계 그림은 양식 초안에서 그린다(2026-11-24). 남은 것: 작성된 사업계획서의 2.8 그림 교체 여부(결정 필요) |
+| P3 | 완료: 수집 구성, 2.1 HW 구성도 자동 생성·편집, 2.7.3·1.4·2.8 대조, 2.7.1 데이터 집계 포인트 그림(2026-11-25부터 작성된 사업계획서에도). 2.8 표준연계 그림은 양식 초안에서 그린다(2026-11-24). 남은 것: 작성된 사업계획서의 2.8 그림 교체 여부(결정 필요) |
 | P4 | 양식 설정 파일 완료(2026-11-23, 정부일반형 2026 확인, [docs/form_config.md](docs/form_config.md)). 남은 것: 지역형 등 다른 양식 확인, 대비표에 수정 전후 그림 넣기(별칭 사전은 보류) |
 | 협의 필요 | [docs/open_issues.md](docs/open_issues.md): 양재혁 님 생성기 연동, FP "설비 데이터" 행, 사업비 조정·배분 규칙, 구축 수준 분류, 서버 이전 등 |

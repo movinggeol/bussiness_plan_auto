@@ -6,6 +6,7 @@
 2. 아이콘 모음(기본: 사진 폴더에서 두 단계 위의 "아이콘모음.pptx", Figma "아이콘_모음" 섹션의 원본, 2026-11-24): 제목이 "아이콘"인
    쪽의 그림을 가장 가까운 이름표와 짝지어 "아이콘모음/<이름>/<쪽>-<번호>.png"로 보인다. 그림의 잘린 범위(PowerPoint 자르기)를 그대로 따른다.
 설비 정보 창에서 목록을 보고 고르면 사진을 고객사 폴더로 복사한다(master_edit.set_equipment_image, 그림 올리기와 같은 함수).
+양식 초안을 만들 때는 그림이 없는 설비에 이름이 같은 첫 그림을 자동으로 넣는다(fill_pictures).
 
 - 위치: 환경변수 BPA_LIBRARY_DIR(없으면 LIBRARY_DIR), BPA_ICON_DECK(없으면 사진 폴더 기준 위치. 빈 값이면 쓰지 않는다).
 - 순서: 설비 이름과 같은 이름(띄어쓰기 무시) -> 이름이 서로 포함되는 것 -> 나머지. 낱장 이름 끝의 번호("(1)", "1")와
@@ -218,3 +219,60 @@ def read_library(rel: str, root: Path | None = None) -> bytes:
     if root not in p.parents or p.suffix.lower() not in IMAGE_EXT or not p.is_file():
         raise LibraryError(f"라이브러리 사진이 아닙니다: {rel}")
     return p.read_bytes()
+
+
+# ---------- 그림 자동 채우기(양식 초안) ----------
+def fill_pictures(pdir, root: Path | None = None) -> tuple[list[tuple[str, str]], list[str]]:
+    """그림이 없는 설비에 라이브러리에서 이름이 같은(띄어쓰기 무시) 첫 그림을 넣는다(2026-11-24, 양식 초안을 만들 때 쓴다).
+
+    기준정보의 설비: 그림을 고객사 폴더의 images/<식별자>.<확장자> 로 복사하고 기준정보에 적는다(라이브러리에서 고르기와 같은 결과).
+    수집 구성의 자유 글자 장치(PLC, 기준정보에 없는 대상 설비·사무실 기기·상위 시스템): collection.json 의 pictures 에 적는다.
+    이름이 일부만 같은 그림은 넣지 않는다. 그림이 이미 있는 것은 그대로 둔다. 바꾸기 전에 사본을 한 번 남긴다.
+    돌려주는 값: (넣은 것 [(명칭, 라이브러리 경로)], 같은 이름의 그림이 없어 넣지 못한 기준정보 설비 명칭).
+    채울 것이 있는데 라이브러리에 연결할 수 없으면 LibraryError.
+    """
+    from collection import COLLECTION_FILE, free_names, load_collection, picture_file_name, save_collection
+    from diagrams import picture_of
+    from master_edit import IMAGE_DIR, _load, backup_master, save_master
+
+    pdir = Path(pdir)
+    prj = _load(pdir)
+
+    def absent(p) -> bool:
+        return p is None or not Path(p).is_file()
+
+    todo = [e for e in prj.equipment if absent(prj.image_path(e))]
+    has_col = (pdir / COLLECTION_FILE).exists()
+    col = load_collection(pdir) if has_col else None
+    free = [n for n in free_names(prj, col) if absent(picture_of(prj, col, n))] if col else []
+    if not todo and not free:
+        return [], []
+
+    def first_same(name: str):
+        hit = next((it for it in list_library(name, root) if it["match"] == "exact"), None)
+        return None if hit is None else (hit["path"], read_library(hit["path"], root))
+
+    picked = [(e, first_same(e.name)) for e in todo]
+    left = [e.name for e, hit in picked if hit is None]
+    picked = [(e, hit) for e, hit in picked if hit is not None]
+    picked_free = [(n, hit) for n, hit in ((n, first_same(n)) for n in free) if hit is not None]
+    filled = []
+    if picked or picked_free:
+        backup_master(pdir, "그림 자동 채우기")
+        folder = pdir / IMAGE_DIR
+        folder.mkdir(exist_ok=True)
+    for e, (rel, body) in picked:
+        name = f"{e.id}{Path(rel).suffix.lower()}"
+        (folder / name).write_bytes(body)
+        e.image = f"{IMAGE_DIR}/{name}"              # 프로젝트 폴더 기준 상대 경로
+        filled.append((e.name, rel))
+    if picked:
+        save_master(pdir, prj)
+    for n, (rel, body) in picked_free:
+        name = picture_file_name(n, Path(rel).suffix.lower())
+        (folder / name).write_bytes(body)
+        col.setdefault("pictures", {})[n] = f"{IMAGE_DIR}/{name}"
+        filled.append((n, rel))
+    if picked_free:
+        save_collection(pdir, col)
+    return filled, left

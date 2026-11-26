@@ -39,8 +39,11 @@ def is_blank_form(doc: HwpxDoc) -> bool:
         c43 = t43.cells()
         name_col = next((c.col for c in c43 if c.row == 0 and norm(c.text).startswith("품명")), None)
         total = next((c.row for c in c43 if norm(c.text).startswith("합계")), t43.rows)
+        # 품명 칸의 "OOOO" 같은 자리 글자와 되풀이된 머리글("품 명")은 빈 칸으로 본다(2027 자율형공장 양식의 연차별 H/W 구입비 표:
+        # 1차년 행에 "OOOO", 2차년 앞에 머리글 줄이 한 번 더 있다)
         return name_col is not None and total > 1 and not any(
-            c.text.strip() for c in c43 if c.col == name_col and 1 <= c.row < total)
+            c.text.strip().strip("Oo○0-. ") and norm(c.text) != "품명"
+            for c in c43 if c.col == name_col and 1 <= c.row < total)
     return not cell_number(t.cell(tot_row, sum_col).text)
 
 
@@ -73,7 +76,7 @@ def _pairs(t) -> tuple[list, object]:
 
 
 def set_processes_22(doc: HwpxDoc, prj: Project, changes: list, notes: list[str]) -> None:
-    """2.2 설치 수량 열의 공정을 기준정보 공정(prj.processes, 순서 그대로)으로 맞춘다.
+    """2.2 설치 수량 열을 기준정보의 열(prj.columns: 설치 위치, 정하지 않았으면 공정, 순서 그대로)로 맞춘다.
 
     양식의 공정 열 쌍이 더 많으면 뒤에서부터 지우고, 적으면 마지막 공정 쌍을 복제해 늘린다. '합계' 쌍은 맨 뒤에 그대로 둔다.
     표 모양을 알 수 없으면(공정 칸이 없음, 일부만 겹치는 병합) 고치지 않고 알린다.
@@ -84,9 +87,11 @@ def set_processes_22(doc: HwpxDoc, prj: Project, changes: list, notes: list[str]
     if t is None:
         notes.append("[확인 필요] 이 양식에는 2.2 도입예정 장비 세부내역 표가 없어 공정 열을 바꾸지 않았습니다")
         return
-    want = list(prj.processes)
+    want = list(prj.columns)
     if not want:
-        notes.append("[확인 필요] 기준정보에 공정이 없어 2.2 공정 열을 바꾸지 않았습니다. 고객사 정보에서 공정을 넣으십시오")
+        notes.append("[확인 필요] 기준정보에 공정이 없어 2.2 공정 열을 바꾸지 않았습니다. 고객사 정보에서 공정을 넣으십시오"
+                     if prj.locations is None else
+                     "[확인 필요] 기준정보에 설치 위치가 없어 2.2 설치 수량 열을 바꾸지 않았습니다. 설비 표에서 설치 위치를 넣으십시오")
         return
     from table_layout import PAIR, qty_style
     if qty_style(t) != PAIR:                         # 공정마다 한 칸인 양식(충남 소기업형, 경기도형)
@@ -127,7 +132,7 @@ def _set_processes_single(t, want: list[str], changes: list, notes: list[str]) -
     from sync import Change, _set_tc
     from table_layout import _covering, read_22
 
-    lay = read_22(t)
+    lay = read_22(t, verify=False)               # 양식의 예시 행은 지울 행이므로 합계를 따지지 않는다
     cols = sorted(lay.process_cols.values())
     if not lay.ok or not cols or cols != list(range(cols[0], cols[0] + len(cols))):
         notes.append("[확인 필요] 2.2 표의 공정 열을 읽지 못해 공정 열을 바꾸지 않았습니다" + (f"({lay.reason})" if lay.reason else ""))
@@ -179,58 +184,114 @@ def _placeholder_png(text: str, size: tuple[int, int] = (1600, 800)) -> bytes:
     return buf.getvalue()
 
 
-def make_standard_form(src, out, project_dir=None) -> list[str]:
-    """공고 양식(src)에서 표준 초안 양식(out)을 만든다. 무엇을 했는지 문장 목록을 돌려준다.
+def _untagged(pics):
+    return [x for x in pics if not x[3].split("\n", 1)[0].strip().startswith("bpa:")]
+
+
+def prepare_form(doc: HwpxDoc, legend: bool = True) -> list[str]:
+    """작성 전 공고 양식의 그림 자리를 정한다(표준 초안 양식과 같은 일, 열어 둔 문서만 고치고 저장하지 않는다).
+    무엇을 했는지 문장 목록을 돌려준다.
 
     - 2.3 설치 위치도 예시 그림에 표시(bpa:layout)를 붙인다.
-    - 그 바로 뒤에 범례 자리 그림을 넣고 표시(bpa:legend)를 붙인다(공고 양식 2.3 에는 범례 자리가 없다). 이미 있으면 그대로 둔다.
+    - legend: 그 바로 뒤에 범례 자리 그림을 넣고 표시(bpa:legend)를 붙인다(공고 양식 2.3 에는 범례 자리가 없다). 이미 있으면 그대로 둔다.
+      2.3 절에 그림이 없으면 범례 자리를 만들지 않고 그렇게 알린다.
     - 2.1 HW 구성도 예시 그림에 표시(bpa:hw)를, 데이터 집계 포인트 예시 그림에 표시(bpa:collect)를, 표준연계 예시 그림에
       표시(bpa:standard)를 붙인다(그림이 있는 양식만).
-    표시가 있으면 반영할 때 그림 자리를 위치로 짐작하지 않고, 처음 바꾸는 그림 확인도 묻지 않는다.
-    project_dir: 양식 설정(form.json)을 읽을 고객사 폴더(없으면 기본 양식 설정).
+    표시가 있으면 반영할 때 그림 자리를 위치로 짐작하지 않고, 처음 바꾸는 그림 확인도 묻지 않는다. 사업계획서 반영은 작성 전
+    양식이면 이 일을 먼저 한다(2026-11-25 사용자 요청: 양식만 올려 작업하면 그림이 반영되지 않는 경우가 많았다).
     """
     from diagrams import COLLECT_TAG, HW_TAG, STANDARD_TAG
-    from form_config import heading, open_doc
+    from form_config import heading
     from hwpx_doc import set_picture_tag
     from layout import LAYOUT_TAG
     from legend import LEGEND_TAG
 
-    doc = open_doc(src, project_dir)
     done = []
-
-    def untagged(pics):
-        return [x for x in pics if not x[3].split("\n", 1)[0].strip().startswith("bpa:")]
-
     lay = doc.find_picture(LAYOUT_TAG)
     if lay is None:
-        free = untagged(doc.pictures_in_section(heading(doc, "layout")))
-        if not free:
-            raise ValueError(f"'{heading(doc, 'layout')}' 절에 설치 위치도 그림이 없어 표준 초안 양식을 만들 수 없습니다")
-        lay = free[0][:3]
-        set_picture_tag(lay[0], LAYOUT_TAG, STANDARD_NOTE)
-        done.append(f"2.3 설치 위치도 그림({lay[2]})에 표시 {LAYOUT_TAG}")
-    if doc.find_picture(LEGEND_TAG) is None:
-        width = int(lay[0].find("hp:sz", {"hp": "http://www.hancom.co.kr/hwpml/2011/paragraph"}).get("width"))
-        pic = doc.add_picture_after(lay[0], _placeholder_png("범례 자리(반영하면 자동으로 그립니다)"),
-                                    (width, width // 2), LEGEND_TAG, STANDARD_NOTE)
-        href = next(h for p, _, h, _ in doc.pictures() if p is pic)
-        done.append(f"2.3 설치 위치도 뒤에 범례 자리 그림({href}) 추가, 표시 {LEGEND_TAG}")
-    if doc.find_picture(COLLECT_TAG) is None:      # 데이터 집계 포인트(양식 초안에서만 그린다)
-        free = untagged(doc.pictures_in_section(heading(doc, "collect")))
+        free = _untagged(doc.pictures_in_section(heading(doc, "layout")))
+        if free:
+            lay = free[0][:3]
+            set_picture_tag(lay[0], LAYOUT_TAG, STANDARD_NOTE)
+            done.append(f"2.3 설치 위치도 그림({lay[2]})에 표시 {LAYOUT_TAG}")
+        elif _new_slot(doc, "layout", LAYOUT_TAG, "설치 위치도 자리(반영하면 자동으로 그립니다)") is not None:
+            lay = doc.find_picture(LAYOUT_TAG)
+            done.append(f"'{heading(doc, 'layout')}' 절에 그림이 없어 설치 위치도 자리 그림({lay[2]})을 넣었습니다")
+    if legend and doc.find_picture(LEGEND_TAG) is None:
+        if lay is None:
+            done.append(f"'{heading(doc, 'layout')}' 절에 설치 위치도 그림이 없어 범례 자리를 만들지 못했습니다")
+        else:
+            width = int(lay[0].find("hp:sz", {"hp": "http://www.hancom.co.kr/hwpml/2011/paragraph"}).get("width"))
+            pic = doc.add_picture_after(lay[0], _placeholder_png("범례 자리(반영하면 자동으로 그립니다)"),
+                                        (width, width // 2), LEGEND_TAG, STANDARD_NOTE)
+            href = next(h for p, _, h, _ in doc.pictures() if p is pic)
+            done.append(f"2.3 설치 위치도 뒤에 범례 자리 그림({href}) 추가, 표시 {LEGEND_TAG}")
+    if doc.find_picture(COLLECT_TAG) is None:      # 데이터 집계 포인트
+        free = _untagged(doc.pictures_in_section(heading(doc, "collect")))
         if free:
             set_picture_tag(free[0][0], COLLECT_TAG, STANDARD_NOTE)
             done.append(f"데이터 집계 포인트 그림({free[0][2]})에 표시 {COLLECT_TAG}")
-    if doc.find_picture(STANDARD_TAG) is None:     # 표준연계(양식 초안에서만 그린다. 절에 그림이 없는 양식은 그대로 둔다)
-        free = untagged(doc.pictures_in_section(heading(doc, "standard")))
+        elif _new_slot(doc, "collect", COLLECT_TAG, "데이터 집계 포인트 자리(반영하면 자동으로 그립니다)") is not None:
+            done.append(f"'{heading(doc, 'collect')}' 절에 그림이 없어 데이터 집계 포인트 자리 그림을 넣었습니다")
+    if doc.find_picture(STANDARD_TAG) is None:     # 표준연계: 절에 그림이 없는 양식은 그대로 둔다(자리를 만들지 않는다. 2027 지역전략
+        free = _untagged(doc.pictures_in_section(heading(doc, "standard")))   # 양식의 표준연계 절은 구성도를 요구하지 않는다)
         if free:
             set_picture_tag(free[0][0], STANDARD_TAG, STANDARD_NOTE)
             done.append(f"표준연계 그림({free[0][2]})에 표시 {STANDARD_TAG}")
     if doc.find_picture(HW_TAG) is None:
-        free = untagged(doc.pictures_in_section(heading(doc, "hw")))
+        free = _untagged(doc.pictures_in_section(heading(doc, "hw")))
         if free:
             set_picture_tag(free[0][0], HW_TAG, STANDARD_NOTE)
             done.append(f"2.1 HW 구성도 그림({free[0][2]})에 표시 {HW_TAG}")
+        elif _new_slot(doc, "hw", HW_TAG, "HW 구성도 자리(반영하면 자동으로 그립니다)") is not None:
+            done.append(f"'{heading(doc, 'hw')}' 절에 그림이 없어 HW 구성도 자리 그림을 넣었습니다")
         else:
             done.append("2.1 HW 구성도 절에 그림이 없어 표시를 붙이지 못했습니다")
+    return done
+
+
+SLOT_TEXTS = ("<그림>", "(그림)", "[그림]", "그림")       # 양식이 그림 자리에 적어 둔 글자(2027 자율형공장 "<그림>")
+
+
+def _new_slot(doc: HwpxDoc, key: str, tag: str, text: str):
+    """제목은 있는데 그림이 없는 절에 그림 자리를 만든다(작성 전 공고 양식에서만 쓴다, prepare_form).
+
+    제목 문단 바로 뒤에 본문 너비의 흰 그림(가운데 글자 text)을 넣고 표시(tag)를 붙인다. 제목 바로 뒤 문단이 "<그림>" 같은 자리
+    글자면 그 글자를 지우고 그 뒤에 넣는다. 틀 모양은 문서의 표 밖 그림 하나를 본뜨고 글자처럼 취급으로 둔다.
+    만든 그림(hp:pic)을 돌려준다. 제목을 찾지 못했거나 본뜰 그림이 없으면 None(아무것도 바꾸지 않는다)."""
+    from form_config import heading
+    from hwpx_doc import HP, NS, para_text, set_para_text
+
+    _, p = doc.find_paragraph(heading(doc, key))
+    proto = next((pic for pic, *_ in doc.pictures() if next(pic.iterancestors(HP + "tc"), None) is None), None)
+    if p is None or proto is None:
+        return None
+    after, nxt = p, p.getnext()
+    blank = (nxt is not None and nxt.tag == HP + "p" and norm(para_text(nxt)) in SLOT_TEXTS
+             and nxt.find(".//hp:fieldBegin", NS) is None and nxt.find(".//hp:pic", NS) is None)
+    try:
+        pic = doc.add_picture_after(proto, _placeholder_png(text), (36000, 18000), tag, STANDARD_NOTE,
+                                    after=nxt if blank else after)
+    except (AttributeError, TypeError, ValueError, StopIteration):
+        return None                              # 본뜬 그림의 구성이 달라 자리를 만들지 못했다(문서는 그대로)
+    if blank:
+        set_para_text(nxt, "")
+    pos = pic.find("hp:pos", NS)
+    if pos is not None:
+        pos.attrib.update(dict(treatAsChar="1", vertRelTo="PARA", horzRelTo="PARA", vertOffset="0", horzOffset="0"))
+    doc.grow_picture(pic, (1600, 800))
+    return pic
+
+
+def make_standard_form(src, out, project_dir=None) -> list[str]:
+    """공고 양식(src)에서 표준 초안 양식(out)을 만든다(prepare_form 을 하고 저장한다). 무엇을 했는지 문장 목록을 돌려준다.
+    2.3 절에 설치 위치도 그림이 없으면 ValueError. project_dir: 양식 설정(form.json)을 읽을 고객사 폴더(없으면 기본 양식 설정)."""
+    from form_config import heading, open_doc
+    from layout import LAYOUT_TAG
+
+    doc = open_doc(src, project_dir)
+    if doc.find_picture(LAYOUT_TAG) is None and not _untagged(doc.pictures_in_section(heading(doc, "layout"))):
+        raise ValueError(f"'{heading(doc, 'layout')}' 절에 설치 위치도 그림이 없어 표준 초안 양식을 만들 수 없습니다")
+    done = prepare_form(doc)
     doc.save(str(out))
     return done

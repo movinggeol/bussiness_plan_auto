@@ -187,7 +187,7 @@ def check_22(doc: HwpxDoc, prj: Project) -> list[Finding]:
     price_col = next(c for k, c in top.items() if "단가" in k)
     amount_col = next(c for k, c in top.items() if "추정금액" in k)
     out = []
-    for p in prj.processes:
+    for p in prj.columns:
         if norm(p) not in proc_row:
             out.append(Finding(sec, "머리글", "공정 열", "없음", p, "불일치"))
     rows = _row_by_name(t, 0, 3)
@@ -205,7 +205,7 @@ def check_22(doc: HwpxDoc, prj: Project) -> list[Finding]:
         price = e.unit_price if e.new_total else 0    # 기존 수량만 있는 설비는 단가 0(sync_22, 2026-11-23 결정)
         checks = [("추정단가(만원)", price_col, _written(price, "만원")),
                   ("추정금액(만원)", amount_col, _written(e.amount, "만원"))]
-        for p in prj.processes + ["합계"]:
+        for p in prj.columns + ["합계"]:
             c0 = proc_row.get(norm(p))
             if c0 is None:
                 continue
@@ -229,7 +229,7 @@ def _check_22_single(t, lay, prj: Project, doc=None) -> list[Finding]:
     out = []
     by_path = {norm(v): k for k, v in lay.process_paths.items()}
     cols = {}
-    for p in prj.processes:
+    for p in prj.columns:
         k = norm(p) if norm(p) in lay.process_cols else by_path.get(norm(p))
         if k is None:
             out.append(Finding(sec, "머리글", "공정 열", "없음", p, "불일치"))
@@ -284,6 +284,10 @@ def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:
     t = find_table(doc, "t43")
     if t is None:
         return [Finding(sec, "-", "표", "없음", "있어야 함", "문서에 없음")]
+    from table_layout import read_cost
+    why = read_cost(t)                   # 반영이 쓰지 못하는 표 구성(연차별 표 등)은 행마다 대조하지 않고 한 건으로 알린다(check_22 와 같다)
+    if why:
+        return [Finding(sec, "-", "표 구조", "읽지 못함", "; ".join(why), "구조")]
     h = _header_cols(t, 0)
     col = {k: next(c for kk, c in h.items() if kk.startswith(k)) for k in ("품명", "규격", "단가", "수량", "소계")}
     group_cols = col["품명"]                         # 구분 열 수(품명 앞의 열)
@@ -360,6 +364,10 @@ def check_44(doc: HwpxDoc, prj: Project) -> list[Finding]:
     t = find_table(doc, "t44")
     if t is None:
         return [] if not prj.nw_items else [Finding(sec, "-", "표", "없음", "있어야 함", "문서에 없음")]
+    from table_layout import read_cost
+    why = read_cost(t)                   # check_43 과 같다
+    if why:
+        return [Finding(sec, "-", "표 구조", "읽지 못함", "; ".join(why), "구조")]
     kept = unmanaged_nw_rows(doc, prj)
     if kept:
         return [Finding(sec, ", ".join(kept), "행", "있음", "기준정보에 N/W 항목 없음(반영해도 문서의 행을 그대로 둡니다)", "문서에만 있음")]
@@ -398,6 +406,8 @@ def check_16(doc: HwpxDoc, prj: Project) -> list[Finding]:
     sec = "1.6 SW·HW 보유현황 (HW 칸)"
     t = find_table(doc, "t16")
     if t is None:
+        if "t16" in (form_of(doc).get("absent") or []):      # 이 양식에는 1.6 표가 없다(양식 설정의 absent): 알리지 않는다
+            return []
         return [Finding(sec, "-", "표", "없음", "있어야 함", "문서에 없음")]
     h = _header_cols(t, 1)
     new_col = next(c for k, c in h.items() if k.startswith("신규"))
@@ -536,9 +546,10 @@ def check_all(doc: HwpxDoc, prj: Project) -> list[Finding]:
 def doc_check(doc: HwpxDoc, prj: Project, project_dir) -> tuple[list[Finding], list[str]]:
     """점검 결과를 (표·작성법 규칙의 Finding, 그 밖의 알림 문장)으로 나눠 돌려준다. 설비 찾기 창이 표 차이를 따로 다룬다.
     알림: 수집 구성이 있으면 구성 자체와 2.7.3·1.4·2.8 대조, 단가 0원 설비, H/W 견적서(엑셀)와 다른 곳,
-    도구가 그리지 않은 2.1·범례 그림에 보이지 않는 설비(picture_text, 글자 인식)."""
+    도구가 그리지 않은 2.1·범례 그림에 보이지 않는 설비(picture_text, 글자 인식), 문서에만 있는 공정(exchange.process_findings)."""
     from collection import check_collection, check_collection_doc, load_collection
     from equipment import quote_fixes, zero_price_notes
+    from exchange import process_findings
     from picture_text import picture_findings
     col = load_collection(project_dir)
     return (check_all(doc, prj),
@@ -547,6 +558,7 @@ def doc_check(doc: HwpxDoc, prj: Project, project_dir) -> tuple[list[Finding], l
             + [f"[기준정보] {m}" for m in zero_price_notes(prj)]
             + [f"[견적서] {m}" for m in quote_fixes(project_dir, prj)]
             + picture_findings(doc, prj, project_dir)
+            + process_findings(doc, prj)
             + table_name_notes(doc, prj))
 
 
