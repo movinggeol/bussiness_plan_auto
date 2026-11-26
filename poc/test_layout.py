@@ -70,6 +70,16 @@ class TestLayoutQuantities(unittest.TestCase):
         errs = validate_layout(lay, _project())
         self.assertEqual(len(errs), 2)
 
+    def test_validate_hidden_card(self):
+        """사진 숨김 때 기억한 카드 자리(hidden_card, 2026-11-26)는 {dx, dy, bends?} 이고 그 밖은 받지 않는다."""
+        lay = _layout()
+        it = lay["items"][0]
+        it.update(nocard=True, hidden_card={"dx": 0, "dy": -120, "bends": [[0, -60], [40, -60]]})
+        self.assertEqual(validate_layout(lay, _project()), [])
+        for bad in ({"dx": 0}, {"dx": "a", "dy": 1}, {"dx": 0, "dy": 0, "bends": [[1]]}, [0, 1]):
+            it["hidden_card"] = bad
+            self.assertEqual(len(validate_layout(lay, _project())), 1, bad)
+
 
 class TestLayoutRender(unittest.TestCase):
     def test_render_uses_palette_and_never_red(self):

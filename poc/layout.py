@@ -269,6 +269,12 @@ def validate_layout(layout: dict, prj: Project) -> list[str]:
             errs.append(f"설비 {i + 1}: 카드 위치가 올바르지 않습니다")
         if it.get("nocard") not in (None, True):
             errs.append(f"설비 {i + 1}: 카드 미포함 표시(nocard)가 올바르지 않습니다")
+        # hidden_card: "사진 숨김" 때 기억한 카드 자리 {dx, dy, bends?}(설치 지점에 대한 상대 위치, 2026-11-26). "사진 표시"가 되살린다
+        hc = it.get("hidden_card")
+        if hc is not None and not (isinstance(hc, dict) and all(isinstance(hc.get(k), (int, float)) for k in ("dx", "dy")) and (
+                hc.get("bends") is None or (isinstance(hc["bends"], list) and len(hc["bends"]) <= BENDS_MAX and all(
+                    isinstance(p, list) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) for p in hc["bends"])))):
+            errs.append(f"설비 {i + 1}: 숨긴 사진 자리(hidden_card)가 올바르지 않습니다")
         if it.get("area") is not None and not (isinstance(it["area"], str) and 0 < len(it["area"]) <= 40):
             errs.append(f"설비 {i + 1}: 집계 영역(area)이 올바르지 않습니다")
         b = it.get("bends")
