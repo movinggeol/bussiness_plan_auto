@@ -59,9 +59,12 @@ class TestCompanies(_Root):
         self.assertEqual((prj.company, prj.business, prj.processes, prj.equipment), ("㈜풀잎라인", "2026 사업", ["입고", "포장"], []))
         self.assertEqual(list_drawings(self.root / cid), [])                    # 새 업체는 도면 없이 시작한다
         self.assertEqual(companies(self.root), [{"id": cid, "name": "㈜풀잎라인", "business": "2026 사업"}])
-        for bad in ({"name": "㈜풀잎 라인", "processes": "입고"}, {"name": " ", "processes": "입고"}, {"name": "새 업체", "processes": " , "}):
+        for bad in ({"name": "㈜풀잎 라인", "processes": "입고"}, {"name": " ", "processes": "입고"}):
             with self.subTest(bad), self.assertRaises(WorkspaceError):
                 create_company(self.root, bad)
+        # 등록은 고객사명·사업명만 받는다(2026-11-26 사용자 요청): 공정은 HW 구성도에서, 설치 위치는 설치 위치 창에서 넣는다
+        cid2 = create_company(self.root, {"name": "새 업체", "business": "2027 사업"})
+        self.assertEqual(Project.load(self.root / cid2 / "project.json").processes, [])
 
     def test_folder_name_is_safe_and_unique(self):
         self.assertEqual(folder_name(self.root, '가/나:다*'), "가_나_다_")

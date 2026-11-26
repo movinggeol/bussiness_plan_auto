@@ -1101,6 +1101,16 @@ def make_handler(studio: Studio):
                     self._send(200, UI_FILE.read_bytes(), "text/html; charset=utf-8")
                 elif path == "/api/workspace":
                     self._json(studio.workspace())
+                elif path == "/api/bizforms":              # NAS 의 사업명과 사업계획서 양식(고객사 등록 창, biz_forms.py). 고객사가 없어도 쓴다
+                    from biz_forms import businesses
+                    self._json(businesses(refresh=(parse_qs(url.query).get("refresh") or [""])[0] == "1"))
+                elif path.startswith("/bizforms/"):         # 양식 내려받기: 목록에 있는 파일만(id)
+                    from biz_forms import form_file
+                    f = form_file(unquote(path)[len("/bizforms/"):])
+                    if f is None:
+                        self._json({"ok": False, "errors": ["양식 파일이 없습니다. 목록을 다시 읽으십시오."]}, 404)
+                    else:
+                        self._send(200, f.read_bytes(), "application/octet-stream", f.name)
                 elif app is None and (path.startswith("/api/") or path.startswith("/img/") or path.startswith("/out/")
                                       or path.startswith("/plans/") or path.startswith("/review/")):
                     self._json(NO_COMPANY, 404 if not path.startswith("/api/") else 200)

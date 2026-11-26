@@ -117,8 +117,7 @@ def _processes(value) -> list[str]:
     for p in (str(x).strip() for x in items):
         if p and p not in out:
             out.append(p)
-    if not out:
-        raise WorkspaceError("공정을 하나 이상 입력하십시오(쉼표로 구분).")
+    # 비어도 된다: 등록 창은 고객사명·사업명만 받고 공정은 HW 구성도의 "공정" 창에서 넣는다(2026-11-26 사용자 요청)
     return out
 
 
