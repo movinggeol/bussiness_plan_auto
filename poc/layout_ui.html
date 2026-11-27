@@ -2260,15 +2260,29 @@ function rebend(it, axis) {
   if (axis === "h") { const m = Math.round((c.x + it.x) / 2); it.bends = [[m, c.y], [m, it.y]]; }
   else { const m = Math.round((c.y + it.y) / 2); it.bends = [[c.x, m], [it.x, m]]; }
 }
+// 지시선은 가로·세로 토막만 쓴다(2026-11-27 사용자 요청: 자동 배치가 남긴 비스듬한 선의 카드를 끌면 꺾이지 않고 비스듬한 채로
+// 따라왔다. 꺾이는 점이 비었는데 카드와 지점이 한 줄 위에 있지 않은 선이었다). 끝을 옮긴 뒤 비스듬한 토막이 있으면 꺾이는 점을 새로 만든다.
+function orthoRoute(it) {
+  const p = routeOf(it);
+  return p.every((a, k) => k === 0 || a[0] === p[k - 1][0] || a[1] === p[k - 1][1]);
+}
+// 새로 꺾을 방향: 카드가 도면 위·아래 밖이면 세로로, 왼쪽·오른쪽 밖이면 가로로 나간다. 도면 안이면 더 먼 쪽으로 나간다.
+function leaderAxis(it) {
+  const c = cardPos(it), d = S && S.drawing, W = d ? d.w : Infinity, H = d ? d.h : Infinity;
+  if (c.y < 0 || c.y > H) return "v";
+  if (c.x < 0 || c.x > W) return "h";
+  return Math.abs(c.y - it.y) >= Math.abs(c.x - it.x) ? "v" : "h";
+}
+function keepOrtho(it) { if (it.bends && !orthoRoute(it)) rebend(it, leaderAxis(it)); }
 function moveCard(it, dx, dy) {
   const ax = straightAxis(it), [ox, oy] = [it.cx, it.cy];
   it.cx += dx; it.cy += dy;
-  if (ax) rebend(it, ax); else followBend(it, "card", ox, oy, dx, dy);
+  if (ax) rebend(it, ax); else { followBend(it, "card", ox, oy, dx, dy); keepOrtho(it); }
 }
 function moveAnchor(it, dx, dy) {
   const ax = straightAxis(it), [ox, oy] = [it.x, it.y];
   it.x += dx; it.y += dy;
-  if (ax) rebend(it, ax); else followBend(it, "anchor", ox, oy, dx, dy);
+  if (ax) rebend(it, ax); else { followBend(it, "anchor", ox, oy, dx, dy); keepOrtho(it); }
 }
 // 화면에 대표로 보이는 것을 옮긴다: 카드 방식에서 카드를 뗀 설비는 카드만, 그 밖에는 설비 전체.
 function moveShown(it, dx, dy) { if (isCard() && it.cx != null) moveCard(it, dx, dy); else moveItem(it, dx, dy); }
@@ -2281,6 +2295,7 @@ function moveSegment(it, k, dx, dy) {
   if (k + 1 === pts.length - 1) pts.splice(pts.length - 1, 0, [pts[pts.length - 1][0], pts[pts.length - 1][1]]);
   for (const j of [k, k + 1]) { if (horiz) pts[j][1] += dy; else pts[j][0] += dx; }
   it.bends = pts.slice(1, -1);
+  keepOrtho(it);                                  // 비스듬한 토막(이전 자료)을 끌었으면 직각으로 다시 꺾는다
 }
 // 꺾이는 점 정리: 겹친 점과 한 줄 위에 있는 가운데 점을 지운다(끝점은 지우지 않는다).
 function tidyBends(it) {

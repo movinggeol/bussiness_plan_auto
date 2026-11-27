@@ -326,6 +326,23 @@ async function main() {
     const want = ["[[140,150],[100,150]]", "[[150,130],[150,100]]", "[[100,150],[150,150]]", "[]", '"auto"', "[[150,150],[100,150]]"];
     if (JSON.stringify(r) !== JSON.stringify(want)) throw new Error("꺾이는 점: " + JSON.stringify(r));
   });
+  // 비스듬한 지시선(꺾이는 점이 비었는데 카드와 지점이 한 줄 위에 있지 않은 선, 이전 자동 배치가 남겼다)의 카드·지점·토막을 옮기면
+  // 직각으로 다시 꺾는다(2026-11-27 사용자 요청: 비스듬한 채로 따라왔다). 카드가 도면 위 밖이면 세로로, 왼쪽 밖이면 가로로 나간다
+  await check("slanted_leader_reroutes", async () => {
+    const r = await evaluate(`(() => {
+      const run = (it, f, dx, dy) => { f(it, dx, dy); return [JSON.stringify(it.bends), orthoRoute(it)]; };
+      const seg = (it, dx, dy) => moveSegment(it, 0, dx, dy);
+      return [
+        run({ x: 100, y: 200, cx: 160, cy: 100, bends: [] }, moveCard, 10, 0),
+        run({ x: 100, y: 200, cx: 400, cy: -60, bends: [] }, moveCard, 0, -10),
+        run({ x: 100, y: 200, cx: -60, cy: 400, bends: [] }, moveCard, -10, 0),
+        run({ x: 100, y: 200, cx: 100, cy: 100, bends: [[130, 150]] }, moveAnchor, 0, 10),
+        run({ x: 100, y: 200, cx: 160, cy: 100, bends: [] }, seg, 5, 0)];
+    })()`);
+    const want = [["[[170,150],[100,150]]", true], ["[[400,65],[100,65]]", true], ["[[15,400],[15,200]]", true], ["[]", true],
+      ["[[160,150],[100,150]]", true]];
+    if (JSON.stringify(r) !== JSON.stringify(want)) throw new Error("비스듬한 지시선: " + JSON.stringify(r));
+  });
   // 끌어서 순서 바꾸기는 손잡이(⋮⋮)를 눌렀을 때만 된다(2026-11-26 사용자 요청: 설치 위치·범례 창은 줄 어디를 눌러도 끌렸다).
   // 설비 표도 손잡이를 끌어 순서(범례 번호)를 바꾼다. 끝에 원래 순서로 되돌린다
   await check("drag_reorder_by_grip", async () => {

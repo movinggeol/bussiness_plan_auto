@@ -211,6 +211,36 @@ class TestCardArrange(unittest.TestCase):
         route = [(got["cx"], got["cy"]), *map(tuple, got["bends"]), (got["x"], got["y"])]
         self.assertEqual(sum(wl.crossings(a, b) for a, b in zip(route, route[1:])), 1)     # 바깥 벽 하나만 지난다
 
+    def test_leaders_never_diagonal(self):
+        """지시선은 가로·세로 토막만(2026-11-27 사용자 요청: 카드와 지점이 가까워 꺾을 자리가 없으면 비스듬한 곧은 선을 남겼다).
+        두 지점이 같은 세로줄에 있어 둘째 카드가 옆으로 비키고, 둘째 지점은 카드 줄로 옮길 수 없으며(장소 이름 자리), 카드 바로 아래에 있다."""
+        from card_arrange import arrange
+        got = arrange(self.im, [(100, -3), (101, 1)], 30, [[110, -300, 300, 20]])
+        self.assertNotEqual(got[1]["cx"], got[1]["x"])                   # 곧게 닿지 않는 경우다
+        for g in got:
+            route = [(g["cx"], g["cy"]), *map(tuple, g["bends"]), (g["x"], g["y"])]
+            for a, b in zip(route, route[1:]):
+                self.assertTrue(a[0] == b[0] or a[1] == b[1], route)
+
+    def test_random_points_keep_rules(self):
+        """여러 지점을 정돈해도 지시선은 직각, 카드끼리(다른 변의 카드가 모서리에서 만나는 경우 포함)와 지점끼리(spacing) 겹치지 않는다."""
+        import random
+        from card_arrange import arrange
+        for seed in range(15):
+            rnd = random.Random(seed)
+            pts = [(rnd.uniform(25, 275), rnd.uniform(65, 375)) for _ in range(4)] + [(rnd.uniform(305, 575), rnd.uniform(65, 375)) for _ in range(4)]
+            got = arrange(self.im, pts, 30, [LABEL_A, LABEL_B], spacing=20)
+            for g in got:
+                route = [(g["cx"], g["cy"]), *map(tuple, g["bends"]), (g["x"], g["y"])]
+                self.assertTrue(all(a[0] == b[0] or a[1] == b[1] for a, b in zip(route, route[1:])), (seed, route))
+            for i in range(len(got)):
+                for j in range(i):
+                    a, b = got[i], got[j]
+                    self.assertTrue(abs(a["cx"] - b["cx"]) >= 30 or abs(a["cy"] - b["cy"]) >= 30, (seed, a, b))
+                    moved = (a["x"], a["y"]) != tuple(map(round, pts[i])) or (b["x"], b["y"]) != tuple(map(round, pts[j]))
+                    if moved:                                            # 옮긴 지점은 다른 지점과 spacing 이상 떨어진다
+                        self.assertGreaterEqual((a["x"] - b["x"]) ** 2 + (a["y"] - b["y"]) ** 2, 19.5 ** 2, (seed, a, b))
+
     def test_label_text_is_not_a_wall(self):
         from card_arrange import Walls
         wl = Walls(self.im)
@@ -235,6 +265,24 @@ class TestCardArrange(unittest.TestCase):
                 self.assertGreaterEqual((pts[i][0] - pts[j][0]) ** 2 + (pts[i][1] - pts[j][1]) ** 2, d * d, (pts[i], pts[j]))
             self.assertTrue(inside(pts[i], ROOM_A), pts[i])
         self.assertGreater(point_gap(lay, 46), d)
+        # 카드 방식도 번호 원 지름만큼 띄운다(2026-11-27 사용자 요청: 카드 방식으로 놓은 뒤 번호 표시로 바꾸면 번호가 겹쳤다)
+        self.assertGreater(point_gap({"style": "card"}, 46), d)
+
+    def test_replace_avoids_items_left_in_place(self):
+        """다시 놓지 않는 표시(설치 위치를 정하지 않은 설비)의 자리를 피한다(2026-11-27: 풀잎라인 관제모니터 자리에 태블릿 PC 번호가
+        겹쳐 놓였다)."""
+        from layout import CARD, DOT_R
+        from room_find import plan_placements
+        prj = Project("시험", "사업", ["입고"], [Equipment("a", "설비 가", unit_price=1, qty_new={"세척실": 1}),
+                                             Equipment("b", "설비 나", unit_price=1, qty_new={"-": 1})], locations=["세척실"])
+        lay = {"drawing": "drawing.png", "style": "dot", "items": []}
+        first = plan_placements(prj, lay, rooms(), {"세척실": 0}, self.im, 46, replace=True)["placements"][0]
+        lay["items"] = [{"eq": "b", "kind": "new", "x": first["x"], "y": first["y"]}]       # 그 자리에 미정 설비가 있다
+        r = plan_placements(prj, lay, rooms(), {"세척실": 0}, self.im, 46, replace=True)
+        p = r["placements"][0]
+        d = 2 * DOT_R * 46 / CARD
+        self.assertGreaterEqual((p["x"] - first["x"]) ** 2 + (p["y"] - first["y"]) ** 2, d * d, (p, first))
+
 
     def test_replace_tidies_cards_and_moves_overlapping_list(self):
         from room_find import match_rooms, plan_placements

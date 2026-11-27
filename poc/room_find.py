@@ -363,7 +363,11 @@ def replace_placements(prj: Project, layout: dict, rooms: list[dict], mapping: d
     placeable = {e.id for e in legend_items(prj) if e.cost_type == "HW"}
     items = layout.get("items") or []
     step = point_step(layout, card)
-    taken: list = []                                    # 다른 설치 위치가 같은 방을 쓰면 이미 정한 자리를 피한다
+    # 다른 설치 위치가 같은 방을 쓰면 이미 정한 자리를 피한다. 다시 놓지 않는 표시(설치 위치를 정하지 않은 설비 등)는 제자리에
+    # 남으므로 그 자리도 피한다(2026-11-27: 풀잎라인 관제모니터 자리에 태블릿 PC 번호가 겹쳐 놓였다)
+    moving = {(e.id, kind) for e in prj.hw_items if e.id in placeable for kind in ("new", "existing")
+              if any((e.qty_new if kind == "new" else e.qty_existing).get(loc, 0) > 0 for loc in prj.columns)}
+    taken: list = [(it["x"], it["y"]) for it in items if (it.get("eq"), it.get("kind")) not in moving and "x" in it and "y" in it]
     slots: dict[tuple[str, str], list[tuple[float, float, str]]] = {}
     notes, counts = [], {}
     for loc in prj.columns:
@@ -433,12 +437,12 @@ def point_step(layout: dict, card: float) -> float:
 
 
 def point_gap(layout: dict, card: float) -> float:
-    """방 안 표시끼리 떨어질 최소 거리(가운데 사이): 표시가 겹치지 않는 거리에 조금 여유를 둔다. 번호 표시는 번호 원 지름,
-    카드 방식은 위치점, 번호+사진은 카드 한 변."""
+    """방 안 표시끼리 떨어질 최소 거리(가운데 사이): 표시가 겹치지 않는 거리에 조금 여유를 둔다. 번호 표시와 카드 방식은 번호 원 지름,
+    번호+사진은 카드 한 변. 카드 방식도 번호 원 지름을 쓴다(2026-11-27 사용자 요청: 카드 방식으로 배치한 뒤 번호 표시로 바꾸면
+    위치점 간격(작은 점 크기)이 좁아 번호가 겹쳤다)."""
     from layout import CARD, DOT_R, style_of
     u = float(card) / CARD
-    style = style_of(layout)
-    size = float(card) if style == "photo" else (2 * DOT_R * u if style == "dot" else 12 * u)
+    size = float(card) if style_of(layout) == "photo" else 2 * DOT_R * u
     return max(6.0, size * 1.15)
 
 
@@ -453,7 +457,9 @@ def tidy_cards(prj: Project, layout: dict, image: Image.Image, card: float, r: d
         items[m["index"]].update(x=m["x"], y=m["y"])
     every = items + [dict(p) for p in r["placements"]]
     keep = [i for i, it in enumerate(every) if not it.get("nocard")]
-    done = arrange(image, [(every[i]["x"], every[i]["y"]) for i in keep], card, r.get("labels") or ())
+    fixed = [(it["x"], it["y"]) for i, it in enumerate(every) if i not in keep]      # 사진을 숨긴 표시: 옮기지 않고 피한다
+    done = arrange(image, [(every[i]["x"], every[i]["y"]) for i in keep], card, r.get("labels") or (),
+                   spacing=point_gap(layout, card), others=fixed)
     for i, d in zip(keep, done):
         every[i].update(d)
     n = len(items)

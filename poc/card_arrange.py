@@ -7,6 +7,10 @@
   겹치지 않으면) 옮겨 지시선을 곧게 만든다.
 - 지시선: 곧게 닿지 않으면 한 번 꺾어 가는 길(카드에서 나와 꺾는 높이 m, 다시 지점으로) 가운데 벽을 가장 적게 지나는 m 을 고른다.
   같으면 지점 가까이(지점이 있는 방 안)에서 꺾어 도면 바깥 여백에 가로선이 몰리지 않게 한다. 다른 지시선과 같은 줄에 겹치는 길은 피한다.
+- 지시선은 가로·세로 토막만 쓴다. 대각선은 어떤 경우에도 내지 않는다(2026-11-27 사용자 요청: 카드와 지점이 가까워 꺾을 자리가 없으면
+  곧은 비스듬한 선을 남겼다). 지시선이 다른 설치 지점 위를 지나는 길은 피한다.
+- 겹침: 카드끼리(다른 변의 카드가 도면 모서리에서 만나는 경우 포함), 설치 지점끼리(spacing, 번호 표시로 바꿔도 번호 원이 겹치지
+  않는 거리) 겹치지 않게 한다(2026-11-27 사용자 요청).
 벽: 도면 그림의 어두운 화소(LIGHT 보다 어두움) 가운데 가로나 세로로 길게 이어진 것(WALL_RUN 이상). 장소 이름 글자는 획이 짧아
 벽으로 세지 않는다(세면 글자 획마다 벽을 지나는 것으로 보아 엉뚱한 변을 골랐다). 지점을 옮길 때는 글자 위에도 놓지 않는다.
 """
@@ -135,9 +139,21 @@ def _intersect(a, b) -> bool:
     return lo + 0.5 < vx < hi - 0.5 and vlo + 0.5 < hy < vhi - 0.5
 
 
-def arrange(image: Image.Image, points: list[tuple[float, float]], card: float, avoid=()) -> list[dict]:
+def _seg_near(a, b, p, r: float) -> bool:
+    """가로·세로 선분 a-b 가 점 p 의 r 안을 지나는가(지시선이 다른 설치 지점 위를 지남)."""
+    (ax, ay), (bx, by) = a, b
+    if abs(ay - by) < 0.5:
+        lo, hi = sorted((ax, bx))
+        return lo - r < p[0] < hi + r and abs(p[1] - ay) < r
+    lo, hi = sorted((ay, by))
+    return lo - r < p[1] < hi + r and abs(p[0] - ax) < r
+
+
+def arrange(image: Image.Image, points: list[tuple[float, float]], card: float, avoid=(), spacing: float | None = None,
+            others=()) -> list[dict]:
     """설치 지점마다 {"x", "y"(옮겼을 수 있음), "cx", "cy"(카드 가운데), "bends"(꺾는 점, 곧으면 [])}.
-    avoid: 지점을 옮길 때 피할 사각형(장소 이름 글자 자리 등, 원래 좌표 [x0, y0, x1, y1])."""
+    avoid: 지점을 옮길 때 피할 사각형(장소 이름 글자 자리 등, 원래 좌표 [x0, y0, x1, y1]).
+    spacing: 지점끼리 떨어질 최소 거리(없으면 카드 한 변의 0.6배). others: 정돈하지 않지만 피할 지점(사진을 숨긴 표시 등)."""
     if not points:
         return []
     wl = walls_of(image)
@@ -175,7 +191,8 @@ def arrange(image: Image.Image, points: list[tuple[float, float]], card: float, 
         horiz = s in ("top", "bottom")
         idx.sort(key=lambda i: pts[i][0] if horiz else pts[i][1])
         want = [pts[i][0] if horiz else pts[i][1] for i in idx]
-        lo, hi = ((x0 - card, x1 + card) if horiz else (y0 - card, y1 + card))
+        # 도면 내용의 폭 안에서만 벌린다. 넘어가면 모서리에서 다른 변의 카드와 겹친다(옆 변 카드 줄은 도면 끝에서 카드 1.4개 밖)
+        lo, hi = ((x0, x1) if horiz else (y0, y1))
         pos = _spread(want, gap, lo, hi)
         line = {"top": y0 - out_gap - card / 2, "bottom": y1 + out_gap + card / 2,
                 "left": x0 - out_gap - card / 2, "right": x1 + out_gap + card / 2}[s]
@@ -183,24 +200,52 @@ def arrange(image: Image.Image, points: list[tuple[float, float]], card: float, 
             res[i] = {"side": s, "cx": round(v) if horiz else round(line), "cy": round(line) if horiz else round(v)}
     # 지점을 카드 줄에 맞춘다: 카드의 세로줄(위·아래 변)이나 가로줄(왼쪽·오른쪽 변) 위로, 같은 방 안에서(벽을 지나지 않고)
     # 장소 이름 글자와 다른 지점을 피해, 가장 덜 움직이는 자리로 옮긴다. 옮길 수 없으면 그대로 두고 지시선을 꺾는다
-    near = card * 0.6
+    near = float(spacing) if spacing else card * 0.6
     half = card * 0.3
+    fixed = [tuple(map(float, q)) for q in others]
+
+    pass_r = card * 8 / 46                                 # 위치점(한 변 12, 카드 46 기준)의 반과 여유 2
+
+    def blocked(i, a, b):
+        """선분 a-b 가 지점 i 가 아닌 다른 지점(위치점) 위를 지나는가."""
+        return any(_seg_near(a, b, q, pass_r) for j, q in enumerate(pts) if j != i) or any(_seg_near(a, b, q, pass_r) for q in fixed)
+
+    def edge_of(r):
+        """카드의 지시선이 나가는 변 가운데(지점 쪽)."""
+        s, cx, cy = r["side"], r["cx"], r["cy"]
+        return {"top": (cx, cy + card / 2), "bottom": (cx, cy - card / 2), "left": (cx + card / 2, cy), "right": (cx - card / 2, cy)}[s]
     for i, p in enumerate(pts):
         r = res[i]
         horiz = r["side"] in ("top", "bottom")
         best = None
         for d in sorted({0.0, *[k * card * 0.25 * sg for k in range(1, 9) for sg in (1, -1)]}, key=abs):
             tx, ty = (r["cx"], p[1] + d) if horiz else (p[0] + d, r["cy"])
-            if (tx, ty) == tuple(p):
+            crowded = any(j != i and (pts[j][0] - tx) ** 2 + (pts[j][1] - ty) ** 2 < near ** 2 for j in range(len(pts)))                 or any((q[0] - tx) ** 2 + (q[1] - ty) ** 2 < near ** 2 for q in fixed)
+            if (tx, ty) == tuple(p) and not crowded and not blocked(i, edge_of(r), p):     # 이미 곧고 겹치지 않는다
                 best = (tx, ty)
                 break
             on_label = any(b[0] - half < tx < b[2] + half and b[1] - half < ty < b[3] + half for b in avoid)
-            if on_label or not wl.clear(tx, ty, card * 0.22) or wl.crossings(p, (tx, ty))                     or any(j != i and (pts[j][0] - tx) ** 2 + (pts[j][1] - ty) ** 2 < near ** 2 for j in range(len(pts))):
+            if on_label or crowded or not wl.clear(tx, ty, card * 0.22) or wl.crossings(p, (tx, ty)) or blocked(i, edge_of(r), (tx, ty)):
                 continue
             best = (tx, ty)
             break
         if best is not None:
             p[0], p[1] = best
+    # 다른 표시의 곧은 지시선 위에 놓인 지점은 같은 방 안에서 조금 비킨다(곧은 지시선은 꺾어 피할 수 없다)
+    def on_straight(j, q):
+        return any(k != j and (abs(res[k]["cx"] - pts[k][0]) < 0.5 if res[k]["side"] in ("top", "bottom") else abs(res[k]["cy"] - pts[k][1]) < 0.5)
+                   and _seg_near(edge_of(res[k]), tuple(pts[k]), q, pass_r) for k in range(len(pts)))
+    steps = sorted({(dx * card * 0.15, dy * card * 0.15) for dx in range(-4, 5) for dy in range(-4, 5)} - {(0.0, 0.0)},
+                   key=lambda v: abs(v[0]) + abs(v[1]))
+    for j, p in enumerate(pts):
+        if not on_straight(j, p):
+            continue
+        for dx, dy in steps:
+            tx, ty = p[0] + dx, p[1] + dy
+            if any(b[0] - half < tx < b[2] + half and b[1] - half < ty < b[3] + half for b in avoid)                     or not wl.clear(tx, ty, card * 0.22) or wl.crossings(p, (tx, ty))                     or any(k != j and (pts[k][0] - tx) ** 2 + (pts[k][1] - ty) ** 2 < near ** 2 for k in range(len(pts)))                     or any((q[0] - tx) ** 2 + (q[1] - ty) ** 2 < near ** 2 for q in fixed) or on_straight(j, (tx, ty)):
+                continue
+            p[0], p[1] = tx, ty
+            break
     # 지시선: 곧지 않으면 한 번 꺾는 자리 m 을 고른다. 벽을 적게, 다른 지시선과 엇갈리지 않게, 같은 줄에 겹치지 않게,
     # 같으면 지점 가까이(지점이 있는 방 안)에서 꺾는다. 곧은 지시선부터 정하고, 꺾는 것은 가로 길이가 짧은 것부터 정한다
     segs_done: list[tuple[tuple[float, float], tuple[float, float]]] = []
@@ -229,32 +274,37 @@ def arrange(image: Image.Image, points: list[tuple[float, float]], card: float, 
         while (end - m) * sign > card * 0.3:
             m += step * sign
             cands.append(m)
-        best, best_cost, best_segs = None, None, None
+        if not cands:                                      # 카드와 지점이 가까워 꺾을 자리가 없어도 가운데에서 꺾는다(대각선 금지)
+            cands.append((start + end) / 2)
+        # 후보: 두 번 꺾는 길(꺾는 줄 m) 여럿과, 한 번 꺾어 지점에 옆에서 들어가는 길(ㄱ자). ㄱ자는 같은 줄의 다른 지점을
+        # 지나지 않으려고 둔다(같은 세로줄에 지점이 둘 있으면 두 번 꺾는 길의 마지막 토막이 다른 지점 위를 지난다)
+        routes = []                                        # (꺾는 점, 토막들, 겹친 줄 (가로선인가, 줄, 시작, 끝), 순서 벌점)
         for k, m in enumerate(cands):
             if horiz:
-                segs = [((cx, cy), (cx, m)), ((cx, m), (x, m)), ((x, m), (x, y))]
-                lo_, hi_ = sorted((cx, x))
-                clash = sum(1 for h, c, a, b in runs if h and abs(c - m) < card * 0.25 and a < hi_ and lo_ < b)
+                routes.append(([(cx, m), (x, m)], [((cx, cy), (cx, m)), ((cx, m), (x, m)), ((x, m), (x, y))],
+                               (True, m, *sorted((cx, x))), len(cands) - k))
             else:
-                segs = [((cx, cy), (m, cy)), ((m, cy), (m, y)), ((m, y), (x, y))]
-                lo_, hi_ = sorted((cy, y))
-                clash = sum(1 for h, c, a, b in runs if not h and abs(c - m) < card * 0.25 and a < hi_ and lo_ < b)
+                routes.append(([(m, cy), (m, y)], [((cx, cy), (m, cy)), ((m, cy), (m, y)), ((m, y), (x, y))],
+                               (False, m, *sorted((cy, y))), len(cands) - k))
+        if horiz:
+            routes.append(([(cx, y)], [((cx, cy), (cx, y)), ((cx, y), (x, y))], (True, y, *sorted((cx, x))), len(cands) + 1))
+        else:
+            routes.append(([(x, cy)], [((cx, cy), (x, cy)), ((x, cy), (x, y))], (False, x, *sorted((cy, y))), len(cands) + 1))
+        best, best_cost = None, None
+        for bends, segs, run, order_cost in routes:
+            h_, c_, lo_, hi_ = run
+            clash = sum(1 for h, c, a, b in runs if h == h_ and abs(c - c_) < card * 0.25 and a < hi_ and lo_ < b)
             cross = sum(1 for a in segs for b in segs_done if _intersect(a, b))
             walls = sum(wl.crossings(a, b) for a, b in segs[1:]) + wl.crossings(((cx, start) if horiz else (start, cy)), segs[0][1])
-            cost = walls * 1000 + cross * 400 + clash * 300 + (len(cands) - k)
+            over = sum(1 for a, b in segs if blocked(i, a, b))
+            # 다른 지점 위를 지나는 것이 가장 나쁘다(어느 지점으로 가는 선인지 알 수 없다). 그다음 벽, 엇갈림, 같은 줄 겹침
+            cost = over * 3000 + walls * 1000 + cross * 400 + clash * 300 + order_cost
             if best_cost is None or cost < best_cost:
-                best, best_cost, best_segs = m, cost, segs
-        if best is None:
-            r["bends"] = []
-            segs_done.append(((cx, cy), (x, y)))
-            continue
-        segs_done.extend(best_segs)
-        if horiz:
-            r["bends"] = [[round(cx), round(best)], [round(x), round(best)]]
-            runs.append((True, best, *sorted((cx, x))))
-        else:
-            r["bends"] = [[round(best), round(cy)], [round(best), round(y)]]
-            runs.append((False, best, *sorted((cy, y))))
+                best, best_cost = (bends, segs, run), cost
+        bends, segs, run = best
+        segs_done.extend(segs)
+        r["bends"] = [[round(bx), round(by)] for bx, by in bends]
+        runs.append(run)
     for i, r in enumerate(res):
         r["x"], r["y"] = round(pts[i][0]), round(pts[i][1])
     return [{"x": r["x"], "y": r["y"], "cx": r["cx"], "cy": r["cy"], "bends": r["bends"]} for r in res]
