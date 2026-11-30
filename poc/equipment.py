@@ -64,6 +64,9 @@ class Equipment:
     quote_qty: int | None = None  # 견적서의 수량(견적서에서 온 설비만). 공정별 신규 수량의 합과 같아야 한다
     in_legend: bool | None = None  # 범례(번호)에 넣는지. None 이면 기본값: H/W 설비는 넣고 N/W 항목은 넣지 않는다
     quote_name: str = ""         # 견적서의 명칭. 화면에서 명칭(문서 표기)을 바꾼 견적서 설비만 적는다(비어 있으면 name 과 같다)
+    # 설비 표 합계 칸에 정한 수량({"new"|"existing": n}). 위치별 수량의 합이 이보다 많을 때만 남긴다(넘친 만큼을 화면에 알린다,
+    # 2026-11-27 사용자 결정). 문서에는 지금처럼 위치별 수량의 합을 쓴다
+    qty_plan: dict[str, int] = field(default_factory=dict)
 
     @property
     def quote_label(self) -> str:
@@ -192,6 +195,24 @@ def zero_price_notes(prj: "Project") -> list[str]:
     """신규 수량이 있는데 단가가 0원인 설비를 알린다(표의 금액이 0원으로 들어간다). 기존 수량만 있는 설비는 금액에 넣지 않으므로 뺀다."""
     return [f"'{e.name}' 단가가 0원입니다(신규 {e.new_total}). 사업계획서 표의 금액이 0원으로 들어갑니다"
             for e in prj.equipment if e.new_total and not e.unit_price]
+
+
+def plan_excess(e: Equipment) -> dict[str, int]:
+    """위치별 수량의 합이 합계 칸에 정한 수량(qty_plan)보다 많은 만큼. 넘친 구분만 {"new"|"existing": n} 으로 돌려준다."""
+    out = {}
+    for kind, total in (("new", e.new_total), ("existing", e.existing_total)):
+        plan = e.qty_plan.get(kind)
+        if plan is not None and total > plan:
+            out[kind] = total - plan
+    return out
+
+
+def plan_notes(prj: "Project") -> list[str]:
+    """위치에 나눈 수량이 합계 칸에 정한 수량보다 많은 설비를 알린다(막지 않고 알리기만 한다, 2026-11-27 사용자 결정)."""
+    label = {"new": "신규", "existing": "기존"}
+    return [f"'{e.name}' 위치별 {label[k]} 수량 {e.qty_plan[k] + n}대가 합계 칸에 정한 {e.qty_plan[k]}대보다 {n}대 많습니다. "
+            "설비 표 '자세히'에서 합계를 올리거나 위치 수량을 줄이십시오"
+            for e in prj.hw_items for k, n in plan_excess(e).items()]
 
 
 SUPPLIER = "주식회사 큐이노텍"
@@ -358,6 +379,49 @@ def _quote_items(ws, xlsx: str | Path) -> list[dict]:
     return items
 
 
+def quote_label_key(label: str, model: str = "", spec: str = "", dup: bool = False) -> str:
+    """견적서 설비를 overrides.json(화면 입력)·삭제 기록과 맞추는 열쇠(사람이 읽는 형태). 보통은 견적서의 명칭이고, 같은 견적서에
+    같은 명칭이 여럿이면(2026-11-26 사용자 결정: 명칭이 같아도 모델명이 다르면 다른 설비) 모델명, 없으면 규격 첫 줄을 괄호로 붙인다."""
+    if not dup:
+        return label
+    tag = (model or "").strip() or next((x.strip() for x in (spec or "").splitlines() if x.strip()), "")
+    return f"{label} ({tag[:40]})" if tag else label
+
+
+def quote_dups(items) -> set[str]:
+    """견적서에서 온 설비 가운데 견적서의 명칭(띄어쓰기 무시)이 둘 이상인 명칭."""
+    count: dict[str, int] = {}
+    for e in items:
+        if e.source != MANUAL_SOURCE:
+            count[norm(e.quote_label)] = count.get(norm(e.quote_label), 0) + 1
+    return {k for k, n in count.items() if n > 1}
+
+
+def quote_key(e: "Equipment", dups: set[str]) -> str:
+    """설비의 견적서 열쇠(비교용, 띄어쓰기 무시). dups: 같은 명칭이 여럿인 명칭(merge_quotes 또는 quote_dups)."""
+    return norm(quote_label_key(e.quote_label, e.model, e.spec, norm(e.quote_label) in dups))
+
+
+def merge_quotes(project_dir: str | Path, quotes: list[dict]) -> tuple[dict[str, dict], set[str]]:
+    """견적서 목록(overrides.json 의 quotes)의 품목을 합친다: ({비교용 열쇠: 품목}, 같은 명칭이 여럿인 명칭 집합).
+
+    뒤 견적서에 같은 명칭이 다시 나오면 그 명칭의 앞 품목을 모두 뒤 것으로 바꾼다(협약변경 견적서가 모델을 바꾼 경우 등, 전과 같다).
+    한 견적서 안에 같은 명칭이 여럿이면 모두 남기고 모델명(없으면 규격 첫 줄)으로 가른다(quote_label_key). 전에는 마지막 행만 남아
+    앞 행의 설비가 기준정보에서 알림 없이 빠졌다(2026-11-27 2027 양식 시험)."""
+    groups: dict[str, list[dict]] = {}
+    for q in quotes:
+        mine: dict[str, list[dict]] = {}
+        for it in import_quote(Path(project_dir) / q["file"], q.get("sheet")):
+            mine.setdefault(norm(it["name"]), []).append(it)
+        groups.update(mine)
+    dups = {k for k, v in groups.items() if len(v) > 1}
+    merged: dict[str, dict] = {}
+    for k, items in groups.items():
+        for it in items:
+            merged[norm(quote_label_key(it["name"], it["model"], it["spec"], k in dups))] = it
+    return merged, dups
+
+
 def quote_fixes(project_dir: str | Path, prj: "Project") -> list[str]:
     """H/W 견적서(엑셀)에서 기준정보와 다른 곳을 찾아 고칠 위치를 알린다. 견적서는 고치지 않는다.
 
@@ -370,24 +434,27 @@ def quote_fixes(project_dir: str | Path, prj: "Project") -> list[str]:
         quotes = json.loads((pdir / "overrides.json").read_text(encoding="utf-8")).get("quotes", [])
     except (OSError, ValueError):
         return []
-    found: dict[str, dict] = {}
-    for q in quotes:
-        try:
-            for it in import_quote(pdir / q["file"], q.get("sheet")):
-                found[norm(it["name"])] = it
-        except Exception as e:      # 견적서를 읽지 못해도 반영은 계속한다
-            return [f"견적서를 읽지 못해 견적서와 대조하지 못했습니다({q.get('file')}): {type(e).__name__}: {e}"]
+    if not quotes:      # 견적서를 등록하지 않은 고객사(화면에서 설비를 직접 넣음)는 대조할 것이 없다. 전에는 설비마다 "견적서에 없습니다"를 냈다(2026-11-27)
+        return []
+    try:
+        found, dups = merge_quotes(pdir, quotes)
+    except Exception as e:          # 견적서를 읽지 못해도 반영은 계속한다
+        return [f"견적서를 읽지 못해 견적서와 대조하지 못했습니다: {type(e).__name__}: {e}"]
     out = []
+
+    def row_name(it: dict) -> str:                   # 같은 명칭 행이 여럿이면 모델명을 붙여 어느 행인지 보인다
+        return quote_label_key(it["name"], it["model"], it["spec"], norm(it["name"]) in dups)
+
     for e in prj.hw_items:
-        it = found.pop(norm(e.quote_label), None)
+        it = found.pop(quote_key(e, dups), None)
         if it is None and e.quote_name:              # 견적서의 명칭을 화면 표기로 이미 고친 경우
-            it = found.pop(norm(e.name), None)
+            it = found.pop(norm(quote_label_key(e.name, e.model, e.spec, norm(e.name) in dups)), None)
         if it is None:
             if e.new_total:
                 out.append(f"'{e.name}'이(가) 견적서에 없습니다. 견적서에 행을 넣어야 합니다"
                            f"(신규 {e.new_total}개, 단가 {e.unit_price:,}원)")
             continue
-        where = f"{it['source']} {it['row']}행 '{it['name']}'"
+        where = f"{it['source']} {it['row']}행 '{row_name(it)}'"
         if norm(it["name"]) != norm(e.name):
             out.append(f"{where}: 명칭 -> '{e.name}'")
         if it["qty"] != e.new_total:
@@ -396,7 +463,7 @@ def quote_fixes(project_dir: str | Path, prj: "Project") -> list[str]:
         if e.new_total and it["unit_price"] != e.unit_price:
             out.append(f"{where}: 단가 {it['unit_price']:,}원 -> {e.unit_price:,}원")
     for it in found.values():
-        out.append(f"{it['source']} {it['row']}행 '{it['name']}': 기준정보에 없는 설비입니다(삭제한 설비). 견적서에서 행을 빼야 합니다")
+        out.append(f"{it['source']} {it['row']}행 '{row_name(it)}': 기준정보에 없는 설비입니다(삭제한 설비). 견적서에서 행을 빼야 합니다")
     return out
 
 

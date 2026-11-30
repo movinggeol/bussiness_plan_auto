@@ -136,6 +136,26 @@ class TestAddUpdate(_TempProject):
             update_equipment(self.dir, e.id, {"model": "Q-1"})                       # 고쳐서 같아지는 것도 받지 않는다
         add_equipment(self.dir, {"name": "데이터 수집장치", "spec": "LTE 모델"})      # 모델명이 없으면 규격으로 가른다
 
+    def test_plan_kept_only_while_locations_exceed_it(self):
+        """설비 표 합계 칸에 정한 수량(qty_plan)은 위치별 수량의 합이 그보다 많을 때만 남는다. 막지 않고 알리기만 한다(2026-11-27 사용자 결정)."""
+        from equipment import plan_excess, plan_notes
+        update_equipment(self.dir, "col", {"qty_new": {"침지": 3}, "qty_plan": {"new": 2}})
+        e = self.project().find("데이터 수집장치")
+        self.assertEqual((e.qty_plan, e.new_total, plan_excess(e)), ({"new": 2}, 3, {"new": 1}))
+        self.assertEqual(self.overrides()["equipment"]["데이터 수집장치"]["qty_plan"], {"new": 2})   # 마스터를 다시 만들어도 남는다
+        self.assertTrue(any("1대 많습니다" in m for m in plan_notes(self.project())))
+        update_equipment(self.dir, "col", {"qty_new": {"침지": 2}})          # 위치 합이 정한 수량 이하가 되면 지운다(설비 정보 창의 저장도 같다)
+        self.assertEqual(self.project().find("데이터 수집장치").qty_plan, {})
+        self.assertNotIn("qty_plan", self.overrides()["equipment"]["데이터 수집장치"])
+        update_equipment(self.dir, "col", {"qty_new": {"침지": 3}, "qty_plan": {"new": 4}})   # 정한 수량이 더 크면 남기지 않는다
+        self.assertEqual(self.project().find("데이터 수집장치").qty_plan, {})
+        add_equipment(self.dir, {"name": "사무실 PC", "qty_new": {"침지": 2}, "qty_plan": {"new": 1, "existing": 0}})
+        self.assertEqual(self.project().find("사무실 PC").qty_plan, {"new": 1})
+        self.assertEqual(next(a for a in self.overrides()["added"] if a["name"] == "사무실 PC")["qty_plan"], {"new": 1})
+        for bad in ({"new": -1}, {"없는구분": 1}, {"new": "둘"}, [1]):
+            with self.subTest(bad), self.assertRaises(MasterError):
+                update_equipment(self.dir, "col", {"qty_plan": bad})
+
     def test_add_rejects_bad_group_price_and_quantity(self):
         for bad in ({"name": "A", "group": "IT 시스템", "subgroup": "없는구분"}, {"name": "A", "unit_price": -1},
                     {"name": "A", "qty_new": {"없는공정": 1}}, {"name": "A", "qty_existing": {"침지": -2}},
@@ -591,6 +611,33 @@ class TestQuotes(_TempProject):
         rebuild_master(self.dir, apply=True)
         self.assertEqual(json.loads((self.dir / "layout.json").read_text(encoding="utf-8"))["items"], [])
 
+    def test_same_name_rows_with_different_models_stay_separate(self):
+        """회귀(2026-11-27 2027 양식 시험): 한 견적서에 명칭이 같고 모델명이 다른 행이 둘이면 마지막 행만 남아 앞 행의 설비가 알림 없이
+        기준정보에서 빠졌다(2026-11-26 결정: 명칭이 같아도 모델명이 다르면 다른 설비). 화면 수량·삭제·견적서 대조도 행마다 따로 한다."""
+        from equipment import quote_fixes
+        rows = [[1, "온습도 센서\n(TH-100)", "실내형", 120000, 4, "ea", 480000], [2, "온습도 센서\n(TH-200)", "방수형", 180000, 2, "ea", 360000],
+                self.rows[1]]
+        add_quote(self.dir, "q.xlsx", _quote(rows))
+        r = rebuild_master(self.dir)
+        self.assertIn("추가: 온습도 센서 (TH-100) (단가 120,000원, 견적 수량 4)", r["changes"])
+        self.assertIn("추가: 온습도 센서 (TH-200) (단가 180,000원, 견적 수량 2)", r["changes"])
+        rebuild_master(self.dir, apply=True)
+        sensors = [e for e in self.project().hw_items if e.name == "온습도 센서"]
+        self.assertEqual([(e.model, e.unit_price, e.quote_qty) for e in sensors], [("TH-100", 120000, 4), ("TH-200", 180000, 2)])
+        self.assertEqual(len({e.id for e in sensors}), 2)
+        a, b = sensors
+        update_equipment(self.dir, a.id, {"qty_new": {"침지": 4}})                 # 화면 수량은 행마다 따로 남는다
+        update_equipment(self.dir, b.id, {"qty_new": {"포장": 2}})
+        self.assertEqual(rebuild_master(self.dir)["changes"], [])
+        rebuild_master(self.dir, apply=True)
+        got = {e.model: e.qty_new for e in self.project().hw_items if e.name == "온습도 센서"}
+        self.assertEqual(got, {"TH-100": {"침지": 4}, "TH-200": {"포장": 2}})
+        self.assertFalse([m for m in quote_fixes(self.dir, self.project()) if "온습도" in m])   # 두 행 모두 견적서와 같다
+        delete_equipment(self.dir, b.id)                                          # 하나만 지우면 다시 만들어도 그것만 빠진다
+        rebuild_master(self.dir, apply=True)
+        self.assertEqual([e.model for e in self.project().hw_items if e.name == "온습도 센서"], ["TH-100"])
+        self.assertTrue(any("TH-200" in m and "삭제한 설비" in m for m in quote_fixes(self.dir, self.project())))
+
     def test_rebuild_refuses_without_catalog_or_quotes(self):
         before = (self.dir / "project.json").read_bytes()
         with self.assertRaisesRegex(MasterError, "등록한 견적서가 없습니다"):
@@ -681,7 +728,7 @@ class TestRebuildKeepsScreenEdits(unittest.TestCase):
             ws.append(["합계"])
             wb.save(pdir / "q.xlsx")
             ov = {"company": "c", "business": "b", "processes": ["입고", "세척"], "quotes": [{"file": "q.xlsx", "sheet": "견적"}],
-                  "equipment": {"투입기": {"id": "feeder", "qty_new": {"입고": 1}}},
+                  "equipment": {"투입기": {"id": "feeder", "qty_new": {"입고": 1}, "qty_plan": {"new": 0}}},
                   "added": [{"id": "eq_1", "name": "청소기", "unit_price": 0, "qty_new": {"입고": 1, "세척": 1},
                              "image": "images/eq_1.png"}]}
             (pdir / "overrides.json").write_text(json.dumps(ov, ensure_ascii=False), encoding="utf-8")
@@ -694,6 +741,7 @@ class TestRebuildKeepsScreenEdits(unittest.TestCase):
         self.assertNotEqual(e.source, MANUAL_SOURCE)                        # 이제 견적서 설비(화면에서는 수량과 명칭만 고친다)
         self.assertEqual((e.name, e.quote_name), ("청소기", "청 소기"))       # 명칭은 화면에서 넣은 표기, 견적서의 표기는 따로 남긴다
         self.assertEqual([x.id for x in prj.equipment], ["feeder", "eq_1"])
+        self.assertEqual(prj.find("투입기").qty_plan, {"new": 0})          # 합계 칸에 정한 수량도 보충 입력에서 받는다
 
 
 @unittest.skipUnless((SAMPLES / "pulip" / "plan_v5.hwpx").exists() and (SAMPLES / "pulip" / "project_fixture.json").exists(),

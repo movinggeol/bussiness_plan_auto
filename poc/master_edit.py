@@ -27,7 +27,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from equipment import IT_SUBGROUPS, MANUAL_SOURCE, Equipment, Project, atomic_write
+from equipment import IT_SUBGROUPS, MANUAL_SOURCE, Equipment, Project, atomic_write, quote_dups, quote_label_key
 from hwpx_doc import norm
 from layout import load_layout, save_layout
 
@@ -94,6 +94,20 @@ def _qty(raw, processes: list[str], label: str, what: str = "공정") -> dict[st
     return out
 
 
+def _plan(raw) -> dict[str, int]:
+    """합계 칸에 정한 수량({"new"|"existing": n})을 확인한다."""
+    if not isinstance(raw, dict) or set(raw) - {"new", "existing"}:
+        raise MasterError("합계 칸의 수량은 신규·기존마다 0 이상의 정수여야 합니다.")
+    out = {}
+    for kind, n in raw.items():
+        if n is None:
+            continue
+        if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+            raise MasterError("합계 칸의 수량은 신규·기존마다 0 이상의 정수여야 합니다.")
+        out[kind] = n
+    return out
+
+
 def _ident(model: str, spec: str) -> str:
     """같은 명칭 설비를 가르는 값: 모델명, 없으면 규격(띄어쓰기 무시)."""
     return norm(model) or norm(spec)
@@ -139,6 +153,10 @@ def _apply(prj: Project, e: Equipment, data: dict, is_new: bool) -> None:
         e.qty_new = _qty(data["qty_new"], prj.columns, "신규", what)
     if "qty_existing" in data:
         e.qty_existing = _qty(data["qty_existing"], prj.columns, "기존", what)
+    if "qty_plan" in data:
+        e.qty_plan = _plan(data["qty_plan"])
+    # 합계 칸에 정한 수량은 위치별 수량의 합이 그보다 많을 때만 남긴다(같거나 적어지면 넘친 것이 없다)
+    e.qty_plan = {k: n for k, n in e.qty_plan.items() if n < (e.new_total if k == "new" else e.existing_total)}
 
 
 def backup_master(pdir: Path, reason: str) -> Path | None:
@@ -209,6 +227,7 @@ def save_master(pdir: Path, prj: Project, reason: str | None = None, edit=None) 
     ov = json.loads(ov_path.read_text(encoding="utf-8"))
     entries = ov.setdefault("equipment", {})
     by_key = {norm(k): v for k, v in entries.items()}
+    dups = quote_dups(prj.hw_items)                  # 견적서의 명칭이 같은 설비가 여럿이면 모델명을 붙인 열쇠를 쓴다(2026-11-27)
     added = []
     for e in prj.hw_items:
         if is_manual(e):
@@ -217,13 +236,17 @@ def save_master(pdir: Path, prj: Project, reason: str | None = None, edit=None) 
                      "qty_existing": e.qty_existing, "image": e.image}
             if e.in_legend is not None:
                 entry["in_legend"] = e.in_legend
+            if e.qty_plan:
+                entry["qty_plan"] = dict(e.qty_plan)
             added.append(entry)
             continue
-        entry = by_key.get(norm(e.quote_label))      # 항목의 키는 견적서의 명칭이다
+        dup = norm(e.quote_label) in dups
+        label = quote_label_key(e.quote_label, e.model, e.spec, dup)
+        entry = by_key.get(norm(label))              # 항목의 키는 견적서의 명칭(같은 명칭이 여럿이면 모델명을 붙인 것)이다
         if entry is None:                            # 견적서의 명칭이 바뀌었으면(화면 표기로 고침) 이전 키의 항목을 옮긴다
-            old = next((k for k, v in entries.items() if v.get("name") and norm(v["name"]) == norm(e.name)), None)
+            old = None if dup else next((k for k, v in entries.items() if v.get("name") and norm(v["name"]) == norm(e.name)), None)
             entry = entries.pop(old) if old else {"id": e.id}
-            entries[e.quote_label] = entry
+            entries[label] = entry
         if e.quote_name:
             entry["name"] = e.name
         else:
@@ -235,6 +258,10 @@ def save_master(pdir: Path, prj: Project, reason: str | None = None, edit=None) 
             entry.pop("qty_existing", None)
         if e.image:
             entry["image"] = e.image
+        if e.qty_plan:
+            entry["qty_plan"] = dict(e.qty_plan)
+        else:
+            entry.pop("qty_plan", None)
         if e.in_legend is None:
             entry.pop("in_legend", None)
         else:
@@ -401,11 +428,13 @@ def _removal(pdir: Path, removed: list[Equipment]):
         if len(kept) != len(lay.get("items", [])):
             changes.append((meta["layout"], lay, kept))
     stamp = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
+    dups = quote_dups(_load(pdir).hw_items) if (pdir / "project.json").exists() else set()   # 지우기 전 기준정보로 센다
 
     def edit(ov: dict) -> None:
         for e in removed:
-            if not is_manual(e):
-                ov["removed"] = sorted(set(ov.get("removed", [])) | {e.quote_label})   # 견적서의 명칭으로 적는다
+            if not is_manual(e):                      # 견적서의 명칭(같은 명칭이 여럿이면 모델명을 붙인 열쇠)으로 적는다
+                key = quote_label_key(e.quote_label, e.model, e.spec, norm(e.quote_label) in dups)
+                ov["removed"] = sorted(set(ov.get("removed", [])) | {key})
             ov.setdefault("removed_detail", []).append(
                 {"trash_id": f"{e.id}@{stamp}", "deleted_at": stamp, "placed": placed[e.id], "equipment": asdict(e)})
     return changes, placed, edit
@@ -451,6 +480,8 @@ def list_removed(pdir: Path) -> list[dict]:
             "manual": d["equipment"].get("source") == MANUAL_SOURCE, "restorable": True}
            for d in reversed(ov.get("removed_detail", []))]
     known = {norm(d["equipment"].get(k) or "") for d in ov.get("removed_detail", []) for k in ("name", "quote_name")}
+    known |= {norm(quote_label_key(d["equipment"].get("quote_name") or d["equipment"].get("name") or "", d["equipment"].get("model", ""),
+                                   d["equipment"].get("spec", ""), True)) for d in ov.get("removed_detail", [])}
     out += [{"trash_id": "", "name": n, "deleted_at": "", "manual": False, "restorable": False}
             for n in ov.get("removed", []) if norm(n) not in known]
     return out
@@ -475,7 +506,8 @@ def restore_equipment(pdir: Path, trash_id: str) -> Equipment:
 
     def edit(o: dict) -> None:
         o["removed_detail"] = [d for d in o.get("removed_detail", []) if d["trash_id"] != trash_id]
-        o["removed"] = [n for n in o.get("removed", []) if norm(n) not in (norm(e.name), norm(e.quote_label))]
+        keys = (norm(e.name), norm(e.quote_label), norm(quote_label_key(e.quote_label, e.model, e.spec, True)))
+        o["removed"] = [n for n in o.get("removed", []) if norm(n) not in keys]
         for key in ("removed_detail", "removed"):
             if not o[key]:
                 o.pop(key)
@@ -692,11 +724,20 @@ def master_diff(old: Project, new: Project) -> list[str]:
 
     new_by_id = {e.id: e for e in new.equipment}
     new_by_name = {norm(e.name): e for e in new.equipment}
+    count: dict[str, int] = {}
+    for e in [*old.equipment, *new.equipment]:
+        count[norm(e.name)] = count.get(norm(e.name), 0)
+    for e in new.equipment:
+        count[norm(e.name)] += 1
+
+    def label(e: Equipment) -> str:                  # 같은 명칭이 여럿이면 모델명(없으면 규격 첫 줄)을 붙여 가른다
+        return quote_label_key(e.name, e.model, e.spec, count.get(norm(e.name), 0) > 1)
+
     out, matched = [], set()
     for o in old.equipment:
-        n = new_by_id.get(o.id) or new_by_name.get(norm(o.name))
+        n = new_by_id.get(o.id) or (new_by_name.get(norm(o.name)) if count.get(norm(o.name), 0) <= 1 else None)
         if n is None:
-            out.append(f"빠짐: {o.name}")
+            out.append(f"빠짐: {label(o)}")
             continue
         matched.add(n.id)
         diffs = []
@@ -717,11 +758,11 @@ def master_diff(old: Project, new: Project) -> list[str]:
         if o.source != n.source and (o.source == MANUAL_SOURCE) != (n.source == MANUAL_SOURCE):
             diffs.append("화면에서 추가한 설비가 견적서 설비가 됩니다" if n.source != MANUAL_SOURCE else "견적서 설비가 화면 입력 설비가 됩니다")
         if diffs:
-            out.append(f"바뀜: {n.name}: " + ", ".join(diffs))
+            out.append(f"바뀜: {label(n)}: " + ", ".join(diffs))
     for n in new.equipment:
         if n.id not in matched:
             qty = f", 견적 수량 {n.quote_qty}" if n.quote_qty is not None else ""
-            out.append(f"추가: {n.name} (단가 {_won(n.unit_price)}{qty})")
+            out.append(f"추가: {label(n)} (단가 {_won(n.unit_price)}{qty})")
     return out
 
 

@@ -105,9 +105,14 @@ class TestQuoteFixes(unittest.TestCase):
             "q.xlsx / 견적 5행 '삭제기': 기준정보에 없는 설비입니다(삭제한 설비). 견적서에서 행을 빼야 합니다"])
 
     def test_no_quotes_no_notes(self):
+        import json
         from equipment import quote_fixes
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(quote_fixes(tmp, Project("c", "b", [], [])), [])
+            # 견적서 목록이 빈 고객사(화면에서 설비를 직접 넣음): 설비마다 "견적서에 없습니다"를 내지 않는다(2026-11-27 2027 양식 시험)
+            (Path(tmp) / "overrides.json").write_text(json.dumps({"quotes": []}), encoding="utf-8")
+            prj = Project("c", "b", ["가"], [Equipment("a", "투입기", unit_price=1000, qty_new={"가": 3})])
+            self.assertEqual(quote_fixes(tmp, prj), [])
 
 
 class TestLegend(unittest.TestCase):
