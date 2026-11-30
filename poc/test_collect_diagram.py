@@ -342,6 +342,14 @@ class TestZones(Base):
         self.assertTrue(any(ln.get("dot") and ln["pts"][-1] == top2 for ln in geo["lines"]))
         self.assertEqual(sum(1 for ln in geo["lines"] if ln.get("arrow")), 1)
         self.assertNotIn("무선", [lb["text"] for lb in geo["labels"]])      # 유선·무선은 고르지 않는다
+        # 원마다 상위 시스템까지의 집계 선(2026-11-30 사용자 요청: 원을 고르면 그 원이 집계되는 선까지 강조한다)
+        self.assertEqual(z1["path"][0], top1)                               # 원 위쪽에서
+        last = geo["uppers"][-1]
+        self.assertEqual(z1["path"][-1], (last["x"] + last["w"] / 2, last["y"] + last["h"]))   # Edge PC 아래까지
+        self.assertEqual((z2["path"][0], z2["path"][-1]), (top2, side))     # MES 오른쪽까지
+        sc = geometry_for_screen(prj, col, self._lay(), self.dir, None, zones=zones)
+        self.assertEqual(set(sc["zone_paths"]), {"z1", "z2"})
+        self.assertEqual(sc["zone_paths"]["z2"][-1], [round(side[0], 1), round(side[1], 1)])
 
     def test_existing_only_zone_is_existing_and_unconnected_zone_has_no_line(self):
         prj, col = _project(), _collection()

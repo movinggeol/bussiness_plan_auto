@@ -598,10 +598,11 @@ def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, 
         bus_y += off("wire:bus", "dy")
         trunk = kc("new" if any(t["tone"] == "new" for t in targets) else "existing")
         pts = []
-        for t in targets:
+        for t, a in zip(targets, by_t.get(last, [])):
             p = attach(t, bus_y)
             pts.append(p)
             lines.append({"pts": [(p[0], bus_y), p], "color": kc(t["tone"]), "dash": True, "dot": (p[0], bus_y)})
+            a["path"] = [p, (p[0], bus_y), (ex, bus_y), (ex, ey)]     # 고른 원의 집계 선 강조(화면, 2026-11-30)
         xs = [p[0] for p in pts] + [ex]
         lines.append({"pts": [(ex, ey), (ex, bus_y)], "color": trunk, "dash": True, "arrow": "start"})
         lines.append({"pts": [(min(xs), bus_y), (max(xs), bus_y)], "color": trunk, "dash": True})
@@ -643,8 +644,9 @@ def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, 
         lo, hi = min([p[0] for p in pts] + [xr]), max([p[0] for p in pts] + [xr])
         if hi - lo > 0.5:
             lines.append({"pts": [(lo, level), (hi, level)], "color": NET, "dash": True})
-        for p in pts:
+        for p, a in zip(pts, by_t[t]):
             lines.append({"pts": [(p[0], level), p], "color": NET, "dash": True, "dot": (p[0], level)})
+            a["path"] = [p, (p[0], level), (xr, level), (xr, sy), (sx, sy)]     # 고른 원의 집계 선 강조(화면, 2026-11-30)
         if col.get("office_link"):
             lb = {"x": (sx + xr) / 2, "y": sy, "text": col["office_link"], "color": NET, "boxed": True}
             if k == 0:
@@ -694,6 +696,8 @@ def _geo(w, h, band, f, bounds, view, areas, uppers, notes, handles, lines, labe
         for a in areas:
             a["cx"] += ox
             a["cy"] += oy
+            if a.get("path"):
+                a["path"] = [(p[0] + ox, p[1] + oy) for p in a["path"]]
         for ln in lines:
             ln["pts"] = [(p[0] + ox, p[1] + oy) for p in ln["pts"]]
             if ln.get("dot"):
@@ -816,5 +820,7 @@ def geometry_for_screen(prj: Project, col: dict, layout: dict, project_dir, draw
             "boxes": boxes, "unused": geo["unused"], "areas": len(geo["areas"]), "item_group": item_group,
             # 집계 원(2026-11-26): 원 목록(없으면 None), 처음 원을 만들 때 옮겨 쓸 자동 영역, 연결할 수 있는 상위 시스템
             "zones": zones, "auto_zones": geo["auto_zones"], "uppers": list(col.get("upper") or []),
+            # 원마다 상위 시스템까지의 집계 선(2026-11-30 사용자 요청: 원을 고르면 그 원이 집계되는 선까지 강조한다)
+            "zone_paths": {a["zone"]: [[round(x, 1), round(y, 1)] for x, y in a["path"]] for a in geo["areas"] if a.get("zone") and a.get("path")},
             "unplaced": [group_label(prj, g) for g in geo["unplaced"]],
             "skipped": [group_label(prj, by_id[gid]) for gid in geo["skipped"] if gid in by_id]}
