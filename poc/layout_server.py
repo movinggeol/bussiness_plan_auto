@@ -1528,6 +1528,10 @@ class Studio:
 NO_COMPANY = {"ok": False, "no_company": True, "errors": ["고객사가 없습니다. 왼쪽 '고객사'에서 고객사를 등록하십시오."]}
 
 
+# 브라우저가 끊은 연결에 읽고 쓸 때 나는 오류(윈도 WinError 10053·10054). 서버 오류가 아니므로 응답하거나 기록하지 않는다.
+CLIENT_GONE = (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)
+
+
 def make_handler(studio: Studio):
     class Handler(BaseHTTPRequestHandler):
         def _send(self, code: int, body: bytes, ctype: str, download_as: str | None = None) -> None:
@@ -1537,8 +1541,13 @@ def make_handler(studio: Studio):
             self.send_header("Cache-Control", "no-store")
             if download_as:      # 내려받기: 한글 파일 이름은 RFC 5987 형식으로 보낸다
                 self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(download_as))
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except CLIENT_GONE:
+                # 브라우저가 응답을 받기 전에 요청을 끊었다(그림을 새로 부르면 앞 요청을 끊는다, 새로 고침, 창 닫기).
+                # 받을 곳이 없으므로 더 쓰지 않고 연결을 닫는다. 오류 응답을 다시 쓰면 같은 오류가 또 난다(2026-11-30 WinError 10053).
+                self.close_connection = True
 
         def _json(self, obj, code: int = 200) -> None:
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
@@ -1896,6 +1905,12 @@ class _Server(ThreadingHTTPServer):
     # 윈도에서 SO_REUSEADDR 를 켜면 이미 쓰는 포트에도 오류 없이 붙어, 먼저 띄운 서버(이전 코드)가 계속 응답했다(2026-11-27 시험에서
     # 코드를 고친 뒤 다시 띄운 서버가 쓰이지 않았다). 윈도에서는 끄고 같은 포트면 시작하지 않는다(다른 체제는 표준 라이브러리 그대로).
     allow_reuse_address = sys.platform != "win32"
+
+    def handle_error(self, request, client_address):
+        # 요청 줄을 읽기 전에 브라우저가 끊으면 표준 라이브러리(handle_one_request)에서 오류가 난다. 끊긴 연결만 기록하지 않는다.
+        if isinstance(sys.exc_info()[1], CLIENT_GONE):
+            return
+        super().handle_error(request, client_address)
 
 
 def serve(folder: str, port: int = 8765) -> ThreadingHTTPServer:

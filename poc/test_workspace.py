@@ -399,6 +399,56 @@ class TestStudio(_Root):
         finally:
             srv.server_close()
 
+    def test_request_closed_by_screen_is_not_answered_again(self):
+        """회귀(2026-11-30): 화면이 HW 구성도 그림(/img/hw)을 새로 부르면 브라우저는 아직 받는 중인 앞 요청을 끊는다. 서버는 끊긴 연결에
+        쓰다 난 오류(WinError 10053)를 화면에 알릴 오류로 보고 같은 연결에 500 응답을 다시 쓰다 또 실패해, 콘솔에 오류 기록을 남겼다.
+        끊긴 연결에는 더 쓰지 않고 연결을 닫는다(모든 응답이 쓰는 _send 의 문제라 가벼운 주소로 확인한다)."""
+        from layout_server import make_handler
+
+        class Gone:                                                              # 브라우저가 끊은 연결: 쓰면 오류가 난다
+            def __init__(self, err):
+                self.err, self.writes = err, 0
+
+            def write(self, b):
+                self.writes += 1
+                raise self.err(10053, "연결이 중단되었습니다")
+
+            def flush(self):
+                pass
+
+        self.legacy_company()
+        handler = make_handler(make_studio(self.root))
+        for err in (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            with self.subTest(err=err.__name__):
+                h = handler.__new__(handler)                                     # 소켓 없이 처리기만 만든다
+                h.wfile, h.close_connection = Gone(err), False
+                h.command, h.path, h.request_version = "GET", "/api/alive", "HTTP/1.1"
+                h.requestline = "GET /api/alive HTTP/1.1"
+                h.do_GET()                                                       # 고치기 전: 두 번째 쓰기의 오류가 밖으로 나왔다
+                self.assertEqual(h.wfile.writes, 1)                              # 오류 응답을 다시 쓰지 않는다
+                self.assertTrue(h.close_connection)                              # 끊긴 연결에서 다음 요청을 기다리지 않는다
+
+    def test_connection_closed_before_request_is_read_is_not_logged(self):
+        """회귀(2026-11-30): 서버가 요청 줄을 읽기 전에 브라우저가 끊으면 표준 라이브러리(handle_one_request)에서 WinError 10054 가 나
+        콘솔에 오류 기록을 남겼다. 끊긴 연결은 기록하지 않고, 다른 오류는 그대로 기록한다."""
+        import contextlib
+        from layout_server import serve
+        self.legacy_company()
+        srv = serve(str(self.root), 0)
+        try:
+            for err, logged in ((ConnectionResetError, False), (ConnectionAbortedError, False), (BrokenPipeError, False),
+                                (ValueError, True)):
+                with self.subTest(err=err.__name__):
+                    out = io.StringIO()
+                    with contextlib.redirect_stderr(out):
+                        try:
+                            raise err("시험")
+                        except err:                                              # 처리기 밖으로 나온 오류를 서버가 받는 자리
+                            srv.handle_error(None, ("127.0.0.1", 0))
+                    self.assertEqual("Traceback" in out.getvalue(), logged)
+        finally:
+            srv.server_close()
+
     def test_upload_limit_fits_real_plan_and_is_sent_to_screen(self):
         # 회귀(2026-11-20): 실제 수정사업계획서 .hwp 가 210,684,416바이트(약 201MB)로 한도 200MB 를 넘어 서버가 받지 않았고,
         # 화면은 끊긴 연결을 "서버에 연결하지 못했습니다"로 보였다. 한도를 늘리고 화면이 보내기 전에 크기를 확인하도록 한도를 알린다.
