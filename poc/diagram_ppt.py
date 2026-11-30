@@ -272,6 +272,14 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
                 s.round_rect(x0, y0, w, h, fill="#FFFFFF", line="#7F7F7F", line_w=lw, radius=h * 0.45, text=b["name"], size=40,
                              bold=True, color=INK, name="상위 시스템")
             name = b["name"]
+        elif k == "unote":                            # 상위 시스템 옆 상자·메모(2026-11-30)
+            from hw_diagram import NOTE_FILL, NOTE_LINE
+            if b.get("style") == "memo":
+                s.rect(x0, y0, w, h, fill=NOTE_FILL, text=NL.join(b["lines"]), size=24, bold=True, color=INK, name="메모")
+            else:
+                s.round_rect(x0, y0, w, h, fill="#FFFFFF", line=NOTE_LINE, line_w=lw, radius=18, text=NL.join(b["lines"]), size=26,
+                             bold=True, color=INK, name="옆 상자")
+            name = b["lines"][0]
         elif k == "phead":                            # 공정명 띠(공간 틀 바로 위의 분홍 띠)
             s.rect(x0, y0, w, h, fill=PROCESS_FILL, text=b["name"], size=46, bold=True, color=INK, name="공정명")
             name = b["name"]
@@ -320,6 +328,14 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
                 else:
                     s.text(x0, y0, w, h, name, size=28, bold=True, color=INK, name="명칭")
             else:
+                if b.get("wide"):                     # 넓은 입력 장치: 왼쪽 제목 칸, 오른쪽 데이터 목록 칸(그림과 같다, 2026-11-30)
+                    from hw_diagram import WIDE_SIDE, WIDE_TEXT
+                    if b.get("title"):
+                        s.rect(x0 + 16, y0 + 16, w * WIDE_SIDE - 16, h - 32, fill="#FFFFFF", line="#8C8C8C", line_w=2, dash=True,
+                               text=b["title"], size=24, color=INK, name="제목")
+                    if b.get("lines"):
+                        s.rect(x0 + w - w * WIDE_TEXT, y0 + 16, w * WIDE_TEXT - 16, h - 32, line=INK, line_w=2, dash=True, name="데이터 칸")
+                    b = {**b, "title": None}
                 if pic is not None:
                     s.picture(pic, *at("pic"), name="사진", tag=ptag("pic"))
                 label = input_label(prj, b, geo["boxes"])     # 그림과 같은 줄로 나눈다(좁은 상자는 여러 줄)

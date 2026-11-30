@@ -190,12 +190,31 @@ class TestRender(unittest.TestCase):
         self.assertLess(render_hw(prj, fewer, width=1200).height, im.height)    # 사람 입력 칸이 빠진다
 
     def test_hw_fit_fills_tall_frame(self):
+        from diagrams import fit_scale, trim_white
         prj, col = _project(), _collection()
-        base = render_hw(prj, col)
+        base = trim_white(render_hw(prj, col))
         fit = render_hw_fit(prj, col, 1.42)               # v5 의 2.1 그림 틀(3153x4487)과 같은 비율
-        self.assertGreater(fit.height, base.height)
         self.assertLess(abs(fit.height / fit.width - 1.42), abs(base.height / base.width - 1.42))
-        self.assertEqual(render_hw_fit(prj, col, 0.2).size, base.size)    # 틀이 내용보다 납작하면 그대로 그린다
+        self.assertGreaterEqual(fit_scale(fit.size, 1.42), fit_scale(base.size, 1.42))
+        flat = render_hw_fit(prj, col, 0.2)               # 틀이 내용보다 납작하면 늘리지 않는다(가장 크게 보이는 칸 수만 고른다)
+        self.assertLess(flat.height / flat.width, 1.42)
+
+    def test_hw_fit_uses_frame_ratio_for_layout_and_trims_margins(self):
+        """문서 칸 비율 기준 배치와 크기(2026-11-30 시연 회의 조치: 그림이 가로로 길어지면 문서 칸에서 줄어 글자가 안 보였다).
+        칸 수를 정하지 않았으면 문서 칸 안에서 가장 크게 보이는 칸 수를 고르고, 둘레의 흰 여백을 잘라 내용이 칸을 채운다."""
+        from diagrams import fit_scale, trim_white
+        prj, col = _project(), _collection()
+        col = copy.deepcopy(col)
+        auto = [g for g in col["groups"] if not g["manual"]]
+        col["groups"] = auto + [dict(copy.deepcopy(auto[1]), id=f"x{i}") for i in range(2)]   # 자동 그룹 4개: 기본은 한 줄(가로로 긴 그림)
+        default = render_hw(prj, col)
+        self.assertLess(default.height / default.width, 1.42)
+        fit = render_hw_fit(prj, col, 1.42)                # 세로로 긴 칸: 칸 수를 줄여 세로로 쌓고, 그 칸 수에 맞는 너비로 그린다
+        self.assertGreater(fit_scale(fit.size, 1.42), fit_scale(default.size, 1.42) * 1.05)  # 글자가 더 크게 보인다
+        im = trim_white(default)
+        self.assertLess(im.width, default.width)           # 둘레 여백을 잘랐다
+        col["per_row"] = 6                                 # 칸 수를 정했으면 그대로(여백만 자른다)
+        self.assertEqual(render_hw_fit(prj, col, 1.42).width, trim_white(render_hw(prj, col)).width)
 
     def test_hw_fit_keeps_board_shape_when_boxes_moved(self):
         """회귀(2026-11-25 풀잎라인): 작업판에서 상자를 옮겼으면 문서 그림을 늘리지 않고 작업판과 같게 그린다.
@@ -205,7 +224,8 @@ class TestRender(unittest.TestCase):
         prj.base_dir = self.dir
         self.assertGreater(render_hw_fit(prj, col, 1.42).height, render_hw(prj, col).height)   # 옮긴 상자가 없으면 틀을 채운다
         save_offsets(self.dir, {"group:g1/collector": {"dx": 40, "dy": 0}})
-        board, fit = render_hw(prj, col), render_hw_fit(prj, col, 1.42)
+        from diagrams import trim_white
+        board, fit = trim_white(render_hw(prj, col)), render_hw_fit(prj, col, 1.42)   # 여백만 자른 작업판 그림(2026-11-30)
         self.assertEqual(fit.size, board.size)
         self.assertEqual(fit.tobytes(), board.tobytes())
 
@@ -483,7 +503,7 @@ class TestApplyEdit(unittest.TestCase):
                               if b["kind"] == "target" and b["ref"] == "tab" and b.get("group") == "g2")
         self.assertEqual(name(col), "")                                        # 기본 1대: 수량을 붙이지 않는다(전에는 " x4")
         col = self.edit(col, op="set_count", id="g2", role="t", index=i, n=3)
-        self.assertEqual((col["groups"][1]["counts"], name(col)), ({"t:tab": 3}, " x3"))
+        self.assertEqual((col["groups"][1]["counts"], name(col)), ({"t:tab": 3}, " 3"))      # 신규 3대(2026-11-30 표기: 이전 " x3")
         for bad in (0, "셋", 1000):
             with self.subTest(bad), self.assertRaises(CollectionError):
                 self.edit(col, op="set_count", id="g2", role="t", index=i, n=bad)

@@ -11,8 +11,12 @@ collection.json (프로젝트 폴더에 둔다)
   "office": ["control_monitor", "PC - 생산량"],   사무실 기기(HW 구성도 오른쪽 열). 마스터 설비 식별자·명칭 또는 자유 글자
   "lines": [{"name": "두부라인_제조실", "groups": ["g1", "g2"]}],   라인 묶음(HW 구성도의 머리 띠). 그룹 순서가 열 순서다
   "per_row": 3,                                   HW 구성도 한 줄의 칸 수(선택, 1~12). 없으면 그림 너비에 맞춰 자동으로 나눈다
-  "columns": "group",                             HW 구성도의 열 기준: group(수집 그룹마다) | process(공정마다, 담꽃 v3.1 2.1, Figma 양식).
-                                                  적지 않은 파일은 group. 파일이 없는 새 고객사는 process 로 시작한다(2026-11-24)
+  "columns": "group",                             사업계획서(2.1)에 넣는 HW 구성도: group(그룹별 그림, 수집 그룹마다) | process(공정별 그림,
+                                                  공정마다, 담꽃 v3.1 2.1, Figma 양식). 적지 않은 파일은 group. 파일이 없는 새 고객사는 process.
+                                                  두 그림은 따로 있다(2026-11-30 시연 회의 조치): 수집 그룹 자료는 같이 쓰고, 한 줄 칸 수·공간·
+                                                  위치 조정(hw_layout.json 의 group·process)은 그림마다 따로 둔다
+  "process_spaces": ["침지", "포장"],             공정별 그림의 공간(고객사 공정 목록에서 고른 공정, 그 순서). 없으면 그룹이 쓰는 공정
+  "process_per_row": 2,                           공정별 그림 한 줄의 칸 수(per_row 는 그룹별 그림의 것)
   "groups": [{                                    수집 그룹: 집계 장치 1대와 그 장치가 모으는 설비·데이터
      "id": "g1",                                  배치 자료(layout.json)의 items[].group 이 가리키는 식별자
      "collector": "data_collector",               집계 장치(마스터 H/W 설비 식별자)
@@ -24,6 +28,9 @@ collection.json (프로젝트 폴더에 둔다)
      "plc": true, "port": "RS485",                PLC 를 거치는지, 집계 장치와 PLC 사이 통신 방식
      "port_down": "RS232C",                       PLC 와 대상 설비 사이 통신 방식
      "inputs": [{"ref": "POP", "data": ["출하실적"]}, {"ref": "바코드 프린터"}],   열 아래 입력 장치(첫째는 데이터 목록을 함께 쓴다)
+                                                  "under": 대상 설비(targets 의 값)를 적으면 그 설비 바로 아래에 붙여 그린다(1:N, 2026-11-30)
+                                                  "place": "below" 면 틀 아래에 둔다(없으면 틀 안)
+     "host": "g1", "under": "eq_1", "place": "below",   사람 입력 그룹(manual)을 붙일 수집 그룹·그 대상 설비, 틀 아래 두기(2026-11-30)
      "standard": "",                              "OPC-UA" 이면 2.8 표준연계 대상
      "manual": false,                             사람이 입력하는 그룹(태블릿 등). HW 구성도 아래 칸에 그린다
      "data": ["가동 시간"], "data_type": "수치 계측값", "cycle": "1분"
@@ -121,6 +128,7 @@ def _lines(v) -> list[str]:
 
 
 COUNT_MAX = 999
+INPUTS_MAX = 12          # 그룹의 입력 장치(설비 아래에 붙인 것 포함, 2026-11-30 1:N 붙이기로 6 → 12)
 
 
 def _counts(v) -> dict:
@@ -144,12 +152,17 @@ def normalize(col: dict) -> dict:
                     for ln in col.get("lines") or [] if isinstance(ln, dict) and _text(ln.get("name"))]
     if _text(col.get("columns")) == "process":    # 기본(수집 그룹마다)은 적지 않는다(이전 파일과 같게)
         out["columns"] = "process"
-    try:                                            # HW 구성도 한 줄의 칸 수(선택, 1~12). 없으면 그림 너비에 맞춰 자동(2026-11-24 사용자 요청)
-        per_row = int(col.get("per_row") or 0)
-    except (TypeError, ValueError):
-        per_row = 0
-    if 1 <= per_row <= 12:
-        out["per_row"] = per_row
+    for key in ("per_row", "process_per_row"):     # 그림 한 줄의 칸 수(선택, 1~12). 없으면 그림 너비에 맞춰 자동(2026-11-24 사용자 요청)
+        try:                                        # per_row 는 그룹별 그림, process_per_row 는 공정별 그림(2026-11-30 두 그림 분리)
+            n = int(col.get(key) or 0)
+        except (TypeError, ValueError):
+            n = 0
+        if 1 <= n <= 12:
+            out[key] = n
+    if col.get("process_band") is False:            # 공정별 그림의 공정명 띠를 숨긴다(2026-11-30). 보이기(기본)는 적지 않는다
+        out["process_band"] = False
+    if isinstance(col.get("process_spaces"), list):  # 공정별 그림의 공간(고른 공정, 순서). 빈 목록도 그대로 둔다(아무 공간도 없음)
+        out["process_spaces"] = list(dict.fromkeys(_texts(col["process_spaces"])))
     groups = []
     for g in col.get("groups") or []:
         if not isinstance(g, dict):
@@ -160,15 +173,36 @@ def normalize(col: dict) -> dict:
             "targets": _texts(g.get("targets")),
             "plc": bool(g.get("plc")), "port": _text(g.get("port")), "port_down": _text(g.get("port_down")),
             "inputs": [{"ref": _text(x), "data": []} if isinstance(x, str) else
-                       {"ref": _text(x.get("ref")), "data": _lines(x.get("data"))}
+                       {"ref": _text(x.get("ref")), "data": _lines(x.get("data")),
+                        **({"under": _text(x.get("under"))} if _text(x.get("under")) else {}),   # 붙인 대상 설비(1:N, 2026-11-30)
+                        **({"place": "below"} if _text(x.get("place")) == "below" else {})}      # 틀 아래에 둔다(2026-11-30)
                        for x in g.get("inputs") or [] if (isinstance(x, str) and _text(x)) or (isinstance(x, dict) and _text(x.get("ref")))],
             "standard": _text(g.get("standard")),
             "manual": bool(g.get("manual")), "data": _texts(g.get("data")) if not isinstance(g.get("data"), str)
             else [s.strip() for s in g["data"].splitlines() if s.strip()],
             "data_type": _text(g.get("data_type")), "cycle": _text(g.get("cycle")),
             "counts": _counts(g.get("counts")),
+            # 사람 입력 그룹(TCP-IP 쪽 기기)을 붙일 곳(2026-11-30 시연 회의 조치: 바깥 TCP-IP 흐름과 안쪽 OPC-UA 흐름을 그룹·공정에 맞춘다):
+            # host 수집 그룹, under 그 그룹의 대상 설비, place "below" 면 틀 아래. 없으면 지금처럼(그룹별 그림의 맨 아래 줄)
+            **{k: _text(g.get(k)) for k in ("host", "under") if _text(g.get(k))},
+            **({"place": "below"} if _text(g.get("place")) == "below" else {}),
         })
     out["groups"] = groups
+    oat = _office_at(col.get("office_at"), out["office"], groups)
+    if oat:
+        out["office_at"] = oat
+    # 상위 시스템 옆 상자·메모(2026-11-30, Figma (주)풀잎라인_v5.0 2.1: AI Server 옆 'GPU 서버' 상자와 노란 메모). 없는 상위 시스템의 것은 버린다
+    notes = []
+    for x in col.get("upper_notes") or []:
+        if isinstance(x, dict) and _text(x.get("upper")) in out["upper"] and _lines(x.get("lines")):
+            notes.append({"upper": _text(x["upper"]), "lines": _lines(x.get("lines"))[:NOTE_LINES_MAX],
+                          "style": "memo" if _text(x.get("style")) == "memo" else "box",
+                          "side": "right" if _text(x.get("side")) == "right" else "left"})
+    if notes:
+        out["upper_notes"] = notes
+    std = normalize_std(col.get("std"))            # 2.8 표준연계를 사용자가 고친 값(2026-11-30). 없으면 수집 그룹으로 자동
+    if std is not None:
+        out["std"] = std
     if isinstance(col.get("pictures"), dict):      # 자유 글자 설비의 그림 {명칭: 경로(프로젝트 폴더 기준 상대 경로)}
         out["pictures"] = {_text(k): _text(v) for k, v in col["pictures"].items() if _text(k) and _text(v)}
     if col.get("headings"):
@@ -177,6 +211,52 @@ def normalize(col: dict) -> dict:
         out["renamed"] = {_text(k): _text(v) for k, v in col["renamed"].items()
                           if _text(k) and _text(v) and norm(_text(k)) != norm(_text(v))}
     return out
+
+
+def _office_at(raw, office: list[str], groups: list[dict]) -> dict:
+    """연결 기기를 붙일 곳(2026-11-30 사용자 요청: 연결 기기를 각 그룹 또는 공정 아래에 넣는다).
+    {기기: {"host": 수집 그룹, "under": 그 그룹의 대상 설비, "space": 공정, "place": "below"}}. 연결 기기 목록에 없는 기기, 없는 그룹,
+    그 그룹에 없는 대상 설비는 버린다. host·space 가 모두 없으면 붙이지 않은 것(오른쪽 열)."""
+    if not isinstance(raw, dict):
+        return {}
+    autos = {g["id"]: g for g in groups if not g.get("manual")}
+    out = {}
+    for ref, v in raw.items():
+        ref = _text(ref)
+        if ref not in office or not isinstance(v, dict):
+            continue
+        host, space = _text(v.get("host")), _text(v.get("space"))
+        hg = autos.get(host)
+        if hg is None:
+            host = ""
+        under = _text(v.get("under"))
+        under = under if hg is not None and under in hg["targets"] else ""
+        if not host and not space:
+            continue
+        x = {k: val for k, val in (("host", host), ("under", under), ("space", space)) if val}
+        if _text(v.get("place")) == "below":
+            x["place"] = "below"
+        out[ref] = x
+    return out
+
+
+STD_STYLES = ("pic", "pill", "pill_pic")            # 표준연계 시스템 표시: 사진(옆에 명칭), 둥근 띠 글자, 둥근 띠 글자와 사진
+STD_CHAIN_MAX, STD_TARGETS_MAX = 6, 12
+NOTE_LINES_MAX = 8                                  # 상위 시스템 옆 상자·메모의 줄 수
+
+
+def normalize_std(std) -> dict | None:
+    """2.8 표준연계 값(2026-11-30 사용자 요청: 자동이 아닌 사용자가 고친다).
+    {"chain": [{"name", "style"}] 위에서 아래 순서(상위 시스템, HUB, OPC-UA 게이트웨이 등), "targets": [설비 id 또는 명칭]}.
+    값이 아니면 None(수집 그룹의 OPC-UA 표준연계로 자동)."""
+    if not isinstance(std, dict):
+        return None
+    chain = []
+    for x in std.get("chain") or []:
+        if isinstance(x, dict) and _text(x.get("name")):
+            style = _text(x.get("style"), "pill")
+            chain.append({"name": " ".join(_text(x["name"]).split()), "style": style if style in STD_STYLES else "pill"})
+    return {"chain": chain, "targets": list(dict.fromkeys(_texts(std.get("targets"))))}
 
 
 def validate(col: dict, prj: Project) -> list[str]:
@@ -192,6 +272,12 @@ def validate(col: dict, prj: Project) -> list[str]:
         errs.append(f"연결 기기는 {LIST_MAX}개까지 둘 수 있습니다")
     if len(col["groups"]) > GROUPS_MAX:
         errs.append(f"수집 그룹은 {GROUPS_MAX}개까지 둘 수 있습니다")
+    std = col.get("std")
+    if std is not None:
+        if len(std["chain"]) > STD_CHAIN_MAX or len(std["targets"]) > STD_TARGETS_MAX:
+            errs.append(f"표준연계는 시스템 {STD_CHAIN_MAX}개, 설비 {STD_TARGETS_MAX}개까지 둘 수 있습니다")
+        if any(len(t) > TEXT_MAX for t in [x["name"] for x in std["chain"]] + std["targets"]):
+            errs.append(f"표준연계의 명칭은 {TEXT_MAX}자 이내여야 합니다")
     renamed = col.get("renamed") or {}
     if len(renamed) > LIST_MAX or any(len(t) > TEXT_MAX for pair in renamed.items() for t in pair):
         errs.append(f"표기 통일은 {LIST_MAX}개, 표기마다 {TEXT_MAX}자 이내여야 합니다")
@@ -226,8 +312,8 @@ def validate(col: dict, prj: Project) -> list[str]:
             errs.append(f"{tag}: 표준은 비우거나 OPC-UA 여야 합니다")
         if len(g["targets"]) > LIST_MAX or len(g["data"]) > LIST_MAX:
             errs.append(f"{tag}: 대상 설비와 데이터 항목은 각각 {LIST_MAX}개까지 둘 수 있습니다")
-        if len(g["inputs"]) > 6 or any(len(x["data"]) > LIST_MAX for x in g["inputs"]):
-            errs.append(f"{tag}: 입력 장치는 6개, 데이터 항목은 {LIST_MAX}개까지 둘 수 있습니다")
+        if len(g["inputs"]) > INPUTS_MAX or any(len(x["data"]) > LIST_MAX for x in g["inputs"]):
+            errs.append(f"{tag}: 입력 장치는 {INPUTS_MAX}개, 데이터 항목은 {LIST_MAX}개까지 둘 수 있습니다")
         if any(len(t) > TEXT_MAX for t in g["targets"] + g["data"] + [g["port"], g["port_down"], g["data_type"], g["cycle"], g["location"]]
                + [x["ref"] for x in g["inputs"]] + [d for x in g["inputs"] for d in x["data"]]):
             errs.append(f"{tag}: 글자는 항목마다 {TEXT_MAX}자 이내여야 합니다")
@@ -246,13 +332,14 @@ def check_input(col: dict, prj: Project) -> dict:
 def save_input(project_dir: str | Path, data: dict, prj: Project) -> dict:
     """화면에서 받은 구성을 확인해 저장한다. 바꾸기 전에 사본을 남긴다(master_edit.backup_master).
 
-    화면이 보내지 않는 값(pictures, headings, renamed)은 파일의 값을 그대로 둔다. 오류가 있으면 CollectionError.
+    화면이 보내지 않는 값(pictures, headings, renamed, std)은 파일의 값을 그대로 둔다. 오류가 있으면 CollectionError.
+    std(2.8 표준연계)는 표준연계 창이 따로 저장하므로 HW 구성도 '수정' 창의 저장이 지우지 않는다. 지우려면 "std": null 을 보낸다.
     """
     from master_edit import backup_master
 
     cur = load_collection(project_dir)
     data = dict(data)
-    for key in ("pictures", "headings", "renamed"):
+    for key in ("pictures", "headings", "renamed", "std"):
         if key not in data and key in cur:
             data[key] = cur[key]
     col = check_input(data, prj)
@@ -675,7 +762,9 @@ def import_from_doc(doc: HwpxDoc, prj: Project, col: dict) -> tuple[list[dict], 
 # ---------- 작업판 "구성" 모드에서 고치기(2026-11-25, docs/diagram_editor_design.md 8.2) ----------
 EDIT_OPS = ("add_upper", "move_upper", "remove_upper", "add_group", "remove_group", "move_group", "set_collector",
             "add_target", "remove_target", "move_target", "set_plc", "set_port", "set_data", "add_input", "remove_group_input",
-            "add_office", "remove_office", "move_office", "set_link", "set_count", "set_space_process")
+            "add_office", "remove_office", "move_office", "set_link", "set_count", "set_space_process",
+            "add_space", "remove_space", "move_space", "attach_input", "set_input_under", "set_host", "set_place",
+            "set_office_at", "set_office_place", "set_process", "add_upper_note", "set_upper_note", "remove_upper_note")
 
 
 def _new_group_id(col: dict) -> str:
@@ -701,6 +790,22 @@ def _move(items: list, i: int, to: int) -> None:
     """items[i] 를 to 자리(옮기기 전 기준, 0..len)에 끼운다."""
     x = items.pop(i)
     items.insert(to - 1 if to > i else to, x)
+
+
+def space_list(col: dict, prj: Project) -> list[str]:
+    """공정별 그림의 공간(2026-11-30 시연 회의 조치: 그룹별·공정별을 독립된 그림으로, 공정별은 고객사 공정 목록에서 골라 구성).
+    process_spaces 가 있으면 그중 공정 목록에 있는 것(그 순서), 없으면 수집 그룹이 쓰는 공정(공정 목록 순서). '공정 없음' 공간은 없다."""
+    procs = list(prj.processes)
+    if "process_spaces" in col:
+        return [p for p in col["process_spaces"] if p in procs]
+    used = {g.get("process") for g in col.get("groups") or []}
+    return [p for p in procs if p in used]
+
+
+def hidden_in_process_figure(col: dict, prj: Project) -> list[dict]:
+    """공정별 그림에 나오지 않는 수집 그룹(공정을 정하지 않았거나 그 공정이 공간에 없다)."""
+    spaces = set(space_list(col, prj))
+    return [g for g in col.get("groups") or [] if g.get("process") not in spaces]
 
 
 def _column_order(col: dict) -> list[str]:
@@ -767,6 +872,10 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
     elif name == "remove_group":
         g = group()
         col["groups"].remove(g)
+        for m in col["groups"]:                      # 거기 붙인 사람 입력 그룹은 뗀다(2026-11-30)
+            if m.get("host") == g["id"]:
+                m.pop("host", None)
+                m.pop("under", None)
         for ln in col.get("lines") or []:
             ln["groups"] = [x for x in ln["groups"] if x != g["id"]]
         col["lines"] = [ln for ln in col.get("lines") or [] if ln["groups"]]
@@ -806,6 +915,12 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         g = group()
         ref = g["targets"].pop(idx("index", g["targets"]))
         g["counts"].pop(f"t:{ref}", None)
+        for x in g["inputs"]:                        # 그 설비에 붙인 입력 장치는 열 아래로(지우지 않는다)
+            if x.get("under") == ref:
+                x.pop("under", None)
+        for m in col["groups"]:                      # 그 설비 아래에 붙인 사람 입력 그룹도 그 그룹에만 붙인다
+            if m.get("host") == g["id"] and m.get("under") == ref:
+                m.pop("under", None)
     elif name == "move_target":
         g, to = group(), group("to")
         i = idx("index", g["targets"])
@@ -819,6 +934,9 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         n = g["counts"].pop(f"t:{ref}", None)            # 수량도 함께 옮긴다
         if n:
             to["counts"][f"t:{ref}"] = n
+        moving = [x for x in g["inputs"] if x.get("under") == ref]   # 붙인 입력 장치도 함께 옮긴다(2026-11-30)
+        g["inputs"] = [x for x in g["inputs"] if x.get("under") != ref]
+        to["inputs"] += moving
     elif name == "set_count":                        # 그룹에 넣은 대상 설비(role t)의 수량(2026-11-26). 1 이면 지운다
         g, role = group(), op.get("role")
         if role != "t":
@@ -864,16 +982,138 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         src, dst = _text(op.get("from")), _text(op.get("to"))
         if dst and dst not in procs:
             raise CollectionError("공정 목록에 없는 공정입니다. 'HW 구성도'의 '공정'에서 먼저 넣으십시오")
+        spaces = space_list(col, prj)
         hit = [g for g in col["groups"] if (g["process"] if g["process"] in procs else "") == src]
-        if not hit:
+        if not hit and src not in spaces:
             raise CollectionError("그 공간에 수집 그룹이 없습니다")
         for g in hit:
             g["process"] = dst
+        if src in spaces:                            # 공간 목록도 고친다(같은 공정의 공간이 있으면 합쳐진다, 2026-11-30)
+            i = spaces.index(src)
+            spaces = [p for p in spaces if p != src]
+            if dst and dst not in spaces:
+                spaces.insert(i, dst)
+            col["process_spaces"] = spaces
+    elif name in ("add_space", "remove_space", "move_space"):   # 공정별 그림의 공간(고객사 공정 목록에서 고른다, 2026-11-30)
+        spaces, p = space_list(col, prj), _text(op.get("name"))
+        if p not in prj.processes:
+            raise CollectionError("공정 목록에 없는 공정입니다. '공정 목록'에서 먼저 넣으십시오")
+        if name == "add_space":
+            if p in spaces:
+                raise CollectionError("이미 공간이 있는 공정입니다")
+            spaces.insert(idx("index", spaces, 1) if op.get("index") is not None else len(spaces), p)
+        elif p not in spaces:
+            raise CollectionError("공간이 없는 공정입니다")
+        elif name == "remove_space":             # 그 공정의 그룹은 공정을 그대로 두고 공정별 그림에서만 빠진다
+            spaces.remove(p)
+        else:
+            _move(spaces, spaces.index(p), idx("to", spaces, 1))
+        col["process_spaces"] = spaces
+    elif name == "attach_input":                     # 대상 설비 바로 아래에 기기를 붙인다(1:N, 2026-11-30 시연 회의 조치: 포장기에 태블릿·스캐너·프린터)
+        g = group()
+        under = g["targets"][idx("index", g["targets"])]
+        ref = text("ref")
+        e = resolve(prj, ref)
+        g["inputs"].append({"ref": e.id if e is not None else ref, "data": [], "under": under})
+    elif name == "set_input_under":                  # 입력 장치를 붙일 대상 설비를 바꾸거나(under) 떼어 열 아래로(빈 값)
+        g = group()
+        x = g["inputs"][idx("index", g["inputs"])]
+        under = _text(op.get("under"))
+        if under and under not in g["targets"]:
+            raise CollectionError("이 그룹의 대상 설비에만 붙일 수 있습니다")
+        if under:
+            x["under"] = under
+        else:
+            x.pop("under", None)
+    elif name == "set_host":                         # 사람 입력 그룹(태블릿 등)을 붙일 수집 그룹·대상 설비(2026-11-30). 빈 값이면 떼기
+        m = group()
+        if not m.get("manual"):
+            raise CollectionError("사람 입력 그룹만 붙일 곳을 정합니다")
+        host, under = _text(op.get("host")), _text(op.get("under"))
+        hg = next((x for x in col["groups"] if x["id"] == host and not x.get("manual")), None) if host else None
+        if host and hg is None:
+            raise CollectionError("붙일 수집 그룹을 찾지 못했습니다")
+        if under and (hg is None or under not in hg["targets"]):
+            raise CollectionError("붙일 그룹의 대상 설비에만 붙일 수 있습니다")
+        for k, v in (("host", host), ("under", under)):
+            if v:
+                m[k] = v
+            else:
+                m.pop(k, None)
+    elif name == "set_place":                        # 틀 안 / 틀 아래(below). index 가 있으면 그 입력 장치, 없으면 사람 입력 그룹 자체
+        g = group()
+        x = g["inputs"][idx("index", g["inputs"])] if op.get("index") is not None else g
+        if _text(op.get("place")) == "below":
+            x["place"] = "below"
+        else:
+            x.pop("place", None)
+    elif name == "set_office_at":                    # 연결 기기를 붙일 곳(2026-11-30 사용자 요청): 수집 그룹(과 대상 설비) 또는 공정. 모두 비면 떼기
+        ref = col["office"][idx("index", col["office"])]
+        host, under, space = _text(op.get("host")), _text(op.get("under")), _text(op.get("space"))
+        hg = next((x for x in col["groups"] if x["id"] == host and not x.get("manual")), None) if host else None
+        if host and hg is None:
+            raise CollectionError("붙일 수집 그룹을 찾지 못했습니다")
+        if under and (hg is None or under not in hg["targets"]):
+            raise CollectionError("붙일 그룹의 대상 설비에만 붙일 수 있습니다")
+        if space and space not in prj.processes:
+            raise CollectionError("공정 목록에 없는 공정입니다")
+        oat = col.setdefault("office_at", {})
+        place = (oat.get(ref) or {}).get("place")
+        if host or space:
+            oat[ref] = {k: v for k, v in (("host", host), ("under", under), ("space", space), ("place", place)) if v}
+        else:
+            oat.pop(ref, None)
+        if not oat:
+            col.pop("office_at")
+    elif name in ("add_upper_note", "set_upper_note", "remove_upper_note"):   # 상위 시스템 옆 상자·메모(2026-11-30)
+        notes = col.setdefault("upper_notes", [])
+        if name == "add_upper_note":
+            lines = _lines(op.get("lines"))
+            if not lines:
+                raise CollectionError("적을 글자가 없습니다")
+            notes.append({"upper": col["upper"][idx("index", col["upper"])], "lines": lines,
+                          "style": "memo" if _text(op.get("style")) == "memo" else "box",
+                          "side": "right" if _text(op.get("side")) == "right" else "left"})
+        else:
+            k = idx("note", notes)
+            if name == "remove_upper_note":
+                notes.pop(k)
+            else:
+                if op.get("lines") is not None:
+                    if not _lines(op.get("lines")):
+                        raise CollectionError("적을 글자가 없습니다")
+                    notes[k]["lines"] = _lines(op.get("lines"))
+                if op.get("side") in ("left", "right"):
+                    notes[k]["side"] = op["side"]
+        if not notes:
+            col.pop("upper_notes")
+    elif name == "set_process":                      # 수집 그룹 하나의 공정(2026-11-30 사용자 요청: 공정별 그림에서 다른 공정 공간에 끌어 놓으면 공정을 바꾼다)
+        g, p = group(), _text(op.get("process"))
+        if p not in prj.processes:
+            raise CollectionError("공정 목록에 없는 공정입니다")
+        g["process"] = p
+        if "process_spaces" in col and p not in col["process_spaces"]:
+            col["process_spaces"] = list(col["process_spaces"]) + [p]
+    elif name == "set_office_place":                 # 붙인 연결 기기를 틀 안 / 틀 아래(below)
+        ref = col["office"][idx("index", col["office"])]
+        x = (col.get("office_at") or {}).get(ref)
+        if not x:
+            raise CollectionError("붙일 곳을 먼저 정하십시오")
+        if _text(op.get("place")) == "below":
+            x["place"] = "below"
+        else:
+            x.pop("place", None)
     elif name == "set_link":
         which = op.get("which")
         if which not in ("upper", "office"):
             raise CollectionError("선 종류가 올바르지 않습니다")
         col["upper_link" if which == "upper" else "office_link"] = _text(op.get("text"))
+    if "office_at" in col:                           # 붙인 그룹·기기가 없어진 연결 기기의 붙일 곳은 뗀다(2026-11-30)
+        oat = _office_at(col["office_at"], col["office"], col["groups"])
+        if oat:
+            col["office_at"] = oat
+        else:
+            del col["office_at"]
     return col
 
 
@@ -897,4 +1137,9 @@ def missing_parts(prj: Project, col: dict) -> list[str]:
         out.append("입력 장치와 연결 기기가 없습니다")
     if not col["upper_link"]:
         out.append("집계 선 표기가 없습니다")
+    if col.get("columns") == "process":            # 사업계획서에 공정별 그림을 넣을 때: 공간이 없는 그룹은 그림에 나오지 않는다(2026-11-30)
+        hid = hidden_in_process_figure(col, prj)
+        if hid:
+            names = ", ".join(display_name(prj, g["collector"]) for g in hid[:3]) + (" 등" if len(hid) > 3 else "")
+            out.append(f"공정별 그림에 나오지 않는 그룹 {len(hid)}개({names}): 그룹의 공정을 정하거나 공정 공간을 더하십시오")
     return out

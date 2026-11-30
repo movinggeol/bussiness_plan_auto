@@ -189,10 +189,11 @@ def _fill_pictures(pdir: Path, say) -> list[str]:
 def _apply_standard_picture(doc, prj: Project, col: dict, color, hit, notes, applied, say, draft: bool) -> list[str]:
     """2.8 표준연계 그림을 그린다(standard_diagram.py, 양식: 기획팀 라이브러리 표준연계.pptx). draft(양식 초안)면 그린 그대로
     넣고 틀을 키우고, 작성된 사업계획서면 기존 그림 틀 비율에 맞춘다(2026-11-25 사용자 요청으로 작성된 사업계획서에도 반영한다).
-    OPC-UA 표준연계 그룹이 없으면 아무것도 하지 않는다(절을 빼라는 알림은 check_collection_doc 이 한다)."""
+    OPC-UA 표준연계 그룹이 없으면 아무것도 하지 않는다(절을 빼라는 알림은 check_collection_doc 이 한다).
+    사용자가 고친 표준연계(std, 2026-11-30)가 있으면 그 값으로 판단한다(standard_diagram.has_standard)."""
     from diagrams import apply_standard
-    from standard_diagram import standard_groups
-    if not standard_groups(col):
+    from standard_diagram import has_standard
+    if not has_standard(col):
         return notes
     if hit is None:
         notes.append(f"[확인 필요] '{heading(doc, 'standard')}' 절에서 그림 자리를 찾지 못해 표준연계 그림을 그리지 않았습니다")

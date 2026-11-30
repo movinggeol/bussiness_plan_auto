@@ -254,3 +254,7 @@
 자료와 주소는 [collection.md](collection.md) 3장(화면), 5장(빠진 것 확인), 8장(`/api/hw?slots=1`, `/api/collection/edit`).
 점검: `test_collection.TestApplyEdit`, `test_hw_diagram.TestBuildSlots`, 브라우저 점검 `hw_build_mode_slots`.
 
+2026-11-30 팀장님 시연 회의 조치(그림 쪽): 그룹별·공정별 HW 구성도를 서로 독립된 그림으로 나눴다(고칠 그림과 문서에 넣을 그림을 따로 고르고, 칸 수·
+공간·위치 조정은 그림마다). 공정별 그림은 고객사 공정 목록에서 고른 공간만 그린다. 바깥 TCP-IP 흐름의 기기(입력 장치, 사람 입력 그룹)는 수집 그룹·
+대상 설비에 붙이고(1:N) 틀 안 / 틀 아래를 고른다. 모두 '수정' 창 미리 보기 구성 탭의 빈 자리("+ 공정")와 작은 도구줄("기기 붙이기", "붙일 곳",
+"틀 아래로", "공간 빼기", "PLC 그림")에서 고친다. 자세한 것은 [collection.md](collection.md) 3장·4장.

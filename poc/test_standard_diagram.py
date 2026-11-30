@@ -103,5 +103,77 @@ class TestStandardDiagram(unittest.TestCase):
         self.assertEqual(caption(prj, {"targets": [], "collector": "gw"}), "데이터 수집장치")
 
 
+class TestEditableStandard(unittest.TestCase):
+    """사용자가 고친 표준연계(collection.json 의 std, 2026-11-30 사용자 요청: 자동이 아니라 고칠 수 있게)."""
+
+    def test_default_follows_auto_chain(self):
+        prj = _project()
+        col = _collection(prj, opc=("g1", "g2"))
+        std = standard_diagram.default_std(prj, col)
+        self.assertEqual([c["name"] for c in std["chain"]], ["MES", "HUB", "OPC-UA 게이트웨이"])
+        self.assertEqual(std["chain"][0]["style"], "pill")                       # 사진이 없는 상위 시스템은 글자 띠
+        self.assertEqual([c["style"] for c in std["chain"][1:]], ["pic", "pic"])
+        self.assertEqual(std["targets"], ["feeder", "tester", "침지조"])           # 표준연계 그룹의 대상 설비(겹치지 않게)
+        self.assertEqual(standard_diagram.default_std(prj, _collection(prj, opc=()))["targets"], ["feeder", "tester", "침지조"])
+
+    def test_normalize_keeps_order_and_known_styles(self):
+        from collection import normalize_std
+        self.assertIsNone(normalize_std(None))
+        std = normalize_std({"chain": [{"name": " NAVER  CLOUD ", "style": "x"}, {"name": "HUB", "style": "pic"}, {"name": ""}],
+                             "targets": ["a", "b", "a"]})
+        self.assertEqual(std, {"chain": [{"name": "NAVER CLOUD", "style": "pill"}, {"name": "HUB", "style": "pic"}], "targets": ["a", "b"]})
+        self.assertEqual(normalize({"upper": ["MES"], "std": std})["std"], std)
+        self.assertNotIn("std", normalize({"upper": ["MES"]}))
+
+    def test_layout_is_vertical_chain_with_targets(self):
+        prj = _project()
+        col = _collection(prj)
+        std = {"chain": [{"name": "NAVER CLOUD PLATFORM", "style": "pill_pic"}, {"name": "HUB", "style": "pic"},
+                         {"name": "OPC-UA 게이트웨이", "style": "pill"}], "targets": ["feeder", "tester"]}
+        geo = standard_diagram.layout_std(prj, col, std)
+        self.assertEqual(geo["boxes"][0]["name"], "NAVER CLOUD PLATFORM")
+        self.assertNotIn("pic", geo["boxes"][0])                                  # 사진이 없으면 글자 띠로 그린다
+        self.assertEqual([p["name"] for p in geo["pics"]], ["HUB"])               # 사진 표시(도구의 HUB 아이콘)
+        self.assertEqual(geo["boxes"][1]["name"], "OPC-UA 게이트웨이")
+        order = [geo["boxes"][0]["y"], geo["pics"][0]["y"], geo["boxes"][1]["y"], geo["targets"][0]["y"]]
+        self.assertEqual(order, sorted(order))
+        self.assertEqual([t["ref"] for t in geo["targets"]], ["feeder", "tester"])
+        self.assertEqual(geo["targets"][0]["y"], geo["targets"][1]["y"])          # 설비는 나란히
+        self.assertEqual(len(geo["lines"]), 3)                                    # 단 사이마다 화살표 하나
+        for ln in geo["lines"]:
+            self.assertEqual((ln["color"], ln["arrow"]), (ARROW, "end"))
+            self.assertLess(ln["pts"][-1][1], ln["pts"][0][1])                    # 촉이 위쪽
+        self.assertIsNone(standard_diagram.layout_std(prj, col, {"chain": [], "targets": []}))
+
+    def test_render_uses_std_and_has_standard(self):
+        prj = _project()
+        col = _collection(prj, opc=())
+        self.assertFalse(standard_diagram.has_standard(col))
+        col["std"] = {"chain": [{"name": "MES", "style": "pill"}], "targets": ["feeder"]}
+        self.assertTrue(standard_diagram.has_standard(col))
+        im = render(prj, col)
+        geo = standard_diagram.layout_std(prj, col, col["std"])
+        self.assertEqual(im.size, (geo["w"], geo["h"]))
+        colors = set(im.resize((im.width // 4, im.height // 4)).getdata())
+        self.assertFalse(any(is_red("#%02X%02X%02X" % c) for c in colors))
+        col["std"] = {"chain": [], "targets": []}                                 # 사용자가 모두 뺐으면 그림을 넣지 않는다
+        self.assertFalse(standard_diagram.has_standard(col))
+        self.assertIsNone(render(prj, col))
+
+    def test_save_input_keeps_std_unless_cleared(self):
+        """HW 구성도 '수정' 창의 저장(std 를 보내지 않음)이 표준연계를 지우지 않는다. "std": None 이면 자동으로 되돌린다."""
+        from collection import load_collection, save_collection, save_input
+        prj = _project()
+        with tempfile.TemporaryDirectory() as tmp:
+            col = _collection(prj)
+            col["std"] = {"chain": [{"name": "MES", "style": "pill"}], "targets": ["feeder"]}
+            save_collection(tmp, col)
+            data = {k: v for k, v in col.items() if k != "std"}
+            save_input(tmp, data, prj)
+            self.assertEqual(load_collection(tmp)["std"], col["std"])
+            save_input(tmp, {**data, "std": None}, prj)
+            self.assertNotIn("std", load_collection(tmp))
+
+
 if __name__ == "__main__":
     unittest.main()

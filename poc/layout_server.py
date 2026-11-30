@@ -48,7 +48,7 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, cat
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 34
+API_VERSION = 38
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -227,17 +227,19 @@ class App:
         """수집 구성을 확인해 collection.json 에 저장한다(바꾸기 전 사본을 남긴다).
         순번으로 가리키던 위치 조정(상위 시스템·연결 기기·대상 설비)은 새 순번으로 옮긴다(2026-11-27: 구성은 '수정' 창에서만 고치므로
         창에서 상위 시스템을 빼거나 순서를 바꾸면 위치 조정이 다른 상자에 붙었다. edit_collection 과 같은 처리)."""
-        from hw_diagram import load_offsets, pin_legacy_offsets, remap_offsets, save_offsets
+        from hw_diagram import carry_offsets, load_offsets, pin_legacy_offsets, save_offsets
         old = self.collection()
         pin_legacy_offsets(self.dir)                     # 열 기준을 바꿔 저장해도 예전 위치 조정은 원래 열 기준 것으로 남는다
         try:
             save_input(self.dir, data, self.project())
         except CollectionError as e:
             return {"ok": False, "errors": [str(e)]}
-        offsets = load_offsets(self.dir)                 # 저장한 구성의 열 기준 것(열 기준마다 따로, 2026-11-27)
-        moved = remap_offsets(offsets, old, self.collection())
-        if moved != offsets:
-            save_offsets(self.dir, moved)
+        new = self.collection()
+        for mode in ("group", "process"):                # 두 그림의 위치 조정 모두(그림마다 따로, 2026-11-27·11-30)
+            offsets = load_offsets(self.dir, mode)
+            moved = carry_offsets(self.project(), old, new, offsets, mode)   # 순번 옮기기, 다른 틀로 간 상자는 버린다(2026-11-30)
+            if moved != offsets:
+                save_offsets(self.dir, moved, mode)
         return {"ok": True}
 
     def draft_edit(self, data: dict) -> dict:
@@ -270,13 +272,17 @@ class App:
         data = dict(data)
         data.pop("_area_pins", None)                      # 집계 장치 선택은 2.1 그림과 관계없다
         slots = bool(data.pop("_slots", False))           # 빈 자리만큼 비운 그림(창 미리 보기에서 구성을 고칠 때, 2026-11-27)
+        fig = data.pop("_figure", None)                   # 그릴 그림(group | process, 없으면 사업계획서에 넣는 그림, 2026-11-30)
         for key in ("pictures", "headings", "renamed"):
             if key not in data and key in cur:
                 data[key] = cur[key]
         prj = self.project()
         buf = io.BytesIO()
-        from hw_diagram import render
-        render(prj, check_input(data, prj), width=1600, slots=slots).save(buf, "PNG")
+        from hw_diagram import carry_offsets, figure_mode, load_offsets, render
+        col = check_input(data, prj)
+        mode = figure_mode(col, fig)                       # 저장하면 쓸 위치 조정(순번 옮기기, 다른 틀로 간 상자는 버림)으로 그린다
+        offsets = carry_offsets(prj, cur, col, load_offsets(self.dir, mode), mode)
+        render(prj, col, width=1600, slots=slots, mode=fig, offsets=offsets).save(buf, "PNG")
         return buf.getvalue()
 
     def _pinned_layout(self, pins) -> dict:
@@ -329,14 +335,16 @@ class App:
         pins = data.pop("_area_pins", None)
         draft = data.pop("_zones", None)                   # 저장하지 않은 집계 원(_zoned)
         slots = bool(data.pop("_slots", False))            # HW 구성도: 빈 자리도 준다(창 미리 보기에서 구성을 고칠 때, 2026-11-27)
+        fig = data.pop("_figure", None)                    # HW 구성도: 그릴 그림(2026-11-30)
         for key in ("pictures", "headings", "renamed"):
             if key not in data and key in cur:
                 data[key] = cur[key]
         prj = self.project()
         col = check_input(data, prj)
         if which == "hw":
-            from hw_diagram import geometry_for_screen
-            geo = geometry_for_screen(prj, col, slots)
+            from hw_diagram import carry_offsets, figure_mode, geometry_for_screen, load_offsets
+            mode = figure_mode(col, fig)                   # 미리 보기 그림과 같은 위치 조정(hw_preview)
+            geo = geometry_for_screen(prj, col, slots, fig, carry_offsets(prj, cur, col, load_offsets(self.dir, mode), mode))
         else:
             from collect_diagram import geometry_for_screen, groups_elsewhere
             meta, lay = self.meta(), self._pinned_layout(pins)
@@ -391,28 +399,151 @@ class App:
             return {"ok": False, "errors": [str(e)]}
 
     # ---- 2.1 HW 구성도 작업판: 자동 배치 + 상자 위치 조정(hw_layout.json)
-    def hw_geometry(self, slots: bool = False) -> dict:
-        """slots: 작업판 "구성" 모드(빈 자리도 준다, docs/diagram_editor_design.md)"""
+    def hw_geometry(self, slots: bool = False, fig: str | None = None) -> dict:
+        """slots: 작업판 "구성" 모드(빈 자리도 준다, docs/diagram_editor_design.md).
+        fig: group(그룹별 그림) | process(공정별 그림). 없으면 사업계획서에 넣는 그림(2026-11-30 두 그림 분리)."""
         from hw_diagram import geometry_for_screen
         prj, col = self.project(), self.collection()
-        return {"ok": True, "has_groups": bool(col["groups"]), "slots": slots, **geometry_for_screen(prj, col, slots)}
+        return {"ok": True, "has_groups": bool(col["groups"]), "slots": slots, **geometry_for_screen(prj, col, slots, fig)}
 
     def edit_collection(self, data: dict) -> dict:
         """작업판 "구성" 모드의 고치기 하나(collection.apply_edit)를 저장하고, 순번으로 가리키던 위치 조정을 새 순번으로 옮긴다.
         돌려주는 값: {"ok", "collection": 고친 구성} 또는 {"ok": False, "errors"}."""
         from collection import apply_edit, check_input
-        from hw_diagram import load_offsets, remap_offsets, save_offsets
+        from hw_diagram import carry_offsets, load_offsets, save_offsets
         prj, old = self.project(), self.collection()
         try:
             new = check_input(apply_edit(old, prj, data), prj)
             save_input(self.dir, new, prj)
         except CollectionError as e:
             return {"ok": False, "errors": [str(e)]}
-        offsets = load_offsets(self.dir)
-        moved = remap_offsets(offsets, old, new)
-        if moved != offsets:
-            save_offsets(self.dir, moved)
+        for mode in ("group", "process"):             # 두 그림의 위치 조정 모두(그림마다 따로, 2026-11-30)
+            offsets = load_offsets(self.dir, mode)
+            moved = carry_offsets(prj, old, new, offsets, mode)   # 순번 옮기기, 다른 틀로 간 상자는 버린다(2026-11-30)
+            if moved != offsets:
+                save_offsets(self.dir, moved, mode)
         return {"ok": True, "collection": self.collection()}
+
+    def hw_drop(self, data: dict) -> dict:
+        """위치 탭에서 상자 하나를 끌어 놓았을 때 구성도 바꾼다(2026-11-30 사용자 요청). id: 끈 상자, dx·dy: 끈 거리, figure: group | process.
+        - 공정별 그림: 수집 그룹의 집계 장치·PLC·대상 설비·사람 입력 그룹 상자를 다른 공정 공간 틀에 놓으면 그 그룹의 공정을 바꾼다.
+          연결 기기는 놓은 공간에 붙인다.
+        - 그룹별 그림: 사람 입력 그룹·연결 기기를 다른 수집 그룹 틀에 놓으면 그 그룹에 붙인다.
+        - 붙인 기기(사람 입력 그룹, 입력 장치, 연결 기기)를 제 틀 안에 놓으면 틀 안(틀이 늘어난다), 틀 아래에 놓으면 틀 아래(틀은 그대로)로 바꾸고
+          놓은 자리에 둔다.
+        바꿀 것이 없으면 {"ok", "changed": False}(화면이 위치만 저장한다). 바꾸면 구성을 저장하고(백업을 남긴다) {"ok", "changed": True, "message"}."""
+        import re as _re
+        from collection import apply_edit, check_input
+        from hw_diagram import carry_offsets, figure_mode, layout_hw, load_offsets, save_offsets
+        bid = data.get("id")
+        try:
+            dx, dy = float(data.get("dx")), float(data.get("dy"))
+        except (TypeError, ValueError):
+            return {"ok": False, "errors": ["끈 거리가 올바르지 않습니다."]}
+        prj, col = self.project(), self.collection()
+        mode = figure_mode(col, data.get("figure") if data.get("figure") in ("group", "process") else None)
+        offsets = load_offsets(self.dir, mode)
+        boxes = layout_hw(prj, col, 1.0, offsets, False, mode)["boxes"]
+        box = next((b for b in boxes if b["id"] == bid), None)
+        if box is None:
+            return {"ok": True, "changed": False}
+        cx, cy = box["x"] + box["w"] / 2 + dx, box["y"] + box["h"] / 2 + dy
+        frames = [b for b in boxes if b["kind"] == "frame"]
+        hits = [f for f in frames if f["x"] <= cx <= f["x"] + f["w"] and f["y"] <= cy <= f["y"] + f["h"]]
+        hit = min(hits, key=lambda f: f["w"] * f["h"]) if hits else None
+        own = next((f for f in frames if f["id"] == box.get("frame")), None)
+        gm = _re.fullmatch(r"group:([^/]+)/(collector|plc|target:\d+|input:(\d+))", bid or "")
+        mm = _re.fullmatch(r"manual:(.+)", bid or "")
+        om = _re.fullmatch(r"office:(\d+)", bid or "")
+        ops, keep, msg = [], False, ""
+        moved_frame = hit is not None and (own is None or hit["id"] != own["id"])
+        if moved_frame and mode == "process" and hit["id"].startswith("pframe:"):
+            p = hit["id"][len("pframe:"):]
+            if om:
+                ops.append({"op": "set_office_at", "index": int(om.group(1)), "space": p})
+            elif mm or (gm and not gm.group(3)):
+                gid = (mm or gm).group(1)
+                ops.append({"op": "set_process", "id": gid, "process": p})
+            msg = f"'{p}' 공정으로 옮겼습니다"
+        elif moved_frame and mode != "process" and hit["id"].startswith("frame:"):
+            host = hit["id"][len("frame:"):]
+            if om:
+                ops.append({"op": "set_office_at", "index": int(om.group(1)), "host": host})
+            elif mm:
+                ops.append({"op": "set_host", "id": mm.group(1), "host": host})
+            msg = "놓은 그룹에 붙였습니다"
+        elif own is not None and (mm or om or (gm and gm.group(3))):   # 제 틀: 안 / 아래
+            inside = hit is not None and hit["id"] == own["id"]
+            below = hit is None and own["x"] <= cx <= own["x"] + own["w"] and cy > own["y"] + own["h"]
+            was_below = bool(box.get("outside"))
+            if (inside and was_below) or (below and not was_below):
+                place = "below" if below else "in"
+                if om:
+                    ops.append({"op": "set_office_place", "index": int(om.group(1)), "place": place})
+                elif mm:
+                    ops.append({"op": "set_place", "id": mm.group(1), "place": place})
+                else:
+                    ops.append({"op": "set_place", "id": gm.group(1), "index": int(gm.group(3)), "place": place})
+                keep, msg = True, ("틀 아래에 두었습니다" if below else "틀 안에 넣었습니다")
+        if not ops:
+            return {"ok": True, "changed": False}
+        try:
+            new = col
+            for op in ops:
+                new = apply_edit(new, prj, op)
+            new = check_input(new, prj)
+            save_input(self.dir, new, prj)
+        except CollectionError as e:
+            return {"ok": False, "errors": [str(e)]}
+        new = self.collection()
+        for m in ("group", "process"):                   # 순번 옮기기, 다른 틀로 간 상자는 버린다
+            offs = load_offsets(self.dir, m)
+            moved = carry_offsets(prj, col, new, offs, m)
+            if keep and m == mode:                       # 틀 안 / 아래만 바꾼 것은 놓은 자리에 둔다(새 배치에서 그 자리까지의 거리)
+                base = {k: v for k, v in moved.items() if k != bid}
+                nb = next((b for b in layout_hw(prj, new, 1.0, base, False, mode)["boxes"] if b["id"] == bid), None)
+                if nb is not None:                       # 틀 안이면 틀이 그 자리까지 늘어난다(layout_hw 의 틀 맞춤)
+                    off = {"dx": round(box["x"] + dx - nb["x"]), "dy": round(box["y"] + dy - nb["y"])}
+                    if off["dx"] or off["dy"]:
+                        moved[bid] = off
+            if moved != offs:
+                save_offsets(self.dir, moved, m)
+        return {"ok": True, "changed": True, "message": msg}
+
+    def hw_route(self, data: dict) -> dict:
+        """끄는 동안 선의 예상 경로(2026-11-30 사용자 요청: 맞출 때 긴 안내선 대신 이어지는 선을 미리 보인다).
+        boxes: 끄는 중의 위치 조정 전체 {식별자: {dx, dy}}, figure: group | process, ids: 끄는 상자. 저장한 위치로 그린 선과 다르고
+        끄는 상자(그 틀에 든 상자 포함)에 닿는 선만 돌려준다 {"ok", "lines": [{"pts": [[x, y], ...], "dash"}]}(그림 좌표). 파일은 바꾸지 않는다.
+        닿는 선만 주는 까닭(2026-11-30 사용자 지적 "선 미리보기가 이상하다"): 상자 하나를 옮겨도 TCP-IP 묶음선 등 여러 선의 좌표가 함께 바뀌어,
+        바뀐 선을 모두 그리면 그림 전체에 파란 선이 깔렸다."""
+        from hw_diagram import figure_mode, layout_hw, load_offsets
+        boxes = data.get("boxes")
+        if not isinstance(boxes, dict) or not all(isinstance(v, dict) and all(isinstance(v.get(a), (int, float)) and abs(v[a]) <= 20000
+                                                                              for a in ("dx", "dy")) for v in boxes.values()):
+            return {"ok": False, "errors": ["상자 위치 값이 올바르지 않습니다."]}
+        prj, col = self.project(), self.collection()
+        mode = figure_mode(col, data.get("figure") if data.get("figure") in ("group", "process") else None)
+        key = lambda ln: tuple((round(x, 1), round(y, 1)) for x, y in ln["pts"])   # noqa: E731
+        base = {key(ln) for ln in layout_hw(prj, col, 1.0, load_offsets(self.dir, mode), False, mode)["lines"]}
+        geo = layout_hw(prj, col, 1.0, {k: {"dx": v["dx"], "dy": v["dy"]} for k, v in boxes.items()}, False, mode)
+        ids = {i for i in data.get("ids") or [] if isinstance(i, str)}
+        pad = 20                                           # 선 끝은 상자 가장자리에서 조금 떨어져 끝나기도 한다(점·화살촉 자리)
+        rects = [(b["x"] - pad, b["y"] - pad, b["x"] + b["w"] + pad, b["y"] + b["h"] + pad) for b in geo["boxes"]
+                 if b["id"] in ids or b.get("frame") in ids]
+        holders = {b.get("frame") for b in geo["boxes"]} & ids     # 다른 상자를 품고 함께 옮기는 틀
+        inner = [(b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]) for b in geo["boxes"] if b["id"] in holders]
+
+        def touches(ln) -> bool:                           # 선의 어느 토막이 끄는 상자(둘레 8)에 닿고, 바깥과 이어지는가
+            pts = ln["pts"]
+            if any(all(r[0] <= x <= r[2] and r[1] <= y <= r[3] for x, y in pts) for r in inner):
+                return False                               # 틀 안에서 함께 움직이는 선(바깥과 잇지 않는다)은 그리지 않는다
+            for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+                x0, x1, y0, y1 = min(ax, bx), max(ax, bx), min(ay, by), max(ay, by)
+                if any(x0 <= r[2] and x1 >= r[0] and y0 <= r[3] and y1 >= r[1] for r in rects):
+                    return True
+            return False
+        return {"ok": True, "lines": [{"pts": [[round(x, 1), round(y, 1)] for x, y in ln["pts"]], "dash": bool(ln.get("dash"))}
+                                      for ln in geo["lines"] if key(ln) not in base and (not ids or touches(ln))]}
 
     def save_hw_layout(self, data: dict) -> dict:
         """상자 위치 조정을 통째로 저장한다. boxes: {식별자: {dx, dy}}. 지금 구성에 없는 식별자는 버린다."""
@@ -421,9 +552,12 @@ class App:
         if not isinstance(boxes, dict) or not all(isinstance(v, dict) and all(isinstance(v.get(a), (int, float)) and abs(v[a]) <= 20000
                                                                               for a in ("dx", "dy")) for v in boxes.values()):
             return {"ok": False, "errors": ["상자 위치 값이 올바르지 않습니다."]}
-        known = {b["id"] for b in geometry_for_screen(self.project(), self.collection())["boxes"]}
-        save_offsets(self.dir, {k: v for k, v in boxes.items() if k in known})
-        return self.hw_geometry(bool(data.get("slots")))
+        fig = data.get("figure") if data.get("figure") in ("group", "process") else None   # 그 그림의 위치 조정(그림마다 따로)
+        from hw_diagram import figure_mode
+        mode = figure_mode(self.collection(), fig)
+        known = {b["id"] for b in geometry_for_screen(self.project(), self.collection(), False, mode)["boxes"]}
+        save_offsets(self.dir, {k: v for k, v in boxes.items() if k in known}, mode)
+        return self.hw_geometry(bool(data.get("slots")), mode)
 
     def render_hw_file(self) -> dict:
         """2.1 HW 구성도 그림(hw.png)을 업체 폴더에 만든다."""
@@ -434,11 +568,43 @@ class App:
         render_hw(self.project(), col).save(out)
         return {"ok": True, "file": str(out)}
 
-    def hw_png(self, slots: bool = False) -> bytes:
-        """2.1 HW 구성도 미리 보기(PNG). slots: 구성 모드(빈 자리만큼 비운 그림)"""
+    # ---- 2.8 표준연계(2026-11-30 사용자 요청: 사용자가 고친다. standard_diagram.layout_std, docs/collection.md 6.1)
+    def std_state(self) -> dict:
+        """표준연계 창의 처음 값: 저장한 표준연계(std), 없으면 자동 구성(default_std). saved 는 저장한 값이 있는가."""
+        from standard_diagram import default_std
+        col = self.collection()
+        return {"ok": True, "std": col.get("std") or default_std(self.project(), col), "saved": col.get("std") is not None,
+                "auto": default_std(self.project(), col)}
+
+    def std_png(self, std=None) -> bytes:
+        """표준연계 그림(PNG). std 를 주면 저장하지 않은 값으로 그린다(창 미리 보기). 그릴 것이 없으면 빈 흰 그림."""
+        from collection import normalize_std
+        from standard_diagram import render
+        col = dict(self.collection())
+        if std is not None:
+            col["std"] = normalize_std(std)
+        im = render(self.project(), col) or Image.new("RGB", (400, 120), "white")
+        buf = io.BytesIO()
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    def save_std(self, data: dict) -> dict:
+        """표준연계를 저장한다. {"std": 값} 또는 {"std": null}(자동으로 되돌리기). 다른 수집 구성 값은 그대로."""
+        if "std" not in data:
+            return {"ok": False, "errors": ["표준연계 값이 필요합니다."]}
+        col = {k: v for k, v in self.collection().items() if k not in ("pictures", "headings", "renamed")}
+        col["std"] = data["std"]
+        try:
+            save_input(self.dir, col, self.project())
+        except CollectionError as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": True}
+
+    def hw_png(self, slots: bool = False, fig: str | None = None) -> bytes:
+        """2.1 HW 구성도 미리 보기(PNG). slots: 구성 모드(빈 자리만큼 비운 그림). fig: 그릴 그림(없으면 사업계획서에 넣는 그림)"""
         from hw_diagram import render
         buf = io.BytesIO()
-        render(self.project(), self.collection(), slots=slots).save(buf, "PNG")
+        render(self.project(), self.collection(), slots=slots, mode=fig).save(buf, "PNG")
         return buf.getvalue()
 
     # ---- 데이터 집계 포인트 작업판(도면 작업판의 탭): 설치 위치도 + 집계 영역·상위 시스템·통신 방식(collect_diagram.py)
@@ -1458,9 +1624,15 @@ def make_handler(studio: Studio):
                     else:
                         self._send(200, png, "image/png")
                 elif path == "/api/hw":                   # HW 구성도 작업판의 상자 자리(?slots=1: 구성 모드의 빈 자리도)
-                    self._json(app.hw_geometry(parse_qs(url.query).get("slots") == ["1"]))
+                    q = parse_qs(url.query)
+                    self._json(app.hw_geometry(q.get("slots") == ["1"], (q.get("fig") or [None])[0]))
                 elif path == "/img/hw":                  # 2.1 HW 구성도 미리 보기(파일로 저장하지 않는다, ?slots=1: 구성 모드)
-                    self._send(200, app.hw_png(parse_qs(url.query).get("slots") == ["1"]), "image/png")
+                    q = parse_qs(url.query)
+                    self._send(200, app.hw_png(q.get("slots") == ["1"], (q.get("fig") or [None])[0]), "image/png")
+                elif path == "/api/std":                 # 2.8 표준연계 창의 처음 값(2026-11-30)
+                    self._json(app.std_state())
+                elif path == "/img/std":                 # 2.8 표준연계 그림(저장한 값, 새 창으로 띄우기)
+                    self._send(200, app.std_png(), "image/png")
                 elif path == "/api/collect":             # 데이터 집계 포인트 작업판의 상자 자리(지금 도면)
                     self._json(app.collect_geometry())
                 elif path == "/img/collect":             # 데이터 집계 포인트 미리 보기(지금 도면, 파일로 저장하지 않는다)
@@ -1539,8 +1711,16 @@ def make_handler(studio: Studio):
                     self._json(studio.plan_action(app, pid, action or "update", data))
                 elif path == "/api/layout":
                     self._json(app.save_layout(json.loads(body.decode("utf-8"))))
+                elif path == "/api/hw/drop":             # 위치 탭에서 끌어 놓은 상자로 구성도 바꾼다(공정, 붙일 곳, 틀 안·아래. 2026-11-30)
+                    self._json(app.hw_drop(data))
+                elif path == "/api/hw/route":            # 끄는 동안 선의 예상 경로(파일은 바꾸지 않는다, 2026-11-30)
+                    self._json(app.hw_route(data))
                 elif path == "/api/hw/layout":
                     self._json(app.save_hw_layout(data))
+                elif path == "/api/std":                 # 2.8 표준연계 저장(2026-11-30)
+                    self._json(app.save_std(data))
+                elif path == "/api/std/preview":         # 2.8 표준연계 창의 미리 보기(저장하지 않은 값)
+                    self._send(200, app.std_png(data.get("std") or {}), "image/png")
                 elif path in ("/api/hw/preview", "/api/collect/preview"):   # 데이터 수집 구성 창의 미리 보기(저장하지 않은 구성)
                     try:
                         self._send(200, app.hw_preview(data) if path == "/api/hw/preview" else app.collect_preview(data), "image/png")

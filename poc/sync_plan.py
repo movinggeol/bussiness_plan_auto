@@ -52,13 +52,13 @@ def item_keys(lays: list[tuple[dict, dict]], col: dict, doc=None, pdir=None) -> 
     수집 그룹이 없어도 도면에 집계 원을 만들었으면(pdir, collect_diagram.has_zones) 데이터 집계 포인트를 넣는다(2026-11-26)."""
     from collect_diagram import has_zones
     from draft import DRAFT_KEY, is_blank_form
-    from standard_diagram import standard_groups
+    from standard_diagram import has_standard
     blank = doc is not None and is_blank_form(doc)
     head = [DRAFT_KEY] if blank else []
     groups = bool(col.get("groups"))
     collect = groups or (pdir is not None and has_zones(pdir))
     return (head + ["tables", "t16", "legend", *[f"layout:{m['id']}" for m, _ in lays]] + (["hw"] if groups else [])
-            + (["collect"] if collect else []) + (["standard"] if standard_groups(col) else []))
+            + (["collect"] if collect else []) + (["standard"] if has_standard(col) else []))
 
 
 def picture_slots(doc, prj: Project, pdir: Path, lays: list[tuple[dict, dict]], col: dict) -> dict[str, tuple | None]:
@@ -85,11 +85,11 @@ def picture_slots(doc, prj: Project, pdir: Path, lays: list[tuple[dict, dict]], 
             if out["hw"]:
                 used.add(out["hw"][2])
         from diagrams import COLLECT_TAG, STANDARD_TAG
-        from standard_diagram import standard_groups
+        from standard_diagram import has_standard
         out["collect"] = doc.slot_picture(COLLECT_TAG, headings(col, doc)["collect"], 0, exclude=used)
         if out["collect"]:
             used.add(out["collect"][2])
-        if standard_groups(col):
+        if has_standard(col):
             out["standard"] = doc.slot_picture(STANDARD_TAG, headings(col, doc)["standard"], 0, exclude=used)
     return out
 

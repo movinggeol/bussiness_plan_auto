@@ -368,6 +368,11 @@ async function main() {
     await until("!document.getElementById('upDlg').open && document.getElementById('colUpper').value.split(',')[0].trim() === '시험 상위'"
       + " && document.querySelector('#colUpperChips .tag').firstChild.textContent === '시험 상위'", "목록의 명칭");
     if ((await evaluate("JSON.stringify(S.collection.upper)")) !== before) throw new Error("저장 전에 서버 구성이 바뀌었습니다");
+    // 상위 시스템은 한 행에 하나, 행마다 사진 칸(2026-11-30 사용자 요청). 아래쪽 단추 줄에 '설비 이미지'가 없고 '새 창으로 띄우기'가 있다
+    const rows = await evaluate(`(() => { const t = [...document.querySelectorAll('#colUpperChips .tag')], w = document.getElementById('colUpperChips').clientWidth;
+      return { tops: new Set(t.map((e) => e.offsetTop)).size === t.length, wide: t.every((e) => e.offsetWidth > w * 0.8), pic: t.every((e) => e.querySelector('.uth')),
+        foot: !document.getElementById('colPicBtn').closest('.qfoot, footer, .foot') && document.getElementById('hwBtn').textContent === '새 창으로 띄우기' }; })()`);
+    if (!rows.tops || !rows.wide || !rows.pic || !rows.foot) throw new Error("상위 시스템 행: " + JSON.stringify(rows));
     const n = await evaluate("document.querySelectorAll('#colUpperChips .tag').length");
     await evaluate("document.querySelectorAll('#colUpperChips .tag')[1].querySelector('button').click(); 0");
     if (await evaluate("document.getElementById('upDlg').open") || (await evaluate("document.querySelectorAll('#colUpperChips .tag').length")) !== n - 1)
@@ -376,6 +381,47 @@ async function main() {
       await evaluate("document.getElementById('upDlg').close(); document.getElementById('colClose').click(); 0");
     }
     await until("!document.getElementById('colDlg').open", "창 닫기");
+  });
+  // 2.8 표준연계 창(2026-11-30 사용자 요청): 왼쪽 '표준연계' 줄로 열고, 시스템(한 행에 하나, 표시 방식)과 설비를 고쳐 저장한다.
+  // 미리 보기는 휠로 확대·축소, 끌어 이동. '자동 구성으로'는 저장한 값을 지운다
+  await check("std_dialog", async () => {
+    await evaluate("document.querySelector('#hwList li[data-std]').click(); 0");
+    await until("document.getElementById('stdDlg').open && document.querySelectorAll('#stdChain li[data-i]').length >= 2 && document.getElementById('stdPrev').naturalWidth > 0", "표준연계 창");
+    try {
+      const st = await evaluate(`[stdDraft.chain.map((c) => c.name + ":" + c.style).join("|"), document.querySelectorAll('#stdChain li select').length, document.getElementById("stdState").textContent]`);
+      if (!st[0].includes("HUB:pic") || st[1] !== (await evaluate("stdDraft.chain.length")) || !st[2].includes("자동")) throw new Error("처음 값: " + JSON.stringify(st));
+      // 시스템 직접 추가(맨 위), 표시 방식 바꾸기, 설비 추가
+      await evaluate("document.getElementById('stdAddSys').click(); 0");
+      await until("!!document.querySelector('.hwPop input')", "시스템 추가 창");
+      await evaluate("{ const i = document.querySelector('.hwPop input'); i.value = 'NAVER CLOUD PLATFORM'; document.querySelector('.hwPop .row button').click(); } 0");
+      await until("stdDraft.chain[0].name === 'NAVER CLOUD PLATFORM' && document.querySelector('#stdChain li .nm').textContent === 'NAVER CLOUD PLATFORM'", "시스템 추가");
+      await evaluate("{ const s = document.querySelector('#stdChain li select'); s.value = 'pill_pic'; s.dispatchEvent(new Event('change')); } 0");
+      const n0 = await evaluate("stdDraft.targets.length");
+      await evaluate("document.getElementById('stdAddEq').click(); 0");
+      await until("document.querySelectorAll('.hwPop li').length > 0", "설비 추가 창");
+      await evaluate("document.querySelector('.hwPop li').click(); 0");
+      await until(`stdDraft.targets.length === ${n0} + 1 && document.querySelectorAll('#stdTargets li .nm').length === ${n0} + 1`, "설비 추가");
+      // 미리 보기 확대·이동
+      const w0 = await evaluate("(async () => { const s = stdSeq; await new Promise((ok) => { const t = setInterval(() => { if (!document.getElementById('stdPrev').complete) return; clearInterval(t); ok(); }, 50); }); return document.getElementById('stdPrev').offsetWidth; })()");
+      const pb = await center("#stdPrevBox");
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: pb[0], y: pb[1], deltaX: 0, deltaY: -600 });
+      await until(`document.getElementById('stdPrev').offsetWidth > ${w0}`, "휠 확대");
+      await evaluate("{ const b = document.getElementById('stdPrevBox'); b.scrollLeft = (b.scrollWidth - b.clientWidth) / 2; b.scrollTop = (b.scrollHeight - b.clientHeight) / 2; } 0");
+      const s0 = await evaluate("[document.getElementById('stdPrevBox').scrollLeft, document.getElementById('stdPrevBox').scrollTop]");
+      await dragMouse(pb, [pb[0] - 40, pb[1] - 30]);
+      const s1 = await evaluate("[document.getElementById('stdPrevBox').scrollLeft, document.getElementById('stdPrevBox').scrollTop]");
+      if (!(s1[0] > s0[0] + 20 || s1[1] > s0[1] + 15)) throw new Error("끌어 이동: " + JSON.stringify([s0, s1]));
+      // 저장하면 collection.json 의 std 에 적히고 왼쪽 줄 설명이 바뀐다
+      await evaluate("document.getElementById('stdSave').click(); 0");
+      await until("S.collection.std && S.collection.std.chain[0].name === 'NAVER CLOUD PLATFORM' && S.collection.std.chain[0].style !== 'pic' && /시스템 [0-9]+개/.test(document.querySelector('#hwList li[data-std] small').textContent)", "표준연계 저장");
+      if (!(await evaluate("document.getElementById('stdSave').disabled"))) throw new Error("저장 뒤 저장 단추");
+      // 자동 구성으로
+      await evaluate("window.confirm = () => true; document.getElementById('stdAuto').click(); 0");
+      await until("!S.collection.std && document.getElementById('stdState').textContent.includes('자동') && stdDraft.chain[0].name !== 'NAVER CLOUD PLATFORM'", "자동 구성으로");
+    } finally {
+      await evaluate("document.getElementById('upDlg').open && document.getElementById('upDlg').close(); if (typeof hwClosePop === 'function') hwClosePop(); stdSaved = ''; document.getElementById('stdDlg').close(); 0");
+    }
+    await until("!document.getElementById('stdDlg').open", "창 닫기");
   });
   // 확인 필요 항목을 누르면 고칠 곳으로 간다(2026-11-27 사용자 요청): 문구에서 대상을 읽고(배치 수, 단가 0원, 빠진 것 N열, 수집 구성, 도면),
   // 배치 수가 모자라면 그 설비를 놓을 준비를, 단가는 설비 정보 창을, 빠진 것은 수정 창의 그 그룹 입력 칸을 연다
@@ -1767,7 +1813,7 @@ async function main() {
     }
     // 위치 다듬기는 '수정' 창 미리 보기의 탭에서(처음 열면 이 탭이다): 작업판 그림이 창 안으로 옮겨 온다
     await evaluate("document.getElementById('colBtn').click(); 0");
-    await until("document.getElementById('colDlg').open && hwInDialog() && colTab === 'move' && document.getElementById('colMoveNote').hidden && !document.getElementById('colAutoAll').hidden", "창의 위치 다듬기", 15000);
+    await until("document.getElementById('colDlg').open && hwInDialog() && colTab === 'move' && !document.getElementById('colMoveNote') && !document.getElementById('colAutoAll').hidden", "창의 위치 다듬기", 15000);
     await shot("_hw");
     // 확대·축소는 설치 위치도와 같은 오른쪽 아래 단추를 쓰고, 배율은 작업판마다 따로 기억한다
     const w0 = await evaluate("document.getElementById('hwCanvas').offsetWidth");
@@ -1796,6 +1842,45 @@ async function main() {
     await until("!HW.boxes.find((b) => b.id === 'group:g1/collector').offset", "실행 취소");
     await ctrlKey("KeyY", "y", 89);
     await until("!!HW.boxes.find((b) => b.id === 'group:g1/collector').offset", "다시 실행");
+    // 옮긴 선 표기 띠를 두 번 누르면 '원래 위치로'(2026-11-30 사용자 요청: OPC-UA 띠를 자유롭게 옮기면 원래 자리를 헷갈린다)
+    {
+      const l0 = await center('#hwSvg rect[data-hw="link:upper"]');
+      await dragMouse(l0, [l0[0] - 80, l0[1] - 50]);
+      await until("(HW.boxes.find((b) => b.id === 'link:upper').offset || {}).dx < 0", "선 표기 옮기기");
+      const c1 = await center('#hwSvg rect[data-hw="link:upper"]');
+      for (let k = 1; k <= 2; k++) { await mouse("mousePressed", c1[0], c1[1], { clickCount: k }); await mouse("mouseReleased", c1[0], c1[1], { buttons: 0, clickCount: k }); }
+      await until("!!document.getElementById('hwMini') && document.getElementById('hwMini').textContent.includes('원래 위치로')", "원래 위치로 도구줄");
+      await evaluate("[...document.querySelectorAll('#hwMini button')].find((b) => b.textContent === '원래 위치로').click(); 0");
+      await until("!HW.boxes.find((b) => b.id === 'link:upper').offset && !!HW.boxes.find((b) => b.id === 'group:g1/collector').offset", "원래 위치로(그 상자만)");
+      // 누른 뒤 방향키로 1씩, Shift 와 함께 10씩 옮긴다(2026-11-30 사용자 요청). 멈추면 한 번에 저장한다
+      const c3 = await center('#hwSvg rect[data-hw="link:upper"]');
+      await sleep(500);                                   // 두 번 누르기로 세지 않게
+      await mouse("mousePressed", c3[0], c3[1]); await mouse("mouseReleased", c3[0], c3[1], { buttons: 0 });
+      await until("JSON.stringify(hwSel) === '[\"link:upper\"]'", "선 표기 고르기");
+      for (let k = 0; k < 3; k++) await key("ArrowRight", "ArrowRight", 39);
+      await key("ArrowDown", "ArrowDown", 40, SHIFT);
+      await until("JSON.stringify(HW.boxes.find((b) => b.id === 'link:upper').offset) === JSON.stringify({ dx: 3, dy: 10 })", "방향키로 옮기기 저장");
+    }
+    // 누른 채 멈추면 가까운 상자에 가로·세로를 맞춘다(2026-11-30 사용자 요청, 설치 위치도와 같다): 맞춘 뒤 상자 선이 다른 상자의 선과 같다
+    {
+      const c2 = await center('#hwSvg rect[data-hw="group:g1/collector"]');
+      await mouse("mouseMoved", c2[0], c2[1], { button: "none", buttons: 0 });
+      await mouse("mousePressed", c2[0], c2[1]);
+      for (let k = 1; k <= 4; k++) { await mouse("mouseMoved", c2[0] + 2 * k, c2[1] + k); await sleep(15); }
+      await sleep(800);
+      const sn = await evaluate(`(() => { const d = hwDrag; if (!d) return { none: 1 };
+        const b = HW.boxes.find((x) => x.id === "group:g1/collector"), xs = [b.x + d.dx, b.x + b.w / 2 + d.dx, b.x + b.w + d.dx], ys = [b.y + d.dy, b.y + b.h / 2 + d.dy, b.y + b.h + d.dy];
+        const os = HW.boxes.filter((o) => o.kind !== "slot" && !d.ids.includes(o.id) && !hwCarried(o.id, d.ids));
+        const hit = (vs, f) => os.some((o) => f(o).some((t) => vs.some((v) => Math.abs(v - t) < 0.01)));
+        const vb = document.getElementById("hwSvg").viewBox.baseVal, gl = [...document.querySelectorAll("#hwGuides line")];
+        return { snapped: d.snapped, route: document.querySelectorAll("#hwRoute polyline").length, guides: gl.length, raw: d.raw, dx: d.dx, dy: d.dy,
+          short: gl.every((l) => Math.abs(+l.getAttribute("x2") - +l.getAttribute("x1")) < vb.width * 0.9 && Math.abs(+l.getAttribute("y2") - +l.getAttribute("y1")) < vb.height * 0.9),
+          ok: hit(xs, (o) => [o.x, o.x + o.w / 2, o.x + o.w]) || hit(ys, (o) => [o.y, o.y + o.h / 2, o.y + o.h]) }; })()`);
+      await mouse("mouseReleased", c2[0] + 8, c2[1] + 4, { buttons: 0 });
+      // 맞춘 자리는 이어지는 선의 예상 경로로 보인다(2026-11-30 사용자 요청: 그림을 가로지르는 긴 안내선 대신). 선이 없으면 두 상자 사이의 짧은 선
+      if (!sn.snapped || !sn.ok || !(sn.route > 0 || sn.guides > 0) || !sn.short) throw new Error("멈춤 맞춤: " + JSON.stringify(sn));
+      await until("!document.getElementById('hwGuides') && !document.getElementById('hwRoute')", "안내선·예상 경로 지우기");
+    }
     await evaluate("document.getElementById('colAutoAll').click(); 0");
     await until("HW.boxes.every((b) => !b.offset)", "전체 자동 정렬");
     // 구성 탭으로 바꾸면 작업판 그림이 제자리로 돌아가고 미리 보기에 빈 자리가 보인다. 창을 닫으면 작업판은 다시 보기만
@@ -1888,6 +1973,8 @@ async function main() {
     await evaluate("document.getElementById('colBtn').click(); 0");
     await until("document.getElementById('colDlg').open && colTab === 'move'", "창(처음은 위치 다듬기 탭)");
     await evaluate("document.getElementById('colTabBuild').click(); 0");            // 구성 탭
+    // 그룹별 그림에서 시작한다(공정별 그림은 4-1 에서 따로 본다, 2026-11-30 두 그림 분리)
+    await evaluate("(() => { const s = document.getElementById('colColumns'); s.value = 'group'; s.dispatchEvent(new Event('change', { bubbles: true })); return 0; })()");
     await until("document.getElementById('colDlg').open && hwCtx && hwCtx.geo.boxes.some((b) => b.id.startsWith('slot:newcol')) && !!document.querySelector('#colPrevMark [data-slot^=\"slot:newcol\"]')", "미리 보기의 빈 자리", 20000);
     await shot("_hwbuild");
     // 미리 보기: 휠로 확대, 배경을 끌어 이동, 끈 뒤에는 누름으로 치지 않는다(2026-11-27 사용자 요청)
@@ -1902,6 +1989,7 @@ async function main() {
       const pb = await center("#colPrevBox");
       await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: pb[0], y: pb[1], deltaX: 0, deltaY: -1200 });
       await until("colZoom > 4", "미리 보기 휠 확대");
+      await evaluate("(() => { const b = document.getElementById('colPrevBox'); b.scrollLeft = (b.scrollWidth - b.clientWidth) / 2; b.scrollTop = (b.scrollHeight - b.clientHeight) / 2; return 0; })()");   // 끝에 닿아 있으면 더 움직이지 않는다
       const s0 = await evaluate("[document.getElementById('colPrevBox').scrollLeft, document.getElementById('colPrevBox').scrollTop]");
       await dragMouse(pb, [pb[0] - 60, pb[1] - 40]);
       const s1 = await evaluate("[document.getElementById('colPrevBox').scrollLeft, document.getElementById('colPrevBox').scrollTop]");
@@ -1941,6 +2029,19 @@ async function main() {
     await until("!!document.querySelector('#colDlg .hwPop textarea')", "데이터 항목 창");
     await evaluate("document.querySelector('.hwPop textarea').value = '가동 시간\\n생산 수량'; document.querySelector('.hwPop .foot .primary').click(); 0");
     await until(`colEdit.groups.find((g) => g.id === '${gid}').data.join() === '가동 시간,생산 수량'`, "데이터 항목 고치기");
+    // 3-2) 대상 설비 아래에 기기 붙이기(1:N)와 틀 아래로(2026-11-30 시연 회의 조치: 바깥 TCP-IP 기기를 그룹·설비에 맞춘다)
+    await until(`hwCtx && hwCtx.geo.boxes.some((b) => b.id === 'group:${gid}/target:0')`, "다시 그린 대상 설비(붙이기)", 20000);
+    await tapBox(`group:${gid}/target:0`);
+    await until("[...document.querySelectorAll('#hwMini button')].some((b) => b.textContent === '기기 붙이기')", "기기 붙이기 단추");
+    await mini("기기 붙이기");
+    await until("document.querySelectorAll('#colDlg .hwPop li').length > 0", "붙일 기기 고르기 창");
+    await evaluate("document.querySelector('#colDlg .hwPop li').click(); 0");
+    await until(`(() => { const g = colEdit.groups.find((x) => x.id === '${gid}'); return g.inputs.length === 1 && g.inputs[0].under === g.targets[0]; })()`, "기기 붙이기");
+    await until(`hwCtx && hwCtx.geo.boxes.some((b) => b.id === 'group:${gid}/input:0')`, "붙인 기기 상자", 20000);
+    await tapBox(`group:${gid}/input:0`);
+    await until("[...document.querySelectorAll('#hwMini button')].some((b) => b.textContent === '틀 아래로')", "틀 아래로 단추");
+    await mini("틀 아래로");
+    await until(`colEdit.groups.find((x) => x.id === '${gid}').inputs[0].place === 'below'`, "틀 아래로");
     // 4) 집계 선 표기를 눌러 고른다
     await until("!!document.querySelector('#colPrevMark rect.ph[data-hw=\"link:upper\"]')", "선 표기 손잡이", 20000);
     await tapBox("link:upper");
@@ -1948,18 +2049,27 @@ async function main() {
     await until("!!document.querySelector('.hwPop .opt[data-v=\"MQTT\"]')", "선 표기 고르기 창");
     await evaluate("document.querySelector('.hwPop .opt[data-v=\"MQTT\"]').click(); 0");
     await until("readColForm().upper_link === 'MQTT'", "선 표기 고치기");
-    // 4-1) 공정별 공간이면 공간 틀을 눌러 "공정:" 단추로 공정을 넣거나 뺀다(2026-11-26)
-    if (await evaluate("byProcess()")) {
-      await until(`hwCtx && hwCtx.geo.boxes.some((b) => b.id === 'group:${gid}/collector')`, "다시 그린 미리 보기", 20000);
-      const p0 = await evaluate(`(() => { const p = colEdit.groups.find((g) => g.id === '${gid}').process; return S.processes.includes(p) ? p : ""; })()`);
-      const fr = await evaluate(`hwCtx.geo.boxes.find((b) => b.kind === 'frame' && (b.process || '') === ${JSON.stringify(p0)}).id`);
-      await tapBox(fr);
-      await until(`[...document.querySelectorAll('#hwMini button')].some((b) => b.textContent === '공정: ' + (${JSON.stringify(p0)} || '없음'))`, "공간의 공정 단추");
-      await mini("공정: ");
-      await until("document.querySelectorAll('.hwPop li').length > 1", "공정 고르기 창");
-      const want = p0 ? "" : await evaluate("S.processes[0]");
-      await pick(want || "공정 없음");
-      await until(`colEdit.groups.find((g) => g.id === '${gid}').process === ${JSON.stringify(want)}`, "공간의 공정 바꾸기");
+    // 4-1) 그룹별·공정별은 서로 독립된 그림이다(2026-11-30 시연 회의 조치). 그림을 공정별로 바꾸면 고른 공정 공간만 보이고,
+    // "+ 공정" 자리로 고객사 공정 목록에서 공간을 더하며, 공간 틀의 "공간 빼기"로 뺀다. 사업계획서에 넣을 그림은 그대로다
+    {
+      const doc0 = await evaluate("readColForm().columns");
+      const fig = (v) => evaluate(`(() => { const s = document.getElementById('colColumns'); s.value = '${v}'; s.dispatchEvent(new Event('change', { bubbles: true })); return 0; })()`);
+      await fig("process");
+      await until("hwCtx && hwCtx.geo.boxes.some((b) => b.id === 'slot:space') && !document.querySelector('#colSecCols .spaceRow').hidden", "공정별 그림의 '+ 공정' 자리", 20000);
+      if (await evaluate("hwCtx.geo.boxes.some((b) => b.id.startsWith('pframe:기타'))")) throw new Error("공정 없음 공간이 있습니다");
+      const sp0 = await evaluate("colSpaces().length");
+      await tapSlot('[data-slot="slot:space"]');
+      await until("document.querySelectorAll('#colDlg .hwPop li').length > 0", "공간 고르기 창");
+      const p = await evaluate("document.querySelector('#colDlg .hwPop li span').textContent");
+      await pick(p);
+      await until(`colSpaces().length === ${sp0 + 1} && hwCtx && hwCtx.geo.boxes.some((b) => b.id === 'pframe:${p}')`, "공간 더하기", 20000);
+      if (await evaluate("readColForm().columns") !== doc0) throw new Error("고칠 그림을 바꿨는데 사업계획서에 넣을 그림이 바뀌었습니다");
+      await tapBox(`pframe:${p}`);
+      await until("[...document.querySelectorAll('#hwMini button')].some((b) => b.textContent === '공간 빼기')", "공간 빼기 단추");
+      await mini("공간 빼기");
+      await until(`colSpaces().length === ${sp0} && hwCtx && !hwCtx.geo.boxes.some((b) => b.id === 'pframe:${p}')`, "공간 빼기", 20000);
+      await fig("group");
+      await until(`hwCtx && !hwCtx.geo.boxes.some((b) => b.id === 'slot:space') && hwCtx.geo.boxes.some((b) => b.id === 'group:${gid}/collector')`, "그룹별 그림으로", 20000);
     }
     // 5) 대상 설비를 눌러 빼기
     await until(`hwCtx && hwCtx.geo.boxes.some((b) => b.id === 'group:${gid}/target:0')`, "다시 그린 대상 설비", 20000);
@@ -1979,10 +2089,12 @@ async function main() {
     await until(`colEdit.groups.length === ${n0 + 1}`, "집계 장치 다시 넣기", 20000);
     const gid2 = await evaluate(`colEdit.groups[${n0}].id`);
     await evaluate("document.getElementById('colSave').click(); 0");
-    await until(`!document.getElementById('colDlg').open && S.collection.groups.length === ${n0 + 1} && HW && HW.boxes.some((b) => b.id === 'group:${gid2}/collector')`, "저장 반영", 20000);
+    // 작업판은 사업계획서에 넣는 그림을 그린다(공정별 그림이면 공정 없는 새 그룹은 나오지 않는다, 2026-11-30)
+    await until(`!document.getElementById('colDlg').open && S.collection.groups.length === ${n0 + 1} && HW && (HW.mode === 'process' ? HW.hidden.includes('${gid2}') : HW.boxes.some((b) => b.id === 'group:${gid2}/collector'))`, "저장 반영", 20000);
     await evaluate("document.getElementById('colBtn').click(); 0");
     await until("document.getElementById('colDlg').open && colTab === 'move'", "다시 연 창");
     await evaluate("document.getElementById('colTabBuild').click(); 0");
+    await evaluate("(() => { const s = document.getElementById('colColumns'); s.value = 'group'; s.dispatchEvent(new Event('change', { bubbles: true })); return 0; })()");   // 공정 없는 새 그룹은 그룹별 그림에
     await until(`hwCtx && !!document.querySelector('#colPrevMark rect.ph[data-hw="group:${gid2}/collector"]')`, "다시 연 창의 구성 탭", 20000);
     await tapBox(`group:${gid2}/collector`);
     await mini("열 삭제");
@@ -1991,6 +2103,44 @@ async function main() {
     await until(`!document.getElementById('colDlg').open && S.collection.groups.length === ${n0}`, "원래대로 저장", 20000);
     await evaluate(`document.querySelector('#drList li').click(); 0`);           // 다음 점검은 설치 위치도에서 시작한다
     await until("board === 'layout' && !document.getElementById('stage').hidden && document.getElementById('hwStage').hidden", "설치 위치도로 돌아가기");
+  });
+  // 연결 기기를 그룹·공정 아래에 붙인다(2026-11-30 사용자 요청). 왼쪽 목록은 한 행에 하나(사진, 명칭, 붙일 곳, 빼기)이고,
+  // 행을 누르면 붙일 곳을 고른다. 저장하면 collection.json 의 office_at 에 남고, '붙이지 않음'으로 떼면 지운다
+  await check("office_attach", async () => {
+    await evaluate("openCollection(); 0");
+    try {
+      await until("document.getElementById('colDlg').open && !!document.querySelector('#colOfficeChips select')", "수정 창");
+      if (!(await evaluate("document.querySelectorAll('#colOfficeChips .tag').length"))) {   // 연결 기기가 없으면 기준정보 설비 하나를 더한다
+        await evaluate(`(() => { const s = document.querySelector("#colOfficeChips select"), o = [...s.options].find((x) => x.value.startsWith("eq:"));
+          s.value = o.value; s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+        await until("document.querySelectorAll('#colOfficeChips .tag').length > 0", "연결 기기 더하기");
+      }
+      if (!(await evaluate("colEdit.groups.some((g) => !g.manual)"))) throw new Error("수집 그룹이 없습니다(앞 점검이 만든 그룹을 씁니다)");
+      const rows = await evaluate(`(() => { const t = [...document.querySelectorAll('#colOfficeChips .tag')], w = document.getElementById('colOfficeChips');
+        return { one: new Set(t.map((e) => e.offsetTop)).size === t.length, fit: w.scrollWidth <= w.clientWidth + 1, where: t.every((e) => e.querySelector('.where')) }; })()`);
+      if (!rows.one || !rows.fit || !rows.where) throw new Error("연결 기기 행: " + JSON.stringify(rows));
+      const ref = await evaluate("readColForm().office[0]"), gid = await evaluate("colEdit.groups.find((g) => !g.manual).id");
+      const c = await evaluate(`(() => { const r = document.querySelector('#colOfficeChips .tag').getBoundingClientRect(); return [r.x + 60, r.y + r.height / 2]; })()`);
+      await mouse("mousePressed", c[0], c[1]); await mouse("mouseReleased", c[0], c[1], { buttons: 0 });
+      await until("document.querySelectorAll('.hwPop li').length > 1", "붙일 곳 고르기");
+      await evaluate("[...document.querySelectorAll('.hwPop li')].find((l) => l.textContent.includes('그룹 1') && l.textContent.includes('그 그룹의 틀에')).click(); 0");
+      await until(`(colEdit.office_at || {})[${JSON.stringify(ref)}] && colEdit.office_at[${JSON.stringify(ref)}].host === ${JSON.stringify(gid)}
+        && document.querySelector('#colOfficeChips .tag .where').textContent.includes('그룹 1')`, "붙인 곳 표시");
+      await evaluate("document.getElementById('colSave').click(); 0");
+      await until(`!document.getElementById('colDlg').open && (S.collection.office_at || {})[${JSON.stringify(ref)}]`, "저장");
+      // 다시 열어 떼기(뒤 점검이 오른쪽 열의 연결 기기를 그대로 쓰게 되돌린다)
+      await evaluate("openCollection(); 0");
+      await until("document.getElementById('colDlg').open && document.querySelectorAll('#colOfficeChips .tag').length > 0", "다시 연 수정 창");
+      const c2 = await evaluate(`(() => { const r = document.querySelector('#colOfficeChips .tag').getBoundingClientRect(); return [r.x + 60, r.y + r.height / 2]; })()`);
+      await mouse("mousePressed", c2[0], c2[1]); await mouse("mouseReleased", c2[0], c2[1], { buttons: 0 });
+      await until("document.querySelectorAll('.hwPop li').length > 1", "붙일 곳 고르기 2");
+      await evaluate("[...document.querySelectorAll('.hwPop li')].find((l) => l.textContent.includes('붙이지 않음')).click(); 0");
+      await until("!colEdit.office_at", "떼기");
+      await evaluate("document.getElementById('colSave').click(); 0");
+      await until("!document.getElementById('colDlg').open && !S.collection.office_at", "뗀 것 저장");
+    } finally {
+      await evaluate("if (typeof hwClosePop === 'function') hwClosePop(); if (document.getElementById('colDlg').open) document.getElementById('colClose').click(); 0");
+    }
   });
   await check("collect_tab_drag_undo_render", async () => {
     await evaluate(`S.layout.items = [{ eq: "data_collector", kind: "new", x: 584, y: 300 }, { eq: "texture_analyzer", kind: "new", x: 650, y: 300 }];
@@ -2202,6 +2352,8 @@ async function main() {
     await until(`S.layout.items[1].area === '@${zid}' && !unsaved`, "원에 넣기", 20000);
     // 크기: 오른쪽 점을 끈다
     await until("!!document.querySelector('#hwSvg rect.rs.e')", "크기 점", 20000);
+    // 크기 점은 상하좌우 네 개뿐이다(2026-11-30 사용자 요청: 대각선 점까지 다섯 개가 보였다)
+    if (await evaluate("[...document.querySelectorAll('#hwSvg rect.rs')].map((r) => r.dataset.rs).sort().join()") !== "e,n,s,w") throw new Error("원 크기 점");
     const w0 = await evaluate(`HW.boxes.find((b) => b.id === 'area:@${zid}').w`);
     const e = await center("#hwSvg rect.rs.e");
     await dragMouse(e, [e[0] + 30, e[1]]);

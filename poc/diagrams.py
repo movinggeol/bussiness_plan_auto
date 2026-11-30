@@ -111,20 +111,30 @@ def _wrap(d, text: str, font, width: float) -> list[str]:
 
 
 # ---------- 2.1 HW 구성도 ----------
+def qty_text(n_new: int, n_existing: int) -> str:
+    """그림 속 설비 수량 표기(2026-11-30 팀장님 시연 회의 조치, 사용자 결정: 앞의 x 없이). 신규는 숫자 그대로, 기존은 괄호로 옆에 붙인다.
+    신규 4·기존 2 → "4(2)", 기존만 2 → "(2)", 신규만 4 → "4". 모두 합쳐 1대 이하이면 붙이지 않는다(이전 " x2" 와 같은 조건).
+    HW 구성도·PPT 내보내기가 같은 표기를 쓴다."""
+    if n_new + n_existing <= 1:
+        return ""
+    return (str(n_new) if n_new else "") + (f"({n_existing})" if n_existing else "")
+
+
 def _qty_suffix(e) -> str:
-    n = e.new_total + e.existing_total if e is not None else 0
-    return f" x{n}" if n > 1 else ""
+    """설비 이름 뒤의 수량(" 4(2)"). 기준정보의 신규·기존 합계로 적는다."""
+    t = qty_text(e.new_total, e.existing_total) if e is not None else ""
+    return " " + t if t else ""
 
 
 def render_hw(prj: Project, col: dict, color: str | None = None, width: int = 2400, stretch: float = 1.0,
-              offsets: dict | None = None) -> Image.Image:
+              offsets: dict | None = None, layout_w: float | None = None) -> Image.Image:
     """2.1 HW 구성도를 그린다(흰 바탕 RGB, 라인 묶음 양식, hw_diagram.py). 높이는 내용에 맞춘다.
 
     stretch: 세로 간격의 배율(1 이상). 문서의 세로로 긴 그림 틀을 채울 때 쓴다(render_hw_fit).
     offsets: 상자 위치 조정(hw_layout.json). 없으면 업체 폴더의 파일을 쓴다.
     """
     from hw_diagram import render
-    return render(prj, col, color, width, stretch, offsets)
+    return render(prj, col, color, width, stretch, offsets, layout_w=layout_w)
 
 
 STRETCH_MAX = 3.0
@@ -132,28 +142,69 @@ NATURAL_W = 2400              # HW 구성도·표준연계가 쓰는 좌표 단�
 NARROW_BOOST = 1.3            # 본문보다 좁게 그린 그림(표준연계 한 열)을 문서에서 키우는 배율(양식 예시 56mm, 그대로면 62mm)
 
 
-def render_hw_fit(prj: Project, col: dict, ratio: float | None, color: str | None = None) -> Image.Image:
-    """그림 틀의 세로/가로 비율(ratio)에 가깝게 HW 구성도를 그린다.
+def trim_white(im: Image.Image, pad: int = 24) -> Image.Image:
+    """그림 둘레의 흰 여백을 잘라 낸다(내용 둘레에 pad 만큼 남긴다). 내용이 없으면 그대로."""
+    from PIL import ImageChops
+    rgb = im.convert("RGB")
+    box = ImageChops.difference(rgb, Image.new("RGB", rgb.size, "white")).getbbox()
+    if not box:
+        return rgb
+    x0, y0, x1, y1 = box
+    return rgb.crop((max(0, x0 - pad), max(0, y0 - pad), min(rgb.width, x1 + pad), min(rgb.height, y1 + pad)))
 
-    틀이 내용보다 세로로 길면 세로 간격과 대상 설비 상자를 늘려(stretch, 최대 STRETCH_MAX 배) 위아래 빈 공간을 줄인다.
-    높이는 stretch 에 거의 비례해 늘므로, 1배와 2배로 그려 본 높이 차이로 필요한 배율을 정한다.
-    HW 구성도 작업판에서 상자를 옮겼으면(hw_layout.json) 늘리지 않고 작업판과 같은 그림을 그린다. 옮긴 거리는 늘리지 않은
-    배치에서 잰 값이라, 늘린 배치에 더하면 작업판과 모양이 달라진다(2026-11-25 풀잎라인: TCP-IP 선이 아래 줄 청소기 틀을
-    가로질렀다. 사용자가 작업한 HW 구성도가 반영되지 않은 것처럼 보였다). 남는 틀은 흰색으로 채운다(layout.fit_into).
+
+def fit_scale(size: tuple[int, int], ratio: float) -> float:
+    """그림(size)을 너비 1·높이 ratio 의 문서 칸에 넣을 때의 배율(클수록 글자가 크게 보인다)."""
+    return min(1 / size[0], ratio / size[1])
+
+
+FIT_ROWS = range(1, 7)        # 문서 칸 비율에 맞출 때 그려 보는 한 줄 칸 수
+
+
+def render_hw_fit(prj: Project, col: dict, ratio: float | None, color: str | None = None) -> Image.Image:
+    """문서의 그림 칸(세로/가로 비율 ratio)에 맞춰 HW 구성도를 그린다(사업계획서에 넣는 그림, columns).
+
+    2026-11-30 시연 회의 조치(그림이 가로로 길어지면 문서 칸에서 줄어 글자가 안 보인다): 문서 칸의 비율을 기준으로 배치와 크기를 잡는다.
+    - 그 그림의 한 줄 칸 수를 정하지 않았고 위치 조정도 없으면, 칸 수를 1~6 으로 그려 보고 문서 칸 안에서 가장 크게 보이는 배치를 고른다.
+    - 그림 둘레의 흰 여백(그림 너비 2400 기준으로 남는 양옆 등)은 잘라 낸다(trim_white). 내용이 칸에 꽉 차게 넣어진다.
+    - 칸이 내용보다 세로로 길면 세로 간격과 대상 설비 상자를 늘려(stretch, 최대 STRETCH_MAX 배) 위아래 빈 공간을 줄인다.
+      높이는 stretch 에 거의 비례해 늘므로, 1배와 2배로 그려 본 높이 차이로 필요한 배율을 정한다.
+    HW 구성도에서 상자를 옮겼으면(hw_layout.json) 칸 수를 바꾸거나 늘리지 않고 작업판과 같은 배치를 그린다(여백만 자른다). 옮긴 거리는
+    작업판 배치에서 잰 값이라, 다른 배치에 더하면 모양이 달라진다(2026-11-25 풀잎라인: TCP-IP 선이 아래 줄 청소기 틀을 가로질렀다).
+    남는 칸은 흰색으로 채운다(layout.fit_into).
     """
-    from hw_diagram import load_offsets
-    base = render_hw(prj, col, color)
-    if not ratio or base.height / base.width >= ratio or load_offsets(prj.base_dir, col.get("columns") or "group"):
+    from hw_diagram import figure_mode, load_offsets
+    mode = figure_mode(col)
+    moved = bool(load_offsets(prj.base_dir, mode))
+    key = "process_per_row" if mode == "process" else "per_row"
+    lw = None
+    base0 = trim_white(render_hw(prj, col, color))
+    if ratio and abs(base0.height / base0.width - ratio) <= ratio * 0.01:
+        # 지금 배치가 이미 칸 비율과 같다(이 도구가 그려 넣은 그림의 칸). 다시 고르면 같은 내용도 다른 그림이 되어 "다시 그린 그림"으로
+        # 기록된다(2026-11-30: 양식 초안 뒤 첫 반영에서 칸 수를 다시 골랐다)
+        return base0
+    if ratio and not moved and not col.get(key):
+        # 칸 수마다 그 칸 수에 맞는 너비로 그린다(열 너비 640, 연결 기기 열 포함). 너비 2400 에 적은 칸을 그리면 양옆이 비어 글자가 작아진다
+        office = bool(col.get("office"))
+        tries = []
+        for k in FIT_ROWS:
+            w_k = max(1400.0, min(2400.0, 2 * 50 + k * 640 + (k - 1) * 24 + (260 + 130 if office else 0)))
+            c = dict(col, **{key: k})
+            tries.append((c, w_k, trim_white(render_hw(prj, c, color, layout_w=w_k))))
+        col, lw, base = max(tries, key=lambda t: fit_scale(t[2].size, ratio))
+    else:
+        base = base0
+    if not ratio or base.height / base.width >= ratio or moved:
         return base
     if ratio * base.width - base.height < 3:
         # 틀이 한두 화소만 더 길다: 양식 초안에서 그린 그림을 쪽 크기로 줄이며 생긴 반올림이다. 늘려 그리면 내용이 같은 그림도
         # 화소가 달라져, 초안 뒤 처음 하는 반영에서 "다시 그린 그림"으로 기록됐다(2026-11-25)
         return base
-    grow = render_hw(prj, col, color, stretch=2.0).height - base.height
+    grow = trim_white(render_hw(prj, col, color, stretch=2.0, layout_w=lw)).height - base.height
     if grow <= 0:
         return base
     stretch = min(STRETCH_MAX, 1 + (ratio * base.width - base.height) / grow)
-    return render_hw(prj, col, color, stretch=stretch)
+    return trim_white(render_hw(prj, col, color, stretch=stretch, layout_w=lw))
 
 
 # ---------- 문서의 그림 교체 ----------
