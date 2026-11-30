@@ -100,6 +100,10 @@ python bpa.py form-setup "../samples/templates/forms/2027/2027년 자율형공�
 # 프로젝트 폴더 밖(NAS 등)의 설비 그림을 프로젝트 폴더의 images/ 로 모은다(마스터에는 상대 경로로 적는다)
 python bpa.py images ../samples/pulip
 
+# 범례 생성기 사진 폴더와 아이콘 모음의 명칭·그림을 NAS 아이콘 폴더(0. 공용 자료\아이콘)에 "명칭.png", "명칭 (2).png"로 옮겨 담는다
+# (기본은 미리 보기, 같은 그림은 건너뜀). 사진 고르기는 이 폴더가 있으면 이 폴더를 쓴다
+python bpa.py icons --apply
+
 # 결과물(수정본·PDF·대비표 등)을 NAS 의 <사업명>\<업체명>\<분류> 에, 공용 자료(양식·아이콘)는 <뿌리>\0. 공용 자료 에 넣는다(docs/nas_store.md).
 # 기본은 미리 보기, --apply 면 복사, --pc 면 이 PC 의 내려받을 폴더\<업체명> 에 모은다. 새 파일만 만들고 기존 파일은 덮어쓰지 않는다.
 # 화면에서는 반영 창 "저장할 결과물"과 경로(NAS 기본 경로, 내려받을 폴더)를 정하고, 결과 칸에서 파일을 골라 "NAS 에 저장"·"이 PC 에 내려받기"를 누른다
@@ -235,7 +239,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `doc_import.py` | 사업계획서 값 가져오기: 반영 표시(책갈피)와 기준 값, 문서의 2.2·4.3 값 읽기, 세 값 비교, 기준정보로 가져오기(`bpa.py import`, [docs/doc_import.md](docs/doc_import.md)) |
 | `exchange.py` | 텍스트·AI 모듈과 주고받는 파일: 설비 목록 내보내기(`bpa.py export`), 공정 목록 받기(`bpa.py processes`), 공정 교차 점검([docs/exchange.md](docs/exchange.md)) |
 | `change_table.py` | 수정전후 대비표 초안(수정 전후 쪽 그림 포함) |
-| `library.py` | 기획팀 라이브러리(NAS, 읽기만)에서 설비 사진 고르기: 범례 생성기 사진 폴더와 아이콘 모음(`아이콘모음.pptx`), 양식 초안의 그림 자동 채우기(`fill_pictures`). 위치는 환경변수 `BPA_LIBRARY_DIR`, `BPA_ICON_DECK`로 바꾼다 |
+| `library.py` | 설비 사진 고르기: NAS 아이콘 폴더(`0. 공용 자료\아이콘`, "명칭.png"·"명칭 (2).png", 있으면 이것만)나 범례 생성기 사진 폴더와 아이콘 모음(`아이콘모음.pptx`). 같은·비슷한 이름 순서와 찾기, 아이콘 추가(`add_icon`, 새 파일만), 옛 원천 옮겨 담기(`export_icons`), 양식 초안의 그림 자동 채우기(`fill_pictures`, 이름이 같은 그림 중 무작위), 설비 추가 창의 자주 쓰는 설비 목록(`equipment_presets`). 위치는 환경변수 `BPA_ICON_DIR`, `BPA_LIBRARY_DIR`, `BPA_ICON_DECK`로 바꾼다([docs/layout_tool.md](docs/layout_tool.md) 4.8) |
 | `legend.py` | 범례 번호 순서·범례 포함·모양, 범례 그림, 문서 범례 분석 |
 | `sync_plan.py` | 사업계획서 반영 계획(반영 항목, 그림 자리, 확인한 그림 기록과 반영 때 쓴 설비 값 `sync_state.json`) |
 | `plan_review.py`, `review_prompt.md` | 설비 부분 찾기: Claude 호출(Claude Code CLI 또는 API)과 지침, 위치 찾기·캡처, 고친 결과 미리 보기, 새 버전 등록 |

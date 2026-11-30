@@ -131,7 +131,7 @@ class PlanTest(Base):
     def test_real_common_roots(self):
         """실제 공용 자료 위치(도구 아이콘, 대비표 양식)를 찾는다."""
         names = [rel for _, rel in nas_store.common_files()]
-        self.assertIn("아이콘/hub.png", names)
+        self.assertIn("도구 아이콘/hub.png", names)
         if (nas_store.HERE.parent / "samples" / "templates").is_dir():
             self.assertIn("양식/change_table_template.hwpx", names)
 

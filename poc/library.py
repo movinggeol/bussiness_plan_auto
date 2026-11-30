@@ -1,6 +1,10 @@
 """기획팀 라이브러리에서 설비 사진 고르기(milestones M7, roadmap 5.9 방안 C).
 
-원천은 둘이고 둘 다 읽기만 한다.
+0. 아이콘 폴더(2026-11-30 사용자 결정, 있으면 이것만 쓴다): NAS 기본 경로의 "0. 공용 자료\\아이콘"(nas_store.root_dir 기준).
+   파일 이름이 명칭이다. "데이터 수집장치.png", "데이터 수집장치 (2).png" 는 같은 설비의 다른 그림이다(한 폴더에 같은 이름을 둘 수 없으므로).
+   아래 두 원천의 명칭과 그림을 export_icons 로 옮겨 담고(bpa.py icons), 사용자는 화면에서 명칭과 그림을 넣어 더한다(add_icon, 새 파일만).
+   위치: 환경변수 BPA_ICON_DIR(빈 값이면 쓰지 않는다). 사진 폴더를 따로 정했으면(BPA_LIBRARY_DIR, 인자) 기본 위치는 쓰지 않는다.
+아이콘 폴더가 없거나 비어 있으면 아래 두 원천을 쓴다. 둘 다 읽기만 한다.
 1. 사진 폴더(기본: NAS 의 범례 생성기 images 폴더): 설비 이름별 폴더에 사진이 여러 장 있고(예: "데이터 수집장치/1.png"),
    폴더 밖에도 낱장 사진이 있다("PLC.png", "모바일1.png").
 2. 아이콘 모음(기본: 사진 폴더에서 두 단계 위의 "아이콘모음.pptx", Figma "아이콘_모음" 섹션의 원본, 2026-11-24): 제목이 "아이콘"인
@@ -9,16 +13,19 @@
 양식 초안을 만들 때는 그림이 없는 설비에 이름이 같은 첫 그림을 자동으로 넣는다(fill_pictures).
 
 - 위치: 환경변수 BPA_LIBRARY_DIR(없으면 LIBRARY_DIR), BPA_ICON_DECK(없으면 사진 폴더 기준 위치. 빈 값이면 쓰지 않는다).
-- 순서: 설비 이름과 같은 이름(띄어쓰기 무시) -> 이름이 서로 포함되는 것 -> 나머지. 낱장 이름 끝의 번호("(1)", "1")와
+- 순서: 설비 이름과 같은 이름(띄어쓰기 무시) -> 이름이 서로 포함되는 것 -> 나머지(이름이 비슷한 순서). 낱장 이름 끝의 번호("(1)", "1")와
   이름표의 괄호 설명("(데모센터)")은 떼고 견준다. 이름표가 여러 줄이면("클라우드 서버 / CLOUD SERVER") 어느 줄과 같아도 같은 이름이다.
 설계: docs/layout_tool.md 4.8.
 """
 from __future__ import annotations
 
+import difflib
+import hashlib
 import io
 import os
 import re
 import zipfile
+import zlib
 from pathlib import Path
 
 from hwpx_doc import norm
@@ -30,6 +37,10 @@ ICON_TITLE = "아이콘"                       # 이 제목이 있는 쪽만 설
 IMAGE_EXT = (".png", ".jpg", ".jpeg")
 TAIL_NUM_RE = re.compile(r"\s*(\(\d+\)|\d+)$")
 PAREN_RE = re.compile(r"\s*\([^)]*\)\s*$")
+ICON_DIR_NAME = "아이콘"                     # NAS 기본 경로의 "0. 공용 자료" 아래
+ICON_DIR_PREFIX = "아이콘"                   # 아이콘 폴더 그림의 경로 머리("아이콘/<파일 이름>")
+COPY_TAIL_RE = re.compile(r"\s*\((\d+)\)$")   # "명칭 (2)": 같은 설비의 다른 그림
+CLOSE_RATIO = 0.4                            # 찾기: 이름이 이만큼 비슷하면 보인다(서로 포함되면 늘 보인다)
 _NS = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main",
        "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
@@ -55,6 +66,41 @@ def icon_deck(root: Path | None = None) -> Path | None:
         return p if p is not None and p.is_file() else None
     except OSError:
         return None
+
+
+def icon_dir(root_given: bool = False) -> Path | None:
+    """아이콘 폴더. BPA_ICON_DIR 가 있으면 그 값(빈 값이면 없음). 사진 폴더를 따로 정했으면(root_given 또는 BPA_LIBRARY_DIR) 없음.
+    그 밖에는 NAS 기본 경로(nas_store.root_dir, 화면에서 바꾼다)의 "0. 공용 자료\\아이콘". 폴더가 아니면 None."""
+    env = os.environ.get("BPA_ICON_DIR")
+    if env is not None:
+        p = Path(env) if env else None
+    elif root_given or os.environ.get("BPA_LIBRARY_DIR"):
+        p = None
+    else:
+        import nas_store
+        p = nas_store.root_dir() / nas_store.COMMON_DIR / ICON_DIR_NAME
+    try:
+        return p if p is not None and p.is_dir() else None
+    except OSError:
+        return None
+
+
+def icon_label(stem: str) -> str:
+    """아이콘 폴더 파일 이름의 명칭: 끝의 " (2)" 를 뗀다."""
+    return COPY_TAIL_RE.sub("", stem).strip()
+
+
+def _icon_files(folder: Path) -> list[Path]:
+    try:
+        return sorted((p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in IMAGE_EXT and not p.name.startswith("~$")),
+                      key=lambda p: (icon_label(p.stem).casefold(), _copy_no(p.stem), p.name))
+    except OSError:
+        return []
+
+
+def _copy_no(stem: str) -> int:
+    m = COPY_TAIL_RE.search(stem)
+    return int(m.group(1)) if m else 1
 
 
 def _label(rel: Path) -> str:
@@ -183,14 +229,26 @@ def _deck_picture(deck: Path, icon: dict) -> bytes:
 
 
 # ---------- 목록과 읽기 ----------
-def list_library(name: str, root: Path | None = None) -> list[dict]:
-    """라이브러리 사진 목록 [{"path": 라이브러리 기준 경로(/ 구분), "label": 견준 이름, "match": "exact"|"partial"|""}].
-    사진 폴더 다음에 아이콘 모음을 둔다. 둘 다 쓸 수 없으면 LibraryError."""
+def _similar(key: str, names: list[str]) -> float:
+    """이름이 비슷한 정도(0~1, 띄어쓰기·대소문자 무시). 여러 이름이면 가장 비슷한 것."""
+    keys = [norm(n).casefold() for n in names if norm(n)]
+    return max((difflib.SequenceMatcher(None, key, k).ratio() for k in keys), default=0.0) if key else 0.0
+
+
+def _source_items(root: Path | None) -> list[dict]:
+    """원천의 그림 [{"path", "label", "names"}]. 아이콘 폴더가 있고 그림이 있으면 그것만, 없으면 사진 폴더와 아이콘 모음.
+    쓸 수 있는 원천이 없으면 LibraryError."""
+    folder = icon_dir(root_given=root is not None)
+    if folder is not None:
+        files = _icon_files(folder)
+        if files:
+            # 견줄 이름: 명칭과, 끝의 괄호 설명을 뗀 명칭("온도모니터링(위젯)" -> "온도모니터링", 아이콘 모음 이름표와 같은 규칙)
+            return [{"path": f"{ICON_DIR_PREFIX}/{p.name}", "label": icon_label(p.stem),
+                     "names": [icon_label(p.stem), PAREN_RE.sub("", icon_label(p.stem)) or icon_label(p.stem)]} for p in files]
     root = Path(root or library_root())
     deck = icon_deck(root)
     if not root.is_dir() and deck is None:
         raise LibraryError(f"라이브러리에 연결할 수 없습니다({root}). NAS 연결을 확인하십시오.")
-    key = norm(name).casefold()
     out = []
     if root.is_dir():
         for p in sorted(root.rglob("*")):
@@ -198,16 +256,46 @@ def list_library(name: str, root: Path | None = None) -> list[dict]:
                 continue
             rel = p.relative_to(root)
             label = _label(rel)
-            out.append({"path": rel.as_posix(), "label": label, "match": _match(key, [label])})
+            out.append({"path": rel.as_posix(), "label": label, "names": [label]})
     if deck is not None:
-        out += [{"path": ic["path"], "label": ic["label"], "match": _match(key, ic["names"])} for ic in deck_icons(deck)]
+        out += [{"path": ic["path"], "label": ic["label"], "names": ic["names"]} for ic in deck_icons(deck)]
+    return out
+
+
+def list_library(name: str, root: Path | None = None, close_only: bool = False) -> list[dict]:
+    """라이브러리 사진 목록 [{"path": 라이브러리 기준 경로(/ 구분), "label": 견준 이름, "match": "exact"|"partial"|"", "score"}].
+    순서: 같은 이름 -> 서로 포함되는 이름 -> 나머지. 같은 순위 안에서는 이름이 비슷한 순서(같으면 원천·경로 순서).
+    close_only(찾기): 같거나 포함되거나 비슷한 정도가 CLOSE_RATIO 이상인 것만. 쓸 수 있는 원천이 없으면 LibraryError."""
+    key = norm(name).casefold()
+    out = []
+    for it in _source_items(root):
+        m, s = _match(key, it["names"]), _similar(key, it["names"])
+        if close_only and key and not m and s < CLOSE_RATIO:
+            continue
+        out.append({"path": it["path"], "label": it["label"], "match": m, "score": round(s, 3)})
     rank = {"exact": 0, "partial": 1, "": 2}
-    return sorted(out, key=lambda x: rank[x["match"]])          # 같은 순위 안에서는 원천·경로 순서를 지킨다
+    return sorted(out, key=lambda x: (rank[x["match"]], -x["score"]))    # sorted 는 안정 정렬: 같으면 원천 순서
+
+
+def pick_same(name: str, seed: str, root: Path | None = None) -> str | None:
+    """이름이 같은 그림 중 하나의 경로. 무작위로 고르되 seed(고객사 폴더 이름)와 이름이 같으면 늘 같은 그림이다
+    (2026-11-30 사용자: "명칭과 일치하면 일치하는 이미지 중에서 무작위로", equipment_presets 와 같은 방식). 없으면 None."""
+    hits = [it["path"] for it in list_library(name, root) if it["match"] == "exact"]
+    if not hits:
+        return None
+    return hits[zlib.crc32((seed + "|" + norm(name).casefold()).encode("utf-8")) % len(hits)]
 
 
 def read_library(rel: str, root: Path | None = None) -> bytes:
     """라이브러리 사진 파일 내용. 라이브러리 밖을 가리키거나 그림 파일이 아니면 LibraryError."""
     base = Path(root or library_root())
+    if rel.startswith(ICON_DIR_PREFIX + "/"):
+        folder = icon_dir(root_given=root is not None)
+        name = rel[len(ICON_DIR_PREFIX) + 1:]
+        p = folder / name if folder is not None and "/" not in name and "\\" not in name else None
+        if p is None or p.suffix.lower() not in IMAGE_EXT or not p.is_file():
+            raise LibraryError(f"라이브러리 사진이 아닙니다: {rel}")
+        return p.read_bytes()
     if rel.startswith(ICON_PREFIX + "/"):
         deck = icon_deck(base)
         icon = next((ic for ic in deck_icons(deck) if ic["path"] == rel), None) if deck is not None else None
@@ -223,7 +311,8 @@ def read_library(rel: str, root: Path | None = None) -> bytes:
 
 # ---------- 그림 자동 채우기(양식 초안) ----------
 def fill_pictures(pdir, root: Path | None = None) -> tuple[list[tuple[str, str]], list[str]]:
-    """그림이 없는 설비에 라이브러리에서 이름이 같은(띄어쓰기 무시) 첫 그림을 넣는다(2026-11-24, 양식 초안을 만들 때 쓴다).
+    """그림이 없는 설비에 라이브러리에서 이름이 같은(띄어쓰기 무시) 그림을 넣는다(2026-11-24, 양식 초안을 만들 때 쓴다).
+    이름이 같은 그림이 여럿이면 그중 무작위 하나다(고객사마다 고정, pick_same, 2026-11-30).
 
     기준정보의 설비: 그림을 고객사 폴더의 images/<식별자>.<확장자> 로 복사하고 기준정보에 적는다(라이브러리에서 고르기와 같은 결과).
     수집 구성의 자유 글자 장치(PLC, 기준정보에 없는 대상 설비·사무실 기기·상위 시스템): collection.json 의 pictures 에 적는다.
@@ -248,9 +337,9 @@ def fill_pictures(pdir, root: Path | None = None) -> tuple[list[tuple[str, str]]
     if not todo and not free:
         return [], []
 
-    def first_same(name: str):
-        hit = next((it for it in list_library(name, root) if it["match"] == "exact"), None)
-        return None if hit is None else (hit["path"], read_library(hit["path"], root))
+    def first_same(name: str):                       # 이름이 같은 그림 중 무작위 하나(고객사마다 고정, pick_same)
+        path = pick_same(name, pdir.name, root)
+        return None if path is None else (path, read_library(path, root))
 
     picked = [(e, first_same(e.name)) for e in todo]
     left = [e.name for e, hit in picked if hit is None]
@@ -276,3 +365,157 @@ def fill_pictures(pdir, root: Path | None = None) -> tuple[list[tuple[str, str]]
     if picked_free:
         save_collection(pdir, col)
     return filled, left
+
+
+# ---------- 아이콘 폴더에 더하기(2026-11-30 사용자 결정: 새 파일만, 같은 명칭은 "명칭 (2)") ----------
+def icon_name(name: str) -> str:
+    """명칭을 파일 이름으로 쓸 수 있게: 쓸 수 없는 글자는 띄어쓰기로, 끝의 " (2)" 꼴과 점·공백은 뗀다."""
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", str(name or ""))
+    s = re.sub(r"\s+", " ", icon_label(s)).strip().rstrip(". ")
+    return s
+
+
+def _free_path(folder: Path, label: str, ext: str, taken: set[str]) -> Path:
+    """"명칭.확장자", 있으면 "명칭 (2).확장자", "명칭 (3)..." 중 비어 있는 것(확장자가 달라도 같은 줄기는 쓰지 않는다)."""
+    stems = {p.stem.casefold() for p in _icon_files(folder)} | taken
+    n = 1
+    while True:
+        stem = label if n == 1 else f"{label} ({n})"
+        if stem.casefold() not in stems:
+            return folder / f"{stem}{ext}"
+        n += 1
+
+
+def _write_new(path: Path, body: bytes) -> Path:
+    """없을 때만 만든다("xb"). 그사이 같은 이름이 생겼으면 다음 번호로."""
+    for _ in range(100):
+        try:
+            with open(path, "xb") as f:
+                f.write(body)
+            return path
+        except FileExistsError:
+            path = _free_path(path.parent, icon_label(path.stem), path.suffix, set())
+    raise LibraryError(f"넣을 이름을 정하지 못했습니다: {path.name}")
+
+
+def _image_ext(filename: str, body: bytes) -> str:
+    from PIL import Image
+    ext = Path(filename or "").suffix.lower()
+    if ext not in IMAGE_EXT:
+        raise LibraryError("PNG·JPG 그림만 더할 수 있습니다.")
+    try:
+        with Image.open(io.BytesIO(body)) as im:
+            im.verify()
+    except Exception as e:                       # PIL 은 형식마다 다른 오류를 낸다
+        raise LibraryError(f"그림 파일을 읽지 못했습니다: {e}") from e
+    return ".jpg" if ext == ".jpeg" else ext
+
+
+def add_icon(name: str, filename: str, body: bytes, folder: Path | None = None) -> dict:
+    """사용자가 명칭과 그림을 넣어 아이콘 폴더에 더한다. 같은 명칭이 있으면 "명칭 (2)"로 둔다(같은 설비의 다른 그림).
+    기존 파일은 덮어쓰지 않는다. 돌려주는 값: {"path": "아이콘/<파일 이름>", "label", "file"}."""
+    label = icon_name(name)
+    if not label:
+        raise LibraryError("명칭을 넣으십시오.")
+    folder = Path(folder) if folder is not None else icon_dir()
+    if folder is None or not folder.is_dir():
+        raise LibraryError("아이콘 폴더에 닿지 못했습니다. NAS 연결이나 NAS 기본 경로를 확인하십시오.")
+    ext = _image_ext(filename, body)
+    for p in _icon_files(folder):                # 같은 명칭에 같은 그림이 이미 있으면 더하지 않는다
+        if icon_label(p.stem).casefold() == label.casefold() and p.read_bytes() == body:
+            raise LibraryError(f"같은 그림이 이미 있습니다: {p.name}")
+    path = _write_new(_free_path(folder, label, ext, set()), body)
+    return {"path": f"{ICON_DIR_PREFIX}/{path.name}", "label": label, "file": str(path)}
+
+
+def export_icons(dest: Path, root: Path | None = None, apply: bool = False) -> dict:
+    """사진 폴더와 아이콘 모음의 명칭·그림을 아이콘 폴더(dest)에 "명칭.확장자"로 옮겨 담는다(아이콘 모음 그림은 PNG).
+    같은 명칭에 같은 그림이 이미 있으면 건너뛰고, 같은 명칭의 다른 그림은 "명칭 (2)"로 둔다. 기존 파일은 고치지 않는다.
+    apply 가 거짓이면 목록만 만든다. 돌려주는 값: {"items": [{"src", "label", "name", "action": "copy"|"skip"}], "copied"}."""
+    dest = Path(dest)
+    if not dest.is_dir():
+        raise LibraryError(f"아이콘 폴더가 없습니다({dest}).")
+    root = Path(root or library_root())
+    deck = icon_deck(root)
+    sources: list[tuple[str, str, object]] = []             # (원천 경로, 명칭, 읽기)
+    if root.is_dir():
+        for p in sorted(root.rglob("*")):
+            if p.is_file() and p.suffix.lower() in IMAGE_EXT:
+                sources.append((p.relative_to(root).as_posix(), _label(p.relative_to(root)), p))
+    if deck is not None:
+        sources += [(ic["path"], ic["label"], ic) for ic in deck_icons(deck)]
+    if not sources:
+        raise LibraryError(f"옮겨 담을 그림이 없습니다({root}).")
+    have: dict[str, set[str]] = {}                          # 명칭 -> 이미 있는 그림의 해시
+    for p in _icon_files(dest):
+        have.setdefault(icon_label(p.stem).casefold(), set()).add(hashlib.sha256(p.read_bytes()).hexdigest())
+    items, taken, copied = [], set(), 0
+    for src, label, ref in sources:
+        label = icon_name(label)
+        if not label:
+            continue
+        body = ref.read_bytes() if isinstance(ref, Path) else _deck_picture(deck, ref)
+        ext = ".png" if not isinstance(ref, Path) else (".jpg" if ref.suffix.lower() == ".jpeg" else ref.suffix.lower())
+        digest = hashlib.sha256(body).hexdigest()
+        seen = have.setdefault(label.casefold(), set())
+        if digest in seen:
+            items.append({"src": src, "label": label, "name": "", "action": "skip"})
+            continue
+        path = _free_path(dest, label, ext, taken)
+        taken.add(path.stem.casefold())
+        seen.add(digest)
+        if apply:
+            path = _write_new(path, body)
+            copied += 1
+        items.append({"src": src, "label": label, "name": path.name, "action": "copy"})
+    return {"items": items, "copied": copied}
+
+# ---------- 자주 쓰는 설비(설비 추가 창의 명칭 목록, 2026-11-27 시연 회의) ----------
+def equipment_presets(pdir, root: Path | None = None) -> dict:
+    """설비 추가 창의 명칭 ▼ 목록. 고르면 한 번에 값과 그림이 채워진다(2026-11-27 시연 회의: "클릭 한 번이면 끝나게").
+
+    - 이름: 같은 작업 폴더의 다른 고객사에서 쓴 H/W 설비(쓴 고객사 수가 많은 것 먼저)와 라이브러리 사진의 이름.
+    - values: 다른 고객사에서 쓴 값(구분, 모델명, 단가, 제조사, 규격). 여러 곳에서 썼으면 가장 최근에 고친 고객사의 값. 라이브러리에만 있으면 None.
+    - pick: 이름이 같은 라이브러리 사진 중 하나. 고객사마다 무작위로 고르되 같은 고객사에서는 늘 같은 사진이다(고객사 폴더 이름과 설비 이름으로 정한다,
+      "한 사업에서는 같은 그림, 처음 고를 때는 무작위"). 이름이 같은 사진이 없으면 None.
+    돌려주는 값: {"items": [{"name", "count", "values", "pick", "pictures"}], "library_error": 라이브러리에 닿지 못한 이유 또는 ""}.
+    """
+    import zlib
+    from equipment import Project
+
+    pdir = Path(pdir)
+    used: dict[str, dict] = {}
+    for d in sorted(p for p in pdir.parent.iterdir() if p.is_dir() and p != pdir and (p / "project.json").is_file()):
+        try:
+            prj = Project.load(d / "project.json")
+        except (ValueError, KeyError, TypeError, OSError):
+            continue
+        when = (d / "project.json").stat().st_mtime
+        for e in prj.hw_items:
+            k = norm(e.name).casefold()
+            if not k:
+                continue
+            u = used.setdefault(k, {"name": e.name, "companies": set(), "when": -1.0, "values": None})
+            u["companies"].add(d.name)
+            if when > u["when"]:
+                u["when"], u["name"] = when, e.name
+                u["values"] = {"group": e.group, "subgroup": e.subgroup, "model": e.model, "unit_price": e.unit_price,
+                               "maker": e.maker, "spec": e.spec}
+    pics: dict[str, dict] = {}
+    error = ""
+    try:
+        for it in list_library("", root):
+            k = norm(it["label"]).casefold()
+            if k:
+                pics.setdefault(k, {"name": it["label"], "paths": []})["paths"].append(it["path"])
+    except LibraryError as e:
+        error = str(e)
+    items = []
+    for k in list(used) + [k for k in pics if k not in used]:
+        u, p = used.get(k), pics.get(k)
+        paths = p["paths"] if p else []
+        pick = paths[zlib.crc32((pdir.name + "|" + k).encode("utf-8")) % len(paths)] if paths else None
+        items.append({"name": u["name"] if u else p["name"], "count": len(u["companies"]) if u else 0,
+                      "values": u["values"] if u else None, "pick": pick, "pictures": len(paths)})
+    items.sort(key=lambda x: -x["count"])                       # 쓴 고객사가 많은 것 먼저(같으면 위의 순서: 쓴 설비, 라이브러리)
+    return {"items": items, "library_error": error}

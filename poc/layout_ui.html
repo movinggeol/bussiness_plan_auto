@@ -814,7 +814,11 @@
   #eqPic { width:150px; height:150px; border:1px solid var(--line2); border-radius:var(--r); display:flex; align-items:center; justify-content:center; color:var(--sub); font-size:var(--fs-sm); background:var(--panel2); }
   #eqPic img { max-width:100%; max-height:100%; }
   #eqLib { margin:0 var(--sp-6) var(--sp-5); }
-  #eqLib p { margin:0 0 var(--sp-3); color:var(--sub); font-size:var(--fs-sm); }
+  #eqLib .libBar, #eqLib .libAdd { display:flex; align-items:center; gap:var(--sp-3); margin:0 0 var(--sp-3); font-size:var(--fs-sm); }
+  #eqLib .libAdd { margin:var(--sp-3) 0 0; }
+  #eqLibFind { width:180px; flex:none; }
+  #eqLibName { width:160px; flex:none; }
+  #eqLibNote, #eqLibMsg { color:var(--sub); }
   #eqLibList { display:grid; grid-template-columns:repeat(auto-fill, minmax(92px, 1fr)); gap:var(--sp-3); max-height:240px; overflow:auto; }
   #eqLibList button { height:auto; padding:var(--sp-2); display:flex; flex-direction:column; align-items:center; gap:var(--sp-1); font-size:var(--fs-xs); white-space:normal; }
   #eqLibList button.hit { border-color:var(--accent); }
@@ -1524,7 +1528,12 @@
       <p id="eqSrc"></p>
     </div>
   </div>
-  <div id="eqLib" hidden><p id="eqLibNote"></p><div id="eqLibList"></div></div>
+  <div id="eqLib" hidden>
+    <div class="libBar"><input id="eqLibFind" type="search" placeholder="이름으로 찾기" autocomplete="off" spellcheck="false"><span id="eqLibNote"></span></div>
+    <div id="eqLibList"></div>
+    <!-- 아이콘 추가(library.add_icon, 2026-11-30): 명칭과 그림을 NAS 아이콘 폴더에 새 파일로 더한다. 같은 명칭은 "명칭 (2)" -->
+    <div class="libAdd" id="eqLibAdd"><b>아이콘 추가</b><input id="eqLibName" placeholder="명칭" maxlength="60" autocomplete="off"><label class="btn" title="PNG·JPG 그림을 골라 더합니다">그림 골라 추가<input id="eqLibFile" type="file" accept=".png,.jpg,.jpeg" hidden></label><span id="eqLibMsg"></span></div>
+  </div>
   <table id="eqQty">
     <thead><tr><th id="eqQtyHead">설치 위치</th><th>신규 수량</th><th>기존 수량</th></tr></thead>
     <tbody></tbody>
@@ -1538,7 +1547,7 @@
 "use strict";
 // 설치 위치도 배치 화면. 설계와 동작 규칙은 docs/layout_tool.md 에 적는다.
 const NS = "http://www.w3.org/2000/svg";
-const API_VERSION = 32;   // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
+const API_VERSION = 34;   // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
 const BASE = 46;           // 표시 크기의 기본값(layout.py 의 CARD). 도면 위 요소의 크기는 모두 (표시 크기 / BASE) 배율로 그린다
 const DOT_R = 13;          // 번호 점의 반지름(BASE 기준). layout.py 의 DOT_R 과 같다
 const ZOOM_MIN = 0.5, ZOOM_MAX = 8, ZOOM_STEP = 1.25;
@@ -3698,13 +3707,14 @@ async function equipmentCall(path, options) {      // 오류는 설비 정보 �
   if (!data.ok) $("eqMsg").textContent = errorText(data);
   return data;
 }
-// 라이브러리 사진 고르기(library.py): 설비 이름과 같은 폴더의 사진을 먼저 보인다. 고르면 고객사 폴더로 복사한다(NAS 는 읽기만).
-$("eqLibBtn").addEventListener("click", async () => {
-  const box = $("eqLib");
-  if (!box.hidden) { box.hidden = true; return; }
-  const name = $("eqName").value.trim() || (S.equipment.find((x) => x.id === eqEdit) || {}).name || "";
-  const r = await equipmentCall("/api/library?name=" + encodeURIComponent(name));
-  if (!r.ok) return;
+// 라이브러리 사진 고르기(library.py): 설비 이름과 같은 사진을 먼저, 나머지는 이름이 비슷한 순서로 보인다. 고르면 고객사 폴더로 복사한다.
+// 원천은 NAS 아이콘 폴더(0. 공용 자료\아이콘, 파일 이름이 명칭)이고, 없으면 범례 생성기 사진 폴더와 아이콘 모음이다(2026-11-30).
+// 찾기 칸에 글자를 넣으면 그 글자와 비슷한 이름만 보인다. 아이콘 추가는 명칭과 그림을 아이콘 폴더에 새 파일로 더한다.
+let libName = "", libFindTimer = null, libSeq = 0;
+async function showLibrary(find) {
+  const seq = ++libSeq;
+  const r = await equipmentCall("/api/library?name=" + encodeURIComponent(libName) + (find ? "&q=" + encodeURIComponent(find) : ""));
+  if (seq !== libSeq || !r.ok) return !!r.ok;           // 찾기 글자를 연달아 바꾸면 늦게 온 결과는 버린다
   const list = $("eqLibList");
   list.innerHTML = "";
   for (const it of r.items) {
@@ -3719,8 +3729,37 @@ $("eqLibBtn").addEventListener("click", async () => {
     list.append(b);
   }
   const hits = r.items.filter((it) => it.match === "exact").length;
-  $("eqLibNote").textContent = (hits ? "이름이 같은 사진 " + hits + "장을 앞에 두었습니다. " : "이름이 같은 사진이 없습니다. ") + "사진을 누르면 이 설비의 그림으로 정합니다.";
-  box.hidden = false;
+  $("eqLibNote").textContent = find
+    ? (r.items.length ? "'" + find + "'와(과) 비슷한 이름의 사진 " + r.items.length + "장입니다(비슷한 순서)." : "비슷한 이름의 사진이 없습니다.")
+    : (hits ? "이름이 같은 사진 " + hits + "장을 앞에 두었습니다. " : "이름이 같은 사진이 없습니다. ") + "나머지는 이름이 비슷한 순서입니다. 누르면 이 설비의 그림으로 정합니다.";
+  $("eqLibAdd").hidden = !r.icon_dir;                    // 아이콘 폴더(NAS)에 닿을 때만 더할 수 있다
+  return true;
+}
+$("eqLibBtn").addEventListener("click", async () => {
+  const box = $("eqLib");
+  if (!box.hidden) { box.hidden = true; return; }
+  libName = $("eqName").value.trim() || (S.equipment.find((x) => x.id === eqEdit) || {}).name || "";
+  $("eqLibFind").value = "";
+  $("eqLibName").value = libName;
+  $("eqLibMsg").textContent = "";
+  if (await showLibrary("")) box.hidden = false;
+});
+$("eqLibFind").addEventListener("input", () => {
+  clearTimeout(libFindTimer);
+  libFindTimer = setTimeout(() => showLibrary($("eqLibFind").value.trim()), 250);
+});
+$("eqLibFile").addEventListener("change", async () => {
+  const f = $("eqLibFile").files[0];
+  $("eqLibFile").value = "";
+  if (!f) return;
+  const name = $("eqLibName").value.trim();
+  if (!name) { $("eqLibMsg").textContent = "명칭을 넣으십시오."; return; }
+  $("eqLibMsg").textContent = "더하는 중입니다.";
+  const r = await api("/api/library/add", { method: "POST", headers: { "X-Name": encodeURIComponent(name), "X-Filename": encodeURIComponent(f.name) },
+    body: f }, true);
+  if (!r.ok) { $("eqLibMsg").textContent = errorText(r); return; }
+  $("eqLibMsg").textContent = "'" + r.path.slice(r.path.indexOf("/") + 1) + "'(으)로 더했습니다.";
+  await showLibrary($("eqLibFind").value.trim());
 });
 async function pickLibrary(path) {
   if (!eqEdit) {                                   // 새 설비: 저장할 때 이 사진을 정한다

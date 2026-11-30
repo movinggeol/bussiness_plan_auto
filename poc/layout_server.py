@@ -48,7 +48,7 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, cat
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 32
+API_VERSION = 34
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -647,11 +647,23 @@ class App:
             return {"ok": False, "errors": [str(e)]}
         return {"ok": False, "errors": ["없는 주소입니다"]}
 
-    # ---- 라이브러리 사진(library.py, NAS 는 읽기만)
-    def library_list(self, name: str) -> dict:
-        from library import LibraryError, list_library
+    # ---- 라이브러리 사진(library.py). NAS 아이콘 폴더에는 새 파일만 더한다(add_icon)
+    def library_list(self, name: str, find: str = "") -> dict:
+        """name: 설비 이름(같은·비슷한 것 먼저). find: 찾기 칸의 글자(주면 그 글자와 비슷한 것만, 비슷한 순서). source: "icons"(아이콘 폴더) 또는 "library"."""
+        from library import LibraryError, icon_dir, list_library
         try:
-            return {"ok": True, "items": list_library(name)}
+            items = list_library(find, close_only=True) if find.strip() else list_library(name)
+        except LibraryError as e:
+            return {"ok": False, "errors": [str(e)]}
+        folder = icon_dir()
+        return {"ok": True, "items": items, "icon_dir": str(folder) if folder else "",
+                "source": "icons" if items and items[0]["path"].startswith("아이콘/") else "library"}
+
+    def library_add(self, name: str, filename: str, body: bytes) -> dict:
+        """아이콘 폴더에 명칭과 그림을 더한다(library.add_icon, 같은 명칭은 "명칭 (2)")."""
+        from library import LibraryError, add_icon
+        try:
+            return {"ok": True, **add_icon(name, filename, body)}
         except LibraryError as e:
             return {"ok": False, "errors": [str(e)]}
 
@@ -1379,7 +1391,8 @@ def make_handler(studio: Studio):
                 elif path == "/api/sync/check":          # 반영 전 점검(항목 목록과 따로, 몇 초 걸린다)
                     self._json(app.sync_check((parse_qs(url.query).get("doc") or [""])[0]))
                 elif path == "/api/library":             # 라이브러리 사진 목록(설비 이름과 맞는 것 먼저)
-                    self._json(app.library_list((parse_qs(url.query).get("name") or [""])[0]))
+                    q = parse_qs(url.query)
+                    self._json(app.library_list((q.get("name") or [""])[0], (q.get("q") or [""])[0]))
                 elif path.startswith("/library/"):          # 라이브러리 사진(읽기만)
                     body = app.library_file(unquote(path)[len("/library/"):])
                     if body is None:
@@ -1540,6 +1553,8 @@ def make_handler(studio: Studio):
                                                       unquote(self.headers.get("X-Filename", "")), body))
                 elif path == "/api/drawing":
                     self._json(app.upload_drawing(unquote(self.headers.get("X-Filename", "")), body))
+                elif path == "/api/library/add":           # 아이콘 폴더에 명칭과 그림 더하기(본문은 그림, X-Name, X-Filename)
+                    self._json(app.library_add(header("X-Name"), header("X-Filename"), body))
                 elif path == "/api/sync":
                     req = json.loads(body.decode("utf-8"))
                     only = req.get("only")

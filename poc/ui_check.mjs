@@ -1104,6 +1104,14 @@ async function main() {
     const first = await evaluate("[document.querySelector('#eqLibList button').className, document.querySelector('#eqLibList button').title]");
     if (first[0] !== "hit" || first[1] !== "데이터 수집장치/1.png") throw new Error("이름이 같은 사진이 앞에 오지 않습니다: " + JSON.stringify(first));
     await until("document.querySelector('#eqLibList img').naturalWidth > 0", "라이브러리 사진 보기");
+    // 찾기 칸(2026-11-30): 글자와 비슷한 이름만 보인다. 아이콘 폴더(NAS)가 없으면 아이콘 추가 줄은 숨긴다(test_ui 는 사진 폴더만 준다)
+    if (!(await evaluate("document.getElementById('eqLibAdd').hidden"))) throw new Error("아이콘 폴더가 없는데 아이콘 추가가 보입니다");
+    const typeFind = (v) => evaluate(`(() => { const f = document.getElementById('eqLibFind'); f.value = ${JSON.stringify(v)};
+      f.dispatchEvent(new Event("input", { bubbles: true })); })(); 0`);
+    await typeFind("plc");
+    await until("document.querySelectorAll('#eqLibList button').length === 1 && document.querySelector('#eqLibList button').title === 'PLC.png'", "이름으로 찾기");
+    await typeFind("");
+    await until("document.querySelectorAll('#eqLibList button').length === 2 && document.querySelector('#eqLibList button').className === 'hit'", "찾기 지우기");
     await evaluate("document.querySelector('#eqLibList button').click(); 0");
     await until("document.getElementById('eqMsg').textContent.includes('라이브러리 그림으로 바꿨습니다')", "라이브러리 사진 고르기");
     if (!(await evaluate("S.equipment.find((e) => e.id === 'data_collector').has_image"))) throw new Error("그림이 정해지지 않았습니다");

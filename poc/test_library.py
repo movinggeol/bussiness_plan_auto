@@ -110,8 +110,9 @@ class TestLibrary(unittest.TestCase):
                 os.environ["BPA_ICON_DECK"] = old
 
     def test_fill_pictures_only_for_missing_and_same_name(self):
-        """양식 초안의 그림 자동 채우기(2026-11-24): 그림 없는 설비에 이름이 같은 첫 그림만 넣는다."""
-        from library import fill_pictures
+        """양식 초안의 그림 자동 채우기(2026-11-24): 그림 없는 설비에 이름이 같은 그림만 넣는다.
+        이름이 같은 그림이 여럿이면 그중 무작위 하나이고, 같은 고객사에서는 늘 같은 그림이다(2026-11-30, pick_same)."""
+        from library import fill_pictures, pick_same
         pdir = Path(self._tmp.name) / "고객사"
         pdir.mkdir()
         _png(pdir / "images" / "own.png", "#101010")
@@ -122,7 +123,9 @@ class TestLibrary(unittest.TestCase):
         (pdir / "collection.json").write_text(json.dumps({"office": ["PC", "관제 화면"], "groups": [
             {"id": "g1", "collector": "col", "kind": "new", "targets": ["침지조"], "plc": True}]}, ensure_ascii=False), encoding="utf-8")
         filled, left = fill_pictures(pdir, self.root)
-        self.assertEqual(filled, [("데이터수집장치", "데이터 수집장치/1.png"), ("모바일", "모바일1.png"),   # 파일이 없는 그림도 채운다
+        col_pick = pick_same("데이터수집장치", pdir.name, self.root)
+        self.assertIn(col_pick, ["데이터 수집장치/1.png", "데이터 수집장치/2.png"])
+        self.assertEqual(filled, [("데이터수집장치", col_pick), ("모바일", "모바일1.png"),   # 파일이 없는 그림도 채운다
                                   ("PC", "PC(1).png"), ("PLC", "PLC.png")])     # 수집 구성의 자유 글자 장치(사무실 기기, PLC)
         pics = json.loads((pdir / "collection.json").read_text(encoding="utf-8"))["pictures"]
         self.assertEqual(sorted(pics), ["PC", "PLC"])                           # 같은 이름이 없는 "침지조", "관제 화면"은 그대로
@@ -163,6 +166,176 @@ class TestLibrary(unittest.TestCase):
                 os.environ.pop("BPA_LIBRARY_DIR", None)
             else:
                 os.environ["BPA_LIBRARY_DIR"] = old
+
+class TestIconFolder(unittest.TestCase):
+    """NAS 아이콘 폴더(0. 공용 자료\\아이콘, 2026-11-30): 파일 이름이 명칭, "명칭 (2)"는 같은 설비의 다른 그림. 임시 폴더로 시험한다."""
+
+    def setUp(self):
+        from unittest import mock
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.icons = base / "아이콘"
+        self.icons.mkdir()
+        for name, color in (("데이터 수집장치.png", "#101010"), ("데이터 수집장치 (2).png", "#202020"), ("온도 데이터 수집장치.png", "#303030"),
+                            ("데이터 저장장치.png", "#404040"), ("PLC.png", "#505050"), ("청소기.jpg", "#606060")):
+            _png(self.icons / name, color)
+        self.photos = base / "images"                                   # 옛 원천(범례 생성기 사진 폴더)
+        for rel, color in (("데이터 수집장치/1.png", "#101010"), ("데이터 수집장치/2.png", "#707070"), ("PLC.png", "#808080")):
+            _png(self.photos / rel, color)
+        self._env = mock.patch.dict(os.environ, {"BPA_ICON_DIR": str(self.icons), "BPA_ICON_DECK": ""})
+        self._env.start()
+        os.environ.pop("BPA_LIBRARY_DIR", None)
+
+    def tearDown(self):
+        self._env.stop()
+        self._tmp.cleanup()
+
+    def test_labels_and_similar_order(self):
+        items = list_library("데이터수집장치")
+        self.assertEqual([(i["path"], i["label"], i["match"]) for i in items[:3]],
+                         [("아이콘/데이터 수집장치.png", "데이터 수집장치", "exact"), ("아이콘/데이터 수집장치 (2).png", "데이터 수집장치", "exact"),
+                          ("아이콘/온도 데이터 수집장치.png", "온도 데이터 수집장치", "partial")])
+        self.assertEqual(items[3]["label"], "데이터 저장장치")                     # 나머지는 이름이 비슷한 순서
+        self.assertEqual({i["label"] for i in items[4:]}, {"PLC", "청소기"})
+        self.assertEqual(len(items), 6)                                          # 아이콘 폴더가 있으면 옛 원천은 보이지 않는다
+
+    def test_find_only_close(self):
+        self.assertEqual([i["label"] for i in list_library("수집", close_only=True)],
+                         ["데이터 수집장치", "데이터 수집장치", "온도 데이터 수집장치"])
+        self.assertEqual([i["label"] for i in list_library("plc", close_only=True)], ["PLC"])
+        self.assertEqual(list_library("없는것", close_only=True), [])
+
+    def test_read_icon_only_inside_folder(self):
+        self.assertTrue(read_library("아이콘/PLC.png").startswith(b"\x89PNG"))
+        for bad in ("아이콘/../images/PLC.png", "아이콘/없음.png", "아이콘/하위/PLC.png"):
+            with self.assertRaises(LibraryError):
+                read_library(bad)
+
+    def test_empty_icon_folder_falls_back(self):
+        empty = Path(self._tmp.name) / "빈 아이콘"
+        empty.mkdir()
+        os.environ["BPA_ICON_DIR"] = str(empty)
+        os.environ["BPA_LIBRARY_DIR"] = str(self.photos)
+        self.assertEqual([i["path"] for i in list_library("PLC") if i["match"] == "exact"], ["PLC.png"])
+
+    def test_explicit_library_root_skips_default_icon_folder(self):
+        """사진 폴더를 따로 정하면(인자, BPA_LIBRARY_DIR) 기본 아이콘 폴더(NAS)는 보지 않는다(시험이 실제 NAS 를 읽지 않게)."""
+        from library import icon_dir
+        os.environ.pop("BPA_ICON_DIR")
+        self.assertIsNone(icon_dir(root_given=True))
+        os.environ["BPA_LIBRARY_DIR"] = str(self.photos)
+        self.assertIsNone(icon_dir())
+
+    def test_pick_same_is_random_but_stable(self):
+        from library import pick_same
+        both = {"아이콘/데이터 수집장치.png", "아이콘/데이터 수집장치 (2).png"}
+        picks = {pick_same("데이터 수집장치", f"고객사{i}") for i in range(20)}
+        self.assertEqual(picks, both)                                            # 고객사마다 다르게(무작위로) 고른다
+        self.assertEqual(pick_same("데이터 수집장치", "가"), pick_same("데이터수집장치", "가"))   # 같은 고객사·이름은 늘 같다
+        self.assertIsNone(pick_same("온도", "가"))                                # 일부만 같은 이름은 고르지 않는다
+
+    def _img(self, color="#a0a0a0", fmt="PNG") -> bytes:
+        buf = io.BytesIO()
+        Image.new("RGB", (12, 8), color).save(buf, fmt)
+        return buf.getvalue()
+
+    def test_add_icon_new_files_only(self):
+        from library import add_icon
+        r = add_icon("데이터 수집장치", "새.png", self._img())
+        self.assertEqual(r["path"], "아이콘/데이터 수집장치 (3).png")             # 같은 명칭은 다음 번호(같은 설비의 다른 그림)
+        self.assertEqual(add_icon("새 설비", "x.jpeg", self._img(fmt="JPEG"))["path"], "아이콘/새 설비.jpg")
+        self.assertEqual(add_icon("새 설비 (5)", "y.png", self._img("#0000ff"))["path"], "아이콘/새 설비 (2).png")   # 번호는 도구가 정한다
+        self.assertEqual(add_icon('a/b:c', "z.png", self._img("#00ff00"))["label"], "a b c")
+        before = (self.icons / "데이터 수집장치.png").read_bytes()
+        with self.assertRaises(LibraryError):
+            add_icon("데이터 수집장치", "같은.png", before)                       # 같은 명칭에 같은 그림은 더하지 않는다
+        self.assertEqual((self.icons / "데이터 수집장치.png").read_bytes(), before)
+        for name, fn, body in (("", "a.png", self._img()), ("x", "a.gif", self._img()), ("x", "a.png", b"not image")):
+            with self.assertRaises(LibraryError):
+                add_icon(name, fn, body)
+        self.assertEqual([i["label"] for i in list_library("새 설비") if i["match"] == "exact"], ["새 설비", "새 설비"])
+
+    def test_export_icons_once(self):
+        from library import export_icons
+        dest = Path(self._tmp.name) / "옮길 곳"
+        dest.mkdir()
+        _png(dest / "PLC.png", "#808080")                                       # 같은 명칭·같은 그림은 이미 있다
+        preview = export_icons(dest, self.photos)
+        self.assertEqual(sorted(dest.iterdir()), [dest / "PLC.png"])             # 미리 보기는 쓰지 않는다
+        self.assertEqual([(i["label"], i["name"], i["action"]) for i in preview["items"]],
+                         [("PLC", "", "skip"), ("데이터 수집장치", "데이터 수집장치.png", "copy"),
+                          ("데이터 수집장치", "데이터 수집장치 (2).png", "copy")])
+        r = export_icons(dest, self.photos, apply=True)
+        self.assertEqual(r["copied"], 2)
+        self.assertEqual(sorted(p.name for p in dest.iterdir()), ["PLC.png", "데이터 수집장치 (2).png", "데이터 수집장치.png"])
+        self.assertEqual(export_icons(dest, self.photos, apply=True)["copied"], 0)   # 다시 해도 같은 그림은 넣지 않는다
+
+    def test_server_find_and_add(self):
+        from layout_server import App
+        pdir = Path(self._tmp.name) / "고객사"
+        pdir.mkdir()
+        Project("c", "b", ["가"], [Equipment("col", "데이터 수집장치", qty_new={"가": 1})]).save(pdir / "project.json")
+        app = App(pdir)
+        r = app.library_list("데이터 수집장치", "청소")
+        self.assertEqual(([i["label"] for i in r["items"]], r["source"], r["icon_dir"]), (["청소기"], "icons", str(self.icons)))
+        add = app.library_add("허브", "h.png", self._img())
+        self.assertTrue(add["ok"], add)
+        self.assertTrue((self.icons / "허브.png").is_file())
+        self.assertFalse(app.library_add("허브", "h.txt", b"x")["ok"])
+        self.assertTrue(app.edit_equipment("library", "col", {"path": "아이콘/허브.png"})["ok"])   # 고르면 고객사 폴더로 복사
+
+
+class TestPresets(unittest.TestCase):
+    """설비 추가 창의 자주 쓰는 설비(library.equipment_presets, 2026-11-27 시연 회의)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        base = Path(self._tmp.name)
+        self.lib = base / "images"
+        for rel in ("데이터 수집장치/1.png", "데이터 수집장치/2.png", "데이터 수집장치/3.png", "PLC.png"):
+            _png(self.lib / rel)
+        self.ws = base / "ws"
+        for cid, items in (("가", [Equipment("a", "데이터수집장치", model="Q-1", unit_price=550000, maker="큐", qty_new={"-": 1})]),
+                           ("나", [Equipment("b", "데이터 수집장치", model="Q-2", unit_price=600000, qty_new={"-": 1}),
+                                   Equipment("c", "청소기", unit_price=10, qty_new={"-": 1}),
+                                   Equipment("n", "LAN 공사", unit_price=5, qty_new={"-": 1}, cost_type="NW")]),
+                           ("다", [])):
+            (self.ws / cid).mkdir(parents=True)
+            Project(cid, "사업", [], items).save(self.ws / cid / "project.json")
+        os.utime(self.ws / "가" / "project.json", (1, 1))                           # 나가 더 최근에 고쳤다
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_used_values_then_library_with_stable_random_picture(self):
+        from library import equipment_presets
+        r = equipment_presets(self.ws / "다", self.lib)
+        by = {i["name"]: i for i in r["items"]}
+        self.assertEqual(r["library_error"], "")
+        self.assertEqual(r["items"][0]["name"], "데이터 수집장치")                 # 두 곳에서 쓴 것이 맨 앞, 이름은 최근 고객사의 표기
+        top = r["items"][0]
+        self.assertEqual((top["count"], top["values"]["model"], top["values"]["unit_price"], top["pictures"]), (2, "Q-2", 600000, 3))
+        self.assertIn(top["pick"], ["데이터 수집장치/1.png", "데이터 수집장치/2.png", "데이터 수집장치/3.png"])
+        self.assertEqual(equipment_presets(self.ws / "다", self.lib)["items"][0]["pick"], top["pick"])   # 같은 고객사는 늘 같은 그림
+        self.assertEqual((by["청소기"]["pick"], by["청소기"]["count"]), (None, 1))       # 같은 이름의 사진이 없다
+        self.assertEqual((by["PLC"]["values"], by["PLC"]["pick"]), (None, "PLC.png"))      # 라이브러리에만 있는 이름
+        self.assertNotIn("LAN 공사", by)                                                # N/W 항목은 넣지 않는다
+        picks = {equipment_presets(self.ws / c, self.lib)["items"][0]["pick"] for c in ("다", "가", "나")}
+        self.assertTrue(picks <= {"데이터 수집장치/1.png", "데이터 수집장치/2.png", "데이터 수집장치/3.png"})
+
+    def test_library_unreachable_still_lists_used(self):
+        from library import equipment_presets
+        old = os.environ.get("BPA_ICON_DECK")
+        os.environ["BPA_ICON_DECK"] = ""
+        try:
+            r = equipment_presets(self.ws / "다", self.lib / "없음")
+        finally:
+            if old is None:
+                os.environ.pop("BPA_ICON_DECK", None)
+            else:
+                os.environ["BPA_ICON_DECK"] = old
+        self.assertTrue(r["library_error"])
+        self.assertEqual([i["name"] for i in r["items"]], ["데이터 수집장치", "청소기"])
 
 
 if __name__ == "__main__":

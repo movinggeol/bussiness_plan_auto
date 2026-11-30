@@ -221,8 +221,9 @@ def asset_files(pdir: Path) -> list[tuple[Path, str]]:
 
 def common_roots() -> list[tuple[Path, str]]:
     """공용 자료의 (원본 폴더, NAS 에 둘 이름): 도구 아이콘(poc/assets), 대비표·공고 양식(samples/templates).
-    실행 파일판은 같은 상대 위치(app/poc, app/samples/templates)에 있다."""
-    return [(HERE / "assets", "아이콘"), (HERE.parent / "samples" / "templates", "양식")]
+    실행 파일판은 같은 상대 위치(app/poc, app/samples/templates)에 있다. "아이콘" 폴더는 설비 그림 모음(library.py 의 아이콘 폴더)이라
+    도구 아이콘은 "도구 아이콘"에 둔다(2026-11-30)."""
+    return [(HERE / "assets", "도구 아이콘"), (HERE.parent / "samples" / "templates", "양식")]
 
 
 def common_files() -> list[tuple[Path, str]]:

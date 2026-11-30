@@ -25,6 +25,9 @@
                          [--apply] [--pc]
                          결과물을 NAS 의 <사업명>\\<업체명>\\<분류> 에(공용 자료는 <뿌리>\\0. 공용 자료) 넣는다. 기본은 미리 보기,
                          --apply 면 복사, --pc 면 이 PC 의 내려받을 폴더\\<업체명> 에 넣는다(docs/nas_store.md)
+  python bpa.py icons    [--dest <아이콘 폴더>] [--apply]
+                         범례 생성기 사진 폴더와 아이콘 모음의 명칭·그림을 NAS 아이콘 폴더(0. 공용 자료\\아이콘)에 "명칭.png",
+                         "명칭 (2).png" 로 옮겨 담는다. 기본은 미리 보기, 같은 그림은 건너뛴다(library.export_icons)
 """
 from __future__ import annotations
 
@@ -244,6 +247,24 @@ def cmd_images(a) -> int:
     return 1 if r["missing"] else 0
 
 
+def cmd_icons(a) -> int:
+    import nas_store
+    from library import ICON_DIR_NAME, LibraryError, export_icons
+    dest = Path(a.dest) if a.dest else nas_store.root_dir() / nas_store.COMMON_DIR / ICON_DIR_NAME
+    try:
+        r = export_icons(dest, apply=a.apply)
+    except LibraryError as e:
+        print(f"[오류] {e}")
+        return 1
+    new = [it for it in r["items"] if it["action"] == "copy"]
+    print(f"아이콘 폴더: {dest}")
+    for it in new:
+        print(f"  [새로 넣음] {it['src']} -> {it['name']}")
+    print(f"새로 넣을 그림 {len(new)}장, 같은 그림이 있어 건너뛸 그림 {len(r['items']) - len(new)}장"
+          + (f", 넣음 {r['copied']}장" if a.apply else ". 넣으려면 --apply 를 붙이십시오."))
+    return 0
+
+
 def cmd_nas(a) -> int:
     import nas_store
     cats = [c.strip() for c in a.cats.split(",") if c.strip()]
@@ -356,6 +377,10 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_hw)
     s = sub.add_parser("images", help="설비 그림을 프로젝트 폴더로 모으기")
     s.add_argument("project"), s.set_defaults(fn=cmd_images)
+    s = sub.add_parser("icons", help="라이브러리 사진·아이콘 모음을 NAS 아이콘 폴더에 명칭 이름으로 옮겨 담기(기본은 미리 보기)")
+    s.add_argument("--dest", help="아이콘 폴더(없으면 NAS 기본 경로의 0. 공용 자료\\아이콘)")
+    s.add_argument("--apply", action="store_true", help="미리 보기에 보인 그림을 실제로 넣는다")
+    s.set_defaults(fn=cmd_icons)
     s = sub.add_parser("nas", help="고객사 자료를 NAS 의 사업·업체 폴더에 넣기(기본은 미리 보기, docs/nas_store.md)")
     s.add_argument("project")
     s.add_argument("--cats", default="doc,pdf,report,change_table,drawings,master,assets",
