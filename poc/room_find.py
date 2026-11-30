@@ -425,11 +425,12 @@ def _crowded_note(loc: str, n: int) -> str:
 
 
 def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict[str, int | None], image: Image.Image,
-                    card: float, others: list[dict] | None = None, replace: bool = False) -> dict:
+                    card: float, others: list[dict] | None = None, replace: bool = False, only: set | None = None) -> dict:
     """설치 위치별 남은 수량을 놓을 자리. {"placements": [{"eq", "kind", "x", "y", "location"}], "moves": [], "notes": [문장],
     "counts": {위치: 놓을 수}}. mapping: 설치 위치 -> rooms 번호(None 이면 놓지 않는다). card: 표시 크기(도면 화소).
     others: 다른 도면에 놓인 표시(수량은 모든 도면을 합쳐 센다).
-    replace: 이미 놓인 표시도 설치 위치의 방 안으로 다시 놓는다(replace_placements, 2026-11-26 사용자 요청)."""
+    replace: 이미 놓인 표시도 설치 위치의 방 안으로 다시 놓는다(replace_placements, 2026-11-26 사용자 요청).
+    only: 이 설비 식별자들만 놓는다(설비 정보에서 설치 위치 수량을 정하고 저장할 때, 2026-11-30 사용자 요청). replace 와 함께 쓰지 않는다."""
     if replace:
         return replace_placements(prj, layout, rooms, mapping, image, card, others)
     from layout import style_of
@@ -447,7 +448,7 @@ def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict
     out, notes, counts = [], [], {}
     for loc in prj.columns:
         want = [(e, kind, (e.qty_new if kind == "new" else e.qty_existing).get(loc, 0))
-                for e in prj.hw_items if e.id in placeable for kind in ("new", "existing")]
+                for e in prj.hw_items if e.id in placeable and (only is None or e.id in only) for kind in ("new", "existing")]
         want = [(e, kind, n) for e, kind, n in want if n > 0]
         if not want:
             continue

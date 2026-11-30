@@ -783,15 +783,19 @@ class App:
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True}
 
-    def rooms_place(self, mapping) -> dict:
+    def rooms_place(self, mapping, only=None) -> dict:
         """찾아 둔 장소에 설치 위치별 수량을 다시 놓을 자리(room_find.replace_placements: 이미 놓인 표시는 옮기고 모자라면 새로 놓는다,
         2026-11-26 사용자 요청). 배치는 화면이 고친다(실행 취소 한 번).
-        mapping: {설치 위치: 장소 번호 또는 null}. 없으면 자동으로 맞춘 것을 쓴다."""
+        mapping: {설치 위치: 장소 번호 또는 null}. 없으면 자동으로 맞춘 것을 쓴다.
+        only: [설비 식별자] 를 주면 그 설비만 남은 수량을 놓는다(놓인 표시는 옮기지 않고 표시 크기도 그대로, 2026-11-30 사용자 요청: 설비 정보에서
+        설치 위치 수량을 정하고 저장하면 도면에도 놓는다). 찾아 둔 장소가 없으면 {"ok": True, "norooms": True}(화면은 조용히 넘어간다)."""
         from room_find import cached_rooms, match_rooms, plan_placements, room_fit, with_spots
         prj, lay, meta = self.project(), self.load(), self.meta()
         drawing = self.drawing_file(lay)
         found = cached_rooms(self.dir, drawing) if drawing is not None and drawing.exists() else None
         rooms = with_spots(found)
+        if not rooms and only:
+            return {"ok": True, "norooms": True, "placements": [], "moves": [], "notes": []}
         if not rooms:
             return {"ok": False, "errors": ["도면에서 설치 위치의 자리를 누르거나 '도면 읽기'로 장소를 찾으십시오."]}
         if isinstance(mapping, dict):
@@ -799,6 +803,11 @@ class App:
         else:
             maps = match_rooms(prj.columns, rooms)
         others = [it for m, ly in layouts(self.dir) if not meta or m["id"] != meta["id"] for it in ly.get("items", [])]
+        if only:
+            with Image.open(drawing) as im:
+                card = card_size(lay, im.width)
+                r = plan_placements(prj, lay, rooms, maps, im, card, others, only={str(x) for x in only})
+            return {"ok": True, **r, "card": card, "only": True}
         with Image.open(drawing) as im:
             # 방 크기에 맞춘 표시 지름(fit)을 정하고 표시 크기를 그 '자동' 크기로 되돌린 뒤 놓는다(2026-11-27 사용자 요청).
             # 화면은 받은 fit 을 배치에 넣고 지정한 크기(card)를 지운다. 사용자가 크기를 바꿔도 '자동'이 이 크기로 돌아온다
@@ -1886,7 +1895,7 @@ def make_handler(studio: Studio):
                     self._json(app.rooms_find())
                 elif path == "/api/rooms/place":          # {"mapping": {설치 위치: 장소 번호}} 남은 수량을 놓을 자리
                     req = json.loads(body.decode("utf-8")) if body else {}
-                    self._json(app.rooms_place(req.get("mapping")))
+                    self._json(app.rooms_place(req.get("mapping"), req.get("only")))   # only: [설비 식별자](그 설비만, 2026-11-30)
                 elif path == "/api/rooms/spot":           # 도면에서 고른 설치 위치의 자리 {"location", "x", "y"}(x 가 없으면 지움)
                     self._json(app.rooms_spot(data))
                 elif path == "/api/locations":          # 설치 위치(설비 표의 열) {"locations": [...], "renamed": {이전: 새}}

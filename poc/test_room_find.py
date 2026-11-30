@@ -73,6 +73,17 @@ class TestRoomFind(unittest.TestCase):
             self.assertIsNone(mask)
             self.assertTrue(box[0] < LABEL_A[0] and box[2] > LABEL_A[2] and box[3] - box[1] < 400)
 
+    def test_plan_placements_only_one_equipment(self):
+        """설비 정보에서 설치 위치 수량을 정하고 저장하면 그 설비만 놓는다(2026-11-30 사용자 요청): only 로 고른 설비의 남은 수량만,
+        이미 놓인 표시는 옮기지 않는다(moves 없음)."""
+        from room_find import match_rooms, plan_placements
+        lay = {"drawing": "drawing.png", "items": [{"eq": "col", "kind": "new", "x": 350, "y": 200}]}
+        found = rooms()
+        with Image.open(self.dir / "drawing.png") as im:
+            r = plan_placements(self.prj, lay, found, match_rooms(self.prj.columns, found), im, 20, only={"tab"})
+        self.assertEqual([(p["eq"], p["location"]) for p in r["placements"]], [("tab", "포장실")])
+        self.assertFalse(r.get("moves"))
+
     def test_plan_placements_counts_rooms_and_totals(self):
         from room_find import match_rooms, plan_placements
         lay = {"drawing": "drawing.png", "items": [{"eq": "col", "kind": "new", "x": 350, "y": 200}]}   # 포장실에 이미 하나
