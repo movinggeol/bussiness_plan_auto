@@ -6791,7 +6791,7 @@ function applyBoard() {
   if (hint) {
     hint.dataset.base ??= hint.textContent;
     hint.textContent = hw ? "HW 구성도는 보기만 합니다. 구성과 위치는 '수정'을 눌러 미리 보기의 '구성'·'위치' 탭에서 고칩니다."
-      : board === "collect" ? "데이터 집계 포인트는 보기만 합니다. 집계 원과 위치는 '수정'을 눌러 고칩니다." : hint.dataset.base;
+      : board === "collect" ? "'원 안'·'원 밖'은 그 설비가 집계 원에 들었는지입니다. 원 밖 설비는 상위 시스템에 이어지지 않습니다." : hint.dataset.base;   // 보기 전용 안내는 아래 '선택 항목'에 있다
   }
   if (board !== "collect") cSel = null;
   if (S && (sb || wasSb)) drawList();
