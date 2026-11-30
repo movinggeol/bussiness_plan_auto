@@ -115,7 +115,8 @@ class TestRoundTrip(unittest.TestCase):
         self.assertEqual(set(rec["slides"]), {"layout:d1", "collect:d1", "hw"})
         self.assertIn("it0:card", rec["slides"]["layout:d1"]["tags"])
         self.assertIn("box:upper", rec["slides"]["collect:d1"]["tags"])
-        self.assertTrue(any(t.startswith("box:frame:") for t in rec["slides"]["hw"]["tags"]))
+        # 틀 표시: 수집 그룹별 열이면 frame:, 공정별 공간이면 pframe:(samples/pulip 의 열 기준은 사용자가 바꿀 수 있다, 2026-11-27 공정별)
+        self.assertTrue(any(t.startswith(("box:frame:", "box:pframe:")) for t in rec["slides"]["hw"]["tags"]))
 
     def test_unchanged_ppt_has_no_changes(self):
         from ppt_import import compare
@@ -212,6 +213,28 @@ class TestRoundTrip(unittest.TestCase):
         with self.assertRaises(ImportError_) as cm:
             compare(self.dir, self.pptx)
         self.assertIn("내보낸 기록", str(cm.exception))
+
+    def test_per_figure_export_and_upload(self):
+        """PPT 다운로드·업로드는 그림마다 따로 한다(2026-11-27 사용자 요청). 내보내기는 그 그림 한 장(설치 위치도는 범례 한 장을 붙인다),
+        올리기는 지금 그림만 반영 대상이고 함께 들어 있는 다른 그림은 알린다. 지금 그림이 없는 PPT 는 받지 않는다."""
+        from diagram_ppt import export_pptx, load_export_record
+        from layout_server import App
+        hw = export_pptx(self.dir, self.dir / "out" / "hw.pptx", keys=["hw"])
+        self.assertEqual(hw["slides"], ["2.1 HW 구성도"])
+        self.assertEqual(set(load_export_record(self.dir, hw["export_id"])["slides"]), {"hw"})
+        lay = export_pptx(self.dir, self.dir / "out" / "lay.pptx", keys=["layout:d1"])
+        self.assertEqual(lay["slides"], ["2.3 설치 위치도: 도면 1", "범례"])
+        app = App(self.dir)
+        r = app.export_ppt("collect:d1")
+        self.assertEqual((r["ok"], r["slides"]), (True, ["2.7.1 데이터 집계 포인트: 도면 1"]))
+        self.assertTrue(r["file"].endswith(".pptx") and "도면_1" in r["file"])
+        whole = self.pptx.read_bytes()                                                # 이전의 전체 PPT 를 올려도 지금 그림만
+        got = app.pptx_read("전체.pptx", whole, "hw")
+        self.assertEqual(([f["key"] for f in got["figures"]], got["skipped"]),
+                         (["hw"], ["2.3 설치 위치도: 도면 1", "2.7.1 데이터 집계 포인트: 도면 1"]))
+        only_hw = app.pptx_read("hw.pptx", (self.dir / "out" / "hw.pptx").read_bytes(), "layout:d1")
+        self.assertFalse(only_hw["ok"])
+        self.assertIn("2.1 HW 구성도", only_hw["errors"][0])
 
     def test_server_read_apply_and_versions(self):
         from layout_server import App

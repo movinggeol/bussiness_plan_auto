@@ -407,12 +407,14 @@ def add_collect_slide(deck: Deck, prj: Project, col: dict, layout: dict, pdir: P
 
 # ---------- 내보내기 ----------
 def export_pptx(project_dir: str | Path, out_path: str | Path, color: str | None = None,
-                drawing_ids: list[str] | None = None) -> dict:
+                drawing_ids: list[str] | None = None, keys: list[str] | None = None) -> dict:
     """고객사 폴더의 도면을 PPT 한 파일로 내보낸다: 도면마다 설치 위치도 한 장, 범례 한 장, 수집 구성이 있으면 도면마다
     2.7.1 데이터 집계 포인트 한 장과 HW 구성도 한 장.
 
     다시 올려 반영할 수 있게(docs/ppt_roundtrip.md) 도형에 표시를 붙이고, 내보낸 위치를 고객사 폴더 ppt_exports/<내보내기 id>.json 에
-    남긴다. drawing_ids: 내보낼 도면(없으면 모두). 돌려주는 값: {"file": 경로, "slides": [슬라이드 이름], "export_id"}.
+    남긴다. drawing_ids: 내보낼 도면(없으면 모두). keys: 내보낼 그림 키("layout:<도면 id>", "collect:<도면 id>", "hw")만
+    (2026-11-27 사용자 요청: 화면의 PPT 다운로드는 지금 보는 그림 하나만. 설치 위치도에는 범례 한 장을 붙인다). 없으면 모두.
+    돌려주는 값: {"file": 경로, "slides": [슬라이드 이름], "export_id"}.
     내보낼 것이 없으면 ValueError.
     """
     from collect_diagram import groups_elsewhere, has_zones
@@ -436,8 +438,9 @@ def export_pptx(project_dir: str | Path, out_path: str | Path, color: str | None
 
     col = load_collection(pdir)
     all_layouts = layouts(pdir)
+    want = (lambda key: True) if keys is None else (lambda key: key in keys)   # noqa: E731
     for meta, lay in all_layouts:
-        if drawing_ids is not None and meta["id"] not in drawing_ids:
+        if drawing_ids is not None and meta["id"] not in drawing_ids or not want(f"layout:{meta['id']}"):
             continue
         if not lay.get("drawing") or not (pdir / lay["drawing"]).exists():
             continue
@@ -447,12 +450,12 @@ def export_pptx(project_dir: str | Path, out_path: str | Path, color: str | None
         remember(s, key, {"items": [[it.get("eq"), it.get("kind")] for it in lay.get("items", [])]})
         names.append(f"2.3 설치 위치도: {meta['name']}")
     deck.tag_prefix = ""
-    if legend_items(prj):
+    if legend_items(prj) and (keys is None or any(k.startswith("layout:") for k in keys)):
         add_legend_slide(deck, prj, color)
         names.append("범례")
     if col.get("groups") or has_zones(pdir):        # 집계 원만 만든 고객사도 집계 슬라이드를 낸다(2026-11-26)
         for meta, lay in all_layouts:
-            if drawing_ids is not None and meta["id"] not in drawing_ids:
+            if drawing_ids is not None and meta["id"] not in drawing_ids or not want(f"collect:{meta['id']}"):
                 continue
             if not lay.get("drawing") or not (pdir / lay["drawing"]).exists():
                 continue
@@ -463,7 +466,7 @@ def export_pptx(project_dir: str | Path, out_path: str | Path, color: str | None
                                   groups_elsewhere(prj, col, lay, others), color)
             remember(s, key, {"offsets": collect_offsets(pdir, meta["id"])})
             names.append(f"2.7.1 데이터 집계 포인트: {meta['name']}")
-        if col.get("groups"):
+        if col.get("groups") and want("hw"):
             tagged("hw")
             s = add_hw_slide(deck, prj, col, color)
             remember(s, "hw", {"offsets": hw_offsets(pdir)})
