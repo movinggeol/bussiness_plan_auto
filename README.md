@@ -109,6 +109,11 @@ python bpa.py icons --apply
 # 화면에서는 반영 창 "저장할 결과물"과 경로(NAS 기본 경로, 내려받을 폴더)를 정하고, 결과 칸에서 파일을 골라 "NAS 에 저장"·"이 PC 에 내려받기"를 누른다
 python bpa.py nas ../samples/pulip --cats doc,pdf,change_table --apply
 
+# 각자 PC 실행 파일(설비편집.exe, docs/local_exe.md). 배포본은 커밋된 코드(HEAD)로 만든다
+python build/build_dist.py             # out/dist/설비편집 에 시험용 배포 폴더(--worktree 면 커밋하지 않은 코드로)
+python build/build_dist.py --publish   # NAS ...\ㅎ.자동화 프로그램 파일\모델 에 새 판으로 올린다(바뀐 부품만, 기존 파일은 덮어쓰지 않음)
+#   다른 사람은 NAS 판 폴더의 설비편집.exe 만 복사해 실행하고, 실행할 때 새 판을 받는다. 개발 PC 는 settings.env 의 BPA_APP_DIR 로 저장소 코드를 바로 실행한다
+
 # 테스트
 python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store
 ```
