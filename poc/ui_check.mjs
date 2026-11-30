@@ -619,6 +619,11 @@ async function main() {
     await evaluate(`(() => { const p = [...document.querySelectorAll('#locList li select.locPick')].pop(); p.value = ${JSON.stringify(names[1] || names[0])};
       p.dispatchEvent(new Event("change")); return 0; })()`);
     if ((await evaluate("[...document.querySelectorAll('#locList li input')].pop().value")) !== (names[1] || names[0])) throw new Error("고른 장소가 이름 칸에 들어가지 않았습니다");
+    // 읽은 장소를 고른 행은 선택 상자만 보이고, "직접 적기"를 고르면 이름 칸이 나온다(같은 이름이 두 칸에 겹쳐 보이지 않게)
+    const shown = () => evaluate("getComputedStyle([...document.querySelectorAll('#locList li input')].pop()).display !== 'none'");
+    if (await shown()) throw new Error("고른 행에 이름 칸이 함께 보입니다");
+    await evaluate(`(() => { const p = [...document.querySelectorAll('#locList li select.locPick')].pop(); p.value = ""; p.dispatchEvent(new Event("change")); return 0; })()`);
+    if (!(await shown()) || !(await evaluate("document.activeElement === [...document.querySelectorAll('#locList li input')].pop()"))) throw new Error("직접 적기를 고르면 이름 칸이 보여야 합니다");
     await evaluate(`(() => { const i = [...document.querySelectorAll('#locList li input')].pop(); i.value = "직접 적은 곳"; i.dispatchEvent(new Event("input")); return 0; })()`);
     if ((await evaluate("[...document.querySelectorAll('#locList li select.locPick')].pop().value")) !== "") throw new Error("직접 적으면 고르기가 비어야 합니다");
     await evaluate("document.getElementById('locClose').click(); 0");

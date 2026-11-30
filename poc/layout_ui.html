@@ -833,6 +833,8 @@
   #locList .locPick { display:none; height:var(--h-sm); font-size:var(--fs-md); min-width:0; }
   #locList.rooms li { grid-template-columns:18px minmax(0, 200px) 1fr auto; }
   #locList.rooms .locPick { display:block; }
+  #locList.rooms li.picked .locPick { grid-column:2 / 4; }   /* 읽은 장소를 고른 행은 선택 상자만(이름 칸은 "직접 적기"를 고르면 보인다) */
+  #locList.rooms li.picked input { display:none; }
   #locReadRow { margin-bottom:var(--sp-3); }
   #roomDlg { width:560px; }
   /* PPT 올리기·버전(docs/ppt_roundtrip.md) */
@@ -4031,8 +4033,11 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
   if (what === "위치") {
     pick = document.createElement("select");
     pick.className = "locPick"; pick.title = "도면에서 읽은 장소를 고릅니다";
-    pick.addEventListener("change", () => { if (pick.value) inp.value = pick.value; });
-    inp.addEventListener("input", () => locSyncPick(li));
+    pick.addEventListener("change", () => {
+      if (pick.value) { inp.value = pick.value; li.classList.add("picked"); }
+      else { li.classList.remove("picked"); inp.focus(); }               // 직접 적기
+    });
+    inp.addEventListener("input", () => locSyncPick(li, true));          // 적는 도중에는 이름 칸을 숨기지 않는다
   }
   li.addEventListener("dragstart", (ev) => {
     if (ev.target !== li || !li.draggable) return;   // 입력 칸의 글자 끌기 등은 행 옮기기가 아니다
@@ -4049,15 +4054,17 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
 // 설치 위치 창의 도면 읽기(2026-11-30 사용자 요청: 위치를 하나하나 적지 않고 Claude 로 도면을 읽은 뒤 골라 넣는다. 직접 적어도 된다).
 // 장소로 놓기와 같은 읽기와 결과(/api/rooms, room_find.py)를 쓴다. 도면에서 고른 자리(spot)는 빼고 Claude 가 읽은 장소 이름만 고르게 한다
 let locRoomNames = [], locTimer = null;
-function locSyncPick(li) {
-  const pick = li.querySelector("select.locPick"), v = li.querySelector("input").value.trim();
-  if (pick) pick.value = locRoomNames.includes(v) ? v : "";
+function locSyncPick(li, typing = false) {
+  const pick = li.querySelector("select.locPick"), v = li.querySelector("input").value.trim(), hit = locRoomNames.includes(v);
+  if (!pick) return;
+  pick.value = hit ? v : "";
+  if (!typing) li.classList.toggle("picked", hit);
 }
 function locFillPick(li) {
   const pick = li.querySelector("select.locPick");
   if (!pick) return;
   pick.innerHTML = "";
-  pick.add(new Option("도면 장소 고르기", ""));
+  pick.add(new Option("직접 적기", ""));
   for (const n of locRoomNames) pick.add(new Option(n, n));
   locSyncPick(li);
 }
