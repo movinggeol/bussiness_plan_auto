@@ -132,6 +132,71 @@ class TestCompanies(_Root):
         self.assertEqual(load_layout(pdir)["zones"][0]["process"], "포장")
 
 
+class TestCompanyGroups(_Root):
+    """고객사 그룹(2026-11-27 사용자 요청: 고객사끼리 자율적으로 묶는다). 작업 폴더의 company_groups.json."""
+
+    def test_assign_rename_merge_ungroup(self):
+        from workspace import company_groups, rename_company_group, set_company_group, ungroup_companies
+        for n in ("가업체", "나업체", "다업체"):
+            create_company(self.root, {"name": n, "business": "사업"})
+        self.assertEqual(company_groups(self.root), [])
+        set_company_group(self.root, "가업체", "2027 업종특화")
+        set_company_group(self.root, "나업체", "2027업종특화")                    # 띄어쓰기만 다르면 같은 그룹
+        set_company_group(self.root, "다업체", "시험")
+        self.assertEqual(company_groups(self.root), [{"name": "2027 업종특화", "companies": ["가업체", "나업체"]},
+                                                     {"name": "시험", "companies": ["다업체"]}])
+        set_company_group(self.root, "다업체", "2027 업종특화")                   # 옮기면 빈 그룹은 없어진다
+        self.assertEqual([g["name"] for g in company_groups(self.root)], ["2027 업종특화"])
+        set_company_group(self.root, "나업체", "")                                # 빈 값이면 그룹에서 뺀다
+        self.assertEqual(company_groups(self.root)[0]["companies"], ["가업체", "다업체"])
+        set_company_group(self.root, "나업체", "제조AI")
+        rename_company_group(self.root, "제조AI", "2027 업종특화")                # 같은 이름으로 바꾸면 합친다
+        self.assertEqual(company_groups(self.root), [{"name": "2027 업종특화", "companies": ["가업체", "다업체", "나업체"]}])
+        rename_company_group(self.root, "2027 업종특화", "2027")
+        ungroup_companies(self.root, "2027")
+        self.assertEqual(company_groups(self.root), [])
+        for bad in (lambda: set_company_group(self.root, "없는업체", "가"), lambda: rename_company_group(self.root, "없음", "가"),
+                    lambda: set_company_group(self.root, "가업체", "가" * 61), lambda: ungroup_companies(self.root, "없음")):
+            with self.assertRaises(WorkspaceError):
+                bad()
+
+    def test_members_checked_in_one_go(self):
+        """그룹의 고객사를 체크 상자로 한 번에 정한다(2026-11-27 사용자 요청). 다른 그룹에 있던 고객사는 옮겨 온다."""
+        from workspace import company_groups, set_company_group, set_group_members
+        for n in ("가업체", "나업체", "다업체", "라업체"):
+            create_company(self.root, {"name": n, "business": "사업"})
+        set_company_group(self.root, "가업체", "A")
+        set_company_group(self.root, "나업체", "A")
+        set_company_group(self.root, "다업체", "B")
+        set_group_members(self.root, "A", ["나업체", "다업체", "라업체", "다업체"])   # 가 빼기, 다(B 에서 옮김)·라 넣기
+        self.assertEqual(company_groups(self.root), [{"name": "A", "companies": ["나업체", "다업체", "라업체"]}])   # 빈 B 는 없어진다
+        set_group_members(self.root, "새 그룹", ["가업체"])                           # 없는 이름이면 만든다
+        self.assertEqual([g["name"] for g in company_groups(self.root)], ["A", "새 그룹"])
+        set_group_members(self.root, "A", [])                                          # 비우면 그룹이 없어진다
+        self.assertEqual([g["name"] for g in company_groups(self.root)], ["새 그룹"])
+        with self.assertRaises(WorkspaceError):
+            set_group_members(self.root, "A", ["없는업체"])
+        st = make_studio(self.root)
+        self.assertTrue(st.company_group({"action": "members", "group": "새 그룹", "companies": ["가업체", "나업체"]})["ok"])
+        self.assertEqual(st.workspace()["groups"], [{"name": "새 그룹", "companies": ["가업체", "나업체"]}])
+
+    def test_deleted_company_drops_out_and_screen_route(self):
+        from workspace import company_groups, set_company_group
+        self.legacy_company("가업체")
+        self.legacy_company("나업체")
+        set_company_group(self.root, "가업체", "묶음")
+        set_company_group(self.root, "나업체", "묶음")
+        delete_company(self.root, "가업체")
+        self.assertEqual(company_groups(self.root), [{"name": "묶음", "companies": ["나업체"]}])
+        st = make_studio(self.root)
+        self.assertEqual(st.workspace()["groups"], [{"name": "묶음", "companies": ["나업체"]}])
+        self.assertTrue(st.company_group({"action": "rename", "group": "묶음", "name": "새 묶음"})["ok"])
+        self.assertFalse(st.company_group({"action": "assign", "company": "없음", "group": "가"})["ok"])
+        self.assertFalse(st.company_group({"action": "없는작업"})["ok"])
+        self.assertTrue(st.company_group({"action": "ungroup", "group": "새 묶음"})["ok"])
+        self.assertEqual(st.workspace()["groups"], [])
+
+
 class TestDrawings(_Root):
     def test_legacy_layout_is_drawing_one(self):
         pdir = self.legacy_company()
@@ -296,6 +361,18 @@ class TestStudio(_Root):
             self.assertTrue(ok["ok"], ok)                                        # 맞는 화면의 저장은 된다
         finally:
             srv.shutdown()
+            srv.server_close()
+
+    def test_second_server_on_same_port_is_refused(self):
+        """회귀(2026-11-27): 윈도에서 같은 포트에 서버를 다시 띄우면 오류 없이 함께 붙어, 먼저 띄운 서버(고치기 전 코드)가 계속 응답했다.
+        이미 쓰는 포트면 시작하지 않는다."""
+        from layout_server import serve
+        self.legacy_company("가업체")
+        srv = serve(str(self.root), 0)
+        try:
+            with self.assertRaises(OSError):
+                serve(str(self.root), srv.server_address[1]).server_close()
+        finally:
             srv.server_close()
 
     def test_upload_limit_fits_real_plan_and_is_sent_to_screen(self):

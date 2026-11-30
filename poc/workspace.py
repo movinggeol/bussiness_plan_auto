@@ -11,6 +11,7 @@
     plans/<id>.hwpx(.hwp)          화면에서 등록한 사업계획서
     trash/<시각>_<종류>_<이름>/     지운 도면·사업계획서(파일을 지우지 않고 옮겨 둔다)
   trash/<시각>_고객사_<업체명>/<업체 폴더>/   지운 업체(업체 폴더를 통째로 옮겨 둔다)
+  company_groups.json            사용자가 정한 고객사 그룹 {"groups": [{"name", "companies": [업체 폴더 이름]}]} (순서가 화면 순서)
 
 - drawings.json 이 없으면 layout.json 하나를 "도면 1"로 본다(파일은 바꾸지 않는다).
 - plans.json 이 없으면 업체 폴더 바로 아래의 *.hwpx 를 버전으로 본다(이름 순, 파일은 옮기지 않는다).
@@ -28,6 +29,7 @@ from equipment import Project, atomic_write
 from hwpx_doc import norm
 
 DRAWINGS_FILE = "drawings.json"
+GROUPS_FILE = "company_groups.json"
 PLANS_FILE = "plans.json"
 TRASH_DIR = "trash"
 FIRST_LAYOUT = "layout.json"
@@ -98,6 +100,90 @@ def companies(root: Path) -> list[dict]:
             except (ValueError, KeyError, TypeError):
                 out.append({"id": d.name, "name": d.name, "business": "", "broken": True})
     return out
+
+
+# ---------- 고객사 그룹(2026-11-27 사용자 요청: 고객사끼리 자율적으로 묶는다) ----------
+def company_groups(root: Path) -> list[dict]:
+    """그룹 목록 [{"name", "companies": [업체 폴더 이름]}]. 없는 업체는 빼고, 업체가 없는 그룹도 뺀다(파일은 바꾸지 않는다)."""
+    ids = {c["id"] for c in companies(root)}
+    out = []
+    for g in _read(Path(root) / GROUPS_FILE, {}).get("groups", []):
+        members = [c for c in g.get("companies", []) if c in ids]
+        if g.get("name") and members:
+            out.append({"name": g["name"], "companies": members})
+    return out
+
+
+def _save_groups(root: Path, groups: list[dict]) -> None:
+    _write(Path(root) / GROUPS_FILE, {"groups": [g for g in groups if g["companies"]]})
+
+
+def _group_of(groups: list[dict], name: str) -> dict | None:
+    return next((g for g in groups if norm(g["name"]) == norm(name)), None)
+
+
+def set_company_group(root: Path, cid: str, group: str) -> None:
+    """업체를 그룹에 넣는다. group 이 비어 있으면 그룹에서 뺀다. 없는 그룹 이름이면 끝에 새로 만든다(띄어쓰기만 다른 이름은 같은 그룹)."""
+    if cid not in {c["id"] for c in companies(root)}:
+        raise WorkspaceError(f"없는 고객사입니다: {cid}")
+    groups = company_groups(root)
+    for g in groups:
+        if cid in g["companies"]:
+            g["companies"].remove(cid)
+    if str(group or "").strip():
+        name = _name(group, "그룹 이름")
+        g = _group_of(groups, name)
+        if g is None:
+            g = {"name": name, "companies": []}
+            groups.append(g)
+        g["companies"].append(cid)
+    _save_groups(root, groups)
+
+
+def set_group_members(root: Path, name: str, cids: list[str]) -> None:
+    """그룹에 든 고객사를 한 번에 정한다(2026-11-27 사용자 요청: 체크 상자로 넣고 빼기). 다른 그룹에 있던 고객사는 이 그룹으로 옮긴다.
+    남는 고객사는 원래 순서, 새로 든 고객사는 준 순서로 뒤에 붙는다. 없는 그룹 이름이면 끝에 새로 만든다. 비우면 그룹이 없어진다."""
+    ids = {c["id"] for c in companies(root)}
+    want = list(dict.fromkeys(str(c) for c in cids or []))
+    bad = [c for c in want if c not in ids]
+    if bad:
+        raise WorkspaceError(f"없는 고객사입니다: {', '.join(bad)}")
+    groups = company_groups(root)
+    g = _group_of(groups, name)
+    if g is None:
+        g = {"name": _name(name, "그룹 이름"), "companies": []}
+        groups.append(g)
+    for other in groups:
+        if other is not g:
+            other["companies"] = [c for c in other["companies"] if c not in want]
+    g["companies"] = [c for c in g["companies"] if c in want] + [c for c in want if c not in g["companies"]]
+    _save_groups(root, groups)
+
+
+def rename_company_group(root: Path, old: str, new: str) -> None:
+    """그룹 이름을 바꾼다. 다른 그룹과 같은 이름이면 그 그룹에 합친다."""
+    groups = company_groups(root)
+    g = _group_of(groups, old)
+    if g is None:
+        raise WorkspaceError(f"없는 그룹입니다: {old}")
+    name = _name(new, "그룹 이름")
+    other = _group_of(groups, name)
+    if other is not None and other is not g:
+        other["companies"] += [c for c in g["companies"] if c not in other["companies"]]
+        groups.remove(g)
+    else:
+        g["name"] = name
+    _save_groups(root, groups)
+
+
+def ungroup_companies(root: Path, name: str) -> None:
+    """그룹을 푼다(업체는 그대로, 그룹에 들지 않은 것으로 돌아간다)."""
+    groups = company_groups(root)
+    g = _group_of(groups, name)
+    if g is None:
+        raise WorkspaceError(f"없는 그룹입니다: {name}")
+    groups.remove(g)
+    _save_groups(root, groups)
 
 
 def folder_name(root: Path, name: str) -> str:
