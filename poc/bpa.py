@@ -261,6 +261,8 @@ def cmd_layout(a) -> int:
         srv = serve(folder, a.port)
     except FileNotFoundError as e:
         sys.exit(str(e))
+    except OSError as e:          # 이미 띄운 서버가 같은 포트를 쓴다
+        sys.exit(f"포트 {a.port}을(를) 이미 쓰고 있습니다. 먼저 띄운 화면 서버를 끄거나 --port 로 다른 번호를 주십시오. ({e})")
     print(f"설치 위치도 배치 도구: http://127.0.0.1:{a.port}  (끝내려면 Ctrl+C)")
     try:
         srv.serve_forever()

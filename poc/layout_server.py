@@ -30,13 +30,14 @@ from PIL import Image
 from collection import (CollectionError, check_collection, free_names, group_label, load_collection, missing_parts, save_input,
                         set_picture)
 from diagrams import render_hw
-from equipment import EXISTING_COLORS, NEW_COLORS, Project, import_quote, project_colors, zero_price_notes
+from equipment import EXISTING_COLORS, NEW_COLORS, Project, import_quote, plan_notes, project_colors, zero_price_notes
 from hwpx_doc import norm
 from layout import (ELEMENT_SCALE, card_size, check_layout, draw_element, element_boxes,
                     canvas_bounds, elements_of, load_layout, margins, render_layout, save_layout, style_of,
                     drop_anchors, drop_collect_view, validate_layout)
 from legend import LEGEND_DEFAULTS, detect_legend_style, find_legend_picture, in_legend, legend_items, legend_style, render_legend
-from workspace import (WorkspaceError, add_drawing, add_plan, companies, convert_plan, create_company, delete_company,
+from workspace import (WorkspaceError, add_drawing, add_plan, companies, company_groups, convert_plan, create_company, delete_company,
+                       rename_company_group, set_company_group, set_group_members, ungroup_companies,
                        delete_drawing, delete_plan, find_drawing, find_plan, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
                        rename_drawing, save_drawing_image, update_company, update_plan)
 from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, catalog_file, collect_images, delete_equipment,
@@ -47,7 +48,7 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, cat
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 24
+API_VERSION = 27
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -133,6 +134,7 @@ class App:
         checks += ["데이터 수집 구성: " + m for m in check_collection(prj, col)]
         checks += ["빠진 것: " + m for m in missing_parts(prj, col)] if col["groups"] or col.get("office") else []
         checks += ["기준정보: " + m for m in zero_price_notes(prj)]
+        checks += ["기준정보: " + m for m in plan_notes(prj)]
         return {
             "api_version": API_VERSION, "bounds": bounds, "company_id": self.dir.name, "max_upload": MAX_UPLOAD,
             "drawing_id": meta["id"] if meta else None, "drawing_name": meta["name"] if meta else "",
@@ -144,7 +146,7 @@ class App:
             "columns": prj.columns, "locations": prj.locations,
             "presets": {**NEW_COLORS, **EXISTING_COLORS}, "drawing": size, "layout": lay,
             "card": card_size(lay, size["w"] if size else None), "style": style_of(lay),
-            "auto_card": card_size({}, size["w"] if size else None),     # 카드 크기를 정하지 않았을 때 쓰는 값
+            "auto_card": card_size({}, size["w"] if size else None),     # 도면 너비에 비례한 크기(화면의 '자동'은 이것과 방 맞춤 fit 으로 정한다)
             "element_boxes": element_boxes(prj, lay, size["w"] if size else None),   # 요소의 크기와 그림 식별 값
             # 수집 구성(collection.json): 2.1 HW 구성도의 원천
             "collection": col, "group_labels": {g["id"]: group_label(prj, g) for g in col["groups"]},
@@ -159,7 +161,7 @@ class App:
                            "by_process": {"new": e.qty_new, "existing": e.qty_existing},
                            "group": e.group, "subgroup": e.subgroup, "model": e.model, "spec": e.spec,
                            "unit_price": e.unit_price, "maker": e.maker, "manual": is_manual(e),
-                           "quote_qty": e.quote_qty, "quote_name": e.quote_name,
+                           "quote_qty": e.quote_qty, "quote_name": e.quote_name, "qty_plan": e.qty_plan,
                            "nw": e.cost_type != "HW", "in_legend": in_legend(e)}
                           for e in legend_items(prj) + [x for x in prj.hw_items if x.id not in number]],
             # 범례 창: 모든 설비(N/W 포함)의 포함 여부, 지금 번호 순서, 모양
@@ -195,7 +197,7 @@ class App:
             return {"ok": False, "errors": ["도면이 없습니다. 왼쪽 '도면'에서 도면을 추가하십시오."]}
         cur = self.load()
         new = {"drawing": cur["drawing"], "zones": layout.get("zones", []), "items": layout.get("items", [])}
-        for key in ("card", "style", "leader", "margin", "elements"):   # 표시 크기, 표시 방식, 지시선 모양, 여백, 꾸밈 요소(선택)
+        for key in ("card", "fit", "style", "leader", "margin", "elements"):   # 표시 크기, 방 맞춤 지름, 표시 방식, 지시선 모양, 여백, 꾸밈 요소(선택)
             value = layout.get(key, cur.get(key))
             if value is not None:
                 new[key] = value
@@ -221,12 +223,43 @@ class App:
         return {"ok": True, "groups": groups, "notes": notes}
 
     def save_collection(self, data: dict) -> dict:
-        """수집 구성을 확인해 collection.json 에 저장한다(바꾸기 전 사본을 남긴다)."""
+        """수집 구성을 확인해 collection.json 에 저장한다(바꾸기 전 사본을 남긴다).
+        순번으로 가리키던 위치 조정(상위 시스템·연결 기기·대상 설비)은 새 순번으로 옮긴다(2026-11-27: 구성은 '수정' 창에서만 고치므로
+        창에서 상위 시스템을 빼거나 순서를 바꾸면 위치 조정이 다른 상자에 붙었다. edit_collection 과 같은 처리)."""
+        from hw_diagram import load_offsets, pin_legacy_offsets, remap_offsets, save_offsets
+        old = self.collection()
+        pin_legacy_offsets(self.dir)                     # 열 기준을 바꿔 저장해도 예전 위치 조정은 원래 열 기준 것으로 남는다
         try:
             save_input(self.dir, data, self.project())
         except CollectionError as e:
             return {"ok": False, "errors": [str(e)]}
+        offsets = load_offsets(self.dir)                 # 저장한 구성의 열 기준 것(열 기준마다 따로, 2026-11-27)
+        moved = remap_offsets(offsets, old, self.collection())
+        if moved != offsets:
+            save_offsets(self.dir, moved)
         return {"ok": True}
+
+    def draft_edit(self, data: dict) -> dict:
+        """'수정' 창 미리 보기의 고치기 하나(2026-11-27 사용자 요청: 작업판의 '구성' 기능을 창의 미리 보기로 옮김). 저장하지 않은 구성
+        (collection)에 collection.apply_edit 를 적용해 돌려준다. 파일은 바꾸지 않는다("저장"을 누르면 save_collection).
+        돌려주는 값: {"ok", "collection"} 또는 {"ok": False, "errors"}."""
+        from collection import apply_edit, check_input
+        draft, op = data.get("collection"), data.get("op")
+        if not isinstance(draft, dict) or not isinstance(op, dict):
+            return {"ok": False, "errors": ["고칠 구성과 작업이 필요합니다."]}
+        cur = load_collection(self.dir)
+        draft = {k: v for k, v in draft.items() if not k.startswith("_")}
+        for key in ("pictures", "headings", "renamed"):     # 창이 보내지 않는 값은 파일의 값(확인에 쓰고 돌려줄 때는 뺀다)
+            if key not in draft and key in cur:
+                draft[key] = cur[key]
+        prj = self.project()
+        try:
+            out = check_input(apply_edit(check_input(draft, prj), prj, op), prj)
+        except CollectionError as e:
+            return {"ok": False, "errors": [str(e)]}
+        for key in ("pictures", "headings", "renamed"):
+            out.pop(key, None)
+        return {"ok": True, "collection": out}
 
     def hw_preview(self, data: dict) -> bytes:
         """데이터 수집 구성 창의 미리 보기: 저장하지 않은 구성으로 2.1 HW 구성도를 그린다(PNG, 파일은 바꾸지 않는다).
@@ -235,12 +268,14 @@ class App:
         cur = load_collection(self.dir)
         data = dict(data)
         data.pop("_area_pins", None)                      # 집계 장치 선택은 2.1 그림과 관계없다
+        slots = bool(data.pop("_slots", False))           # 빈 자리만큼 비운 그림(창 미리 보기에서 구성을 고칠 때, 2026-11-27)
         for key in ("pictures", "headings", "renamed"):
             if key not in data and key in cur:
                 data[key] = cur[key]
         prj = self.project()
         buf = io.BytesIO()
-        render_hw(prj, check_input(data, prj), width=1600).save(buf, "PNG")
+        from hw_diagram import render
+        render(prj, check_input(data, prj), width=1600, slots=slots).save(buf, "PNG")
         return buf.getvalue()
 
     def _pinned_layout(self, pins) -> dict:
@@ -259,6 +294,30 @@ class App:
                     items[int(k)].pop("area", None)
         return lay
 
+    def _zoned(self, lay: dict, draft) -> tuple[dict, object]:
+        """저장하지 않은 집계 원(_zones: {"zones": [...], "items": {표시 번호: 원 id}})을 배치 사본에 얹는다(2026-11-26 사용자 요청:
+        원은 '수정' 창에서 고치고 "저장"을 눌러야 파일에 적는다). 돌려주는 값: (배치, 원 목록). 없으면 (배치 그대로, 파일의 값을 쓰라는 ZONES_FILE).
+        틀린 값이면 CollectionError."""
+        from collect_diagram import ZONE_MARK, ZONES_FILE, check_zones
+        if draft is None:
+            return lay, ZONES_FILE
+        if not isinstance(draft, dict) or not isinstance(draft.get("items"), dict):
+            raise CollectionError("집계 원 값이 올바르지 않습니다.")
+        try:
+            zones = check_zones(draft.get("zones"))
+        except ValueError as e:
+            raise CollectionError(str(e)) from None
+        ids = {z["id"] for z in zones}
+        lay = copy.deepcopy(lay)
+        items = lay.get("items", [])
+        for it in items:
+            if isinstance(it.get("area"), str) and it["area"].startswith(ZONE_MARK):
+                it.pop("area")
+        for k, zid in draft["items"].items():
+            if str(k).isdigit() and int(k) < len(items) and zid in ids:
+                items[int(k)]["area"] = ZONE_MARK + zid
+        return lay, zones
+
     def preview_geometry(self, which: str, data: dict) -> dict:
         """데이터 수집 구성 창의 미리 보기 상자(저장하지 않은 구성): {"w", "h", "boxes": [{id, kind, x, y, w, h, sig}]}.
         화면이 저장된 구성과 고치는 그룹을 넣은 구성의 상자를 견주어 바뀌는 상자를 미리 보기에서 강조한다(2026-11-26 사용자 요청).
@@ -267,6 +326,8 @@ class App:
         cur = load_collection(self.dir)
         data = dict(data)
         pins = data.pop("_area_pins", None)
+        draft = data.pop("_zones", None)                   # 저장하지 않은 집계 원(_zoned)
+        slots = bool(data.pop("_slots", False))            # HW 구성도: 빈 자리도 준다(창 미리 보기에서 구성을 고칠 때, 2026-11-27)
         for key in ("pictures", "headings", "renamed"):
             if key not in data and key in cur:
                 data[key] = cur[key]
@@ -274,7 +335,7 @@ class App:
         col = check_input(data, prj)
         if which == "hw":
             from hw_diagram import geometry_for_screen
-            geo = geometry_for_screen(prj, col)
+            geo = geometry_for_screen(prj, col, slots)
         else:
             from collect_diagram import geometry_for_screen, groups_elsewhere
             meta, lay = self.meta(), self._pinned_layout(pins)
@@ -282,12 +343,17 @@ class App:
             if meta is None or f is None or not f.exists():
                 raise CollectionError("도면 그림이 없어 데이터 집계 포인트를 그릴 수 없습니다.")
             others = [ly for m, ly in layouts(self.dir) if m["id"] != meta["id"]]
-            geo = geometry_for_screen(prj, col, lay, self.dir, meta["id"], groups_elsewhere(prj, col, lay, others))
-        boxes = [{k: b.get(k) for k in ("id", "kind", "x", "y", "w", "h", "sig", "label")} for b in geo["boxes"]
-                 if b["kind"] not in ("part", "slot")]
+            skip = groups_elsewhere(prj, col, lay, others)
+            lay, zones = self._zoned(lay, draft)
+            geo = geometry_for_screen(prj, col, lay, self.dir, meta["id"], skip, zones)
+        boxes = [{k: b.get(k) for k in ("id", "kind", "x", "y", "w", "h", "sig", "label", "process")} for b in geo["boxes"]
+                 if b["kind"] != "part" and (b["kind"] != "slot" or slots)]
+        for b, src in ((b, s) for b in boxes for s in geo["boxes"] if b["kind"] == "slot" and s["id"] == b["id"]):
+            b.update(accept=src.get("accept"), group=src.get("group"))   # 빈 자리: 받는 것과 속한 그룹(창이 누르기에 쓴다)
         out = {"ok": True, "w": geo["w"], "h": geo["h"], "boxes": boxes}
-        if which != "hw":                              # 집계 장치 후보를 미리 보기에 겹치는 데 쓴다(도면 좌표 -> 그림 좌표, 표시마다 든 그룹)
+        if which != "hw":                              # 미리 보기에 설비·원 손잡이를 겹치는 데 쓴다(도면 좌표 -> 그림 좌표, 표시마다 든 그룹·원)
             out["map"], out["item_group"] = geo["map"], geo["item_group"]
+            out["zones"], out["auto_zones"] = geo["zones"], geo["auto_zones"]
         return out
 
     def collect_preview(self, data: dict) -> bytes:
@@ -298,6 +364,7 @@ class App:
         cur = load_collection(self.dir)
         data = dict(data)
         pins = data.pop("_area_pins", None)                # 저장하지 않은 집계 장치 선택(_pinned_layout)
+        draft = data.pop("_zones", None)                   # 저장하지 않은 집계 원(_zoned)
         for key in ("pictures", "headings", "renamed"):
             if key not in data and key in cur:
                 data[key] = cur[key]
@@ -308,7 +375,9 @@ class App:
         if meta is None or f is None or not f.exists():
             raise CollectionError("도면 그림이 없어 데이터 집계 포인트를 그릴 수 없습니다.")
         others = [ly for m, ly in layouts(self.dir) if m["id"] != meta["id"]]
-        im = render_collect(prj, col, lay, self.dir, None, None, meta["id"], groups_elsewhere(prj, col, lay, others))
+        skip = groups_elsewhere(prj, col, lay, others)
+        lay, zones = self._zoned(lay, draft)
+        im = render_collect(prj, col, lay, self.dir, None, None, meta["id"], skip, zones=zones)
         im = im.resize((1600, max(1, round(im.height * 1600 / im.width))), Image.LANCZOS)
         buf = io.BytesIO()
         im.save(buf, "PNG")
@@ -514,7 +583,7 @@ class App:
         """찾아 둔 장소에 설치 위치별 수량을 다시 놓을 자리(room_find.replace_placements: 이미 놓인 표시는 옮기고 모자라면 새로 놓는다,
         2026-11-26 사용자 요청). 배치는 화면이 고친다(실행 취소 한 번).
         mapping: {설치 위치: 장소 번호 또는 null}. 없으면 자동으로 맞춘 것을 쓴다."""
-        from room_find import cached_rooms, match_rooms, plan_placements
+        from room_find import cached_rooms, match_rooms, plan_placements, room_fit
         prj, lay, meta = self.project(), self.load(), self.meta()
         drawing = self.drawing_file(lay)
         found = cached_rooms(self.dir, drawing) if drawing is not None and drawing.exists() else None
@@ -527,8 +596,17 @@ class App:
             maps = match_rooms(prj.columns, rooms)
         others = [it for m, ly in layouts(self.dir) if not meta or m["id"] != meta["id"] for it in ly.get("items", [])]
         with Image.open(drawing) as im:
-            r = plan_placements(prj, lay, rooms, maps, im, card_size(lay, im.width), others, replace=True)
-        return {"ok": True, **r}
+            # 방 크기에 맞춘 표시 지름(fit)을 정하고 표시 크기를 그 '자동' 크기로 되돌린 뒤 놓는다(2026-11-27 사용자 요청).
+            # 화면은 받은 fit 을 배치에 넣고 지정한 크기(card)를 지운다. 사용자가 크기를 바꿔도 '자동'이 이 크기로 돌아온다
+            fit = room_fit(prj, lay, rooms, maps, im)
+            auto = {k: v for k, v in lay.items() if k != "card"}
+            if fit:
+                auto["fit"] = fit
+            else:
+                auto.pop("fit", None)
+            card = card_size(auto, im.width)
+            r = plan_placements(prj, auto, rooms, maps, im, card, others, replace=True)
+        return {"ok": True, **r, "fit": fit, "card": card}
 
     def set_locations(self, names, renamed) -> dict:
         """설치 위치(설비 표의 열, 2.2 설치 수량 열)를 정한다(master_edit.set_locations). 입력 오류는 화면 문장으로 돌려준다."""
@@ -849,20 +927,30 @@ class App:
         p = capture_dir(self.dir, doc) / name
         return p.read_bytes() if p.is_file() else None
 
-    def export_ppt(self) -> dict:
-        """모든 도면의 설치 위치도, 범례, HW 구성도를 PPT 한 파일(out/도면.pptx)로 만든다. 도형은 PowerPoint에서 하나씩 고칠 수 있다."""
+    def export_ppt(self, key: str | None = None) -> dict:
+        """그림을 PPT 로 만든다. 도형은 PowerPoint에서 하나씩 고칠 수 있다.
+        key: 그림 키("layout:<도면 id>", "collect:<도면 id>", "hw"). 화면은 지금 보는 그림 하나만 보낸다(2026-11-27 사용자 요청: 고객사
+        전체를 한 파일로 하지 않고 그림마다 따로). 파일 이름은 그림 이름(out/<그림 이름>.pptx). key 가 없으면 전체(out/도면.pptx)."""
         from diagram_ppt import export_pptx
+        from diagram_versions import VersionError, figure_label
+        name = "도면"
+        if key:
+            try:
+                name = re.sub(r'[<>:"/\\|?*\s.]+', "_", figure_label(self.dir, key)).strip("_")
+            except VersionError as e:
+                return {"ok": False, "errors": [str(e)]}
         try:
-            r = export_pptx(self.dir, self.dir / OUT_DIR / "도면.pptx")
+            r = export_pptx(self.dir, self.dir / OUT_DIR / f"{name}.pptx", keys=[key] if key else None)
         except ValueError as e:
             return {"ok": False, "errors": [str(e)]}
         except PermissionError:
-            return {"ok": False, "errors": ["도면.pptx 가 PowerPoint에서 열려 있어 저장하지 못했습니다. 닫은 뒤 다시 하십시오."]}
+            return {"ok": False, "errors": [f"{name}.pptx 가 PowerPoint에서 열려 있어 저장하지 못했습니다. 닫은 뒤 다시 하십시오."]}
         return {"ok": True, "file": Path(r["file"]).name, "slides": r["slides"]}
 
     # ---- 고친 PPT 다시 올리기와 그림 버전(ppt_import.py, diagram_versions.py, 2026-11-26 사용자 결정 docs/ppt_roundtrip.md)
-    def pptx_read(self, filename: str, body: bytes) -> dict:
-        """올린 PPT 를 내보낸 기록과 비교한다. 파일은 ppt_imports/ 에 두고(Claude로 읽기에 쓴다) 결과를 기억한다."""
+    def pptx_read(self, filename: str, body: bytes, key: str = "") -> dict:
+        """올린 PPT 를 내보낸 기록과 비교한다. 파일은 ppt_imports/ 에 두고(Claude로 읽기에 쓴다) 결과를 기억한다.
+        key: 지금 보는 그림. 주면 그 그림만 반영 대상으로 둔다(2026-11-27 사용자 요청: 그림마다 따로 올린다). 그 그림이 PPT 에 없으면 거부한다."""
         from ppt_import import MAX_PPTX, ImportError_, compare
         if not body:
             return {"ok": False, "errors": ["올린 파일이 비어 있습니다."]}
@@ -881,6 +969,14 @@ class App:
             result = compare(self.dir, path)
         except ImportError_ as e:
             return {"ok": False, "errors": [str(e)]}
+        if key:
+            others = [f["label"] for f in result["figures"] if f["key"] != key]
+            result["figures"] = [f for f in result["figures"] if f["key"] == key]
+            if not result["figures"]:
+                return {"ok": False, "errors": ["이 PPT 에는 지금 보는 그림이 없습니다"
+                                                + (f"(들어 있는 그림: {', '.join(others)}). 그 그림을 열고 올리십시오." if others else ".")]}
+            if others:
+                result["skipped"] = others                  # 함께 들어 있지만 반영하지 않는 그림(화면이 알린다)
         self._imports[iid] = {"path": path, "result": result, "filename": Path(filename).name, "claude": {}}
         return {"ok": True, "import_id": iid, **result}
 
@@ -1031,7 +1127,27 @@ class Studio:
         return self.apps[self.current]
 
     def workspace(self) -> dict:
-        return {"ok": True, "api_version": API_VERSION, "companies": companies(self.root), "current": self.current}
+        return {"ok": True, "api_version": API_VERSION, "companies": companies(self.root), "current": self.current,
+                "groups": company_groups(self.root)}
+
+    def company_group(self, data: dict) -> dict:
+        """고객사 그룹(workspace.company_groups): assign(company, group: 빈 값이면 그룹에서 뺌) | members(group, companies) |
+        rename(group, name) | ungroup(group)."""
+        try:
+            action = data.get("action")
+            if action == "assign":
+                set_company_group(self.root, str(data.get("company") or ""), str(data.get("group") or ""))
+            elif action == "members":                  # 그룹의 고객사를 한 번에 정한다(체크 상자 창)
+                set_group_members(self.root, str(data.get("group") or ""), list(data.get("companies") or []))
+            elif action == "rename":
+                rename_company_group(self.root, str(data.get("group") or ""), str(data.get("name") or ""))
+            elif action == "ungroup":
+                ungroup_companies(self.root, str(data.get("group") or ""))
+            else:
+                return {"ok": False, "errors": ["없는 작업입니다"]}
+        except WorkspaceError as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": True, "groups": company_groups(self.root)}
 
     def select(self, company: str | None, drawing: str | None) -> dict:
         """보는 업체·도면을 바꾼다. company 만 주면 그 업체의 첫 도면(이전에 보던 도면이 있으면 그것)을 연다."""
@@ -1294,6 +1410,9 @@ def make_handler(studio: Studio):
                 if path == "/api/companies":
                     self._json(studio.create_company(data))
                     return
+                if path == "/api/company-groups":           # 고객사 그룹(고객사가 없어도 받는다)
+                    self._json(studio.company_group(data))
+                    return
                 if path.startswith("/api/companies/"):
                     cid, _, action = unquote(path)[len("/api/companies/"):].partition("/")
                     if action == "delete":
@@ -1348,8 +1467,9 @@ def make_handler(studio: Studio):
                     self._json(app.set_colors(req.get("new"), req.get("existing")))
                 elif path == "/api/render":
                     self._json(app.render())
-                elif path == "/api/export/pptx":
-                    self._json(app.export_ppt())
+                elif path == "/api/export/pptx":          # {"key": 그림 키} 지금 보는 그림 하나만(없으면 전체)
+                    req = json.loads(body.decode("utf-8")) if body else {}
+                    self._json(app.export_ppt(str(req.get("key") or "") or None))
                 elif path == "/api/review":
                     req = json.loads(body.decode("utf-8"))
                     ids = req.get("ids")
@@ -1364,6 +1484,9 @@ def make_handler(studio: Studio):
                     self._json(app.plan_import(str(req.get("doc", "")), picks if isinstance(picks, list) else []))
                 elif path == "/api/collection":
                     self._json(app.save_collection(json.loads(body.decode("utf-8"))))
+                elif path == "/api/collection/draft":    # '수정' 창 미리 보기의 고치기 하나(저장하지 않음) {"collection", "op"}
+                    req = json.loads(body.decode("utf-8"))
+                    self._json(app.draft_edit(req if isinstance(req, dict) else {}))
                 elif path == "/api/collection/edit":     # 작업판 "구성" 모드의 고치기 하나 {"op", ...}
                     req = json.loads(body.decode("utf-8"))
                     self._json(app.edit_collection(req if isinstance(req, dict) else {}))
@@ -1387,7 +1510,7 @@ def make_handler(studio: Studio):
                 elif path == "/api/master/rebuild":        # {"apply": false} 바뀔 내용만, true 면 다시 만들어 저장
                     self._json(app.rebuild_master(bool(data.get("apply"))))
                 elif path == "/api/pptx/read":            # 고친 PPT 올리기(본문은 파일, X-Filename): 바뀐 것 목록
-                    self._json(app.pptx_read(header("X-Filename"), body))
+                    self._json(app.pptx_read(header("X-Filename"), body, header("X-Figure")))
                 elif path == "/api/pptx/claude":          # {"import_id", "key"} 새 도형을 Claude 로 읽는다(누를 때만, 따로 실행)
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.pptx_claude(str(req.get("import_id", "")), str(req.get("key", ""))))
@@ -1437,8 +1560,15 @@ def make_studio(folder: str | Path) -> Studio:
     return Studio(folder)
 
 
+class _Server(ThreadingHTTPServer):
+    # 윈도에서 SO_REUSEADDR 를 켜면 이미 쓰는 포트에도 오류 없이 붙어, 먼저 띄운 서버(이전 코드)가 계속 응답했다(2026-11-27 시험에서
+    # 코드를 고친 뒤 다시 띄운 서버가 쓰이지 않았다). 윈도에서는 끄고 같은 포트면 시작하지 않는다(다른 체제는 표준 라이브러리 그대로).
+    allow_reuse_address = sys.platform != "win32"
+
+
 def serve(folder: str, port: int = 8765) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer(("127.0.0.1", port), make_handler(make_studio(folder)))
+    """port 를 이미 다른 프로그램(먼저 띄운 이 서버 등)이 쓰면 OSError 를 낸다."""
+    return _Server(("127.0.0.1", port), make_handler(make_studio(folder)))
 
 
 if __name__ == "__main__":
