@@ -99,11 +99,13 @@ class Slide:
         return (f'<a:xfrm><a:off x="{self._x(x)}" y="{self._y(y)}"/>'
                 f'<a:ext cx="{self._l(w)}" cy="{self._l(h)}"/></a:xfrm>')
 
-    def _ln(self, color, width, dash) -> str:
+    def _ln(self, color, width, dash, arrow=None) -> str:
+        """선 모양. arrow: "start"(첫 점) 또는 "end"(끝 점)에 삼각 화살촉(그림의 arrow_head 와 같은 자리)."""
         if not color:
             return "<a:ln><a:noFill/></a:ln>"
         d = '<a:prstDash val="dash"/>' if dash else ""
-        return f'<a:ln w="{self._l(width)}">{_fill(color)}{d}</a:ln>'
+        tip = {"start": '<a:headEnd type="triangle" w="lg" len="lg"/>', "end": '<a:tailEnd type="triangle" w="lg" len="lg"/>'}.get(arrow, "")
+        return f'<a:ln w="{self._l(width)}">{_fill(color)}{d}{tip}</a:ln>'
 
     def _text(self, text, size, bold, color, align, anchor, wrap) -> str:
         if text is None:
@@ -151,8 +153,8 @@ class Slide:
         """테두리·바탕 없는 글자 상자."""
         self.shape("rect", x, y, w, h, text=text, size=size, bold=bold, color=color, align=align, anchor=anchor, name=name, tag=tag)
 
-    def polyline(self, pts, color, width=1.0, dash=False, name="선", tag=None) -> None:
-        """꺾인 선(점 2개 이상). PowerPoint의 '점 편집'으로 꺾이는 점을 옮길 수 있다."""
+    def polyline(self, pts, color, width=1.0, dash=False, name="선", tag=None, arrow=None) -> None:
+        """꺾인 선(점 2개 이상). PowerPoint의 '점 편집'으로 꺾이는 점을 옮길 수 있다. arrow: "start"·"end" 끝의 화살촉."""
         if len(pts) < 2:
             return
         xs, ys = [self._x(p[0]) for p in pts], [self._y(p[1]) for p in pts]
@@ -166,7 +168,7 @@ class Slide:
                   f'<p:spPr><a:xfrm><a:off x="{x0}" y="{y0}"/><a:ext cx="{w}" cy="{h}"/></a:xfrm>'
                   f'<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="0" t="0" r="r" b="b"/>'
                   f'<a:pathLst><a:path w="{w}" h="{h}">{path}</a:path></a:pathLst></a:custGeom><a:noFill/>'
-                  f'{self._ln(color, width, dash)}</p:spPr></p:sp>', (x0, y0, x0 + w, y0 + h))
+                  f'{self._ln(color, width, dash, arrow)}</p:spPr></p:sp>', (x0, y0, x0 + w, y0 + h))
 
     def picture(self, src, x, y, w, h, fit=True, name="그림", tag=None) -> bool:
         """그림(파일 경로·PIL 그림·바이트)을 상자에 넣는다. fit 이면 비율을 지켜 가운데 맞춘다. 열지 못하면 False."""

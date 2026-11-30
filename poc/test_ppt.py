@@ -36,7 +36,7 @@ class TestWriter(unittest.TestCase):
             deck = Deck()
             s = deck.slide(1000, 500, "시험")
             s.rect(10, 10, 100, 50, fill="#FFFFFF", line="#7030A0", dash=True, text="상자 & <글자>", size=20)
-            s.polyline([(0, 0), (100, 0), (100, 80)], "#2E75B6", width=2, dash=True)
+            s.polyline([(0, 0), (100, 0), (100, 80)], "#2E75B6", width=2, dash=True, arrow="start")
             s.begin_group()
             s.ellipse(200, 200, 30, 30, fill="#7030A0", text="1", size=14, bold=True, color="#FFFFFF")
             s.picture(Image.new("RGB", (40, 20), "white"), 240, 200, 80, 80)
@@ -56,6 +56,9 @@ class TestWriter(unittest.TestCase):
             ids = [c.get("id") for c in root.iter(f"{P}cNvPr")]
             self.assertEqual(len(ids), len(set(ids)))                    # 도형 id 가 겹치지 않는다
             self.assertIn("상자 & <글자>", [t.text for t in root.iter(f"{A}t")])
+            # 꺾인 선의 화살촉(2026-11-30: 데이터 집계 포인트의 집계 선 화살촉이 PPT 에서 빠졌다)
+            self.assertEqual([e.get("type") for e in root.iter(f"{A}headEnd")], ["triangle"])
+            self.assertEqual(list(root.iter(f"{A}tailEnd")), [])
             grp = tree.find(f"{P}grpSp/{P}grpSpPr/{A}xfrm")
             off, ext = grp.find(f"{A}off"), grp.find(f"{A}ext")
             choff = grp.find(f"{A}chOff")
@@ -104,6 +107,7 @@ class TestDiagramPpt(unittest.TestCase):
         self.assertTrue(any(n.startswith("연결선") for n in (c.get("name") for c in slide_xml(out, 4).iter(f"{P}cNvPr"))))
         collect = [c.get("name") for c in slide_xml(out, 3).iter(f"{P}cNvPr")]
         self.assertTrue(any(n.startswith("집계 영역") for n in collect))
+        self.assertTrue(list(slide_xml(out, 3).iter(f"{A}headEnd")))                    # 집계 선의 화살촉(그림과 같다)
 
     def test_leader_shape_follows_layout(self):
         """지시선 모양(2026-11-20): 정하지 않았으면 점선, leader 가 solid 이면 PPT 지시선도 직선이다."""

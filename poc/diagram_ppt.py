@@ -383,7 +383,7 @@ def add_collect_slide(deck: Deck, prj: Project, col: dict, layout: dict, pdir: P
         s.ellipse(a["cx"] - a["rx"], a["cy"] - a["ry"], 2 * a["rx"], 2 * a["ry"], fill=_tint(c, 0.6), alpha=alpha,
                   line=None if kind == "none" else c, line_w=3, dash=kind == "dash", name=f"집계 영역 {a['label']}", tag=f"box:{a['key']}")
     for ln in geo["lines"]:
-        s.polyline(ln["pts"], ln["color"], width=4, dash=ln["dash"], name="연결선")
+        s.polyline(ln["pts"], ln["color"], width=4, dash=ln["dash"], arrow=ln.get("arrow"), name="연결선")   # 집계 선의 화살촉(그림과 같다)
         if ln.get("dot"):
             x, y = ln["dot"]
             s.ellipse(x - 9, y - 9, 18, 18, fill=ln["color"], name="연결점")
