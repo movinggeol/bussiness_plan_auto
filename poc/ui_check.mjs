@@ -2373,6 +2373,28 @@ async function main() {
     await groupMenu("그룹 풀기");
     await until("(WS.groups || []).length === 0 && !document.querySelector('#coList > li.coGroup')", "그룹 풀기");
   });
+  // 4.1 설비 행의 재원(2026-11-27 시연 회의, 2026-11-30 사용자 요청으로 비율 대신 금액): 반영 창 3단계에 지금 H/W 금액과 문서의 이전 값을
+  // 보이고 금액(천원)을 적는다. 현금을 적으면 정부지원금에 나머지가 채워져 저장되고, 합이 틀리면 알리고 저장하지 않으며, 모두 비우면 지운다
+  await check("sync_funding", async () => {
+    await evaluate("document.getElementById('syncBtn').click(); 0");
+    await until(`document.getElementById('syncDlg').open && !document.getElementById('fundBox').hidden && !!document.querySelector('#fundTbl tr[data-row="hw"]')`, "반영 창의 4.1 재원");
+    const head = await evaluate("document.getElementById('fundHead').textContent");
+    if (!/지금 H\/W 구입비 [\d,]+천원/.test(head)) throw new Error("지금 H/W 금액: " + head);
+    const was = await evaluate(`[...document.querySelectorAll('#fundTbl tr[data-row="hw"] small')].map((s) => s.textContent)`);
+    if (was.length !== 4 || !was.every((s) => s.startsWith("이전 "))) throw new Error("이전 값: " + JSON.stringify(was));
+    const k = await evaluate("Math.round(fundInfo.hw_total / 1000)");
+    if (!(k >= 1)) throw new Error("H/W 구입비가 없습니다: " + k);
+    const typeIn = (f, v) => evaluate(`(() => { const i = document.querySelector('#fundTbl tr[data-row="hw"] input[data-k="${f}"]'); i.value = ${JSON.stringify(String(v))};
+      i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    await typeIn("cash", 1);
+    await until(`S.funding && S.funding.hw && S.funding.hw.cash === 1000 && S.funding.hw.gov === ${(k - 1) * 1000}`, "현금을 적으면 정부지원금에 나머지");
+    await typeIn("gov", k + 5);
+    await until("document.getElementById('fundMsg').textContent.includes('다릅니다')", "합이 틀린 금액");
+    if ((await evaluate("S.funding.hw.gov")) !== (k - 1) * 1000) throw new Error("합이 틀린 금액이 저장되었습니다");
+    for (const f of ["gov", "cash", "kind"]) await typeIn(f, "");
+    await until("S.funding && !S.funding.hw", "모두 비우면 지움");
+    await evaluate("document.getElementById('syncClose').click(); 0");
+  });
   await check("drawing_views_in_tree", async () => {
     const order = await evaluate(`(() => { const box = document.getElementById("coBox"), hw = document.getElementById("hwList"), dr = document.getElementById("drList");
       const plan = document.getElementById("planList"), after = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);

@@ -281,7 +281,7 @@ def save_master(pdir: Path, prj: Project, reason: str | None = None, edit=None) 
     else:
         ov.pop("added", None)
     ov["new_color"], ov["existing_color"] = prj.new_color, prj.existing_color
-    for key, value in (("numbering", prj.numbering), ("legend", prj.legend)):
+    for key, value in (("numbering", prj.numbering), ("legend", prj.legend), ("funding", prj.funding)):
         if value:
             ov[key] = value
         else:
@@ -514,6 +514,44 @@ def restore_equipment(pdir: Path, trash_id: str) -> Equipment:
 
     save_master(pdir, prj, "설비 되살리기", edit)
     return e
+
+
+FUNDING_KEYS = ("gov", "cash", "kind")          # 정부지원금, 도입기업부담금(현금), 도입기업부담금(현물)
+
+
+def set_funding(pdir: Path, data) -> Project:
+    """4.1 설비 행(H/W 구입비·N/W 구축비)의 재원을 금액으로 정한다(2026-11-27 시연 회의, 2026-11-30 사용자 요청으로 비율 대신 금액).
+    data: {"hw": {"gov", "cash", "kind"}, "nw": {...}}(원, 0 이상의 천원 단위 정수, 행은 하나만 있어도 된다) 또는 비움(None·{}:
+    문서의 현금·현물을 그대로 두는 방식). 행마다 세 값의 합이 지금 기준정보의 그 합계(천원 단위)와 같아야 한다.
+    바꾸기 전 사본을 남긴다("재원")."""
+    from sync import FUNDING_ROWS
+    prj = _load(pdir)
+    if not data:
+        prj.funding = {}
+    else:
+        if not isinstance(data, dict) or set(data) - set(FUNDING_ROWS):
+            raise MasterError("재원은 H/W 구입비(hw)·N/W 구축비(nw) 행으로 넣으십시오.")
+        out = {}
+        for row, label, total in (("hw", "H/W 구입비", prj.hw_total), ("nw", "N/W 구축비", prj.nw_total)):
+            vals = data.get(row)
+            if not vals:
+                continue
+            if not isinstance(vals, dict) or set(vals) - set(FUNDING_KEYS):
+                raise MasterError(f"{label} 재원은 정부지원금·현금·현물(원)로 넣으십시오.")
+            got = {}
+            for k in FUNDING_KEYS:
+                v = vals.get(k, 0)
+                if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v) or v < 0 or int(v) % 1000:
+                    raise MasterError(f"{label} 재원은 0 이상의 천원 단위 금액으로 넣으십시오.")
+                got[k] = int(v)
+            want = round(total / 1000) * 1000
+            if sum(got.values()) != want:
+                raise MasterError(f"{label}: 정부지원금·현금·현물의 합({sum(got.values()) // 1000:,}천원)이 "
+                                  f"지금 {label}({want // 1000:,}천원)와 같아야 합니다.")
+            out[row] = got
+        prj.funding = out
+    save_master(pdir, prj, "재원")
+    return prj
 
 
 def set_legend(pdir: Path, data: dict) -> Project:

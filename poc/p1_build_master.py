@@ -75,7 +75,7 @@ def build(project_dir: Path, catalog_xlsx: str, say=print) -> Project:
     return Project(company=ov["company"], business=ov["business"], processes=ov["processes"],
                    equipment=equipment, new_color=ov.get("new_color", DEFAULT_NEW_COLOR),
                    existing_color=ov.get("existing_color", EXISTING_COLOR),
-                   numbering=list(ov.get("numbering") or []), legend=dict(ov.get("legend") or {}),
+                   numbering=list(ov.get("numbering") or []), legend=dict(ov.get("legend") or {}), funding=dict(ov.get("funding") or {}),
                    locations=list(ov["locations"]) if isinstance(ov.get("locations"), list) else None)   # 설치 위치(2026-11-25)
 
 

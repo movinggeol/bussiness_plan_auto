@@ -769,6 +769,7 @@ backup/
 | GET | `/api/rooms` | | 장소로 놓기(4.15): 도면 읽기 상태 `state`·`step`·`error`, 지금 도면에서 찾아 둔 장소 `found`, 설치 위치 `names`, 자동 맞춤 `mapping` |
 | POST | `/api/rooms/find` | | 지금 도면을 Claude 로 읽는다(누를 때만, 따로 실행. [location_table.md](location_table.md) 8.3) |
 | POST | `/api/rooms/place` | `{"mapping": {설치 위치: 장소 번호 또는 null}}` | 남은 수량을 놓을 자리 `placements`(화면이 배치에 더한다), `notes`, `counts` |
+| POST | `/api/funding` | `{"funding": {"hw"\|"nw": {"gov", "cash", "kind"}}(원, 천원 단위) 또는 null}` | 4.1 H/W·N/W 행의 재원 금액(2026-11-30, 같은 날 사용자 요청으로 비율 대신 금액). 행마다 합이 지금 그 합계와 같아야 한다. 반영 창 3단계 "4.1 재원"이 쓰고, 지금 금액과 문서의 이전 값은 `/api/sync/plan` 의 `funding`(`sync.funding_view`)으로 받는다. null 이면 문서의 현금·현물을 그대로 두는 방식. `/api/state` 의 `funding` |
 | POST | `/api/pptx/read` | 고친 PPT(본문, `X-Filename`) | 내보낸 기록과 비교한 그림별 바꿀 것·알림·새 도형(`import_id`, [ppt_roundtrip.md](ppt_roundtrip.md)) |
 | POST | `/api/pptx/claude` | `{"import_id", "key"}` | 새 도형의 뜻을 Claude로 읽는다(누를 때만, 따로 실행). 상태는 GET `/api/pptx/status?import=` |
 | POST | `/api/pptx/apply` | `{"import_id", "picks", "extra"}` | 고른 바꿀 것과 Claude 제안을 반영하고 그림마다 새 버전 |
@@ -1121,3 +1122,5 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | 2026-11-27 | 데이터 집계 포인트 기본 작업판을 보기 전용으로(HW 구성도와 같다, 사용자 요청). 위치 다듬기와 통신 표기는 '수정' 창 미리 보기의 "위치" 탭, 원 만들기는 "구성" 탭. 수정 창 높이 고정과 미리 보기 0.25배까지 축소(사용자 요청: 칸에 꽉 차는 크기보다 작게 줄일 수 없었다) |
 | 2026-11-27 | 수정 창 이름을 작업판마다 따로("데이터 집계 포인트 수정", "HW 구성도 수정"). 데이터 집계 포인트 수정은 탭 없이 한 화면(원 만들기와 옮기기를 함께, 바로 저장), 원 옮기기·크기는 든 설비 점이 원 안에 남는 데까지, 원마다 색·투명도·외곽선(사용자 요청) |
 | 2026-11-30 | 집계 원 선: 하나에 잇는 선은 꺾임 없이 곧게, 선의 꺾이는 자리(집계 선 높이, 내려오는 세로 선, 갈라지는 가로 선)를 수정 창에서 끌어 옮김, 원마다 "기본으로"(사용자 요청, [collect_point_plan.md](collect_point_plan.md) 8장) |
+| 2026-11-30 | 시연 회의(11-27) 조치: 반영 창 3단계에 4.1 H/W·N/W 재원 비율(정부지원금·현금·현물 %, `Project.funding`, `/api/funding`). 판 번호 31. 서버를 다시 실행해야 함 |
+| 2026-11-30 | 사용자 요청: 반영 창 3단계의 4.1 재원을 비율 대신 금액으로(지금 H/W·N/W 금액과 문서 4.1 표의 이전 값을 보이고 정부지원금·현금·현물을 천원 단위로 적음, 현금·현물을 적으면 정부지원금에 나머지, 합이 지금 금액과 같으면 저장, `Project.funding` 형식 `{"hw"\|"nw": {...}}`), 결과물 저장의 이 PC 에 내려받기를 브라우저 내려받기로(`/api/nas/download`), NAS 저장 결과에 저장 경로와 경로 복사, NAS 기본 경로 칸의 "경로 복사"·"경로 설정 저장"([nas_store.md](nas_store.md)). 판 번호 37. 서버를 다시 실행해야 함 |

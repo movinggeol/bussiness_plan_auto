@@ -471,6 +471,47 @@ class TestSyncPulip(unittest.TestCase):
         self.assertEqual(t41.cell(2, 4).text.strip(), "248,440")
         self.assertFalse(any("할인' 행을 찾지 못해" in n or "총사업비가" in n for n in notes))
 
+    def test_funding_amounts_fill_cash_and_kind(self):
+        """반영 창에서 재원 금액을 적으면(2026-11-27 시연 회의, 2026-11-30 사용자 요청으로 비율 대신 금액) 4.1 H/W 구입비 행의 현금·현물을
+        그 금액으로 쓰고 나머지를 정부지원금으로 쓴다. 총사업비는 지금처럼 S/W 개발비(A) 행으로 지킨다. 적지 않으면 문서의 현금·현물을
+        그대로 둔다. 반영 창에는 지금 H/W 금액과 문서의 이전 값을 보인다(funding_view)."""
+        from hwpx_doc import HwpxDoc, cell_number
+        from sync import Change, funding_view, sync_41
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        k = round(prj.hw_total / 1000)
+        # 이 문서의 S/W 개발비(A) 행에는 현물이 없어 현물을 넣으면 총사업비가 바뀐다
+        prj.funding = {"hw": {"gov": (k - 30_000) * 1000, "cash": 30_000_000, "kind": 0}}
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        view = funding_view(d, prj)
+        self.assertEqual((view["hw_total"], view["cols"]), (prj.hw_total, True))
+        self.assertEqual(view["before"]["hw"], {"gov": 81330, "cash": 0, "kind": None, "sum": 81330})   # 문서의 이전 값(천원, 빈칸 None)
+        t41 = d.table_after("4.1 총괄")
+        total0 = t41.cell(t41.rows - 1, 4).text.strip()
+        changes: list[Change] = []
+        notes: list[str] = []
+        sync_41(d, prj, changes, notes)
+        hw = next(c.row for c in t41.cells() if c.col == 0 and c.text.replace(" ", "").startswith("H/W"))
+        cash, kind, gov, tot = (cell_number(t41.cell(hw, c).text) for c in (1, 2, 3, 4))
+        self.assertEqual((cash, kind, gov, tot), (30_000, 0, k - 30_000, k))
+        self.assertEqual(t41.cell(t41.rows - 1, 4).text.strip(), total0)          # 총사업비는 그대로
+        self.assertTrue(any(c.item.startswith("H/W") and "현금" in c.field for c in changes))
+        self.assertFalse(any("적은 재원의 합" in n for n in notes))
+
+    def test_funding_amounts_after_equipment_change(self):
+        """재원을 적은 뒤 설비가 바뀌어 합이 지금 H/W 구입비와 다르면 현금·현물은 적은 값으로 두고 나머지를 정부지원금으로 쓰며 알린다."""
+        from hwpx_doc import HwpxDoc, cell_number
+        from sync import Change, sync_41
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        k = round(prj.hw_total / 1000)
+        prj.funding = {"hw": {"gov": (k + 5_000 - 10_000) * 1000, "cash": 10_000_000, "kind": 0}}   # 5,000천원 많을 때 적은 값
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        notes: list[str] = []
+        sync_41(d, prj, [], notes)
+        t41 = d.table_after("4.1 총괄")
+        hw = next(c.row for c in t41.cells() if c.col == 0 and c.text.replace(" ", "").startswith("H/W"))
+        self.assertEqual([cell_number(t41.cell(hw, c).text) for c in (1, 3)], [10_000, k - 10_000])
+        self.assertTrue(any("적은 재원의 합" in n and "H/W" in n for n in notes))
+
     def test_sw_cell_cannot_turn_negative(self):
         """H/W 가 S/W 개발비(A)의 정부지원금보다 많이 늘면 A 정부지원금은 0에서 멈추고 총사업비가 바뀐다고 알린다."""
         prj = Project.load(SAMPLES / "project_fixture.json")

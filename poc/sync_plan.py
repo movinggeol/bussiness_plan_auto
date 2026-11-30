@@ -200,8 +200,10 @@ def plan(pdir: Path, doc_path: str | Path, key: str, check: bool = True) -> dict
         pic = it["picture"]
         it["check"] = it["available"] and (pic is None or pic["tagged"] or pic["confirmed"])
         items.append(it)
+    from sync import funding_view
+    # funding: 3단계 4.1 재원 칸(지금 H/W·N/W 금액, 문서 4.1 표의 이전 값, 저장한 금액. 2026-11-30 사용자 요청)
     return {"items": items, **(precheck(doc, prj, pdir) if check else {}), "form": form_line(doc, pdir, probed, chosen, fixed),
-            **import_count(doc, prj, pdir)}
+            **import_count(doc, prj, pdir), "funding": funding_view(doc, prj)}
 
 
 def plan_check(pdir: Path, doc_path: str | Path) -> dict:

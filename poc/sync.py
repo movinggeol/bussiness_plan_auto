@@ -845,15 +845,47 @@ def _discount_row(doc: HwpxDoc):
 
 
 # ---------- 4.1 ----------
+FUNDING_ROWS = ("hw", "nw")          # Project.funding 의 행 키: H/W 구입비, N/W 구축비 행
+T41_ROWS = {"hw": "H/W구입비", "nw": "N/W구축비"}
+
+
+def _t41_cols(t) -> tuple:
+    """4.1 표의 (정부지원금, 합계, 현금, 현물) 열 번호. 현금·현물 열이 없는 양식은 None."""
+    cells = t.cells()
+    top = {norm(c.text): c.col for c in cells if c.row == 0}
+    sub = {norm(c.text): c.col for c in cells if c.row == 1}
+    return top["정부지원금"], top["합계"], sub.get("현금"), sub.get("현물")
+
+
+def funding_view(doc: HwpxDoc, prj: Project) -> dict:
+    """반영 창 3단계의 4.1 재원 칸에 보일 값(2026-11-30 사용자 요청: 지금 H/W 금액과 각 항목의 이전 값을 보이고 금액을 직접 적는다).
+    {"hw_total", "nw_total": 지금 기준정보의 합계(원), "saved": prj.funding,
+     "before": {"hw"|"nw": {"gov", "cash", "kind", "sum"}}: 문서 4.1 표의 그 행 값(천원, 빈칸은 None. 표나 행이 없으면 키가 없다),
+     "cols": 현금·현물 열이 있는지}"""
+    out = {"hw_total": prj.hw_total, "nw_total": prj.nw_total, "saved": prj.funding or {}, "before": {}, "cols": False}
+    t = find_table(doc, "t41")
+    if t is None:
+        return out
+    try:
+        gov_col, sum_col, cash_col, kind_col = _t41_cols(t)
+    except KeyError:                       # 정부지원금·합계 머리글이 없는 양식
+        return out
+    out["cols"] = cash_col is not None and kind_col is not None
+    for key, label in T41_ROWS.items():
+        row = next((c.row for c in t.cells() if c.col == 0 and norm(c.text).startswith(label)), None)
+        if row is None:
+            continue
+        val = lambda col: (cell_number(t.cell(row, col).text) if col is not None and t.cell(row, col).text.strip() else None)  # noqa: E731
+        out["before"][key] = {"gov": val(gov_col), "cash": val(cash_col), "kind": val(kind_col), "sum": val(sum_col)}
+    return out
+
+
 def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str], keep_nw: bool = False) -> None:
     """keep_nw: N/W 구축비 행을 문서 값 그대로 둔다(기준정보에 N/W 항목이 없어 4.4 를 고치지 않은 경우, checker.unmanaged_nw_rows)."""
     sec = "4.1 총괄"
     t = find_table(doc, "t41")
     cells = t.cells()
-    top = {norm(c.text): c.col for c in cells if c.row == 0}
-    gov_col, sum_col = top["정부지원금"], top["합계"]
-    sub = {norm(c.text): c.col for c in cells if c.row == 1}
-    cash_col, kind_col = sub.get("현금"), sub.get("현물")
+    gov_col, sum_col, cash_col, kind_col = _t41_cols(t)
     col_name = {gov_col: "정부지원금", sum_col: "합계", cash_col: "도입기업부담금(현금)", kind_col: "도입기업부담금(현물)"}
     tot_row = next(c.row for c in cells if c.col == 0 and norm(c.text).startswith("총사업비"))
     old_total = t.cell(tot_row, sum_col).text.strip()
@@ -861,15 +893,34 @@ def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str],
     def row_of(key):
         return next((c.row for c in cells if c.col == 0 and norm(c.text).startswith(key)), None)
 
-    def set_row(row, total):
-        """비목 행의 합계를 total(원)로 하고, 정부지원금 = 합계 - 현금 - 현물(문서의 민간부담 값은 그대로 둔다)."""
+    fund = {k: v for k, v in (prj.funding or {}).items() if k in FUNDING_ROWS and isinstance(v, dict)}
+    if fund and (cash_col is None or kind_col is None):
+        notes.append("[확인 필요] 4.1 표에 현금·현물 열이 없어 반영 창에서 적은 재원을 쓰지 못했습니다. 문서의 값을 두고 나머지를 정부지원금으로 썼습니다")
+        fund = {}
+
+    def set_row(row, total, f=None):
+        """비목 행의 합계를 total(원)로 하고, 정부지원금 = 합계 - 현금 - 현물(문서의 민간부담 값은 그대로 둔다).
+        반영 창에서 재원을 적었으면(f: prj.funding 의 그 행, 원) 현금·현물을 적은 값으로 쓰고 나머지를 정부지원금으로 쓴다
+        (2026-11-27 시연 회의, 2026-11-30 사용자 요청으로 비율 대신 금액). 설비가 바뀌어 적은 값의 합이 지금 합계와 다르면 알린다."""
         name = t.cell(row, 0).text.strip()
-        private = sum(cell_number(t.cell(row, c).text) for c in (cash_col, kind_col) if c is not None)
-        gov = total / 1000 - private
-        if gov < 0:
-            notes.append(f"[확인 필요] {name}: 합계 {money(total, '천원')}천원이 문서의 도입기업부담금보다 작습니다")
-            gov = 0
-        for c, v in ((gov_col, money(int(round(gov * 1000)), "천원")), (sum_col, money(total, "천원"))):
+        sets = []
+        if f:
+            cash, kind = int(f.get("cash", 0)), int(f.get("kind", 0))
+            sets += [(cash_col, money(cash, "천원")), (kind_col, money(kind, "천원"))]
+            gov = (total - cash - kind) / 1000        # 천원
+            if money(cash + kind + int(f.get("gov", 0)), "천원") != money(total, "천원"):
+                notes.append(f"[확인 필요] 4.1 {name}: 반영 창에서 적은 재원의 합({money(cash + kind + int(f.get('gov', 0)), '천원')}천원)이 "
+                             f"지금 합계({money(total, '천원')}천원)와 달라, 현금·현물은 적은 값으로 두고 나머지를 정부지원금으로 썼습니다")
+            if gov < 0:
+                notes.append(f"[확인 필요] {name}: 합계 {money(total, '천원')}천원이 반영 창에서 적은 현금·현물보다 작습니다")
+                gov = 0
+        else:
+            private = sum(cell_number(t.cell(row, c).text) for c in (cash_col, kind_col) if c is not None)
+            gov = total / 1000 - private
+            if gov < 0:
+                notes.append(f"[확인 필요] {name}: 합계 {money(total, '천원')}천원이 문서의 도입기업부담금보다 작습니다")
+                gov = 0
+        for c, v in sets + [(gov_col, money(int(round(gov * 1000)), "천원")), (sum_col, money(total, "천원"))]:
             cell = t.cell(row, c)
             if not (cell.text.strip() or cell_number(v)):
                 continue                        # 빈칸이고 값도 0이면 그대로 둔다
@@ -884,13 +935,13 @@ def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str],
     old_totals = {c: t.cell(tot_row, c).text.strip() for c in parts}
     delta = 0                                   # H/W·N/W 합계가 늘어난 금액(원)
     moved = dict.fromkeys(parts, 0)             # H/W·N/W 행의 칸별 변화(원)
-    for key, total in (("H/W구입비", prj.hw_total), ("N/W구축비", prj.nw_total)):
+    for (key, total), fkey in zip((("H/W구입비", prj.hw_total), ("N/W구축비", prj.nw_total)), FUNDING_ROWS):
         row = row_of(key)
         if row is None or (keep_nw and key == "N/W구축비"):
             continue
         before = {c: won(row, c) for c in parts}
         delta += total - won(row, sum_col)
-        set_row(row, total)
+        set_row(row, total, fund.get(fkey))
         for c in parts:
             moved[c] += won(row, c) - before[c]
     # 총사업비 고정(2026-11-26 사용자 결정, 2026-11-18 결정을 바꿈): 총사업비 행의 현금·현물·정부지원금·합계를 모두 지킨다.

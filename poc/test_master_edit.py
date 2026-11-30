@@ -156,6 +156,28 @@ class TestAddUpdate(_TempProject):
             with self.subTest(bad), self.assertRaises(MasterError):
                 update_equipment(self.dir, "col", {"qty_plan": bad})
 
+    def test_funding_amounts_saved_and_checked(self):
+        """4.1 설비 행의 재원(2026-11-27 시연 회의, 2026-11-30 사용자 요청으로 비율 대신 금액): 행(hw·nw)마다 정부지원금·현금·현물(원,
+        천원 단위)이고 합이 지금 그 합계와 같아야 한다. overrides.json 에도 적어 다시 만들어도 남는다. 비우면 지운다."""
+        from master_edit import set_funding
+        k = round(self.project().hw_total / 1000)                     # 지금 H/W 구입비(천원)
+        self.assertGreaterEqual(k, 2)
+        hw = {"gov": (k - 2) * 1000, "cash": 1000, "kind": 1000}
+        set_funding(self.dir, {"hw": hw})
+        self.assertEqual(self.project().funding, {"hw": hw})
+        self.assertEqual(self.overrides()["funding"], {"hw": hw})
+        for bad in ({"hw": dict(hw, gov=hw["gov"] + 1000)},             # 합이 지금 H/W 구입비와 다르다
+                    {"hw": dict(hw, cash=1500, kind=500)},              # 합은 같지만 천원 단위가 아니다
+                    {"hw": dict(hw, cash=-1000, gov=hw["gov"] + 2000)}, {"hw": {"정부": k * 1000}},
+                    {"gov": 50, "cash": 50, "kind": 0},                   # 이전 형식(비율)
+                    {"nw": {"gov": 1000, "cash": 0, "kind": 0}},          # N/W 가 0 원인데 합이 다르다
+                    [100]):
+            with self.subTest(bad), self.assertRaises(MasterError):
+                set_funding(self.dir, bad)
+        set_funding(self.dir, None)
+        self.assertEqual(self.project().funding, {})
+        self.assertNotIn("funding", self.overrides())
+
     def test_add_rejects_bad_group_price_and_quantity(self):
         for bad in ({"name": "A", "group": "IT 시스템", "subgroup": "없는구분"}, {"name": "A", "unit_price": -1},
                     {"name": "A", "qty_new": {"없는공정": 1}}, {"name": "A", "qty_existing": {"침지": -2}},

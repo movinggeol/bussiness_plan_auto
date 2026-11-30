@@ -284,6 +284,45 @@
   #memList small { color:var(--sub); font-size:var(--fs-xs); }
   #memList li.empty { padding:var(--sp-4); color:var(--sub); font-size:var(--fs-sm); }
   #coList mark, #memList mark { background:#ffe58a; color:inherit; border-radius:2px; }   /* 찾은 글자 */
+  #fundBox { margin-top:var(--sp-5); }
+  #fundHead { margin:0 0 var(--sp-2); font-weight:bold; }
+  #fundTbl { border-collapse:collapse; width:100%; font-size:var(--fs-sm); }
+  #fundBox #fundTbl td { text-align:right; vertical-align:top; }   /* 표 칸 모양은 #roomMap 과 같이 쓴다 */
+  #fundTbl input { width:100%; box-sizing:border-box; height:var(--h-xs); text-align:right; }
+  #fundTbl small { display:block; margin-top:2px; color:var(--sub); }
+  #fundBox .sub { margin:var(--sp-2) 0 0; }
+  #fundMsg:empty { display:none; }
+  /* 등록 고르기 창 */
+  #addDlg { width:min(440px, calc(100vw - 24px)); }
+  .addPick { display:grid; gap:var(--sp-4); }
+  .addPick button { display:flex; flex-direction:column; align-items:flex-start; gap:2px; height:auto; padding:var(--sp-5) var(--sp-6); text-align:left; white-space:normal; }
+  .addPick button b { font-size:var(--fs); }
+  .addPick button small { color:var(--sub); font-size:var(--fs-sm); }
+  #memNameRow { margin-bottom:var(--sp-5); }
+  #coList > li.empty.inGroup { padding:var(--sp-2) var(--sp-4) var(--sp-3) calc(var(--sp-4) + var(--fold-w) * 2); font-size:var(--fs-xs); }
+  /* 고객사 아래 두 단(2026-11-30): 입력 자료(사업계획서, 도면), 결과물(설치 위치도·집계 포인트, HW 구성도, 표준연계). 단 이름은 그룹 머리 줄과 같은 모양 */
+  #coBox .coSec { padding:var(--sp-4) var(--sp-3) var(--sp-1); color:var(--mute); font-size:var(--fs-xs); font-weight:600; letter-spacing:0.02em; cursor:pointer; user-select:none; }
+  #coBox .coSec::before { content:"▾"; display:inline-block; width:var(--fold-w); font-weight:normal; }
+  #coBox .coSec.shut::before { content:"▸"; }
+  #coBox .coSec:hover { color:var(--ink); }
+  #coBox .coSec:first-child { padding-top:var(--sp-2); }
+  #coBox ul.rows2.figs { margin:0 0 0 calc(var(--sp-3) + 4px); }
+  #coBox ul.rows2.figs + ul.rows2.figs { margin-bottom:var(--sp-2); }
+  #coBox ul.rows2.figs > li > b { font-weight:normal; }
+  #coBox ul.rows2.figs > li.on > b { color:var(--accent2); font-weight:600; }
+  /* 단계 탭과 보기 필터(2026-11-30) */
+  #drTabs.steps button { font-weight:600; }
+  #viewOpts { display:inline-flex; gap:var(--sp-4); align-items:center; }
+  #viewOpts .vopt { display:inline-flex; align-items:center; gap:var(--sp-2); font-size:var(--fs-sm); color:var(--sub); cursor:pointer; user-select:none; }
+  #viewOpts .vopt[hidden] { display:none; }
+  #svg .ovlZone { fill:var(--accent); fill-opacity:0.08; stroke:var(--accent); stroke-opacity:0.45; stroke-width:1.5; stroke-dasharray:6 4; }
+  #figList li .pl { display:flex; align-items:center; gap:var(--sp-3); margin-top:2px; font-size:var(--fs-xs); color:var(--sub); }
+  #figList li .pl .bar { flex:0 0 56px; height:4px; border-radius:2px; background:var(--line2); overflow:hidden; }
+  #figList li .pl .bar i { display:block; height:100%; background:var(--warn-line); }
+  #figList li .pl[data-st="ok"] .bar i { background:var(--ok); }
+  #figList li .pl[data-st="warn"] .t { color:var(--warn); }
+  #wsBox #drList > li.on { background:none; }                              /* 지금 도면: 바탕 없이 글자만(열린 그림은 결과물 쪽에 표시) */
+  #drList > li.on > b { color:var(--accent2); font-weight:600; }
   #grpChips { display:flex; flex-wrap:wrap; gap:var(--sp-2); margin-top:var(--sp-4); }
   #grpChips button { height:var(--h-xs); padding:0 var(--sp-4); border-radius:var(--r-pill); font-size:var(--fs-sm); }
   /* 파일 끌어 놓기: 놓을 수 있는 곳 위에 파일을 끌고 오면 테두리로 알린다 */
@@ -801,8 +840,8 @@
   #pptBody td, #pptBody th, #verTable td, #verTable th { border-bottom:1px solid var(--line2); padding:var(--sp-1) var(--sp-2); text-align:left; vertical-align:top; }
   #pptBody td.ck, #verTable td.act { width:1%; white-space:nowrap; }
   #roomMap { border-collapse:collapse; width:100%; font-size:var(--fs-md); margin:var(--sp-4) 0; }
-  #roomMap th, #roomMap td { border:1px solid var(--line2); padding:var(--sp-1) var(--sp-3); text-align:left; }
-  #roomMap th { background:var(--panel2); font-weight:normal; color:var(--sub); }
+  #roomMap th, #roomMap td, #fundTbl th, #fundTbl td { border:1px solid var(--line2); padding:var(--sp-1) var(--sp-3); text-align:left; }
+  #roomMap th, #fundTbl th { background:var(--panel2); font-weight:normal; color:var(--sub); }
   #roomMap td:last-child { text-align:right; width:60px; }
   #roomMap select { width:100%; height:var(--h-sm); }
 
@@ -1252,6 +1291,14 @@
           <label for="nasRoot">NAS 기본 경로</label><input id="nasRoot" type="text" spellcheck="false">
           <label for="nasDl">내려받을 폴더</label><input id="nasDl" type="text" spellcheck="false">
           <span></span><span class="nasAct"><button id="nasPathSave" title="경로를 이 PC 에 저장합니다">경로 저장</button><span id="nasPathMsg" class="msgtxt"></span></span>
+        </div>
+        <!-- 4.1 설비 행의 재원(2026-11-27 시연 회의: 전부 정부지원금으로 들어간다. 현금·현물·정부지원금을 정할 수 있게). 고객사 기준정보에 저장한다.
+             2026-11-30 사용자 요청: 비율 대신 지금 H/W 금액과 문서의 이전 값을 보이고 금액을 직접 적는다. 문서를 고르면 채운다(showFunding) -->
+        <div id="fundBox" hidden>
+          <p id="fundHead"></p>
+          <table id="fundTbl"><thead><tr><th>천원</th><th>정부지원금</th><th>현금</th><th>현물</th><th>합계</th></tr></thead><tbody></tbody></table>
+          <p class="sub">세 칸의 합이 지금 금액과 같으면 저장합니다. 비우면 문서의 현금·현물을 두고 나머지를 정부지원금으로 씁니다.</p>
+          <p id="fundMsg" class="msgtxt"></p>
         </div>
       </div>
     </div>
@@ -4205,10 +4252,12 @@ async function loadSyncPlan() {
   $("syncCheck").hidden = true;
   $("syncForm").innerHTML = "";
   $("syncImport").hidden = true;
+  showFunding(null);
   const pid = $("syncDoc").value;
   if (!pid) return;
   const r = await api("/api/sync/plan?doc=" + encodeURIComponent(pid), undefined, true);
   if (!r.ok) { $("syncMsg").textContent = errorText(r); return; }
+  if (pid === $("syncDoc").value) showFunding(r.funding || null);     // 3단계 4.1 재원: 지금 금액과 이 문서의 이전 값
   showForm($("syncForm"), r.form);
   // 사업계획서 값 가져오기(docs/doc_import.md 7.1): 문서에서 고친 값이 있으면 반영 전에 알린다. 반영은 막지 않는다
   if (r.import_count || (!r.import_base && r.import_diff)) {
@@ -4259,6 +4308,72 @@ $("syncBtn").addEventListener("click", () => {
   pollSync();                // 앞서 실행한 것이 있으면 그 상태를 보여 준다
 });
 $("syncClose").addEventListener("click", () => { clearTimeout(syncTimer); $("syncDlg").close(); });
+// 4.1 설비 행의 재원(master_edit.set_funding). 2026-11-30 사용자 요청: 비율 대신 문서를 고르면 지금 H/W(N/W) 금액과 문서 4.1 표의
+// 이전 값을 보이고 금액(천원)을 직접 적는다. 현금·현물을 적으면 정부지원금 칸에 나머지를 미리 채운다(정부지원금을 직접 적기 전까지).
+// 세 칸의 합이 지금 금액과 같으면 바로 저장하고, 행의 세 칸을 모두 비우면 그 행을 지운다(문서의 현금·현물을 두는 방식).
+// info: sync_plan 결과의 funding(sync.funding_view). null 이면 칸을 숨긴다
+const FUND_ROWS = [["hw", "H/W 구입비"], ["nw", "N/W 구축비"]], FUND_KEYS = ["gov", "cash", "kind"];
+let fundInfo = null;
+const kwon = (v) => (v == null ? "-" : Math.round(v).toLocaleString("ko-KR"));
+function showFunding(info) {
+  fundInfo = info || null;
+  $("fundBox").hidden = !info;
+  $("fundMsg").textContent = "";
+  const body = $("fundTbl").tBodies[0];
+  body.innerHTML = "";
+  if (!info) return;
+  const saved = info.saved || {}, before = info.before || {};
+  const rows = FUND_ROWS.filter(([k]) => k === "hw" || info.nw_total || saved[k] || (before[k] && before[k].sum));
+  $("fundHead").textContent = "4.1 재원: 지금 " + rows.map(([k, label]) => label + " " + kwon(info[k + "_total"] / 1000) + "천원").join(", ")
+    + ". 정부지원금·현금·현물을 천원 단위로 적으십시오.";
+  for (const [k, label] of rows) {
+    const tr = body.insertRow(), was = before[k] || {}, s = saved[k];
+    tr.dataset.row = k;
+    const th = document.createElement("th");
+    th.textContent = label;
+    tr.append(th);
+    for (const f of FUND_KEYS) {
+      const td = tr.insertCell(), inp = document.createElement("input"), sm = document.createElement("small");
+      inp.type = "number"; inp.min = "0"; inp.step = "1"; inp.dataset.k = f;
+      inp.value = s ? s[f] / 1000 : "";
+      sm.textContent = "이전 " + kwon(was[f]);
+      td.append(inp, sm);
+    }
+    const td = tr.insertCell(), now = document.createElement("b"), sm = document.createElement("small");
+    now.textContent = kwon(info[k + "_total"] / 1000);
+    sm.textContent = "이전 " + kwon(was.sum);
+    td.append(now, sm);
+  }
+  if (!info.cols && Object.keys(before).length) $("fundMsg").textContent = "이 문서의 4.1 표에는 현금·현물 열이 없어 적은 값을 쓰지 못합니다.";
+}
+$("fundTbl").addEventListener("input", (ev) => {        // 현금·현물을 적으면 정부지원금에 나머지를 채운다
+  const tr = ev.target.closest("tr");
+  if (!tr || !fundInfo || !ev.target.dataset.k) return;
+  if (ev.target.dataset.k === "gov") { tr.dataset.govTyped = ev.target.value.trim() ? "1" : ""; return; }
+  if (tr.dataset.govTyped) return;
+  const val = (f) => tr.querySelector(`input[data-k="${f}"]`).value.trim();
+  const rest = Math.round(fundInfo[tr.dataset.row + "_total"] / 1000) - (+val("cash") || 0) - (+val("kind") || 0);
+  tr.querySelector('input[data-k="gov"]').value = !val("cash") && !val("kind") ? "" : rest >= 0 ? rest : "";
+});
+async function saveFunding() {
+  if (!fundInfo) return;
+  const out = {}, bad = [];
+  for (const tr of $("fundTbl").tBodies[0].rows) {
+    const k = tr.dataset.row, label = FUND_ROWS.find((r) => r[0] === k)[1], ins = [...tr.querySelectorAll("input")];
+    if (ins.every((i) => !i.value.trim())) continue;                       // 비운 행: 문서의 현금·현물을 둔다
+    const nums = ins.map((i) => +i.value || 0);
+    if (nums.some((n) => n < 0 || !Number.isInteger(n))) { bad.push(label + ": 0 이상의 정수(천원)로 적으십시오."); continue; }
+    const want = Math.round(fundInfo[k + "_total"] / 1000), got = nums.reduce((a, b) => a + b, 0);
+    if (got !== want) { bad.push(label + ": 합 " + kwon(got) + "천원이 지금 금액 " + kwon(want) + "천원과 다릅니다."); continue; }
+    out[k] = Object.fromEntries(ins.map((i, n) => [i.dataset.k, nums[n] * 1000]));
+  }
+  if (bad.length) { $("fundMsg").textContent = bad.join(" "); return; }
+  const r = await postJson("/api/funding", { funding: Object.keys(out).length ? out : null });
+  if (!r.ok) { $("fundMsg").textContent = errorText(r); return; }
+  S.funding = fundInfo.saved = r.funding;
+  $("fundMsg").textContent = Object.keys(out).length ? "저장했습니다." : "지웠습니다. 문서의 현금·현물을 둡니다.";
+}
+$("fundTbl").addEventListener("change", saveFunding);
 $("syncRun").addEventListener("click", async () => {
   if (!(await flushSave())) { $("syncMsg").textContent = saveFailText(); return; }
   const only = [...$("syncItems").querySelectorAll("input:checked")].map((c) => c.value);

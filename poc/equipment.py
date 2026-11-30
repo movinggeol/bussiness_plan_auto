@@ -107,6 +107,10 @@ class Project:
     # 설치 위치(2.2 설치 수량 열 순서, 설비 수량의 키, 2026-11-25 사용자 결정 docs/location_table.md). None 이면 아직 정하지 않은
     # 고객사로 보고 공정 목록을 2.2 열로 쓴다(이전과 같다). 화면의 설비 표에서 위치를 고치면 목록이 생긴다
     locations: list[str] | None = None
+    # 4.1 총괄의 설비 행 재원 {"hw": {"gov", "cash", "kind"}, "nw": {...}}(원, 2026-11-27 시연 회의: 현금·현물·정부지원금을 정할 수
+    # 있게. 2026-11-30 사용자 요청으로 비율 대신 반영 창에서 금액을 직접 적는다, master_edit.set_funding). 없는 행은 지금처럼 문서의
+    # 현금·현물을 두고 나머지를 정부지원금으로 쓴다(sync.sync_41)
+    funding: dict = field(default_factory=dict)
     base_dir: Path | None = None             # 프로젝트 폴더(load 때 정해진다. 파일에는 저장하지 않는다)
 
     @property

@@ -144,7 +144,7 @@ class App:
             "placed_elsewhere": placed_elsewhere, "plans": list_plans(self.dir), "business": prj.business,
             "company": prj.company, "processes": prj.processes, "new_color": new_hex, "existing_color": existing_hex,
             # 설비 표의 열(2.2 설치 수량 열): 설치 위치, 정하지 않았으면 공정. locations 가 null 이면 아직 정하지 않았다(2026-11-25)
-            "columns": prj.columns, "locations": prj.locations,
+            "columns": prj.columns, "locations": prj.locations, "funding": prj.funding,
             "presets": {**NEW_COLORS, **EXISTING_COLORS}, "drawing": size, "layout": lay,
             "card": card_size(lay, size["w"] if size else None), "style": style_of(lay),
             "auto_card": card_size({}, size["w"] if size else None),     # 도면 너비에 비례한 크기(화면의 '자동'은 이것과 방 맞춤 fit 으로 정한다)
@@ -673,6 +673,16 @@ class App:
             return read_library(rel)
         except (LibraryError, OSError):
             return None
+
+    def save_funding(self, funding) -> dict:
+        """4.1 설비 행의 재원 금액(master_edit.set_funding, {"hw"|"nw": {"gov", "cash", "kind"}} 원). 비우면 문서의 현금·현물을
+        그대로 두는 방식으로 돌아간다."""
+        from master_edit import set_funding
+        try:
+            prj = set_funding(self.dir, funding)
+        except MasterError as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": True, "funding": prj.funding}
 
     # ---- 범례: 번호 순서, 범례 포함, 모양
     def save_legend(self, data: dict) -> dict:
@@ -1518,6 +1528,8 @@ def make_handler(studio: Studio):
                     self._json(app.save_collect_zones(data))
                 elif path == "/api/legend":
                     self._json(app.save_legend(data))
+                elif path == "/api/funding":             # 4.1 설비 행의 재원 금액 {"funding": {"hw"|"nw": {"gov", "cash", "kind"}}(원) 또는 null}
+                    self._json(app.save_funding(data.get("funding")))
                 elif path == "/api/legend/preview":         # 저장하지 않은 범례 설정의 미리 보기(PNG)
                     self._send(200, app.legend_png(data), "image/png")
                 elif path == "/api/color":
