@@ -234,6 +234,29 @@ class TestSyncPulip(unittest.TestCase):
             findings = [f for f in check_all(d2, prj) if not f.section.startswith(("문서 앞부분", "1.6 SW, HW"))]
             return changes, notes, findings, d2
 
+    def test_16_new_marks_use_document_mark_style(self):
+        """회귀(2026-11-30 전 영역 기능 시험, 풀잎라인 변경 시나리오 한글 PDF): 1.6 의 원래 √ 는 굵은 글자인데, 도구가 빈 칸에 쓴 √ 는
+        칸의 보통 글자 모양을 따라 같은 열 안에서 굵기가 달랐다. 새 행(바코드 스캐너), 미도입 -> 신규 도입(Edge PC),
+        신규 도입 -> 미도입(지운 관제모니터) 모두 같은 열의 문서 √ 글자 모양을 쓴다."""
+        from hwpx_doc import norm
+        from p1_sync_demo import scenario
+        from table_layout import col16
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        scenario(prj)
+        _, _, _, d2 = self._run(prj)
+        t = d2.table_after("SW, HW 보유현황")
+        h = {norm(c.text): c.col for c in t.cells() if c.row == 1}
+        new_col, no_col = col16(h, 1), col16(h, 3)
+
+        def mark(name, col):
+            r = next(c.row for c in t.cells() if c.col == 1 and c.text.strip() == name)
+            runs = [x for x in t.cell(r, col).tc.iter(HP + "run") if "√" in "".join(y.text or "" for y in x.iter(HP + "t"))]
+            self.assertEqual(len(runs), 1, (name, col))
+            return runs[0].get("charPrIDRef")
+        self.assertEqual(mark("Edge PC", new_col), mark("콩 자동 투입기", new_col))       # 콩 자동 투입기 √ 는 손대지 않은 문서 글자
+        self.assertEqual(mark("바코드 스캐너", new_col), mark("콩 자동 투입기", new_col))
+        self.assertEqual(mark("관제 모니터", no_col), mark("제어시스템", no_col))
+
     def test_no_change_master_only_fixes_rules(self):
         changes, _, findings, _ = self._run(Project.load(SAMPLES / "project_fixture.json"))
         # 규격에 모델명·제조사 줄을 넣어 4.3 이 길어지므로 쪽 경계에서 나눌 수 있게 바꾼다(2026-11-23부터).

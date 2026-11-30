@@ -621,6 +621,28 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
 
 
 # ---------- 1.6 ----------
+def _mark_chars(t: Table, cols) -> dict[int, str]:
+    """열마다 표에 이미 쓰인 √ 표시의 글자 모양 {열: charPrIDRef}(위에서 처음 만난 것). 그 열에 √ 가 없으면 다른 열의 것을 쓴다.
+    회귀(2026-11-30 전 영역 기능 시험, 풀잎라인 1.6 한글 PDF): 도구가 빈 칸에 쓴 √ 는 칸의 보통 글자 모양을 따라, 굵게 쓴 문서의 √ 와
+    같은 열 안에서 굵기가 달랐다(새 행, 미도입 -> 신규 도입, 신규 도입 -> 미도입)."""
+    found: dict[int, str] = {}
+    for c in sorted(t.cells(), key=lambda c: (c.row, c.col)):
+        if c.col in cols and c.col not in found and c.text.strip() == "√":
+            run = next((r for r in c.tc.iter(HP + "run") if "√" in "".join(x.text or "" for x in r.iter(HP + "t"))), None)
+            if run is not None and run.get("charPrIDRef"):
+                found[c.col] = run.get("charPrIDRef")
+    first = next(iter(found.values()), None)
+    return {col: found.get(col, first) for col in cols if found.get(col, first)}
+
+
+def _set_mark(tc, v: str, marks: dict[int, str], col: int) -> None:
+    """칸에 v 를 쓰고, √ 이면 그 열의 √ 글자 모양(_mark_chars)을 쓴다."""
+    _set_tc(tc, v)
+    if v == "√" and marks.get(col):
+        for run in tc.iter(HP + "run"):
+            run.set("charPrIDRef", marks[col])
+
+
 def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] | None = None,
             deletable: set[str] | None = None, draft: bool = False) -> None:
     """1.6 SW·HW 보유현황의 설비 행을 마스터에 맞춘다.
@@ -644,6 +666,7 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
     own_col, new_col, imp_col, no_col, amt_col = (col16(h, i) for i in range(5))   # 보유(충남: 도입여부)·신규·기능·미도입·추정금액
     blk = next(c for c in cells if c.col == 0 and norm(c.text).startswith("설비(H/W)"))
     b0, b1 = blk.row, blk.row + blk.rowspan - 1
+    marks = _mark_chars(t, (new_col, imp_col, no_col))   # 도구가 쓰는 √ 는 문서의 √ 와 같은 글자 모양으로
 
     def setv(r, c, v, item, label):
         cell = t.cell(r, c)
@@ -652,7 +675,7 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
             return            # 값은 같고 표기만 다르면("0.70"과 "0.7") 문서 표기를 둔다(2026-11-23 충남 반영 시험)
         if old_v != v:
             changes.append(Change(sec, item, label, old_v, v))
-            _set_tc(cell.tc, v)
+            _set_mark(cell.tc, v, marks, c)
 
     form = form_of(doc)
     amap = alias_map(form, prj)                # 별칭: 문서 표기 -> 기준정보 설비(행을 기준정보 이름으로 고친다)
@@ -746,7 +769,7 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
         b1 += 1
         for c, v in ((1, e.name), (own_col, own), (new_col, new), (imp_col, ""), (no_col, no), (amt_col, amt)):
             if c in new_cells:
-                _set_tc(new_cells[c].tc, v)
+                _set_mark(new_cells[c].tc, v, marks, c)
         for c, cell in new_cells.items():
             if c not in (0, 1, own_col, new_col, imp_col, no_col, amt_col):
                 _set_tc(cell.tc, "")
