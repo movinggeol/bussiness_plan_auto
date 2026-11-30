@@ -10,11 +10,12 @@ from pathlib import Path
 
 from equipment import Equipment, Project
 from exchange import EQUIPMENT_FORMAT, PROCESSES_FORMAT, ExchangeError, export_equipment, import_processes, process_findings
+from test_draft import form_copy
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 PULIP = SAMPLES / "pulip"
 DAMKKOT = SAMPLES / "담꽃"
-FORM = SAMPLES / "templates" / "forms" / "제조AI특화_2026" / "form.hwpx"
+FORM = form_copy("제조AI특화_2026")                 # 공고 양식 사본(연도 폴더 아래에 있어도 찾는다)
 
 
 def _project(pdir: Path) -> None:

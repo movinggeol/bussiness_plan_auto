@@ -1,7 +1,8 @@
 """공고 양식에서 설비 항목 초안 만들기 테스트(draft.py, 표 열 조작, 양식에서 드러난 버그의 회귀 테스트).
 
 실행: python -m unittest test_draft   (poc 폴더에서)
-samples/templates/forms/제조AI특화_2026/form.hwpx(공고 양식 사본)와 samples/pulip 고정본이 있을 때만 실행된다.
+samples/templates/forms 아래의 공고 양식 사본(2026-11-27 부터 forms/2026/제조AI특화_2026/form.hwpx)과 samples/pulip 고정본이 있을 때만
+실행된다. 양식 사본 폴더가 있는데 쓰는 양식을 찾지 못하면 TestFormCopies 가 실패한다(경로가 바뀌어도 조용히 건너뛰지 않게).
 """
 import copy
 import json
@@ -16,16 +17,20 @@ from equipment import Project
 from hwpx_doc import HwpxDoc, NS, col_widths, delete_cols, duplicate_cols, norm
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
-FORM = SAMPLES / "templates" / "forms" / "제조AI특화_2026" / "form.hwpx"
+FORMS = SAMPLES / "templates" / "forms"
 PULIP = SAMPLES / "pulip"
-HAVE = FORM.exists() and (PULIP / "plan_v5.hwpx").exists() and (PULIP / "project_fixture.json").exists()
 
 
-def form_copy(name: str) -> Path:
-    """공고 양식 사본 경로. 폴더 이름 앞에 번호가 붙어도 찾는다(2026-11-25 양식 폴더를 "26 충남소기업형_2026"처럼 정리했다)."""
-    root = SAMPLES / "templates" / "forms"
-    hits = sorted(p for p in root.glob(f"*{name}/form.hwpx") if p.parent.name.endswith(name))
+def form_copy(name: str, root: Path = FORMS) -> Path:
+    """공고 양식 사본 경로(없으면 없는 경로). 폴더 이름 앞에 번호가 붙어도(2026-11-25 "26 충남소기업형_2026"처럼 정리), 연도 폴더 아래에
+    있어도(2026-11-27 forms/2026/ 으로 옮김) 찾는다. 회귀(2026-11-30 전 영역 기능 시험): 바로 아래 폴더만 찾아, 옮긴 뒤 양식 초안
+    테스트 등 28개가 실패 없이 건너뛰어졌다. test_exchange, test_table_layout, test_form_setup 도 이 함수로 찾는다."""
+    hits = sorted(p for p in root.rglob("form.hwpx") if p.parent.name.endswith(name))
     return hits[0] if hits else root / name / "form.hwpx"
+
+
+FORM = form_copy("제조AI특화_2026")
+HAVE = FORM.exists() and (PULIP / "plan_v5.hwpx").exists() and (PULIP / "project_fixture.json").exists()
 
 
 def grid_errors(t) -> list[str]:
@@ -53,6 +58,28 @@ def table22(doc):
 
 def process_names(t) -> list[str]:
     return [c.text.strip() for c in sorted((c for c in t.cells() if c.row == 1 and c.colspan == 2), key=lambda c: c.col)]
+
+
+class TestFormCopies(unittest.TestCase):
+    """공고 양식 사본 찾기(form_copy). 회귀(2026-11-30 전 영역 기능 시험): 양식 사본을 forms/2026/ 으로 옮긴 뒤 테스트가 옛 경로를 보고
+    11-27 부터 28개가 건너뛰어졌다. 결과는 "OK (skipped=30)"로만 보여 알아차리지 못했다."""
+
+    def test_finds_numbered_and_year_folders(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for d in ("2026/26 충남소기업형_2026", "2026/26-1 충남소기업형(2차)_2026", "2026/제조AI특화_2026", "경기도형_2026"):
+                (root / d).mkdir(parents=True)
+                (root / d / "form.hwpx").write_bytes(b"x")
+            self.assertEqual(form_copy("충남소기업형_2026", root), root / "2026" / "26 충남소기업형_2026" / "form.hwpx")
+            self.assertEqual(form_copy("제조AI특화_2026", root), root / "2026" / "제조AI특화_2026" / "form.hwpx")
+            self.assertEqual(form_copy("경기도형_2026", root), root / "경기도형_2026" / "form.hwpx")    # 옛 자리도 찾는다
+            self.assertFalse(form_copy("없는양식_2026", root).exists())
+
+    @unittest.skipUnless(FORMS.exists(), "samples/templates/forms 가 없는 PC 에서는 건너뛴다")
+    def test_samples_have_the_forms_tests_use(self):
+        """양식 사본 폴더가 있는데 테스트가 쓰는 양식을 찾지 못하면 실패한다(그 양식을 쓰는 테스트가 조용히 건너뛰지 않게)."""
+        for name in ("제조AI특화_2026", "충남소기업형_2026", "경기도형_2026"):
+            self.assertTrue(form_copy(name).exists(), f"{name} 공고 양식 사본을 {FORMS} 아래에서 찾지 못했습니다")
 
 
 @unittest.skipUnless(HAVE, "공고 양식 사본이나 samples/pulip 고정본이 없으면 건너뛴다")

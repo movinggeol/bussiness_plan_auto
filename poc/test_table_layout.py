@@ -11,10 +11,11 @@ import unittest
 from pathlib import Path
 
 from hwpx_doc import HwpxDoc, set_cell_text
+from test_draft import form_copy
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 PULIP = SAMPLES / "pulip" / "plan_v5.hwpx"
-FORM = SAMPLES / "templates" / "forms" / "제조AI특화_2026" / "form.hwpx"
+FORM = form_copy("제조AI특화_2026")                 # 공고 양식 사본(연도 폴더 아래에 있어도 찾는다)
 MEDIC = SAMPLES / "medic"
 GDR = SAMPLES / "gdr"
 

@@ -17,7 +17,7 @@ P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성,
 | `poc/` | 코드와 테스트 |
 | `docs/` | 설계 문서. 설치 위치도 배치 도구는 [docs/layout_tool.md](docs/layout_tool.md), 데이터 수집 구성과 2.1 HW 구성도는 [docs/collection.md](docs/collection.md), 번호·범례·반영 규칙은 [docs/hw_diagram_legend_plan.md](docs/hw_diagram_legend_plan.md), 공고 양식에서 초안 만들기는 [docs/form_draft.md](docs/form_draft.md), 다른 사업 양식 설정(`form.json`)은 [docs/form_config.md](docs/form_config.md), 2.7.1 데이터 집계 포인트 그림은 [docs/collect_point_plan.md](docs/collect_point_plan.md), 설치 위치별 설비 표와 도면 장소 이름으로 자동 배치는 [docs/location_table.md](docs/location_table.md), 설비 부분 찾기(Claude Code 구독 또는 API)는 [docs/plan_review.md](docs/plan_review.md), 도면 PPT 내보내기는 [docs/ppt_export.md](docs/ppt_export.md), 고친 PPT 다시 올리기와 그림 버전은 [docs/ppt_roundtrip.md](docs/ppt_roundtrip.md), 2.1·2.7.1 그림 편집 화면의 시안 비교(아직 도구에 넣지 않음)는 [docs/diagram_editor_design.md](docs/diagram_editor_design.md), Q-MES-PlanMgr-Cloud 서버에 붙이는 설계안(결정 대기)은 [docs/qmes_integration.md](docs/qmes_integration.md), 서버 대신 각자 PC에서 실행 파일로 쓰는 설계안(결정 대기)은 [docs/local_exe.md](docs/local_exe.md), 협의 항목은 [docs/open_issues.md](docs/open_issues.md) |
 | `samples/pulip/` | 검증용 사본(풀잎라인 v4.0·v5.0 사업계획서, 견적서, 도면)과 설비 마스터·배치 자료 |
-| `samples/templates/` | 라이브러리 양식 사본(수정전후 대비표), 공고 양식 사본(`forms/<사업>_2026/form.hwpx`: 제조AI특화, 전북지역특화형, 정부일반형, 경기도형 유형1, 충남 소기업형 사업계획서 양식을 HWPX로 바꾼 것) |
+| `samples/templates/` | 라이브러리 양식 사본(수정전후 대비표), 공고 양식 사본(`forms/2026/<사업>_2026/form.hwpx`: 제조AI특화, 전북지역특화형, 정부일반형, 경기도형 유형1, 충남 소기업형 사업계획서 양식을 HWPX로 바꾼 것. 폴더 이름 앞에 번호가 붙은 것도 있다. 2027 양식은 `forms/2027/`) |
 | `out/` | 실행 산출물(HWPX, PDF, 확인용 그림). 다시 만들 수 있으므로 지워도 된다 |
 
 `samples/`와 `out/`에는 도입기업 자료가 들어 있으므로 외부 저장소에 올리지 않는다. 원본은 NAS에 있고 이 폴더는 사본이다.
@@ -79,8 +79,8 @@ python bpa.py import ../samples/pulip ../out/result_고침.hwpx --apply
 #    (2.2 공정 열을 기준정보 공정으로, 1.6 기존 설비 행, 양식 예시 글자 모양 정리). 화면에서는 양식을 사업계획서 버전으로 등록하고 반영한다
 #    공고 양식에는 범례 자리가 없지만, 반영이 설치 위치도 뒤에 범례 자리를 만들고 예시 그림에 표시를 붙인다(2026-11-25, docs/form_draft.md 10장).
 #    표준 초안 양식(그 일을 미리 해 둔 양식)을 만들어 써도 된다
-python bpa.py standard-form ../samples/templates/forms/제조AI특화_2026/form.hwpx -o ../samples/templates/forms/제조AI특화_2026/standard.hwpx
-python bpa.py sync ../samples/pulip ../samples/templates/forms/제조AI특화_2026/standard.hwpx -o ../out/draft.hwpx --pdf
+python bpa.py standard-form ../samples/templates/forms/2026/제조AI특화_2026/form.hwpx -o ../samples/templates/forms/2026/제조AI특화_2026/standard.hwpx
+python bpa.py sync ../samples/pulip ../samples/templates/forms/2026/제조AI특화_2026/standard.hwpx -o ../out/draft.hwpx --pdf
 
 # 수집 구성으로 2.1 HW 구성도 그림만 만든다
 python bpa.py hw ../samples/pulip -o ../out/hw.png

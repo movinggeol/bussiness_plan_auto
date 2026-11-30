@@ -11,6 +11,7 @@ from pathlib import Path
 from equipment import Equipment, Project
 from form_config import DEFAULT_FORM, attach, find_table, open_doc, preset_form
 from hwpx_doc import HwpxDoc, para_text
+from test_draft import form_copy
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 F2027 = SAMPLES / "templates" / "forms" / "2027"
@@ -25,11 +26,8 @@ def form27(*words: str) -> Path:
 
 
 def old_form(name: str) -> Path:
-    """samples/templates/forms 의 공고 양식 사본(폴더 이름 앞에 번호가 붙어 있어도 찾는다)."""
-    for d in sorted((SAMPLES / "templates" / "forms").glob(f"*{name}")):
-        if (d / "form.hwpx").exists():
-            return d / "form.hwpx"
-    return SAMPLES / "templates" / "forms" / name / "form.hwpx"
+    """samples/templates/forms 의 2026 공고 양식 사본(폴더 이름 앞에 번호가 붙거나 연도 폴더 아래에 있어도 찾는다, test_draft.form_copy)."""
+    return form_copy(name)
 
 
 GOV = form27("의료제품", "구축지원사업")           # 정부일반형 계열: "4.3 H/W 구입비(C)", 2.2 예시 행의 합계가 어긋남
