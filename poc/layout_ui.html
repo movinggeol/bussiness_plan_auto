@@ -370,6 +370,8 @@
   #hwSvg .hi.on { stroke:#2e75b6; stroke-width:4; stroke-dasharray:none; fill:rgba(46,117,182,0.12); }   /* 데이터 집계 포인트: 고른 설비 */
   #hwSvg .hi.mate { stroke:#2e75b6; stroke-width:2; stroke-dasharray:4 3; }                                /* 고른 설비와 같은 영역의 설비 */
   #colZones li.on { box-shadow:inset 3px 0 0 var(--accent); }
+  #hwSvg .hb.wr { cursor:ns-resize; } #hwSvg .hb.wr.ax-x { cursor:ew-resize; }   /* 집계 원 선의 꺾이는 자리(끌어 옮긴다) */
+  #hwSvg .hb.wr:hover, #hwSvg .hb.wr.on { stroke:#2e75b6; stroke-width:3; stroke-dasharray:none; fill:rgba(46,117,182,0.18); }
   #hwSvg .rs { fill:#fff; stroke:#2e75b6; stroke-width:3; vector-effect:non-scaling-stroke; }   /* 수정 창: 고른 집계 원의 크기 점 */
   #hwSvg .rs.e, #hwSvg .rs.w { cursor:ew-resize; } #hwSvg .rs.n, #hwSvg .rs.s { cursor:ns-resize; } #hwSvg .rs.se { cursor:nwse-resize; }
   #colZones li { flex-wrap:wrap; gap:var(--sp-2); }                 /* 좁은 왼쪽 칸: 원 이름은 한 줄, 그 아래 연결·단추 */
@@ -1407,6 +1409,7 @@
         <label for="colZoneColor">색</label><span><input type="color" id="colZoneColor"> <button id="colZoneColorAuto" title="신규·기존 색으로 되돌립니다">자동</button></span>
         <label for="colZoneAlpha">투명도</label><span><input type="range" id="colZoneAlpha" min="5" max="100" step="5"> <small id="colZoneAlphaV"></small></span>
         <label for="colZoneLine">외곽선</label><select id="colZoneLine"><option value="solid">실선</option><option value="dash">점선</option><option value="none">없음</option></select>
+        <span></span><span><button id="colZoneReset" title="색·투명도·외곽선·크기·위치를 처음대로">기본으로</button></span>
       </div>
       <div class="row"><select id="colZoneTo" title="새 원을 이을 상위 시스템"></select><button id="colZoneMake" class="primary" disabled>원 만들기</button><button id="colZoneClear" disabled>선택 해제</button><span id="colZoneNote" class="msgtxt"></span></div>
     </div>
@@ -5933,7 +5936,7 @@ function drawHw() {
     if (b.kind === "slot") { hwDrawSlot(sv, b); continue; }   // 구성 모드의 빈 자리(점선)
     const cls = "hb" + (hwSel.includes(b.id) || (cEditing() && cZone && b.id === cAreaId(cZone)) ? " on" : "");
     const r = b.kind === "area" ? el("ellipse", { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rx: b.w / 2, ry: b.h / 2, class: cls, "data-hw": b.id }, sv)
-      : el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: cls + (b.parent ? " part" : "") + (b.kind === "link" ? " lk" : ""), "data-hw": b.id, "data-parent": b.parent || "" }, sv);
+      : el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: cls + (b.parent ? " part" : "") + (b.kind === "link" ? " lk" : "") + (b.kind === "wire" ? " wr ax-" + b.axis : ""), "data-hw": b.id, "data-parent": b.parent || "" }, sv);
     const t = document.createElementNS("http://www.w3.org/2000/svg", "title");
     t.textContent = b.label;
     r.append(t);
@@ -6231,6 +6234,11 @@ $("hwSvg").addEventListener("pointermove", (ev) => {
   }
   else if (hwDrag.type === "move") {
     if (hwDrag.zone) { [hwDrag.dx, hwDrag.dy] = cClampMove(hwDrag.zone, dx, dy); }   // 원에 든 점이 밖으로 나가는 데서 멈춘다
+    if (hwDrag.ids.length === 1) {                 // 선의 꺾이는 자리(2026-11-30 사용자 요청): 세로 선은 좌우, 가로 선은 위아래로만
+      const wb = HW.boxes.find((x) => x.id === hwDrag.ids[0]);
+      if (wb && wb.axis === "x") hwDrag.dy = 0;
+      if (wb && wb.axis === "y") hwDrag.dx = 0;
+    }
     const mdx = hwDrag.dx, mdy = hwDrag.dy;
     // 상자를 옮기면 그 안의 사진·명칭·설명(개별 요소) 손잡이도, 틀을 옮기면 틀 안의 상자 손잡이도 함께 움직인다
     for (const r of $("hwSvg").querySelectorAll(".hb")) if (hwDrag.ids.includes(r.dataset.hw) || hwCarried(r.dataset.hw, hwDrag.ids)) r.setAttribute("transform", "translate(" + mdx + " " + mdy + ")");
@@ -6395,6 +6403,10 @@ async function hwStep(from, to) {
       cur.__zones = HW && HW.zones ? clone(HW.zones) : null;
       const r = await postJson("/api/collect/zones", { zones: o.__zones });
       if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); }
+    }
+    if (o.__off && !o.__col) {                       // 집계 원 '기본으로'가 함께 지운 위치 조정
+      cur.__off = hwOffsets();
+      await postJson(SB[o.__b || "hw"].save, { boxes: o.__off });
     }
     to.push(cur);
     hwSel = [];
@@ -6786,9 +6798,10 @@ function cZoneOfBox(id) {
 }
 function cZoneName(zid) { return "원 " + (cZonesNow().findIndex((z) => z.id === zid) + 1); }
 // 원 목록과 배치를 함께 바꿔 바로 저장한다. mutate(items)가 든 설비를 고친다. 설비가 하나도 없는 원은 지운다. 실행 취소는 둘을 함께 되돌린다
-async function cApply(zones, mutate, msg) {
+async function cApply(zones, mutate, msg, dropOffset) {   // dropOffset: 함께 지울 위치 조정(원의 손잡이 id, '기본으로')
   if (!HW) return false;
   const before = { __items: clone(S.layout.items), __zones: HW.zones ? clone(HW.zones) : null, __b: "collect" };
+  if (dropOffset) before.__off = hwOffsets();
   const items = S.layout.items;
   if (!HW.zones) for (const z of HW.auto_zones || []) for (const i of z.items) if (items[i]) items[i].area = ZM + z.id;   // 자동 영역을 원으로 옮긴다
   if (mutate) mutate(items);
@@ -6798,6 +6811,12 @@ async function cApply(zones, mutate, msg) {
   if (!(await flushSave())) { S.layout.items = before.__items; drawHw(); return false; }
   const r = await postJson("/api/collect/zones", { zones });
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); if (!r.offline) $("colMsg").textContent = errorText(r); await loadHw(); return false; }
+  if (dropOffset) {                                // 원의 옮긴 거리도 지운다(원을 만든 뒤의 손잡이 id 로)
+    const off = hwOffsets(), key = dropOffset.startsWith("area:" + ZM) ? dropOffset : null;
+    for (const k of [dropOffset, key].filter(Boolean)) delete off[k];
+    const s2 = await postJson(SB.collect.save, { boxes: off });
+    if (!s2.ok) setStatus(s2.offline ? OFFLINE : errorText(s2), true);
+  }
   hwUndoStack.push(before); hwRedoStack = [];
   if (cZone && !zones.some((z) => z.id === cZone)) cZone = null;
   await loadHw();
@@ -6914,6 +6933,8 @@ function drawColZones() {                          // 왼쪽 목록: 원마다 �
     const a = Math.round((cur.alpha ?? 0.47) * 100);
     $("colZoneAlpha").value = a; $("colZoneAlphaV").textContent = (100 - a) + "% 투명" + (cur.alpha == null ? " (기본)" : "");
     $("colZoneLine").value = cur.line || "solid";
+    const off = (HW.boxes.find((b) => b.id === cAreaId(cZone)) || {}).offset;
+    $("colZoneReset").disabled = !(cur.color || cur.alpha != null || cur.line || cur.rx || cur.ry || (off && (off.dx || off.dy)));
   }
   $("colZoneMake").disabled = !cPick.length;
   $("colZoneMake").textContent = cPick.length ? "원 만들기(" + cPick.length + "대)" : "원 만들기";
@@ -6939,6 +6960,14 @@ $("colZoneColor").addEventListener("change", (e) => {
   const v = $("colZoneColor").value.toUpperCase();
   if (isRed(v)) { $("colMsg").textContent = "빨간색 계열은 쓸 수 없습니다."; drawColZones(); return; }
   cSetStyle({ color: v }, "의 색을 바꿨습니다");
+});
+// '기본으로'(2026-11-30 사용자 요청): 고른 원의 색·투명도·외곽선·크기와 옮긴 거리를 지워 처음 모양으로 되돌린다(든 설비와 연결은 그대로)
+$("colZoneReset").addEventListener("click", () => {
+  if (!cZone) return;
+  const zones = cZonesNow(), z = zones.find((x) => x.id === cZone);
+  if (!z) return;
+  for (const k of ["color", "alpha", "line", "rx", "ry"]) delete z[k];
+  cApply(zones, null, cZoneName(cZone) + "을 기본 모양으로 되돌렸습니다", "area:" + ZM + cZone);
 });
 $("colZoneColorAuto").addEventListener("click", () => cSetStyle({ color: null }, "의 색을 신규·기존 색으로 되돌렸습니다"));
 $("colZoneAlpha").addEventListener("input", (e) => { e.stopPropagation(); $("colZoneAlphaV").textContent = (100 - +$("colZoneAlpha").value) + "% 투명"; });

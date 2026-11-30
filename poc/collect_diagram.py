@@ -527,7 +527,9 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
         return (t["x"] + t["w"] / 2 + dx * t["w"] / 2, t["y"])
 
     if direct:
-        _zone_lines(col, areas, uppers, bus_y, net_y, attach, kc, lines, labels)
+        wires = _zone_lines(col, areas, uppers, bus_y, net_y, attach, kc, lines, labels, offsets)
+        handles += wires                               # 선의 꺾이는 자리(끌어 옮긴다)
+        unused = [k for k in unused if k not in {w["id"] for w in wires}]
         return {**_geo(W, band + base_h, band, f, [bx0, by0, bx1, by1], lay, areas, uppers, notes, handles, lines, labels, unused,
                        unplaced, skipped), "direct": direct, "auto_zones": auto}
 
@@ -569,11 +571,19 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
                    unplaced, skipped), "direct": direct, "auto_zones": auto}
 
 
-def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, net_y: float, attach, kc, lines: list, labels: list) -> None:
+def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, net_y: float, attach, kc, lines: list, labels: list,
+                offsets: dict | None = None) -> list[dict]:
     """집계 원의 선: 원마다 고른 상위 시스템으로 잇는다(Figma 데이터 집계포인트 양식처럼 원에서 점선으로 올라가 선에 닿는다).
     - 마지막 상위 시스템(집계 서버)으로 잇는 원: 그 아래 집계 선(upper_link 표기, 상위 시스템 쪽 화살촉, 원의 신규·기존 색)
-    - 그 밖의 상위 시스템으로 잇는 원: 그 상자 오른쪽에서 나와 내려오는 선(office_link 표기, 사무실 선 색). 대상마다 높이를 달리한다
-    - 상위 시스템 목록에 없는 이름이면 마지막 상위 시스템으로 본다. 연결 대상이 "" 이면 잇지 않는다."""
+    - 그 밖의 상위 시스템으로 잇는 원: 그 상자 오른쪽에서 나와 내려오는 선(office_link 표기, 사무실 선 색). 대상마다 높이를 달리한다.
+      내려오는 자리는 원 중 가장 오른쪽 것의 닿는 자리다(2026-11-30 사용자 요청: 원 하나면 꺾임 없이 곧게 내려온다).
+      원이 상자보다 왼쪽에만 있으면 상자 오른쪽으로 조금 나가서 내려온다
+    - 상위 시스템 목록에 없는 이름이면 마지막 상위 시스템으로 본다. 연결 대상이 "" 이면 잇지 않는다.
+    - 꺾이는 자리 옮기기(2026-11-30 사용자 요청: 설치 위치도 지시선처럼): 위치 조정 offsets 의 "wire:bus"(집계 선 높이, dy),
+      "wire:u<순번>:x"(내려오는 세로 선의 가로 자리, dx), "wire:u<순번>:y"(원으로 갈라지는 가로 선의 높이, dy). 손잡이 목록을 돌려준다"""
+    offsets = offsets or {}
+    off = lambda k, a: (offsets.get(k) or {}).get(a, 0)        # noqa: E731
+    handles: list[dict] = []
     last = len(uppers) - 1
     by_t: dict[int, list[dict]] = {}
     for a in areas:
@@ -584,6 +594,7 @@ def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, 
     ex, ey = uppers[last]["x"] + uppers[last]["w"] / 2, uppers[last]["y"] + uppers[last]["h"]
     targets = [{"kind": "area", "tone": a["kind"], "cx": a["cx"], "cy": a["cy"], "rx": a["rx"], "ry": a["ry"]} for a in by_t.get(last, [])]
     if targets:
+        bus_y += off("wire:bus", "dy")
         trunk = kc("new" if any(t["tone"] == "new" for t in targets) else "existing")
         pts = []
         for t in targets:
@@ -596,15 +607,23 @@ def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, 
         if col.get("upper_link"):
             labels.append({"id": "link:upper", "x": ex + 18, "y": bus_y, "text": col["upper_link"], "color": NET, "boxed": True,
                            "align": "left"})
+        x0, x1 = min(xs), max(xs)
+        if x1 - x0 < 60:
+            x0, x1 = (x0 + x1) / 2 - 30, (x0 + x1) / 2 + 30
+        handles.append({"id": "wire:bus", "kind": "wire", "axis": "y", "x": x0, "y": bus_y - 10, "w": x1 - x0, "h": 20,
+                        "label": "집계 선: 위아래로 끌어 높이를 바꿉니다"})
     for k, t in enumerate(sorted(i for i in by_t if i != last)):
         src = uppers[t]
         sx, sy = src["x"] + src["w"], src["y"] + src["h"] / 2
-        level = net_y + 40 * k
+        level = net_y + 40 * k + off(f"wire:u{t}:y", "dy")
         tg = [{"kind": "area", "cx": a["cx"], "cy": a["cy"], "rx": a["rx"], "ry": a["ry"]} for a in by_t[t]]
         pts = [attach(x, level) for x in tg]
-        xr = max([p[0] for p in pts] + [sx + 120 + 40 * k])
+        right = max(p[0] for p in pts)
+        xr = (right if right >= sx + 40 else sx + 120 + 40 * k) + off(f"wire:u{t}:x", "dx")
         lines.append({"pts": [(sx, sy), (xr, sy), (xr, level)], "color": NET, "dash": True})
-        lines.append({"pts": [(min(p[0] for p in pts), level), (xr, level)], "color": NET, "dash": True})
+        lo, hi = min([p[0] for p in pts] + [xr]), max([p[0] for p in pts] + [xr])
+        if hi - lo > 0.5:
+            lines.append({"pts": [(lo, level), (hi, level)], "color": NET, "dash": True})
         for p in pts:
             lines.append({"pts": [(p[0], level), p], "color": NET, "dash": True, "dot": (p[0], level)})
         if col.get("office_link"):
@@ -612,6 +631,14 @@ def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, 
             if k == 0:
                 lb["id"] = "link:office"
             labels.append(lb)
+        name = col["upper"][t] if t < len(col.get("upper") or []) else ""
+        handles.append({"id": f"wire:u{t}:x", "kind": "wire", "axis": "x", "x": xr - 10, "y": min(sy, level), "w": 20,
+                        "h": max(20, abs(level - sy)), "label": f"{name} 선: 좌우로 끌어 내려오는 자리를 바꿉니다"})
+        if hi - lo < 60:
+            lo, hi = (lo + hi) / 2 - 30, (lo + hi) / 2 + 30
+        handles.append({"id": f"wire:u{t}:y", "kind": "wire", "axis": "y", "x": lo, "y": level - 10, "w": hi - lo, "h": 20,
+                        "label": f"{name} 선: 위아래로 끌어 갈라지는 높이를 바꿉니다"})
+    return handles
 
 
 def _geo(w, h, band, f, bounds, view, areas, uppers, notes, handles, lines, labels, unused, unplaced, skipped) -> dict:
@@ -747,7 +774,8 @@ def geometry_for_screen(prj: Project, col: dict, layout: dict, project_dir, draw
     geo = layout_collect(prj, col, layout, project_dir, offsets, None, skip, zones)
     boxes = [{"id": h["id"], "kind": h["kind"], "x": round(h["x"], 1), "y": round(h["y"], 1), "w": round(h["w"], 1),
               "h": round(h["h"], 1), "label": h["label"], "offset": offsets.get(h["id"]),
-              "sig": f'{h["label"]}|{round(h["w"])}x{round(h["h"])}'} for h in geo["handles"]]   # 바뀐 상자 찾기(데이터 수집 구성 창)
+              "sig": f'{h["label"]}|{round(h["w"])}x{round(h["h"])}', **({"axis": h["axis"]} if h.get("axis") else {})}
+             for h in geo["handles"]]   # axis: 선의 꺾이는 자리는 한 방향으로만 끈다   # 바뀐 상자 찾기(데이터 수집 구성 창)
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     for lb in geo["labels"]:                       # 통신 표기 띠: 그림과 같은 자리(link_pill)
         if lb.get("id"):

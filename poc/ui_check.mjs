@@ -2107,6 +2107,13 @@ async function main() {
     await evaluate("document.getElementById('colZoneMake').click(); 0");
     await until("HW.zones && cZone && HW.zones.some((z) => z.id === cZone && z.to === 'Edge PC') && S.layout.items[0].area === '@' + cZone && S.layout.items[1].area === '@' + cZone && !unsaved", "원 만들기(바로 저장)", 20000);
     const zid = await evaluate("cZone");
+    // 선의 꺾이는 자리(2026-11-30 사용자 요청: 설치 위치도 지시선처럼): 집계 선을 아래로 끌면 높이만 바뀐다
+    await until("!!document.querySelector('#hwSvg rect[data-hw=\"wire:bus\"]')", "집계 선 손잡이", 20000);
+    const wb = await center('#hwSvg rect[data-hw="wire:bus"]');
+    await dragMouse(wb, [wb[0] + 25, wb[1] + 30]);
+    await until("(HW.boxes.find((b) => b.id === 'wire:bus').offset || {}).dy > 0 && !(HW.boxes.find((b) => b.id === 'wire:bus').offset || {}).dx && !unsaved", "집계 선 높이", 20000);
+    await evaluate("document.querySelector('#colZones li > span').click(); 0");          // 선을 누르면 원 고르기가 풀린다. 목록에서 다시 고른다
+    await until(`cZone === '${zid}'`, "원 다시 고르기");
     const api0 = await (await fetch(new URL("/api/collect", url))).json();
     if (!(api0.zones || []).some((x) => x.id === zid) || api0.item_group["0"] !== "@" + zid) throw new Error("저장된 원: " + JSON.stringify([api0.zones, api0.item_group]));
     // 고른 원에서 설비를 빼고 다시 넣는다
@@ -2145,10 +2152,18 @@ async function main() {
     const inside = await evaluate(`(() => { const b = HW.boxes.find((x) => x.id === '${aid}');
       return cInside(cZonePts('${zid}'), b.x + b.w / 2, b.y + b.h / 2, b.w / 2 + 1, b.h / 2 + 1); })()`);
     if (!inside) throw new Error("원을 옮긴 뒤 든 설비가 원 밖에 있습니다");
+    // '기본으로'(2026-11-30 사용자 요청): 색·투명도·외곽선·크기·옮긴 거리를 지운다
+    await until("!document.getElementById('colZoneReset').disabled", "기본으로 단추");
+    await evaluate("document.getElementById('colZoneReset').click(); 0");
+    await until(`(() => { const z = HW.zones.find((q) => q.id === '${zid}'), b = HW.boxes.find((q) => q.id === '${aid}');
+      return z && !z.color && z.alpha == null && !z.line && !z.rx && !z.ry && b && !b.offset && !unsaved; })()`, "기본으로", 20000);
     await evaluate("document.getElementById('colClose').click(); 0");
     await until("!document.getElementById('colDlg').open && !hwInDialog()", "수정 창 닫기");
-    // 실행 취소: 옮기기, 색, 투명도, 외곽선, 연결, 크기, 넣기, 빼기, 원 만들기 아홉 번이면 자동 영역(원 목록 없음)으로 돌아간다
-    for (let n = 0; n < 9; n++) { await evaluate("hwUndo()"); await sleep(150); }
+    // 실행 취소 한 번이면 '기본으로' 전(옮긴 거리 포함)으로 돌아간다
+    await evaluate("hwUndo()");
+    await until(`(HW.boxes.find((q) => q.id === '${aid}').offset || {}).dx > 0 && HW.zones.find((q) => q.id === '${zid}').color === '#2E8B57'`, "기본으로 되돌리기", 20000);
+    // 나머지: 옮기기, 색, 투명도, 외곽선, 연결, 크기, 넣기, 빼기, 선 높이, 원 만들기 열 번이면 자동 영역(원 목록 없음)으로 돌아간다
+    for (let n = 0; n < 10; n++) { await evaluate("hwUndo()"); await sleep(150); }
     await until("HW.zones === null && S.layout.items[0].area === undefined && S.layout.items[1].area === undefined && !unsaved", "실행 취소", 20000);
     // 통신 표기: 기본 작업판에서는 눌러도 창이 뜨지 않고(보기 전용, 2026-11-27), '수정' 창의 위치 탭에서 누르면 고르는 창이 뜬다
     if (await evaluate("!!document.querySelector('#hwSvg rect[data-hw=\"link:upper\"]')")) {

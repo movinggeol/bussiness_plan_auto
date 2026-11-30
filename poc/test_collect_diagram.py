@@ -427,6 +427,39 @@ class TestZones(Base):
         self.assertTrue(app.save_collect_zones({"zones": None})["ok"])
         self.assertIsNone(app.collect_geometry()["zones"])
 
+    def test_side_line_is_straight_and_bends_move(self):
+        """원 하나를 AI Server 에 이으면 상자 오른쪽에서 나와 꺾임 없이 원으로 내려온다(2026-11-30 사용자 요청: 중간에 꺾일 필요가 없다).
+        꺾이는 자리는 손잡이(wire:*)로 옮기고, 집계 선 높이도 옮긴다(설치 위치도 지시선처럼)."""
+        prj, col = _project(), _collection()
+        lay = self._lay()
+        for it in lay["items"]:
+            it.pop("area", None)
+        lay["items"].append({"eq": "tester", "kind": "new", "x": 470, "y": 100, "area": "@z1"})   # AI Server 상자 오른쪽 끝 바로 옆
+        lay["items"][1]["area"] = "@z2"                                     # 투입기: 마지막 상위 시스템(집계 선)
+        zones = [{"id": "z1", "to": "AI Server"}, {"id": "z2", "to": "Edge PC"}]
+        geo = layout_collect(prj, col, lay, self.dir, {}, zones=zones)
+        z1 = next(a for a in geo["areas"] if a["zone"] == "z1")
+        top = (z1["cx"], z1["cy"] - z1["ry"])
+        sx = geo["uppers"][0]["x"] + geo["uppers"][0]["w"]
+        self.assertTrue(sx + 40 <= top[0] < sx + 120, (sx, top))             # 전에는 sx+120 까지 나갔다가 되돌아와 꺾였다
+        side = [ln for ln in geo["lines"] if ln["pts"][0][0] == sx]
+        self.assertEqual(len(side), 1)
+        self.assertEqual(side[0]["pts"][1][0], top[0])                       # 세로로 내려오는 자리 = 원이 닿는 자리
+        self.assertFalse([ln for ln in geo["lines"] if len(ln["pts"]) == 2 and ln["pts"][0][1] == ln["pts"][1][1]
+                          and ln["pts"][0][1] == side[0]["pts"][2][1] and not ln.get("dot")])   # 갈라지는 가로 토막 없음
+        ids = {h["id"]: h for h in geo["handles"] if h["kind"] == "wire"}
+        self.assertEqual(set(ids), {"wire:bus", "wire:u0:x", "wire:u0:y"})
+        self.assertEqual((ids["wire:bus"]["axis"], ids["wire:u0:x"]["axis"]), ("y", "x"))
+        moved = layout_collect(prj, col, lay, self.dir, {"wire:u0:x": {"dx": 80, "dy": 0}, "wire:bus": {"dx": 0, "dy": 40}}, zones=zones)
+        side2 = [ln for ln in moved["lines"] if ln["pts"][0][0] == moved["uppers"][0]["x"] + moved["uppers"][0]["w"]][0]
+        self.assertEqual(side2["pts"][1][0], top[0] + 80)                    # 세로 선을 옮기면 원까지 가로로 꺾여 간다
+        self.assertTrue(any(ln["pts"][0][1] == ln["pts"][1][1] and min(p[0] for p in ln["pts"]) <= top[0]
+                            and max(p[0] for p in ln["pts"]) >= top[0] + 80 for ln in moved["lines"]))
+        self.assertEqual(moved["unused"], [])                                # 손잡이 식별자는 저장해도 버려지지 않는다
+        bus0 = [h for h in geo["handles"] if h["id"] == "wire:bus"][0]["y"]
+        bus1 = [h for h in moved["handles"] if h["id"] == "wire:bus"][0]["y"]
+        self.assertEqual(bus1 - bus0, 40)
+
     def test_zone_style_color_alpha_line(self):
         """원마다 색·투명도·외곽선(2026-11-27 사용자 요청). 빨간색은 받지 않는다. 그림과 PPT 가 같은 값을 쓴다."""
         from collect_diagram import area_style, check_zones
