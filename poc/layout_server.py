@@ -48,7 +48,9 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, cat
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 39
+API_VERSION = 42
+# 위치 탭에서 틀에 붙인 기기를 틀 아래 테두리에 걸쳐 놓았을 때 틀 안으로 보는 겹침(그림 좌표). layout_ui.html 의 hwDropMay 와 같다
+DROP_IN = 20
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
