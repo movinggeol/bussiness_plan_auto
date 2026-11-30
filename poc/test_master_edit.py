@@ -520,6 +520,40 @@ def _quote(rows, sheets=("HW본견적",), cover=True) -> bytes:
     return buf.getvalue()
 
 
+def _quote_pdf(rows, compare=None) -> bytes:
+    """엑셀 견적서를 PDF 로 저장한 것 같은 견적서: 1쪽 표지, 2쪽부터 선이 있는 본견적 표(행마다 한 쪽에 두 행, 다음 쪽에 머리글을 다시
+    두고 이어진다), compare 가 있으면 그 뒤 쪽에 비교견적 표. 품명 칸은 줄을 나누고, 단가에는 ₩·원·쉼표를 붙인다."""
+    import pymupdf
+    xs = [40, 70, 210, 330, 410, 450, 490, 560]
+    head = ["순 번", "모 델 명\n(품명)", "내용(사양)", "단 가", "수량", "단위", "금액"]
+
+    def table(page, rows):
+        y = 60
+        for r in rows:
+            for x in xs:
+                page.draw_line((x, y), (x, y + 30))
+            page.draw_line((xs[0], y), (xs[-1], y))
+            page.draw_line((xs[0], y + 30), (xs[-1], y + 30))
+            for j, v in enumerate(r):
+                for k, line in enumerate(str(v).split("\n")):
+                    page.insert_text((xs[j] + 3, y + 12 + 11 * k), line, fontname="korea", fontsize=8)
+            y += 30
+
+    def cells(r):
+        no, name, spec, price, qty = r[:5]
+        return [str(no), name.replace(" ", "\n", 1) if " " in name else name, spec, f"₩{price:,}원", str(qty), "ea", f"{price * qty:,}"]
+
+    doc = pymupdf.open()
+    doc.new_page().insert_text((60, 80), "H/W 견적서", fontname="korea", fontsize=20)
+    body = [cells(r) for r in rows]
+    for i in range(0, len(body), 2):
+        last = i + 2 >= len(body)
+        table(doc.new_page(), [head, *body[i:i + 2], *([["합계", "", "", "", "", "", ""]] if last else [])])
+    if compare:
+        table(doc.new_page(), [head, *[cells(r) for r in compare], ["합계", "", "", "", "", "", ""]])
+    return doc.tobytes()
+
+
 class TestQuotes(_TempProject):
     """화면만으로 작업하기 1단계(docs/web_only.md 4장): 견적서 올리기·시트·빼기, 견적서로 기준정보 다시 만들기(미리 보기, 적용)."""
 
@@ -581,6 +615,32 @@ class TestQuotes(_TempProject):
         self.assertEqual((self.overrides()["quotes"], (self.dir / "q.xlsx").exists()), ([], True))   # 파일은 둔다
         with self.assertRaises(MasterError):
             remove_quote(self.dir, "q.xlsx")
+
+    def test_pdf_quote_reads_tables_across_pages_and_compare_table(self):
+        """PDF 견적서(2026-11-30 사용자 요청): 엑셀 견적서와 같은 양식의 표를 읽는다. 다음 쪽으로 이어진 표는 하나로, 비교견적 표는
+        따로 고른다. 줄을 나눈 품명은 잇고, 단가의 ₩·원·쉼표는 뺀다. 표지 쪽은 건너뛴다."""
+        from equipment import import_quote
+        rows = [*self.rows, [3, "관제 모니터", "55인치", 300000, 1, "ea", 300000]]
+        r = add_quote(self.dir, "견적.pdf", _quote_pdf(rows, compare=[[1, "산업용 PDA", "비교", 600000, 1, "ea", 600000]]))
+        self.assertEqual((r["sheet"], r["sheets"]), ("2쪽", [{"sheet": "2쪽", "items": 3}, {"sheet": "4쪽", "items": 1}]))
+        items = import_quote(self.dir / "견적.pdf")
+        self.assertEqual([(it["name"], it["model"], it["spec"], it["unit_price"], it["qty"]) for it in items],
+                         [("데이터 수집장치", "Q-1", "게이트웨이", 1200, 2), ("산업용 PDA", "", "안드로이드", 500000, 1),
+                          ("관제 모니터", "", "55인치", 300000, 1)])
+        self.assertEqual((items[2]["source"], items[2]["row"]), ("견적.pdf / 2쪽", 3))
+        set_quote_sheet(self.dir, "견적.pdf", "4쪽")
+        self.assertEqual(list_quotes(self.dir)[0]["items"], 1)
+        r = rebuild_master(self.dir)                                    # 기준정보 다시 만들기도 PDF 품목을 쓴다
+        self.assertIn("추가: 산업용 PDA (단가 600,000원, 견적 수량 1)", r["changes"])
+
+    def test_pdf_without_quote_table_is_rejected(self):
+        import pymupdf
+        doc = pymupdf.open()
+        doc.new_page().insert_text((60, 80), "H/W 견적서", fontname="korea", fontsize=20)
+        with self.assertRaises(MasterError) as cm:
+            add_quote(self.dir, "그림.pdf", doc.tobytes())
+        self.assertIn("스캔한 그림 PDF", str(cm.exception))
+        self.assertEqual((self.overrides()["quotes"], (self.dir / "그림.pdf").exists()), ([], False))
 
     def test_rebuild_previews_then_applies_and_keeps_screen_quantities(self):
         add_quote(self.dir, "q.xlsx", _quote(self.rows))

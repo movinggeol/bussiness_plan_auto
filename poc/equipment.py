@@ -323,14 +323,23 @@ def import_quote(xlsx: str | Path, sheet: str | None = None) -> list[dict]:
 
     머리글 행: '순 번 | 모 델 명 (품명) | 내용(사양) | 단 가 | 수량 | 단위 | 금액' (띄어쓰기 무시로 찾음)
     '합계' 로 시작하는 행에서 멈춘다. 품명 끝의 괄호 안 코드는 모델 코드로 분리한다.
+    PDF 견적서(2026-11-30 사용자 요청)는 같은 양식의 표를 읽는다(_pdf_quotes). 시트 대신 표가 시작하는 쪽("2쪽")으로 고른다.
     """
+    if Path(xlsx).suffix.lower() == ".pdf":
+        tables = _pdf_quotes(xlsx)
+        if not tables:
+            raise ValueError(f"견적 머리글을 찾지 못했습니다: {xlsx}")
+        return tables[sheet] if sheet else next(iter(tables.values()))
     wb = openpyxl.load_workbook(xlsx, data_only=True)
     return _quote_items(wb[sheet] if sheet else wb.worksheets[0], xlsx)
 
 
 def quote_sheets(xlsx: str | Path) -> list[dict]:
     """본견적 양식 머리글이 있는 시트 [{"sheet": 이름, "items": 품목 수}] (통합 문서의 시트 순서).
-    화면에서 견적서를 올릴 때 읽을 시트를 고르는 데 쓴다(비교견적 시트도 같은 양식이면 함께 나온다)."""
+    화면에서 견적서를 올릴 때 읽을 시트를 고르는 데 쓴다(비교견적 시트도 같은 양식이면 함께 나온다).
+    PDF 는 양식 표마다 하나(표가 시작하는 쪽 이름)."""
+    if Path(xlsx).suffix.lower() == ".pdf":
+        return [{"sheet": k, "items": len(v)} for k, v in _pdf_quotes(xlsx).items()]
     wb = openpyxl.load_workbook(xlsx, data_only=True)
     out = []
     for ws in wb.worksheets:
@@ -341,46 +350,124 @@ def quote_sheets(xlsx: str | Path) -> list[dict]:
     return out
 
 
+def _quote_cols(r: list[str]) -> dict | None:
+    """견적 머리글 행이면 열 자리 {"name", "spec", "price", "qty"}, 아니면 None."""
+    keys = [norm(c) for c in r]
+    if not (any(k.startswith("모델명") for k in keys) and "단가" in keys):
+        return None
+    cols = {}
+    for j, k in enumerate(keys):
+        if k.startswith("모델명"):
+            cols["name"] = j
+        elif k.startswith("내용"):
+            cols["spec"] = j
+        elif k == "단가":
+            cols["price"] = j
+        elif k == "수량":
+            cols["qty"] = j
+    return cols
+
+
+_QUOTE_END = object()                    # 합계 행: 품목이 끝났다
+
+
+def _quote_row(r: list[str], cols: dict):
+    """머리글 아래 한 행의 품목. 빈 행은 None, 합계 행은 _QUOTE_END."""
+    name_cell = r[cols["name"]] if cols["name"] < len(r) else ""
+    if not name_cell:
+        return _QUOTE_END if any(norm(c).startswith("ⓐ") or norm(c).startswith("합계") for c in r) else None
+    if norm(name_cell).startswith("합계"):
+        return _QUOTE_END
+    m = NAME_MODEL_RE.match(name_cell)
+    name, model = (m.group(1), m.group(2)) if m else (name_cell, "")
+    price = r[cols["price"]].replace(",", "")
+    qty = r[cols["qty"]].replace(",", "")
+    return {"name": name.strip(), "model": model, "spec": r[cols["spec"]],
+            "unit_price": int(float(price)) if price else 0, "qty": int(float(qty)) if qty else 0}
+
+
 def _quote_items(ws, xlsx: str | Path) -> list[dict]:
     """시트 하나에서 견적 품목을 읽는다(import_quote, quote_sheets). 머리글이 없으면 ValueError."""
     rows = [[_cell_str(v) for v in r] for r in ws.iter_rows(values_only=True)]
-    hdr_i, cols = None, {}
-    for i, r in enumerate(rows):
-        keys = [norm(c) for c in r]
-        if any(k.startswith("모델명") for k in keys) and "단가" in keys:
-            hdr_i = i
-            for j, k in enumerate(keys):
-                if k.startswith("모델명"):
-                    cols["name"] = j
-                elif k.startswith("내용"):
-                    cols["spec"] = j
-                elif k == "단가":
-                    cols["price"] = j
-                elif k == "수량":
-                    cols["qty"] = j
-            break
+    hdr_i, cols = next(((i, c) for i, r in enumerate(rows) if (c := _quote_cols(r))), (None, None))
     if hdr_i is None:
         raise ValueError(f"견적 머리글을 찾지 못했습니다: {xlsx} / {ws.title}")
     items = []
     for i, r in enumerate(rows[hdr_i + 1:], start=hdr_i + 1):
-        name_cell = r[cols["name"]] if cols["name"] < len(r) else ""
-        if not name_cell:
-            if any(norm(c).startswith("ⓐ") or norm(c).startswith("합계") for c in r):
-                break
-            continue
-        if norm(name_cell).startswith("합계"):
+        it = _quote_row(r, cols)
+        if it is _QUOTE_END:
             break
-        m = NAME_MODEL_RE.match(name_cell)
-        name, model = (m.group(1), m.group(2)) if m else (name_cell, "")
-        price = r[cols["price"]].replace(",", "")
-        qty = r[cols["qty"]].replace(",", "")
-        items.append({
-            "name": name.strip(), "model": model, "spec": r[cols["spec"]],
-            "unit_price": int(float(price)) if price else 0,
-            "qty": int(float(qty)) if qty else 0,
-            "source": f"{Path(xlsx).name} / {ws.title}", "row": ws.min_row + i,
-        })
+        if it is not None:
+            items.append({**it, "source": f"{Path(xlsx).name} / {ws.title}", "row": ws.min_row + i})
     return items
+
+
+_PDF_CACHE: dict[tuple, dict[str, list[dict]]] = {}
+
+
+def _pdf_cell(v, kind: str = "") -> str:
+    """PDF 표 칸의 글자. 품명은 줄바꿈(칸 폭에 맞춘 줄넘김)을 띄어쓰기로 잇고, 단가·수량은 숫자만 남긴다(₩, 원, 쉼표)."""
+    t = "" if v is None else str(v).strip()
+    if kind == "name":
+        return re.sub(r"\s*\n\s*", " ", t)
+    if kind == "num":
+        return re.sub(r"[^0-9.]", "", t)
+    return t
+
+
+def _pdf_quotes(pdf: str | Path) -> dict[str, list[dict]]:
+    """PDF 견적서의 양식 표 {"2쪽": 품목들}(2026-11-30 사용자 요청: 견적서 올리기에서 PDF 도 받는다).
+
+    엑셀 견적서를 PDF 로 저장한 것처럼 글자가 든 PDF 의 표를 PyMuPDF(find_tables)로 읽는다. 선이 있는 표를 먼저 찾고, 그 쪽에
+    표가 없으면 글자 배치로 찾는다. 머리글('모델명(품명)'·'단가')이 나오면 새 표를 시작하고, 합계 행에서 끝낸다. 다음 쪽으로 이어지는
+    표는 그 쪽에 다시 나온 머리글을 건너뛰고 이어 읽는다(열 자리는 그 쪽 머리글을 따른다). 행 번호는 표 안의 품목 순서다.
+    스캔한 그림 PDF(글자가 없음)는 읽지 못한다. 같은 파일(경로·크기·고친 시각)은 다시 읽지 않는다."""
+    import pymupdf
+    if hasattr(pymupdf, "no_recommend_layout"):        # 설치 안내(pymupdf_layout) 문구를 서버 출력에 내지 않는다
+        pymupdf.no_recommend_layout()
+    path = Path(pdf)
+    st = path.stat()
+    key = (str(path.resolve()), st.st_size, st.st_mtime_ns)
+    if key in _PDF_CACHE:
+        return _PDF_CACHE[key]
+    out: dict[str, list[dict]] = {}
+    cur, cols, n = None, None, 0
+    with pymupdf.open(path) as doc:
+        for pno, page in enumerate(doc, start=1):
+            tables = page.find_tables().tables or page.find_tables(strategy="text").tables
+            for t in tables:
+                for raw in t.extract():
+                    r = [_pdf_cell(v) for v in raw]
+                    hc = _quote_cols(r)
+                    if hc:                               # 머리글: 열린 표가 없으면 새 표, 있으면 다음 쪽으로 이어진 표
+                        cols = hc
+                        if cur is None:
+                            name = f"{pno}쪽"
+                            k = 2
+                            while name in out:
+                                name, k = f"{pno}쪽 {k}", k + 1
+                            cur, n = name, 0
+                            out[cur] = []
+                        continue
+                    if cur is None or cols is None:
+                        continue
+                    r = [_pdf_cell(v, "name" if j == cols["name"] else "num" if j in (cols.get("price"), cols.get("qty")) else "")
+                         for j, v in enumerate(raw)]
+                    try:
+                        it = _quote_row(r, cols)
+                    except (KeyError, IndexError, ValueError):   # 열이 모자라거나 숫자가 아닌 행(쪽 머리말 등)
+                        continue
+                    if it is _QUOTE_END:
+                        cur, cols = None, None
+                        continue
+                    if it is not None:
+                        n += 1
+                        out[cur].append({**it, "source": f"{path.name} / {cur}", "row": n})
+    out = {k: v for k, v in out.items() if v}
+    if len(_PDF_CACHE) > 20:
+        _PDF_CACHE.clear()
+    _PDF_CACHE[key] = out
+    return out
 
 
 def quote_label_key(label: str, model: str = "", spec: str = "", dup: bool = False) -> str:

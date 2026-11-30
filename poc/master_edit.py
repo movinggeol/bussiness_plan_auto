@@ -638,7 +638,7 @@ def collect_images(pdir: Path) -> dict:
 # 견적서 목록은 overrides.json 의 quotes([{"file", "sheet"}])이고, 파일은 업체 폴더에 둔다. 다시 만들기는 명령(bpa.py master)과
 # 같은 p1_build_master.build 를 쓴다. 설비규격(4.3 구분 분류표)을 읽지 못하면 다시 만들지 않는다(모든 설비가 "자동화 설비"로 바뀌므로).
 CATALOG_FILE = r"\\RoemKY\기획팀\2. 라이브러리\설비규격.xlsx"     # 기본 위치(읽기만). 환경변수 BPA_CATALOG 로 바꾼다
-QUOTE_EXT = {".xlsx", ".xlsm"}
+QUOTE_EXT = {".xlsx", ".xlsm", ".pdf"}   # PDF: 엑셀 견적서를 PDF 로 저장한 것(2026-11-30 사용자 요청)
 
 
 class QuoteExists(MasterError):
@@ -694,13 +694,13 @@ def list_quotes(pdir: Path) -> list[dict]:
 
 
 def add_quote(pdir: Path, filename: str, body: bytes, replace: bool = False) -> dict:
-    """견적서(엑셀)를 업체 폴더에 저장하고 목록에 넣는다. 읽을 시트는 본견적 머리글이 있는 시트 중 이름에 '본견적'이 든 것,
+    """견적서(엑셀 또는 PDF)를 업체 폴더에 저장하고 목록에 넣는다. 읽을 시트는 본견적 머리글이 있는 시트 중 이름에 '본견적'이 든 것,
     없으면 첫 시트를 고른다(화면에서 바꿀 수 있다). 같은 이름의 파일이 있으면 replace 일 때만 바꿔 쓰고, 이전 파일은 사본 폴더에 남긴다.
     기준정보는 바꾸지 않는다(다시 만들기는 rebuild_master). {"file", "sheet", "sheets"} 를 돌려준다."""
     from equipment import quote_sheets
     name = Path(filename.replace("\\", "/")).name
     if Path(name).suffix.lower() not in QUOTE_EXT or not body:
-        raise MasterError("견적서는 엑셀 파일(.xlsx)만 올릴 수 있습니다.")
+        raise MasterError("견적서는 엑셀 파일(.xlsx) 또는 PDF 만 올릴 수 있습니다.")
     ov = _overrides(pdir)
     target = pdir / name
     if target.exists() and not replace:
@@ -713,7 +713,8 @@ def add_quote(pdir: Path, filename: str, body: bytes, replace: bool = False) -> 
         except Exception:
             sheets = []
         if not sheets:
-            raise MasterError(f"견적서 양식('모델명(품명)'·'단가' 머리글)을 찾지 못했습니다: {name}")
+            hint = " 스캔한 그림 PDF 는 읽지 못합니다. 엑셀 견적서를 PDF 로 저장한 파일이나 엑셀 파일을 올려 주십시오."                 if Path(name).suffix.lower() == ".pdf" else ""
+            raise MasterError(f"견적서 양식('모델명(품명)'·'단가' 머리글)을 찾지 못했습니다: {name}.{hint}")
         quotes = ov.setdefault("quotes", [])
         q = next((q for q in quotes if q["file"] == name), None)
         names = [s["sheet"] for s in sheets]
