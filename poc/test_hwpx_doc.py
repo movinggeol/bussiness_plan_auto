@@ -283,5 +283,40 @@ class TestFitFrames(unittest.TestCase):
             self.assertEqual(self._frame(doc.pictures()[0][0])[2], (0, 2592, 56280, 48480))
 
 
+def _page_doc(tmp: str, landscape: str | None):
+    """쪽 설정(A4, 수정전후 대비표 양식의 여백) 하나만 든 작은 HWPX. landscape 가 None 이면 쪽 설정을 넣지 않는다."""
+    import zipfile
+    from pathlib import Path
+    from hwpx_doc import HwpxDoc
+    page = ("" if landscape is None else
+            f'<hp:p><hp:run><hp:secPr><hp:pagePr landscape="{landscape}" width="59528" height="84188" gutterType="LEFT_ONLY">'
+            '<hp:margin header="4251" footer="4251" gutter="0" left="5669" right="5669" top="2834" bottom="2834"/>'
+            '</hp:pagePr></hp:secPr></hp:run></hp:p>')
+    sec = (f'<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="{NS["hp"]}" '
+           f'xmlns:hc="{NS["hc"]}">{page}<hp:p><hp:run><hp:t>본문</hp:t></hp:run></hp:p></hs:sec>')
+    path = Path(tmp) / f"page_{landscape}.hwpx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("Contents/content.hpf", f'<opf:package xmlns:opf="{NS["opf"]}"><opf:manifest/></opf:package>')
+        z.writestr("Contents/section0.xml", sec)
+    return HwpxDoc(str(path))
+
+
+class TestBodySize(unittest.TestCase):
+    """쪽 본문 크기(HwpxDoc.body_size). 수정전후 대비표가 행 높이를 한 쪽 안에 맞출 때 쓴다(2026-11-30)."""
+
+    def test_portrait_and_landscape(self):
+        """가로 쪽(landscape="NARROWLY", 대비표 양식과 풀잎라인 v5.0 첫 구역)은 width·height 가 세로 기준으로 적혀 있어 바꿔 읽는다.
+        높이는 위아래 여백과 머리말·꼬리말 자리를 뺀다."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            side, vert = 5669 * 2, 2834 * 2 + 4251 * 2
+            self.assertEqual(_page_doc(tmp, "WIDELY").body_size(), (59528 - side, 84188 - vert))
+            landscape = _page_doc(tmp, "NARROWLY")
+            self.assertEqual(landscape.body_size(), (84188 - side, 59528 - vert))
+            el = next(iter(landscape.sections.values())).find(".//hp:t", NS)
+            self.assertEqual(landscape.body_size(el), (84188 - side, 59528 - vert))    # 글이 든 구역의 쪽 설정
+            self.assertIsNone(_page_doc(tmp, None).body_size())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1110,6 +1110,27 @@ class HwpxDoc:
         sub.append(new_p)
         return new_pic
 
+    def body_size(self, el=None) -> tuple[int, int] | None:
+        """쪽 본문(글이 들어가는 자리)의 (너비, 높이), HWPUNIT. el 이 든 구역의 쪽 설정을 쓰고, 없으면 첫 구역의 것을 쓴다.
+
+        높이는 위아래 여백과 머리말·꼬리말 자리를 뺀다(grow_picture 와 같은 계산). 가로 쪽(landscape="NARROWLY")은 width·height 가
+        세로 기준으로 적혀 있어 서로 바꾼다(풀잎라인 v5.0 첫 구역과 수정전후 대비표 양식이 가로 쪽이다. 세로 쪽은 "WIDELY").
+        쪽 설정을 찾지 못하면 None. 수정전후 대비표에서 행 높이가 한 쪽을 넘지 않게 그림 크기를 정할 때 쓴다."""
+        root = el.getroottree().getroot() if el is not None else None
+        page = root.find(".//hp:pagePr", NS) if root is not None else None
+        if page is None:
+            page = next((p for r in self.sections.values() for p in r.iter(HP + "pagePr")), None)
+        margin = page.find("hp:margin", NS) if page is not None else None
+        if margin is None:
+            return None
+        num = lambda el_, k: int(el_.get(k) or 0)    # noqa: E731
+        pw, ph = num(page, "width"), num(page, "height")
+        if page.get("landscape") == "NARROWLY":
+            pw, ph = ph, pw
+        w = pw - num(margin, "left") - num(margin, "right") - num(margin, "gutter")
+        h = ph - sum(num(margin, k) for k in ("top", "bottom", "header", "footer"))
+        return (w, h) if w > 0 and h > 0 else None
+
     def grow_picture(self, pic, px_size: tuple[int, int], max_height: float = 0.75, width_ratio: float = 1.0) -> tuple[int, int] | None:
         """그림 틀을 본문 너비에 맞춰 키운다(세로는 그림 비율, 본문 높이의 max_height 배까지). 바꾼 크기(HWPUNIT)를 돌려준다.
 

@@ -183,6 +183,50 @@ class TestChangePictures(unittest.TestCase):
             tbl = next(next(iter(doc.sections.values())).iter(HP + "tbl"))
             self.assertEqual(tbl.get("pageBreak"), "TABLE")
 
+    def test_pictures_fit_one_page(self):
+        """회귀(2026-11-30 전 영역 기능 시험, 풀잎라인 변경 시나리오의 대비표 한글 PDF): 행을 쪽 경계에서 나누지 않으므로 행 높이(칸의
+        글 + 그림)가 한 쪽을 넘으면 그림이 쪽 아래에서 잘렸다. 4.3 수정 후 그림에서 바뀐 행과 합계가 보이지 않았다.
+        그림 너비를 줄여 행이 한 쪽 본문 안에 들게 한다. 글이 긴 칸의 그림은 더 작아지고, 첫 행은 제목 아래 남은 자리에 맞춘다.
+        낮은 그림은 칸 너비 그대로 둔다."""
+        import io
+        import tempfile
+        from PIL import Image
+        from change_table import CAPTURE_TAG, PIC_INSET, ROOM_SAFETY, build_change_table
+        from hwpx_doc import HwpxDoc
+
+        def png(w, h):
+            buf = io.BytesIO()
+            Image.new("RGB", (w, h), "white").save(buf, "PNG")
+            return buf.getvalue()
+        tall, low = png(800, 2400), png(1200, 300)
+        secs = ["1.6 SW·HW 보유현황", "2.2 도입예정 장비 세부내역", "4.1 총괄", "4.3 H/W 구입비"]
+        changes = [Change(secs[0], "A", "수량", "1", "2"), Change(secs[1], "A", "수량", "1", "2"), Change(secs[2], "H/W", "합계", "1", "2")]
+        changes += [Change(secs[3], f"설비 {k}", "규격", "가", "나" * 40) for k in range(6)]          # 수정 후 칸의 글이 길다
+        pages = dict(zip(secs, ("20", "22", "62", "64")))
+        pictures = {secs[0]: (tall, tall), secs[1]: (tall, tall), secs[2]: (low, low), secs[3]: (tall, tall)}
+        proto = HwpxDoc(str(SAMPLES / "plan_v5.hwpx")).pictures()[0][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "ct.hwpx"
+            build_change_table(str(TEMPLATE), str(out), changes, "풀잎라인", "사업", pages, pictures=pictures, proto_pic=proto)
+            doc = HwpxDoc(str(out))
+            size = {}
+            for pic, _, _, note in doc.pictures():
+                if note.startswith(CAPTURE_TAG):
+                    sec = next(s for s in secs if s in note)
+                    size[(sec, "전" if "수정 전" in note else "후")] = (int(pic.find("hp:sz", NS).get("width")),
+                                                                     int(pic.find("hp:sz", NS).get("height")))
+            tbl = next(next(iter(doc.sections.values())).iter(HP + "tbl"))
+            head = int(tbl.find(".//hp:tc/hp:cellSz", NS).get("height"))                        # 머리글 행(쪽마다 되풀이)
+            room = (doc.body_size(tbl)[1] - head) * (1 - ROOM_SAFETY)
+            self.assertEqual(len(size), 8)
+            for key, (w, h) in size.items():
+                self.assertLess(h, room, key)                                    # 전에는 칸 너비 그대로라 높이가 쪽의 두 배를 넘었다
+            cell_w = int(next(c for c in tbl.iter(HP + "tc") if c.find("hp:cellAddr", NS).get("colAddr") == "2")
+                         .find("hp:cellSz", NS).get("width"))
+            self.assertEqual(size[(secs[2], "후")][0], cell_w - PIC_INSET)      # 낮은 그림은 줄이지 않는다
+            self.assertLess(size[(secs[3], "후")][1], size[(secs[3], "전")][1])  # 글이 긴 칸의 그림이 더 작다
+            self.assertLess(size[(secs[0], "후")][1], size[(secs[1], "후")][1])  # 첫 행은 첫 쪽 제목 아래 남은 자리에 맞춘다
+
     def test_caption_band(self):
         import io
         from PIL import Image

@@ -7,12 +7,16 @@
 수정 전·후 그림(2026-11-23 사용자 결정 "남긴다", roadmap 5.11 방안 B): 원본과 결과의 PDF에서 절 제목이 있는 쪽을 찾아
 제목부터 그 절의 끝(다음 절 제목, 없으면 쪽 끝에서 다음 쪽으로 이어 최대 CAPTURE_PAGES 쪽)까지 잘라(section_capture) 수정 전·수정 후 칸의
 글자 아래에 칸 너비로 줄여 넣는다(2026-11-27 시연 회의: 그림이 잘린 것이 더 문제). 바뀐 값은 주황 상자로 표시한다(MARK_COLOR, 같은 회의:
-"수정된 부분을 색깔 있는 박스로"). 설계: docs/change_table.md.
+"수정된 부분을 색깔 있는 박스로"). 행은 쪽 경계에서 나누지 않으므로(PAGE_BREAK), 행 높이(칸의 글 + 그림)가 한 쪽 본문을 넘으면
+그림이 쪽 아래에서 잘린다. 그래서 그 높이에 맞춰 그림 너비를 줄인다(_picture_widths, 2026-11-30 전 영역 기능 시험). 설계: docs/change_table.md.
 """
 from __future__ import annotations
 
 import copy
+import io
+import math
 import re
+import unicodedata
 
 from hwpx_doc import HP, NS, HwpxDoc, Table, delete_row, norm, para_text, set_para_text, set_tc_lines
 
@@ -25,6 +29,11 @@ LAYOUT_FIELDS = ("쪽 경계 나눔",)          # 내용 변경이 아니므로 
 TODO_TEXT = "(변경 사유: 나중에 작성)"
 BODY_ROW_HEIGHT = 6000                   # 최소 높이(내용에 따라 한글이 늘린다)
 PAGE_BREAK = "TABLE"                     # 표의 쪽 경계 처리: 행 단위로 다음 쪽에 넘긴다(한 행의 글자와 그림을 같은 쪽에)
+PIC_INSET = 1200                         # 칸 너비에서 뺄 안쪽 여백(그림 너비의 상한 = 칸 너비 - PIC_INSET)
+ROOM_SAFETY = 0.05                       # 행 높이 어림의 여유(쪽 본문 높이에 대한 비율. 글 줄이 접히는 수는 어림이다)
+MIN_PIC_SHARE = 0.2                      # 글이 길어도 그림 높이를 한 쪽 자리의 이 비율보다 작게는 줄이지 않는다
+FIRST_ROW_MIN = 0.5                      # 첫 행: 첫 쪽 남은 자리에 맞추면 그림 높이가 다른 쪽에 넣을 때의 이 비율보다 작아질 때는
+                                         # 줄이지 않고 다음 쪽으로 넘긴다(그림이 너무 작으면 읽지 못한다)
 
 
 def _line_diff(before: str, after: str) -> tuple[list[str], list[str]]:
@@ -230,6 +239,97 @@ def caption_band(png: bytes, text: str) -> bytes:
     return buf.getvalue()
 
 
+# ---------- 행 높이 어림(그림이 쪽 아래에서 잘리지 않게) ----------
+def _char_size(hdr: str, char_id: str | None) -> int:
+    """글자 모양의 글자 크기(HWPUNIT, 1pt = 100). 찾지 못하면 10pt."""
+    m = re.search(rf'<hh:charPr id="{char_id}" height="(\d+)"', hdr) if char_id else None
+    return int(m.group(1)) if m else 1000
+
+
+def _line_factor(hdr: str, para_id: str | None) -> float:
+    """문단 모양의 줄 간격 배율(비율 줄 간격 120% -> 1.2). 다른 방식이거나 찾지 못하면 1.6."""
+    block = re.search(rf'<hh:paraPr id="{para_id}"[^>]*>(.*?)</hh:paraPr>', hdr, re.S) if para_id else None
+    ls = re.search(r'<hh:lineSpacing type="(\w+)" value="(\d+)"', block.group(1)) if block else None
+    return int(ls.group(2)) / 100 if ls and ls.group(1) == "PERCENT" else 1.6
+
+
+def _lines(text: str, width: int, size: int) -> int:
+    """너비 width(HWPUNIT)에 글자 크기 size 로 쓴 문단의 줄 수 어림(한글·전각 글자는 글자 크기만큼, 그 밖은 0.55배 폭)."""
+    em = sum(1.0 if unicodedata.east_asian_width(ch) in "WF" else 0.55 for ch in text)
+    return max(1, math.ceil(em * size / max(1, width)))
+
+
+def _para_height(hdr: str, p, width: int) -> float:
+    size = max((_char_size(hdr, r.get("charPrIDRef")) for r in p.findall("hp:run", NS)), default=1000)
+    return _lines(para_text(p), width, size) * size * _line_factor(hdr, p.get("paraPrIDRef"))
+
+
+def _cell_text_height(hdr: str, tc) -> int:
+    """칸의 글 높이 어림: 문단마다 접히는 줄 수 x 줄 높이, 위아래 안쪽 여백, 그 아래 넣을 그림 문단의 줄 간격 몫(한 줄)."""
+    mg = tc.find("hp:cellMargin", NS)
+    num = lambda k: int(mg.get(k) or 0) if mg is not None else 0      # noqa: E731
+    width = int(tc.find("hp:cellSz", NS).get("width")) - num("left") - num("right")
+    paras = tc.findall("hp:subList/hp:p", NS)
+    gap = _char_size(hdr, None) * 1.6
+    if paras:
+        last = paras[-1]
+        gap = max((_char_size(hdr, r.get("charPrIDRef")) for r in last.findall("hp:run", NS)), default=1000) \
+            * _line_factor(hdr, last.get("paraPrIDRef"))
+    return int(num("top") + num("bottom") + sum(_para_height(hdr, p, width) for p in paras) + gap)
+
+
+def _rooms(doc: HwpxDoc, t: Table, hdr: str) -> tuple[int, int]:
+    """(첫 쪽에서 첫 행이 쓸 수 있는 높이, 다른 쪽에서 한 행이 쓸 수 있는 높이), HWPUNIT.
+
+    쪽 본문 높이(HwpxDoc.body_size)에서 쪽마다 되풀이되는 머리글 행을 빼고, 첫 쪽은 표 앞의 문단(제목, 도입기업명 등)과
+    표의 세로 위치도 뺀다. 어림이므로 ROOM_SAFETY 만큼 여유를 둔다. 쪽 설정을 찾지 못하면 (0, 0)(그림을 줄이지 않는다)."""
+    body = doc.body_size(t.tbl)
+    if body is None:
+        return 0, 0
+    width, height = body
+    head: dict[int, int] = {}
+    for c in t.cells():
+        if c.tc.get("header") == "1":
+            head[c.row] = max(head.get(c.row, 0), int(c.tc.find("hp:cellSz", NS).get("height")))
+    head_h = sum(head.values())
+    anchor = next(t.tbl.iterancestors(HP + "p"))
+    before = 0.0
+    for p in anchor.getroottree().getroot().findall("hp:p", NS):
+        if p is anchor:
+            break
+        before += _para_height(hdr, p, width)
+    pos = t.tbl.find("hp:pos", NS)
+    before += int(pos.get("vertOffset") or 0) if pos is not None else 0
+    keep = 1 - ROOM_SAFETY
+    return int((height - before - head_h) * keep), int((height - head_h) * keep)
+
+
+def _picture_widths(cells, shots, rooms: tuple[int, int], hdr: str, first: bool) -> list[int]:
+    """그림마다 넣을 너비(HWPUNIT). shots: [(칸 번호, PNG)].
+
+    칸 너비(PIC_INSET 을 뺀 값)에 맞추되, 행 높이(칸의 글 + 그림)가 한 쪽 본문을 넘지 않게 줄인다. 행은 쪽 경계에서 나누지 않으므로
+    (PAGE_BREAK, 2026-11-26 결정) 넘으면 그림이 쪽 아래에서 잘린다(2026-11-30 전 영역 기능 시험: 풀잎라인 4.3 수정 후 그림에서 바뀐 행과
+    합계가 보이지 않았다). 첫 행은 첫 쪽의 남은 자리(제목 아래)에 맞추되, 그러면 그림이 다른 쪽에 넣을 때보다 FIRST_ROW_MIN 배보다
+    작아지면 다음 쪽 기준으로 둔다(그 행은 다음 쪽에서 시작한다). 글이 아주 길어도 그림 높이는 MIN_PIC_SHARE 아래로 줄이지 않는다."""
+    from PIL import Image
+    room_first, room_other = rooms
+    plans = []
+    for c, payload in shots:
+        tc = cells[c].tc
+        with Image.open(io.BytesIO(payload)) as im:
+            ratio = im.height / im.width
+        plans.append((int(tc.find("hp:cellSz", NS).get("width")) - PIC_INSET, ratio, _cell_text_height(hdr, tc)))
+    if room_other <= 0:
+        return [full for full, _, _ in plans]
+
+    def pic_room(room: int, text_h: int) -> float:
+        return max(room - text_h, room_other * MIN_PIC_SHARE)
+    room = room_other
+    if first and room_first > 0 and all(pic_room(room_first, th) >= FIRST_ROW_MIN * pic_room(room_other, th) for _, _, th in plans):
+        room = room_first
+    return [max(1, min(full, int(pic_room(room, th) / ratio))) for full, ratio, th in plans]
+
+
 def build_change_table(template: str, out_path: str, changes, company: str, business: str,
                        pages: dict[str, str] | None = None, supplier: str = "주식회사 큐이노텍",
                        pictures: dict[str, tuple[bytes | None, bytes | None]] | None = None, proto_pic=None) -> int:
@@ -265,6 +365,8 @@ def build_change_table(template: str, out_path: str, changes, company: str, busi
         t.insert_row_after(t.rows - 1)
     red = _red_char_id(doc)
     normal = t.cell(body_first, 1).paragraphs[0].find("hp:run", NS).get("charPrIDRef")
+    hdr = doc.data["Contents/header.xml"].decode("utf-8")
+    rooms = _rooms(doc, t, hdr) if pictures and proto_pic is not None else (0, 0)
     for i, (sec, before, after) in enumerate(rows or [("변경 없음", ["-"], ["-"])]):
         r = body_first + i
         page = (pages or {}).get(sec)
@@ -281,11 +383,14 @@ def build_change_table(template: str, out_path: str, changes, company: str, busi
             for run in cells[2].paragraphs[-1].findall("hp:run", NS):
                 run.set("charPrIDRef", red)
         before_png, after_png = (pictures or {}).get(sec, (None, None))
+        shots = []                                      # [(칸 번호, 이름표 띠를 붙인 그림, 이름표)]
         for c, png, label in ((1, before_png, "수정 전"), (2, after_png, "수정 후")):
             if png and proto_pic is not None:
-                width = int(cells[c].tc.find("hp:cellSz", NS).get("width")) - 1200     # 칸 안쪽 여백
                 caption = f"{page + 'p ' if page else ''}{sec} · {label}"
-                doc.add_picture_in_cell(cells[c].tc, proto_pic, caption_band(png, caption), width, CAPTURE_TAG,
-                                        f"{caption}: 사업계획서 쪽 그림입니다(자동 생성).")
+                shots.append((c, caption_band(png, caption), caption))
+        # 그림 너비: 칸 너비에 맞추되 행 높이가 한 쪽 본문을 넘지 않게 줄인다(행을 나누지 않으므로 넘으면 잘린다)
+        widths = _picture_widths(cells, [(c, png) for c, png, _ in shots], rooms, hdr, first=i == 0) if shots else []
+        for (c, png, caption), width in zip(shots, widths):
+            doc.add_picture_in_cell(cells[c].tc, proto_pic, png, width, CAPTURE_TAG, f"{caption}: 사업계획서 쪽 그림입니다(자동 생성).")
     doc.save(out_path)
     return len(rows)
