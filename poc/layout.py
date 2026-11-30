@@ -11,7 +11,8 @@ layout.json (프로젝트 폴더에 둔다. 좌표는 도면 그림의 픽셀 �
                                                                                    (collect_diagram.assign). 없으면 거리 기준 자동
   "style": "dot",                                                                  표시 방식(선택): dot(숫자원만, 기본) | card(숫자+그림 카드, 위치점) | photo(설치 자리에 숫자+그림 카드, 지시선 없음)
   "leader": "dash",                                                                지시선 모양(선택, 카드 방식): dash(점선, 기본) | solid(직선)
-  "card": 46,                                                                      표시 크기(선택). 카드 한 변·번호 점 크기의 기준. 없으면 도면 너비에 맞춘다
+  "card": 46,                                                                      표시 크기(선택). 카드 한 변·번호 점 크기의 기준. 없으면 자동 크기(auto_card)
+  "fit": 22.5,                                                                     방 크기에 맞춘 표시 지름(선택, 도면 화소). 자동 배치가 정한다. 자동 크기는 이보다 크지 않다
   "margin": {"top": 60, "right": 0, "bottom": 90, "left": 0},                     (이전 판) 도면 둘레의 여백. 화면에서 바꾸지 않고, 있으면 그림 영역에 넣는다
   "elements": [{"type": "text", "x": 10, "y": -50, "size": 22, "text": "장비 설치 위치도"},     꾸밈 요소(선택): 글자
                {"type": "key", "x": 600, "y": -45, "size": 11},                                 색 설명 상자
@@ -83,13 +84,34 @@ def elements_of(layout: dict, drawing_width: int | None = None) -> list[dict]:
 
 
 def card_size(layout: dict, drawing_width: int | None = None) -> int:
-    """설비 카드 한 변(도면 픽셀). layout 에 card 가 없으면 도면 너비에 비례해 정한다(작은 도면은 기본값 46)."""
+    """설비 카드 한 변(도면 픽셀). layout 에 card 가 없으면 자동 크기(auto_card)."""
     c = layout.get("card")
     if isinstance(c, (int, float)) and CARD_MIN <= c <= CARD_MAX:
         return int(round(c))
+    return auto_card(layout, drawing_width)
+
+
+def base_card(drawing_width: int | None = None) -> int:
+    """도면 너비에 비례한 표시 크기(작은 도면은 기본값 46)."""
     if drawing_width:
         return max(CARD, min(CARD_MAX, round(drawing_width * CARD / CARD_BASE_WIDTH)))
     return CARD
+
+
+def marker_size(style: str, card: float) -> float:
+    """설치 자리에 그리는 표시의 지름: 번호+사진(photo)은 카드 한 변, 번호 표시·카드 방식은 번호 원 지름(방 안 간격의 기준, room_find.point_gap)."""
+    return float(card) if style == "photo" else 2 * DOT_R * float(card) / CARD
+
+
+def auto_card(layout: dict, drawing_width: int | None = None) -> int:
+    """화면의 '자동' 크기(2026-11-27 사용자 요청: 방 크기에 맞춘다). 도면 너비에 비례한 크기에서 시작해, 자동 배치가 방 크기에 맞춰
+    정한 표시 지름(fit)이 있으면 지금 표시 방식으로 그 지름이 되는 크기보다 크지 않게 한다(CARD_MIN 아래로는 줄이지 않는다)."""
+    base = base_card(drawing_width)
+    fit = layout.get("fit")
+    if not (isinstance(fit, (int, float)) and fit > 0):
+        return base
+    per = marker_size(style_of(layout), CARD) / CARD          # 카드 크기 1 당 표시 지름
+    return int(round(max(CARD_MIN, min(base, fit / per))))
 
 
 def point_of(item: dict) -> tuple[float, float]:
@@ -288,6 +310,9 @@ def validate_layout(layout: dict, prj: Project) -> list[str]:
     c = layout.get("card")
     if c is not None and not (isinstance(c, (int, float)) and CARD_MIN <= c <= CARD_MAX):
         errs.append(f"카드 크기는 {CARD_MIN} 이상 {CARD_MAX} 이하여야 합니다")
+    f = layout.get("fit")
+    if f is not None and not (isinstance(f, (int, float)) and 0 < f <= CARD_MAX):
+        errs.append(f"방 크기에 맞춘 표시 지름은 0 보다 크고 {CARD_MAX} 이하여야 합니다")
     m = layout.get("margin")
     if m is not None and not (isinstance(m, dict) and all(isinstance(m.get(k, 0), (int, float)) and 0 <= m.get(k, 0) <= MARGIN_MAX
                                                           for k in MARGIN_KEYS)):

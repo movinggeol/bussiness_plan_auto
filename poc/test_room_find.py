@@ -283,7 +283,6 @@ class TestCardArrange(unittest.TestCase):
         d = 2 * DOT_R * 46 / CARD
         self.assertGreaterEqual((p["x"] - first["x"]) ** 2 + (p["y"] - first["y"]) ** 2, d * d, (p, first))
 
-
     def test_replace_tidies_cards_and_moves_overlapping_list(self):
         from room_find import match_rooms, plan_placements
         prj = Project("시험", "사업", ["입고"], [Equipment("col", "데이터 수집장치", unit_price=1000, qty_new={"세척실": 2, "포장실": 1})],
@@ -299,6 +298,152 @@ class TestCardArrange(unittest.TestCase):
         if any(m["cy"] > 400 for m in every):                                    # 아래 변 카드와 겹친 설치 장비 목록은 비킨다
             self.assertIn("elements", r)
             self.assertGreater(r["elements"][0]["y"], max(m["cy"] for m in every))
+
+    def _dot_r(self, card=46):
+        from layout import CARD, DOT_R
+        return DOT_R * card / CARD
+
+    def test_dots_avoid_drawing_elements(self):
+        """색 설명 상자 같은 도면 요소 밑에 번호를 놓지 않는다(2026-11-27 2027 양식 시험: 색 설명 상자가 도면 왼쪽 위에 겹쳐 있어
+        외포장실 번호가 그 밑에 놓였다)."""
+        from room_find import element_rects, plan_placements
+        prj = Project("시험", "사업", ["입고"], [Equipment("a", "설비 가", unit_price=1, qty_new={"세척실": 6})], locations=["세척실"])
+        lay = {"drawing": "drawing.png", "style": "dot", "items": [], "elements": [{"type": "key", "x": 22, "y": 22, "size": 11}]}
+        rect = element_rects(prj, lay, self.im.width)[0]
+        self.assertGreater(rect[2] - rect[0], 50)
+        lay_far = {**lay, "elements": [{"type": "key", "x": 900, "y": 900, "size": 11}]}       # 요소가 방 밖이면 그 자리를 쓴다
+        free = plan_placements(prj, lay_far, rooms(), {"세척실": 0}, self.im, 46, replace=True)["placements"]
+        hit = lambda p: rect[0] - self._dot_r() < p["x"] < rect[2] + self._dot_r() and rect[1] - self._dot_r() < p["y"] < rect[3] + self._dot_r()
+        self.assertTrue(any(hit(p) for p in free), "시험 전제: 요소가 없으면 그 자리에 놓는다")
+        r = plan_placements(prj, lay, rooms(), {"세척실": 0}, self.im, 46, replace=True)
+        self.assertEqual(len(r["placements"]), 6)
+        self.assertFalse([p for p in r["placements"] if hit(p)])
+
+    def test_dots_do_not_cover_other_text_in_room(self):
+        """방 안의 다른 글자(장소 이름이 아닌 "금속검출" 등)를 덮지 않는다. 전에는 표시 가운데와 둘레 네 점만 보아 점 사이의 글자를
+        덮었다(2026-11-27)."""
+        from room_find import plan_placements
+        im = self.im.copy()
+        d = ImageDraw.Draw(im)
+        note = [70, 66, 230, 76]                                           # 장소 이름 바로 아래의 작은 글자(가는 획, 넓은 획 사이)
+        for x in range(note[0], note[2], 10):
+            d.rectangle([x, note[1], x + 1, note[3]], fill="black")
+        prj = Project("시험", "사업", ["입고"], [Equipment("a", "설비 가", unit_price=1, qty_new={"세척실": 4})], locations=["세척실"])
+        lay = {"drawing": "drawing.png", "style": "dot", "items": [], "elements": []}
+        r = plan_placements(prj, lay, rooms(), {"세척실": 0}, im, 46, replace=True)
+        rad = self._dot_r()
+        for p in r["placements"]:
+            self.assertFalse(note[0] - rad < p["x"] < note[2] + rad and note[1] - rad < p["y"] < note[3] + rad, p)
+
+    def test_small_room_keeps_dots_inside_and_reports_crowding(self):
+        """좁은 방에 다 놓을 자리가 없으면 방 밖으로 밀어내지 않고 방 안에 겹쳐 두며 알린다(2026-11-27: 검품실 번호가 방 밖에 놓였고,
+        사무실 번호가 겹쳐도 알림이 없었다)."""
+        from room_find import plan_placements
+        im = Image.new("RGB", (400, 300), "white")
+        d = ImageDraw.Draw(im)
+        small = (100, 100, 190, 160)
+        d.rectangle(small, outline="black", width=3)
+        label = [125, 122, 165, 138]
+        for x in range(label[0] + 2, label[2] - 2, 10):
+            d.rectangle([x, label[1] + 2, x + 6, label[3] - 2], fill="black")
+        prj = Project("시험", "사업", ["입고"], [Equipment("a", "설비 가", unit_price=1, qty_new={"검품실": 6})], locations=["검품실"])
+        lay = {"drawing": "drawing.png", "style": "dot", "items": [], "elements": []}
+        r = plan_placements(prj, lay, [{"text": "검품실", "box": label, "match": ""}], {"검품실": 0}, im, 46, replace=True)
+        self.assertEqual(len(r["placements"]), 6)
+        for p in r["placements"]:
+            self.assertTrue(inside((p["x"], p["y"]), small), p)
+        self.assertTrue(any("검품실" in n and "겹쳐 놓았습니다" in n for n in r["notes"]), r["notes"])
+
+    def test_walls_clear_sees_small_text_between_points(self):
+        """카드 정돈이 위치점을 옮길 자리의 판정: 다섯 점 사이의 작은 글자도 덮지 않는다(2026-11-27 2027 양식 시험: 카드 방식에서
+        위치점이 "교반", "검품실" 글자 위로 옮겨졌다)."""
+        from card_arrange import Walls
+        im = Image.new("RGB", (300, 200), "white")
+        d = ImageDraw.Draw(im)
+        for x in (104, 114):                                             # 점 (110, 100) 과 둘레 r=10 의 네 점은 비켜 가는 가는 획
+            d.rectangle([x, 95, x + 1, 105], fill="black")
+        wl = Walls(im)
+        self.assertFalse(wl.clear(110, 100, 10))
+        self.assertTrue(wl.clear(200, 100, 10))
+
+    def test_card_tidy_keeps_points_off_drawing_elements(self):
+        """카드 방식 자동 배치의 정돈도 도면 요소(색 설명 상자)를 피한다(2026-11-27: 위치점이 색 설명 상자 위로 옮겨졌다)."""
+        import card_arrange
+        from room_find import element_rects, plan_placements
+        prj = Project("시험", "사업", ["입고"], [Equipment(f"e{i}", f"설비 {i}", unit_price=1, qty_new={"세척실": 1}) for i in range(8)],
+                      locations=["세척실"])
+        lay = {"drawing": "drawing.png", "style": "card", "items": [], "elements": [{"type": "key", "x": 24, "y": 64, "size": 11}]}
+        rect = element_rects(prj, lay, self.im.width)[0]
+        seen, real = {}, card_arrange.arrange
+
+        def spy(image, points, card, avoid=(), **kw):
+            seen["avoid"] = [list(b) for b in avoid]
+            return real(image, points, card, avoid, **kw)
+        with mock.patch.object(card_arrange, "arrange", spy):
+            r = plan_placements(prj, lay, rooms(), {"세척실": 0}, self.im, 46, replace=True)
+        self.assertIn(rect, seen["avoid"])                                # 정돈이 위치점을 옮길 때 피할 자리에 들어간다
+        self.assertIn(LABEL_A, seen["avoid"])
+        for p in r["placements"]:
+            self.assertFalse(rect[0] - 4 < p["x"] < rect[2] + 4 and rect[1] - 4 < p["y"] < rect[3] + 4, (p, rect))
+
+
+    CROWD = [(60, 100), (90, 100), (120, 100), (150, 100), (180, 100), (210, 100), (240, 100), (60, 140), (90, 140)]
+
+    @staticmethod
+    def _route(g):
+        return [(g["cx"], g["cy"]), *map(tuple, g["bends"]), (g["x"], g["y"])]
+
+    def test_leader_avoids_room_label_without_more_bends(self):
+        """지시선은 장소 이름 글자를 가로지르지 않는 길을 고른다. 꺾는 점 수는 늘리지 않는다(2026-11-27 사용자 요청)."""
+        from card_arrange import _seg_box, arrange
+        before = arrange(self.im, self.CROWD, 30, [LABEL_A, LABEL_B])[6]           # (240, 100): 두 번 꺾는 길
+        self.assertEqual(len(before["bends"]), 2)
+        y = before["bends"][0][1]
+        label = [245, y - 5, 265, y + 5]                                           # 그 길의 가로 토막 위에 이름 글자
+        after = arrange(self.im, self.CROWD, 30, [LABEL_A, LABEL_B, label])[6]
+        route = self._route(after)
+        self.assertEqual(len(after["bends"]), 2, route)
+        self.assertFalse(any(_seg_box(a, b, label) for a, b in zip(route, route[1:])), route)
+
+    def test_straight_leader_keeps_crossing_label(self):
+        """곧은 지시선이 이름 글자를 지나면, 피하려면 꺾어야 하므로 그대로 둔다(2026-11-27 사용자 요청)."""
+        from card_arrange import arrange
+        label = [140, 40, 160, 60]                                                 # (150, 100) 의 곧은 지시선 위
+        got = arrange(self.im, self.CROWD, 30, [LABEL_A, LABEL_B, label])[3]
+        self.assertEqual(got["bends"], [], self._route(got))
+
+    def test_photo_card_checks_whole_square(self):
+        """사진 방식의 사진 카드는 네모이므로 네모 전체가 빈 바탕이어야 한다. 원 기준(내접 네모)만 보면 카드 모서리가 장소 이름에 걸쳤다(2026-11-27)."""
+        from room_find import _clear
+        mask = Image.new("L", (200, 200), 255)
+        mask.putpixel((118, 118), 0)                                     # (100, 100) 둘레 반지름 20 의 모서리 쪽 글자 한 점
+        self.assertTrue(_clear(mask, 1.0, 100, 100, 20))                 # 원 표시: 모서리는 덮지 않는다
+        self.assertFalse(_clear(mask, 1.0, 100, 100, 20, square=True))   # 네모 표시: 모서리도 본다
+
+    def test_room_fit_shrinks_marker_so_crowded_room_fits(self):
+        """방 크기에 맞춘 표시 지름(room_fit): 작은 방에 수량이 많으면 지름을 줄여 겹침·글자 덮기 없이 들어가게 한다(2026-11-27 사용자 요청)."""
+        from layout import card_size
+        from room_find import plan_placements, room_fit
+        im = Image.new("RGB", (900, 600), "white")
+        d = ImageDraw.Draw(im)
+        small = (100, 100, 220, 190)
+        d.rectangle(small, outline="black", width=3)
+        label = [140, 135, 180, 152]
+        for x in range(label[0] + 2, label[2] - 2, 10):
+            d.rectangle([x, label[1] + 2, x + 6, label[3] - 2], fill="black")
+        prj = Project("시험", "사업", ["입고"], [Equipment("a", "설비 가", unit_price=1, qty_new={"검품실": 10})], locations=["검품실"])
+        lay = {"drawing": "drawing.png", "style": "dot", "items": [], "elements": []}
+        rooms_ = [{"text": "검품실", "box": label, "match": ""}]
+        before = plan_placements(prj, lay, rooms_, {"검품실": 0}, im, card_size(lay, im.width), replace=True)
+        self.assertTrue(any("겹쳐 놓았습니다" in n for n in before["notes"]), before["notes"])   # 기본 크기로는 모자란다
+        fit = room_fit(prj, lay, rooms_, {"검품실": 0}, im)
+        self.assertIsNotNone(fit)
+        sized = {**lay, "fit": fit}
+        self.assertLess(card_size(sized, im.width), card_size(lay, im.width))
+        r = plan_placements(prj, sized, rooms_, {"검품실": 0}, im, card_size(sized, im.width), replace=True)
+        self.assertFalse([n for n in r["notes"] if "겹쳐" in n], r["notes"])
+        self.assertTrue(all(inside((p["x"], p["y"]), small) for p in r["placements"]))
+        self.assertIsNone(room_fit(prj, lay, rooms_, {"검품실": None}, im))          # 맞춘 방이 없으면 정하지 않는다
 
 
 class TestServer(unittest.TestCase):
@@ -332,6 +477,9 @@ class TestServer(unittest.TestCase):
         self.assertEqual((st["state"], st["mapping"]), ("done", {"세척실": 0, "포장실": 1}))
         r = app.rooms_place(None)
         self.assertEqual([p["location"] for p in r["placements"]], ["세척실", "세척실"])
+        self.assertTrue(r["fit"] and r["card"])                             # 방 크기에 맞춘 지름과 그 자동 크기(2026-11-27)
+        from layout import card_size
+        self.assertEqual(r["card"], card_size({"fit": r["fit"]}, 600))
         self.assertEqual(r["moves"], [])                                    # 놓인 것이 없으면 옮길 것도 없다
         r = app.rooms_place({"세척실": None, "포장실": 1})                    # 사람이 맞춤을 고친 경우
         self.assertEqual(r["placements"], [])

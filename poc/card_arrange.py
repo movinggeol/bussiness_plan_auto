@@ -94,7 +94,14 @@ class Walls:
         return count
 
     def clear(self, x: float, y: float, r: float) -> bool:
-        return not any(self.is_dark(x + dx, y + dy) for dx, dy in ((0, 0), (r, 0), (-r, 0), (0, r), (0, -r)))
+        """(x, y)에 반지름 r 의 위치점을 두어도 어두운 화소(벽, 글자)를 덮지 않는지. 둘레 네 점과 원에 내접하는 정사각형 안의 모든 화소를
+        본다. 전에는 다섯 점만 보아 점 사이의 작은 글자("교반", "검품실")에 위치점을 옮겼다(2026-11-27 2027 양식 시험, 카드 방식)."""
+        if any(self.is_dark(x + dx, y + dy) for dx, dy in ((0, 0), (r, 0), (-r, 0), (0, r), (0, -r))):
+            return False
+        s = r * 0.7
+        box = (max(0, int((x - s) * self.k)), max(0, int((y - s) * self.k)),
+               min(self.w, int((x + s) * self.k) + 1), min(self.h, int((y + s) * self.k) + 1))
+        return box[0] >= box[2] or box[1] >= box[3] or self.dark.crop(box).getextrema()[1] == 0
 
 
 def _spread(want: list[float], gap: float, lo: float, hi: float) -> list[float]:
@@ -137,6 +144,18 @@ def _intersect(a, b) -> bool:
     lo, hi = sorted((hx0, hx1))
     vlo, vhi = sorted((vy0, vy1))
     return lo + 0.5 < vx < hi - 0.5 and vlo + 0.5 < hy < vhi - 0.5
+
+
+LABEL_COST = 1500         # 지시선이 장소 이름 글자 하나를 가로지르는 벌점: 벽 하나(1000)를 더 지나더라도 이름을 피한다. 다른 지점 위(3000)보다는 작다
+
+
+def _seg_box(a, b, box) -> bool:
+    """가로·세로 선분 a-b 가 사각형 box [x0, y0, x1, y1] 안을 지나는가(지시선이 장소 이름 글자를 가로지름)."""
+    (ax, ay), (bx, by) = a, b
+    x0, y0, x1, y1 = box
+    lo_x, hi_x = sorted((ax, bx))
+    lo_y, hi_y = sorted((ay, by))
+    return lo_x < x1 and x0 < hi_x + (0.5 if lo_x == hi_x else 0) and lo_y < y1 and y0 < hi_y + (0.5 if lo_y == hi_y else 0)
 
 
 def _seg_near(a, b, p, r: float) -> bool:
@@ -290,7 +309,7 @@ def arrange(image: Image.Image, points: list[tuple[float, float]], card: float, 
             routes.append(([(cx, y)], [((cx, cy), (cx, y)), ((cx, y), (x, y))], (True, y, *sorted((cx, x))), len(cands) + 1))
         else:
             routes.append(([(x, cy)], [((cx, cy), (x, cy)), ((x, cy), (x, y))], (False, x, *sorted((cy, y))), len(cands) + 1))
-        best, best_cost = None, None
+        scored = []
         for bends, segs, run, order_cost in routes:
             h_, c_, lo_, hi_ = run
             clash = sum(1 for h, c, a, b in runs if h == h_ and abs(c - c_) < card * 0.25 and a < hi_ and lo_ < b)
@@ -299,9 +318,13 @@ def arrange(image: Image.Image, points: list[tuple[float, float]], card: float, 
             over = sum(1 for a, b in segs if blocked(i, a, b))
             # 다른 지점 위를 지나는 것이 가장 나쁘다(어느 지점으로 가는 선인지 알 수 없다). 그다음 벽, 엇갈림, 같은 줄 겹침
             cost = over * 3000 + walls * 1000 + cross * 400 + clash * 300 + order_cost
-            if best_cost is None or cost < best_cost:
-                best, best_cost = (bends, segs, run), cost
-        bends, segs, run = best
+            labels = sum(1 for a, b in segs for box in avoid if _seg_box(a, b, box))
+            scored.append((cost, labels, (bends, segs, run)))
+        # 장소 이름 글자(와 도면 요소)를 가로지르지 않는 길을 고른다. 단, 그 때문에 꺾는 점이 늘어나면 그대로 가로지른다
+        # (2026-11-27 사용자 요청). 글자를 보지 않고 고른 가장 좋은 길의 꺾는 점 수를 넘지 않는 길 가운데에서만 고른다
+        base = min(scored, key=lambda t: t[0])
+        limit = len(base[2][0])
+        bends, segs, run = min((t for t in scored if len(t[2][0]) <= limit), key=lambda t: t[0] + t[1] * LABEL_COST)[2]
         segs_done.extend(segs)
         r["bends"] = [[round(bx), round(by)] for bx, by in bends]
         runs.append(run)

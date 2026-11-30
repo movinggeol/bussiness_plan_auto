@@ -114,6 +114,19 @@ class TestCardSizeAndStyle(unittest.TestCase):
         self.assertEqual(validate_layout({**lay, "card": 80}, _project()), [])
         self.assertEqual(len(validate_layout({**lay, "card": 1000}, _project())), 1)
 
+    def test_auto_card_follows_room_fit(self):
+        """'자동' 크기는 자동 배치가 방 크기에 맞춰 정한 표시 지름(fit)보다 크지 않다(2026-11-27 사용자 요청). 사용자가 정한 크기(card)가
+        있으면 그것을 쓰고, 지우면(화면의 '자동') 다시 방 맞춤 크기가 된다. 표시 방식마다 지름을 크기로 바꾼다(사진 = 카드 한 변, 그 밖 = 번호 원 지름)."""
+        from layout import DOT_R
+        self.assertEqual(card_size({"fit": 20}, 1650), round(20 * 46 / (2 * DOT_R)))     # 번호 표시: 번호 원 지름이 20 이 되는 크기
+        self.assertEqual(card_size({"fit": 40, "style": "photo"}, 1650), 40)             # 사진 방식: 카드 한 변
+        self.assertEqual(card_size({"fit": 200}, 825), 46)                                # 방이 넓으면 도면 너비 기준보다 키우지 않는다
+        self.assertEqual(card_size({"fit": 5, "style": "photo"}, 825), 20)               # CARD_MIN 아래로 줄이지 않는다
+        self.assertEqual(card_size({"fit": 20, "card": 60}, 1650), 60)                   # 사용자가 정한 크기가 먼저
+        lay = _layout()
+        self.assertEqual(validate_layout({**lay, "fit": 22.5}, _project()), [])
+        self.assertEqual(len(validate_layout({**lay, "fit": -1}, _project())), 1)
+
     def test_style_values(self):
         self.assertEqual(upgrade_layout({"items": [], "style": "card"})["style"], "card")
         self.assertNotIn("style", upgrade_layout({"items": [], "style": "star"}))       # 모르는 값은 지운다
