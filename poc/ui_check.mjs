@@ -1507,26 +1507,58 @@ async function main() {
     const notes = await evaluate(`[...document.querySelectorAll("#syncNotes li")].map((li) => li.textContent)`);
     if (!notes.some((x) => x.includes("설치 위치도 그림을 다시 그렸습니다"))) throw new Error("알림: " + notes.join(" | "));
     // 결과물 저장(docs/nas_store.md): 분류를 고르면 파일 목록을 먼저 보이고, 고른 파일을 이 PC 에 내려받거나 NAS 에 저장한다
-    // (test_ui 가 임시 폴더를 NAS 와 내려받을 폴더로 준다)
+    // (test_ui 가 임시 폴더를 NAS 로 준다). 이 PC 에 내려받기는 하나면 브라우저 내려받기다: 내려받기 링크를 누르는 것을 가로채 파일 이름을 본다
     const nasPick = (on) => evaluate(`(() => { for (const v of ["doc", "report"]) { const c = document.querySelector('#nasCats input[value="' + v + '"]');
       c.checked = ${on}; c.dispatchEvent(new Event("change", { bubbles: true })); } })(); 0`);
     const nasDone = async (what) => {
       await until("!/중입니다/.test(document.getElementById('nasMsg').textContent) && document.getElementById('nasMsg').textContent !== ''", what);
       return evaluate("document.getElementById('nasMsg').textContent");
     };
-    if (!(await evaluate("document.getElementById('nasDl').value")).includes("pc_down")) throw new Error("내려받을 폴더가 보이지 않습니다");
+    if (await evaluate("!!document.getElementById('nasDl')")) throw new Error("내려받을 폴더 칸이 남아 있습니다");
     await nasPick(true);
     await until("!document.getElementById('nasBox').hidden && document.querySelectorAll('#nasList li.copy input:checked').length === 2 && !document.getElementById('nasPut').disabled", "저장할 목록");
     const nasFolder = await evaluate("document.getElementById('nasFolder').textContent");
     if (!nasFolder.includes("nas_save")) throw new Error("넣을 곳: " + nasFolder);
+    await evaluate(`(() => { window.__dl = []; const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function () { if (this.download) { window.__dl.push(this.download); return; } return click.call(this); }; })(); 0`);
     await evaluate("document.querySelectorAll('#nasList input')[1].click(); 0");        // 변경 내역은 빼고 수정본만 내려받는다
     await evaluate("document.getElementById('nasPc').click(); 0");
-    const pcMsg = await nasDone("이 PC 에 내려받기");
-    if (!pcMsg.includes("pc_down") || !pcMsg.endsWith("1개를 저장했습니다.")) throw new Error("이 PC 에 내려받기: " + pcMsg);
+    await until("window.__dl.length === 1 && !document.getElementById('nasPc').disabled", "이 PC 에 내려받기(파일 하나)");
+    const one = await evaluate("window.__dl[0] + '|' + document.getElementById('nasMsg').textContent");
+    if (!/_synced\.hwpx\|$/.test(one)) throw new Error("이 PC 에 내려받기(이름|문장): " + one);
+    // 둘 이상은 zip 이 아니라 폴더 선택 창에서 고른 곳에 쓴다(2026-11-30 사용자 결정). 창 대신 메모리의 가짜 폴더를 준다
+    await evaluate(`(() => { window.__fs = {}; window.__pick = null;
+      window.__dirH = (name, pre) => ({ kind: "directory", name,
+        async getDirectoryHandle(n, o) { const p = pre + n + "/";
+          if (!(o && o.create) && !(p in window.__fs)) { const e = new Error("없음"); e.name = "NotFoundError"; throw e; }
+          if (!(p in window.__fs)) window.__fs[p] = 0;
+          return window.__dirH(n, p); },
+        async getFileHandle(n) { const p = pre + n;
+          return { kind: "file", name: n, async createWritable() { const parts = [];
+            return { async write(b) { parts.push(b); }, async close() { window.__fs[p] = new Blob(parts).size; } }; } }; } });
+      window.showDirectoryPicker = async (o) => { const e = new Error("취소"); e.name = "AbortError"; window.__pick = o; throw e; };
+      document.getElementById('nasMsg').textContent = "앞의 문장"; })(); 0`);
     await evaluate("document.querySelectorAll('#nasList input')[1].click(); 0");
+    await evaluate("document.getElementById('nasPc').click(); 0");
+    await until("window.__pick && document.getElementById('nasMsg').textContent === '' && !document.getElementById('nasPc').disabled", "폴더 고르기 취소");
+    const pickOpt = await evaluate("JSON.stringify(window.__pick)");
+    if (pickOpt !== JSON.stringify({ id: "bpaResult", mode: "readwrite", startIn: "downloads" })) throw new Error("폴더 선택 창: " + pickOpt);
+    await evaluate(`window.showDirectoryPicker = async () => window.__dirH("Downloads", ""); 0`);
+    await evaluate("document.getElementById('nasPc').click(); 0");
+    await until("/저장했습니다|못했|실패/.test(document.getElementById('nasMsg').textContent) && !document.getElementById('nasPc').disabled", "이 PC 에 내려받기(둘 이상은 폴더)");
+    const fsInfo = await evaluate(`JSON.stringify({ fs: window.__fs, dl: window.__dl.length, msg: document.getElementById('nasMsg').textContent })`);
+    const { fs, dl, msg: pcMsg } = JSON.parse(fsInfo);
+    const top = Object.keys(fs).find((k) => /^[^/]+\/$/.test(k)) || "";
+    const files = Object.keys(fs).filter((k) => !k.endsWith("/"));
+    if (dl !== 1 || !/_결과물_\d{6}_\d{4}\/$/.test(top) || pcMsg !== "Downloads\\" + top.slice(0, -1) + " 에 저장했습니다."
+        || files.length !== 2 || !files.every((k) => k.startsWith(top + "1. 사업계획서 반영 결과/") && fs[k] > 0)
+        || !files.some((k) => k.endsWith("_synced.hwpx"))) throw new Error("이 PC 에 내려받기(둘 이상): " + fsInfo);
+    const again2 = await evaluate(`(async () => (await nasNewFolder(window.__dirH("Downloads", ""), ${JSON.stringify(top.slice(0, -1))})).name)()`);
+    if (again2 !== top.slice(0, -1) + " (2)") throw new Error("같은 이름의 폴더가 있을 때: " + again2);
     await evaluate("document.getElementById('nasPut').click(); 0");
     const nasMsg = await nasDone("NAS 에 저장");
-    if (nasMsg !== "NAS 에 2개를 저장했습니다.") throw new Error("NAS 에 저장: " + nasMsg);
+    if (!nasMsg.includes("nas_save") || !nasMsg.endsWith(" 에 저장했습니다.")) throw new Error("NAS 에 저장: " + nasMsg);
+    if (await evaluate("document.getElementById('nasMsgCopy').hidden")) throw new Error("저장한 경로의 복사 단추가 보이지 않습니다");
     await until("document.querySelectorAll('#nasList li.skip').length === 2", "저장 뒤 목록(이미 있음)");
     await nasPick(false);                                // 고른 분류는 이 PC 에 기억하므로 뒤의 점검을 위해 되돌린다
     if (!(await evaluate("document.getElementById('nasBox').hidden"))) throw new Error("분류를 모두 빼도 저장 목록이 보입니다");

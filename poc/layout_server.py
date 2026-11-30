@@ -48,7 +48,7 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, cat
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 38
+API_VERSION = 39
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -1105,6 +1105,35 @@ class App:
         self._nas_plans.clear()                        # NAS 가 바뀌었으므로 앞서 만든 목록(넣을 곳·처리)은 모두 버린다
         return nas_store.put(self.dir, items, picks=picks)
 
+    def nas_pc_list(self, pid: str, picks: list[int] | None = None) -> dict:
+        """미리 보기(pid)에서 고른 여러 파일을 브라우저에서 고른 폴더로 받을 목록(nas_store.pc_list). 화면은 이 목록대로
+        nas_download 로 하나씩 받아 폴더에 쓴다(2026-11-30 사용자 결정: zip 으로 묶지 않고 폴더로).
+        {"ok", "folder", "files": [{"id", "path"}], "errors"}"""
+        import nas_store
+        items = self._nas_plans.get(pid)
+        if items is None:
+            return {"ok": False, "errors": ["미리 보기가 바뀌었습니다. 목록을 다시 만든 뒤 하십시오."]}
+        if picks is not None and not picks:
+            return {"ok": False, "errors": ["내려받을 파일을 하나 이상 고르십시오."]}
+        try:
+            return {"ok": True, **nas_store.pc_list(self.project(), items, picks)}
+        except nas_store.NasError as e:
+            return {"ok": False, "errors": [str(e)]}
+
+    def nas_download(self, pid: str, fid: int, dest: str | None = None) -> dict:
+        """미리 보기(pid)의 한 파일(fid)을 브라우저로 보낸다(nas_store.pc_file). {"ok": True, "name", "body"} 또는
+        {"ok": False, "errors"}. 화면의 "이 PC 에 내려받기"가 쓴다: 하나면 브라우저 내려받기(최근 다운로드 기록에 나온다,
+        2026-11-30 사용자 요청), 여럿이면 nas_pc_list 의 목록대로 고른 폴더에 쓴다. dest: 기록에 남길 넣을 곳."""
+        import nas_store
+        items = self._nas_plans.get(pid)
+        if items is None:
+            return {"ok": False, "errors": ["미리 보기가 바뀌었습니다. 목록을 다시 만든 뒤 하십시오."]}
+        try:
+            name, body = nas_store.pc_file(self.dir, items, fid, dest)
+        except (nas_store.NasError, OSError) as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": True, "name": name, "body": body}
+
     # ---- 설비 부분 찾기(Claude API, plan_review.py)
     def review_get(self, doc: str, check: bool = False) -> dict:
         """저장한 찾기 결과와 진행 상태. 찾은 곳마다 고칠 수 있는지(fixable)와 캡처 주소를 붙인다.
@@ -1792,6 +1821,15 @@ def make_handler(studio: Studio):
                     self._json(app.nas_put(str(data.get("id", "")),
                                            [int(x) for x in picks] if isinstance(picks, list) else None,
                                            "pc" if data.get("target") == "pc" else "nas"))
+                elif path == "/api/nas/pcfiles":           # 여러 파일을 고른 폴더로 받을 목록 {id, picks}
+                    picks = data.get("picks")
+                    self._json(app.nas_pc_list(str(data.get("id", "")), [int(x) for x in picks] if isinstance(picks, list) else None))
+                elif path == "/api/nas/download":          # 한 파일을 브라우저로 {id, file, dest}
+                    r = app.nas_download(str(data.get("id", "")), int(data.get("file", -1)), str(data.get("dest") or "") or None)
+                    if r["ok"]:
+                        self._send(200, r["body"], mimetypes.guess_type(r["name"])[0] or "application/octet-stream", r["name"])
+                    else:
+                        self._json(r)
                 elif path.startswith("/api/manage/"):
                     self._json(app.manage_action(path[len("/api/manage/"):], json.loads(body.decode("utf-8")) if body else {}))
                 elif path == "/api/quotes":                # 견적서 올리기(X-Replace: 1 이면 같은 이름을 바꿔 쓴다)

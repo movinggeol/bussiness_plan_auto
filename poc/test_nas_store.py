@@ -4,6 +4,7 @@
 """
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -260,6 +261,57 @@ class DownloadTest(Base):
         self.assertIn("\tPC\t건너뜀\t", (self.pdir / nas_store.LOG_FILE).read_text(encoding="utf-8"))
 
 
+class BundleTest(Base):
+    """화면의 이 PC 에 내려받기(2026-11-30 사용자 요청·결정): 하나면 브라우저 내려받기로 보내 최근 다운로드 기록에 나오게 하고,
+    둘 이상이면 zip 으로 묶지 않고 고른 폴더에 쓸 목록(pc_list)을 준 뒤 파일을 하나씩(pc_file) 보낸다. 내려받을 폴더에는 쓰지 않는다."""
+    def test_one_file_as_is_and_many_as_folder_list(self):
+        (self.pdir / "images" / "c").mkdir(parents=True)
+        (self.pdir / "images" / "c" / "b.png").write_bytes(b"b")
+        p = self.plan(["doc", "change_table", "assets"])
+        doc = next(it["id"] for it in p["items"] if it["cat"] == "doc")
+        name, data = nas_store.pc_file(self.pdir, p["items"], doc)
+        self.assertEqual((name, data), ("plan_v5_synced.hwpx", b"plan_v5_synced.hwpx"))
+        img = next(it["id"] for it in p["items"] if it["rel"] == "c/b.png")
+        self.assertEqual(nas_store.pc_file(self.pdir, p["items"], img), ("c_b.png", b"b"))   # 하나로 받을 때 하위 폴더는 이름에
+        r = nas_store.pc_list(self.prj, p["items"])
+        self.assertRegex(r["folder"], "^" + re.escape(NAME) + r"_결과물_\d{6}_\d{4}$")
+        self.assertEqual(sorted(f["path"] for f in r["files"]),           # 폴더 안의 경로는 NAS 와 같은 분류 폴더/상대 경로
+                         sorted([f"{RESULT}/plan_v5_synced.hwpx", "2. 수정전후 대비표/plan_v5_synced_대비표.hwpx", "5. 설비 그림/c/b.png"]))
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(list(self.dl.iterdir()), [])
+        self.assertEqual(list(self.nas.iterdir()), [])
+        log = (self.pdir / nas_store.LOG_FILE).read_text(encoding="utf-8")
+        self.assertIn("	내려받기	넣음	plan_v5_synced.hwpx	plan_v5_synced.hwpx", log)
+        nas_store.pc_file(self.pdir, p["items"], img, "폴더/5. 설비 그림/c/b.png")      # 폴더로 받을 때는 화면이 알려 준 곳을 남긴다
+        self.assertIn("	내려받기	넣음	b.png	폴더/5. 설비 그림/c/b.png", (self.pdir / nas_store.LOG_FILE).read_text(encoding="utf-8"))
+        with self.assertRaises(nas_store.NasError):                       # 목록에 없는 번호
+            nas_store.pc_file(self.pdir, p["items"], 99)
+        (self.pdir / "out" / "plan_v5_synced.hwpx").unlink()            # 원본이 없으면 거부하고, 목록에서는 빼고 알린다
+        with self.assertRaises(nas_store.NasError):
+            nas_store.pc_file(self.pdir, p["items"], doc)
+        r = nas_store.pc_list(self.prj, p["items"])
+        self.assertEqual((len(r["files"]), r["errors"]), (2, ["원본 파일이 없습니다: plan_v5_synced.hwpx"]))
+        with self.assertRaises(nas_store.NasError):
+            nas_store.pc_list(self.prj, p["items"], [doc])
+
+    def test_same_path_gets_new_name(self):
+        """폴더 안의 경로가 겹치면(다른 분류가 같은 분류 폴더를 쓴다) "이름 (2).확장자"로 둔다."""
+        items = [{"id": 0, "cat": "doc", "src": str(self.pdir / "a.txt"), "rel": "a.txt"},
+                 {"id": 1, "cat": "report", "src": str(self.pdir / "a.txt"), "rel": "A.txt"},
+                 {"id": 2, "cat": "pdf", "src": str(self.pdir / "a.txt"), "rel": "a.txt"}]
+        (self.pdir / "a.txt").write_text("a", encoding="utf-8")
+        paths = [f["path"] for f in nas_store.pc_list(self.prj, items)["files"]]
+        self.assertEqual(paths, [f"{RESULT}/a.txt", f"{RESULT}/A (2).txt", f"{RESULT}/a (3).txt"])
+
+    def test_put_reports_folder(self):
+        """NAS 에 저장: 결과에 넣은 파일이 든 폴더의 공통 경로를 돌려준다(화면이 "<경로> 에 저장했습니다"로 보인다)."""
+        r = nas_store.put(self.pdir, self.plan(["doc", "change_table"])["items"], root=self.nas)
+        self.assertTrue(r["ok"], r["errors"])
+        self.assertEqual(r["folder"], str(self.folder))
+        r = nas_store.put(self.pdir, self.plan(["doc"])["items"], root=self.nas)      # 모두 건너뛰어도 그 폴더를 알린다
+        self.assertEqual((len(r["copied"]), r["folder"]), (0, str(self.folder / RESULT)))
+
+
 class ServerTest(Base):
     """서버(App.nas_plan, nas_put): 미리 본 목록 중 고른 것만, NAS 에는 한 번만 넣는다."""
     def test_plan_then_put(self):
@@ -288,6 +340,44 @@ class ServerTest(Base):
         r = app.nas_put(later["id"], None, "pc")
         self.assertTrue(r["ok"], r["errors"])
         self.assertEqual(len(r["copied"]), 2)
+
+    def test_download_endpoint(self):
+        """POST /api/nas/download: 한 파일을 브라우저 내려받기로 보낸다(Content-Disposition: attachment).
+        POST /api/nas/pcfiles: 여러 파일을 고른 폴더에 쓸 목록."""
+        import http.client
+        import json as js
+        import threading
+        from http.server import ThreadingHTTPServer
+        from layout_server import Studio, make_handler
+        studio = Studio(self.pdir.parent)
+        studio.current = self.pdir.name
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(studio))
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            app = studio.app()
+            p = app.nas_plan(["doc", "report"], "plan_v5_synced.hwpx")
+
+            def post(url, body):
+                c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
+                c.request("POST", url, js.dumps(body).encode("utf-8"), {"Content-Type": "application/json"})
+                res = c.getresponse()
+                return res.getheader("Content-Disposition") or "", res.read()
+            cd, data = post("/api/nas/download", {"id": p["id"], "file": 0})
+            self.assertTrue(cd.startswith("attachment; filename*=UTF-8''"), cd)
+            self.assertEqual(data, b"plan_v5_synced.hwpx")
+            cd, data = post("/api/nas/pcfiles", {"id": p["id"], "picks": [0, 1]})    # 여럿은 zip 이 아니라 폴더에 쓸 목록
+            r = js.loads(data)
+            self.assertTrue(r["ok"], r)
+            self.assertEqual([f["id"] for f in r["files"]], [0, 1])
+            self.assertTrue(r["folder"].startswith(NAME + "_결과물_"), r["folder"])
+            self.assertFalse(js.loads(post("/api/nas/pcfiles", {"id": p["id"], "picks": []})[1])["ok"])
+            for body in ({"id": "다른 id", "file": 0}, {"id": p["id"], "file": 9}):
+                cd, data = post("/api/nas/download", body)
+                self.assertEqual(cd, "")
+                self.assertFalse(js.loads(data)["ok"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

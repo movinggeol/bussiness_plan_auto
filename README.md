@@ -106,7 +106,8 @@ python bpa.py icons --apply
 
 # 결과물(수정본·PDF·대비표 등)을 NAS 의 <사업명>\<업체명>\<분류> 에, 공용 자료(양식·아이콘)는 <뿌리>\0. 공용 자료 에 넣는다(docs/nas_store.md).
 # 기본은 미리 보기, --apply 면 복사, --pc 면 이 PC 의 내려받을 폴더\<업체명> 에 모은다. 새 파일만 만들고 기존 파일은 덮어쓰지 않는다.
-# 화면에서는 반영 창 "저장할 결과물"과 경로(NAS 기본 경로, 내려받을 폴더)를 정하고, 결과 칸에서 파일을 골라 "NAS 에 저장"·"이 PC 에 내려받기"를 누른다
+# 화면에서는 반영 창 "저장할 결과물"과 NAS 기본 경로를 정하고, 결과 칸에서 파일을 골라 "NAS 에 저장"(저장 경로를 알림)·"이 PC 에 내려받기"
+# (하나는 브라우저 내려받기, 둘 이상은 폴더 선택 창에서 고른 곳에 폴더로)를 누른다
 python bpa.py nas ../samples/pulip --cats doc,pdf,change_table --apply
 
 # 각자 PC 실행 파일(설비편집.exe, docs/local_exe.md). 배포본은 커밋된 코드(HEAD)로 만든다
@@ -251,7 +252,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `sync_plan.py` | 사업계획서 반영 계획(반영 항목, 그림 자리, 확인한 그림 기록과 반영 때 쓴 설비 값 `sync_state.json`) |
 | `plan_review.py`, `review_prompt.md` | 설비 부분 찾기: Claude 호출(Claude Code CLI 또는 API)과 지침, 위치 찾기·캡처, 고친 결과 미리 보기, 새 버전 등록 |
 | `biz_forms.py` | 고객사 등록 창의 사업명: NAS 사업 폴더(`\\RoemKY\work_210608\00_스마트사업\<연도>_스마트사업`, 읽기만, 올해부터)에서 사업명과 사업계획서 양식(.hwp·.hwpx)을 찾아 고르고 내려받게 한다. 위치는 환경변수 `BPA_BIZ_DIR`, 연도는 `BPA_BIZ_YEARS`(쉼표)로 바꾼다([docs/workspace.md](docs/workspace.md) 4.1) |
-| `nas_store.py` | 결과물 저장: 수정본·PDF·변경 내역·대비표·도면 그림·PPT·견적서·기준정보·설비 그림(에셋)을 NAS 의 `\\RoemKY\기획팀\2. 라이브러리\ㅎ.자동화 프로그램 파일\<사업명>\<업체명>\<분류>`에, 공용 자료(양식·아이콘)를 `0. 공용 자료`에 새 파일로 넣거나 이 PC 의 `<내려받을 폴더>\<업체명>`에 모은다(목록 뒤 복사, 덮어쓰지 않음, 기록 `nas_log.txt`). 경로는 화면에서 바꾸고(`%APPDATA%\설비편집\nas.json`), 환경변수 `BPA_NAS_SAVE_DIR`·`BPA_DOWNLOAD_DIR`도 쓴다([docs/nas_store.md](docs/nas_store.md)) |
+| `nas_store.py` | 결과물 저장: 수정본·PDF·변경 내역·대비표·도면 그림·PPT·견적서·기준정보·설비 그림(에셋)을 NAS 의 `\\RoemKY\기획팀\2. 라이브러리\ㅎ.자동화 프로그램 파일\<사업명>\<업체명>\<분류>`에, 공용 자료(양식·아이콘)를 `0. 공용 자료`에 새 파일로 넣거나 이 PC 로 내려받는다(화면은 하나면 브라우저 내려받기, 여럿이면 고른 폴더에 `<업체명>_결과물_<날짜>` 폴더, 명령줄 `--pc`는 `<내려받을 폴더>\<업체명>`에 모음. 목록 뒤 복사, 덮어쓰지 않음, 기록 `nas_log.txt`). 경로는 화면에서 바꾸고(`%APPDATA%\설비편집\nas.json`), 환경변수 `BPA_NAS_SAVE_DIR`·`BPA_DOWNLOAD_DIR`도 쓴다([docs/nas_store.md](docs/nas_store.md)) |
 | `room_find.py`, `card_arrange.py` | 장소로 놓기: 도면에서 장소 이름·자리 찾기(Claude Code CLI, 누를 때만), 설치 위치와 맞추기, 방 영역 찾기, 설치 위치대로 다시 놓을 자리(`rooms.json`), 카드 정돈(도면 밖 변마다 한 줄, 곧은 지시선, 벽을 덜 지나는 꺾임)([docs/location_table.md](docs/location_table.md)) |
 | `job_progress.py` | 오래 걸리는 작업(설비 부분 찾기, 고친 결과 보기, 사업계획서 반영, 장소 찾기, PPT Claude 읽기)의 진행률 어림: 경과 시간 / 최근 걸린 시간(`out/job_times.json`), 끝나기 전 95% 까지. 화면은 진행 문구 아래 막대와 % 로 보인다 |
 | `pptx_writer.py`, `diagram_ppt.py` | PPTX 직접 작성(도형·글자·선·그림·묶음, 다시 읽을 표시), 설치 위치도·범례·데이터 집계 포인트·HW 구성도를 도형으로 내보내기 |

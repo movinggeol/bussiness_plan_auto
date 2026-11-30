@@ -5,8 +5,10 @@
 - NAS 뿌리: 화면에서 정한 값(설정 파일) > 환경변수 BPA_NAS_SAVE_DIR > DEFAULT_ROOT. 뿌리는 만들지 않는다(없으면 NAS 연결 문제로 알린다).
 - NAS 구조: <뿌리>\\<사업명>\\<업체명>\\<분류 폴더>\\<파일>. 공용 자료는 <뿌리>\\0. 공용 자료\\<상대 경로>.
   사업명·업체명은 기준정보(project.json)의 값이다.
-- 이 PC 에 내려받기: <내려받을 폴더>\\<업체명>\\<파일> 한 폴더에 모은다(하위 폴더 이름은 파일 이름에 붙인다).
-  내려받을 폴더: 화면에서 정한 값 > 환경변수 BPA_DOWNLOAD_DIR > Windows 의 다운로드 폴더.
+- 이 PC 에 내려받기(화면): 하나면 브라우저 내려받기로 보내 최근 다운로드 기록에 나오게 한다(pc_file). 둘 이상이면 zip 으로 묶지 않고
+  브라우저에서 고른 폴더 아래 <업체명>_결과물_<yymmdd_HHMM>\\<분류 폴더>\\<파일> 로 받는다(pc_list, 2026-11-30 사용자 결정).
+- 이 PC 에 내려받기(명령줄 --pc): <내려받을 폴더>\\<업체명>\\<파일> 한 폴더에 모은다(하위 폴더 이름은 파일 이름에 붙인다).
+  내려받을 폴더: 설정 파일의 값 > 환경변수 BPA_DOWNLOAD_DIR > Windows 의 다운로드 폴더.
 - 분류(CATEGORIES): 수정본, PDF, 변경 내역, 수정전후 대비표, 도면·그림, 견적서·기준정보, 설비 그림, 공용 자료. 화면은 분류와 파일을 고른다.
 - 쓰기 원칙(저장소 CLAUDE.md 자료 취급 절의 예외): 새 폴더와 새 파일만 만든다. 기존 파일은 덮어쓰거나 지우지 않는다.
   같은 이름이 있으면 내용이 같을 때 건너뛰고, 다르면 "이름 (2).확장자"처럼 새 이름으로 둔다.
@@ -383,12 +385,68 @@ def _run(pdir: Path, base: Path, entries: list[tuple[dict, Path, str]], where: s
 
 def put(pdir: Path, items: list[dict], root: Path | None = None, picks: list[int] | None = None) -> dict:
     """plan 의 items 를 NAS 에 복사한다(picks: 고른 id, None 이면 모두). 건너뛰기(skip) 항목은 복사하지 않는다.
-    {"ok", "copied": [{"src", "dest"}], "skipped": [{"src", "dest"}], "errors", "folder"}. 결과를 LOG_FILE 에 남긴다."""
+    {"ok", "copied": [{"src", "dest"}], "skipped": [{"src", "dest"}], "errors", "folder"}. folder: 넣은(건너뛴) 파일이 든
+    폴더의 공통 경로. 결과를 LOG_FILE 에 남긴다."""
     root = Path(root or root_dir())
     if not root.is_dir():
-        return {"ok": False, "copied": [], "skipped": [], "errors": [f"NAS 폴더에 닿지 못했습니다({root}). NAS 연결을 확인하십시오."]}
+        return {"ok": False, "copied": [], "skipped": [], "errors": [f"NAS 폴더에 닿지 못했습니다({root}). NAS 연결을 확인하십시오."],
+                "folder": ""}
     chosen = [it for it in items if picks is None or it["id"] in picks]
-    return _run(pdir, root, [(it, Path(it["dest"]), it.get("action", "copy")) for it in chosen], "NAS")
+    r = _run(pdir, root, [(it, Path(it["dest"]), it.get("action", "copy")) for it in chosen], "NAS")
+    return {**r, "folder": _common_folder([x["dest"] for x in r["copied"] + r["skipped"]])}
+
+
+def _common_folder(dests: list[str]) -> str:
+    """넣은 파일들이 든 폴더의 공통 경로(화면의 "<경로> 에 저장했습니다", 2026-11-30 사용자 요청). 없으면 빈 문자열."""
+    parents = [os.path.dirname(d) for d in dests]
+    if not parents:
+        return ""
+    try:
+        return os.path.commonpath(parents)
+    except ValueError:                                     # 드라이브가 다르다
+        return parents[0]
+
+
+def pc_list(project, items: list[dict], picks: list[int] | None = None) -> dict:
+    """여러 파일을 브라우저에서 고른 폴더로 받을 때의 목록. 파일 내용은 pc_file 로 하나씩 받는다.
+
+    2026-11-30 사용자 결정: 둘 이상이어도 zip 으로 묶지 않고 폴더로 받는다(브라우저가 폴더 선택 창을 띄우고 고른 곳에 쓴다).
+    {"folder": "<업체명>_결과물_<yymmdd_HHMM>", "files": [{"id", "path"}], "errors"}. path 는 폴더 안의 "<분류 폴더>/<상대 경로>"
+    (NAS 와 같은 분류 구조)이고, 겹치면 "이름 (2).확장자"로 둔다. 원본이 없는 파일은 빼고 errors 에 적는다. 남는 파일이 없으면 NasError."""
+    chosen = [it for it in items if picks is None or it["id"] in picks]
+    files = [it for it in chosen if Path(it["src"]).is_file()]
+    errors = [f"원본 파일이 없습니다: {Path(it['src']).name}" for it in chosen if it not in files]
+    if not files:
+        raise NasError(" ".join(errors) or "내려받을 파일을 하나 이상 고르십시오.")
+    taken, out = set(), []
+    for it in files:
+        path = f"{CAT_DIR[it['cat']]}/{it['rel']}"
+        stem, dot, ext = path.rpartition(".") if "." in path.rsplit("/", 1)[-1] else (path, "", "")
+        n = 2
+        while path.casefold() in taken:
+            path = f"{stem} ({n}){dot}{ext}"
+            n += 1
+        taken.add(path.casefold())
+        out.append({"id": it["id"], "path": path})
+    return {"folder": f"{safe_name(project.company) or '업체'}_결과물_{time.strftime('%y%m%d_%H%M')}", "files": out, "errors": errors}
+
+
+def pc_file(pdir: Path, items: list[dict], fid: int, dest: str | None = None) -> tuple[str, bytes]:
+    """목록(items)의 한 파일을 브라우저로 보낼 (파일 이름, 내용). 이름은 _pc_name(하위 폴더는 이름에 붙인다).
+    dest: 기록에 남길 넣을 곳(폴더로 받을 때 화면이 보내는 "<폴더>/<path>", 없으면 파일 이름). 고객사 폴더의 LOG_FILE 에 남긴다.
+    목록에 없거나 원본이 없으면 NasError."""
+    it = next((x for x in items if x["id"] == fid), None)
+    if it is None:
+        raise NasError("고른 파일이 목록에 없습니다. 목록을 다시 만든 뒤 하십시오.")
+    src = Path(it["src"])
+    if not src.is_file():
+        err = f"원본 파일이 없습니다: {src.name}"
+        _log(Path(pdir), "내려받기", [], [], [err])
+        raise NasError(err)
+    name = _pc_name(it["rel"])
+    data = src.read_bytes()
+    _log(Path(pdir), "내려받기", [{"src": str(src), "dest": dest or name}], [], [])
+    return name, data
 
 
 def download(pdir: Path, project, items: list[dict], picks: list[int] | None = None, base: Path | None = None) -> dict:
