@@ -272,6 +272,9 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     if draft and fill_pictures:                      # 그림 없는 설비에 라이브러리 그림(2026-11-24, 범례·2.1·2.3·2.7.1·2.8 에 쓰인다)
         fill_notes = _fill_pictures(pdir, say)
         prj = Project.load(master)
+        # 수집 구성의 자유 글자 장치(Edge PC, PLC 등)에 넣은 그림도 이번 반영의 2.7.1·2.8 그림에 쓴다. 전에는 기준정보만 다시 읽어
+        # 첫 초안의 데이터 집계 포인트 그림에만 그림이 빠지고, 다시 반영하면 그림이 바뀌었다(2026-11-27 2027 양식 시험)
+        col = load_collection(pdir)
         if existing_color:
             prj.existing_color = existing_color
     say("양식 초안을 만드는 중" if draft else "표와 문장을 고치는 중")

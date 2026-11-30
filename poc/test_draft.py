@@ -399,6 +399,37 @@ class TestDraft(unittest.TestCase):
             else:
                 os.environ["BPA_LIBRARY_DIR"] = old
 
+    def test_collect_picture_uses_pictures_filled_in_same_run(self):
+        """회귀(2026-11-27 2027 양식 시험): 그림 자동 채우기가 수집 구성의 자유 글자 장치(Edge PC)에 넣은 그림을 같은 반영의 2.7.1
+        그림이 쓰지 않았다(기준정보만 다시 읽었다). 첫 초안에만 그림이 빠지고, 다시 반영하면 그림이 바뀌었다."""
+        from unittest import mock
+        import sync_run
+        shutil.copy2(PULIP / "collection_fixture.json", self.dir / "collection.json")
+
+        def fake_fill(pdir, say):                     # 라이브러리 대신 수집 구성에 그림 하나를 넣는다(fill_pictures 와 같은 저장)
+            col = json.loads((Path(pdir) / "collection.json").read_text(encoding="utf-8"))
+            col.setdefault("pictures", {})["시험 장치"] = "images/c_test.png"
+            (Path(pdir) / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+            return ["그림이 없는 설비에 라이브러리 그림을 넣었습니다(기준정보에 저장): 시험 장치"]
+
+        seen = {}
+
+        def fake_collect(doc, prj, col, *args, **kw):
+            seen["collect"] = dict(col.get("pictures") or {})
+            return args[4]                            # notes
+
+        def fake_standard(doc, prj, col, color, hit, notes, *args, **kw):
+            seen["standard"] = dict(col.get("pictures") or {})
+            return notes
+
+        with mock.patch.object(sync_run, "_fill_pictures", fake_fill), \
+                mock.patch.object(sync_run, "_apply_collect_picture", fake_collect), \
+                mock.patch.object(sync_run, "_apply_standard_picture", fake_standard):
+            sync_run.run_sync(self.dir, FORM, self.dir / "out" / "f.hwpx", only=["draft", "collect", "standard"], state_key="p1",
+                              fill_pictures=True)
+        self.assertEqual(seen["collect"].get("시험 장치"), "images/c_test.png")
+        self.assertEqual(seen["standard"].get("시험 장치"), "images/c_test.png")
+
     def test_draft_key_is_ignored_for_written_plan(self):
         from sync_run import run_sync
         r = run_sync(self.dir, PULIP / "plan_v5.hwpx", self.dir / "out" / "v5.hwpx", only=["draft", "tables"], state_key="p1")
