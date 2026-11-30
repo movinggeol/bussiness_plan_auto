@@ -97,9 +97,12 @@ async function check(name, fn) {
   try { results[name] = { ok: true, detail: String((await fn()) ?? "") }; }
   catch (e) { results[name] = { ok: false, detail: e.message }; }
   // 점검이 끝난 뒤 열린 창(모달)이 남으면 뒤 점검의 마우스 입력을 모두 막는다. 어느 점검이 남겼는지 결과에 적는다(2026-11-30)
+  // 실패한 점검이 남긴 창은 닫는다. 기다림 시간을 넘긴 점검 하나가 창을 연 채 끝나 뒤 점검 9개가 연달아 실패했다(2026-11-30).
+  // 통과한 점검의 창은 뒤 점검이 이어 쓸 수 있으므로 적기만 한다
   try {
-    const open = await evaluate("[...document.querySelectorAll('dialog[open]')].map((d) => d.id)");
-    if (open && open.length) results[name].detail += " [열린 창: " + open.join(", ") + "]";
+    const failed = !results[name].ok;
+    const open = await evaluate(`[...document.querySelectorAll('dialog[open]')].map((d) => { ${failed ? "d.close();" : ""} return d.id; })`);
+    if (open && open.length) results[name].detail += ` [${failed ? "닫은" : "열린"} 창: ${open.join(", ")}]`;
   } catch (e) { /* 페이지가 없으면 넘어간다 */ }
 }
 

@@ -982,7 +982,8 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 브라우저 점검은 Node 22 이상과 Chrome 또는 Edge가 있을 때만 실행한다(없으면 건너뛴다). **설치된 브라우저마다 같은 점검을
 실행한다.** 새 패키지 없이 Node의 내장 WebSocket으로 브라우저 원격 조작(CDP)을 쓴다. 임시 폴더에 프로젝트를 만들어 쓰므로
 (고정 마스터, 새로 그린 825×535 도면, 고정 배치, 샘플의 견적서와 문서 사본) 샘플 폴더를 바꾸지 않고, 임시 프로필로 띄운
-브라우저만 닫는다. 삭제·되돌리기의 확인 창(`confirm`)은 점검 스크립트가 "확인"으로 답한다.
+브라우저만 닫는다. 삭제·되돌리기의 확인 창(`confirm`)은 점검 스크립트가 "확인"으로 답한다. 점검이 끝났을 때 열린 창(모달)이 남아 있으면 결과에 그 창 이름을 적고,
+실패한 점검이 남긴 창은 닫는다(창이 남으면 뒤 점검의 마우스 입력이 모두 막혀 연달아 실패한다).
 
 | 점검 이름 | 내용 |
 |---|---|
@@ -1148,3 +1149,4 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | 2026-11-30 | 사용자 요청: 견적서 올리기에서 PDF 도 받음(엑셀 견적서를 PDF 로 저장한 것, `equipment._pdf_quotes`) |
 | 2026-11-30 | 사용자 요청: 설치 위치 창에서 도면 읽기(Claude) 결과를 행마다 선택 상자로 고름, 직접 적기도 됨([location_table.md](location_table.md)) |
 | 2026-11-30 | 사용자 결정: 결과물 저장의 이 PC 에 내려받기에서 둘 이상은 zip 대신 폴더 선택 창에서 고른 곳에 폴더로 받음(`/api/nas/pcfiles`, `/api/nas/download` 는 한 파일씩, [nas_store.md](nas_store.md) 5장). 판 번호 39. 서버를 다시 실행해야 함 |
+| 2026-11-30 | 사용자 요청: 브라우저 점검에서 실패한 점검이 남긴 창을 닫아 뒤 점검이 연달아 실패하지 않게 함(`ui_check.mjs` 의 `check`) |
