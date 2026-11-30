@@ -42,6 +42,10 @@ TOC_RUN = 4                   # 차례 줄이 이만큼 이어지면 차례(목�
 BULLETS = "□■○●◦❍▢◇◆▶▷"      # 제목 앞의 글머리표(양식의 소제목)
 BULLET_RANK = {**dict.fromkeys("□■▢◇◆", 1), **dict.fromkeys("○●◦❍", 2), **dict.fromkeys("▶▷", 3)}   # 작을수록 큰 제목
 PRINT_DPI = 300               # 문서에 넣는 그림 파일에 적는 해상도 정보(print_ready)
+# 그림 파일을 바꿀 때 그림 틀 맞추기(HwpxDoc.fit_frames). 틀 안에 비율대로 넣은 너비가 원래 틀 너비의 FIT_MIN 배보다 작으면
+# 너무 작다고 보고 너비를 둔 채 높이를 늘린다(자리가 모자라면 한글이 다음 쪽으로 넘긴다). FIT_TOL: 같다고 보는 차이(비율·잘라 보이기)
+FIT_MIN = 0.8
+FIT_TOL = 0.005
 
 
 def print_ready(payload: bytes, dpi: int = PRINT_DPI) -> bytes:
@@ -1134,10 +1138,22 @@ class HwpxDoc:
         if h > text_h * max_height:
             h = int(text_h * max_height)
             w = int(h * px_w / px_h)
+        self._set_frame(pic, w, h, px_w, px_h)
+        p = next(pic.iterancestors(HP + "p"))
+        if not para_text(p).strip() and len(p.findall(".//hp:pic", NS)) == 1 and p.get("paraPrIDRef") is not None:
+            # 그림만 든 문단: 들여쓰기·여백을 없앤다. 본문보다 좁은 그림(세로가 길어 높이 한도에 걸린 그림 등)은 가운데에 둔다
+            p.set("paraPrIDRef", self.flat_para_pr(p.get("paraPrIDRef"), center=w < text_w))
+        drop_lineseg(p)
+        return w, h
+
+    @staticmethod
+    def _set_frame(pic, w: int, h: int, px_w: int, px_h: int) -> None:
+        """그림 틀 크기를 (w, h)(HWPUNIT)로 두고, 그림 파일(px_w x px_h 화소) 전체를 자르거나 옮기지 않고 틀에 채운다.
+
+        틀 안에서 그림을 옮겨 둔 값(offset)도 없앤다. 양식의 작은 예시 그림에 가로 옮김이 있으면 본문 너비로 키운 그림이 그만큼
+        오른쪽으로 밀려 쪽 밖에서 잘린다(2027 자율형공장 양식의 데이터 집계포인트 그림: offset x=7415, 2026-11-25 한글 PDF 확인)."""
         for tag_name in ("hp:orgSz", "hp:curSz", "hp:sz"):
             pic.find(tag_name, NS).attrib.update(dict(width=str(w), height=str(h)))
-        # 틀 안에서 그림을 옮겨 둔 값(offset)을 없앤다. 양식의 작은 예시 그림에 가로 옮김이 있으면 본문 너비로 키운 그림이 그만큼
-        # 오른쪽으로 밀려 쪽 밖에서 잘린다(2027 자율형공장 양식의 데이터 집계포인트 그림: offset x=7415, 2026-11-25 한글 PDF 확인)
         off = pic.find("hp:offset", NS)
         if off is not None:
             off.attrib.update(dict(x="0", y="0"))
@@ -1150,12 +1166,50 @@ class HwpxDoc:
             pic.find(f"hp:imgRect/hc:pt{k}", NS).attrib.update(dict(x=str(x), y=str(y)))
         pic.find("hp:imgClip", NS).attrib.update(dict(left="0", top="0", right=str(px_w * 75), bottom=str(px_h * 75)))
         pic.find("hp:imgDim", NS).attrib.update(dict(dimwidth=str(px_w * 75), dimheight=str(px_h * 75)))
-        p = next(pic.iterancestors(HP + "p"))
-        if not para_text(p).strip() and len(p.findall(".//hp:pic", NS)) == 1 and p.get("paraPrIDRef") is not None:
-            # 그림만 든 문단: 들여쓰기·여백을 없앤다. 본문보다 좁은 그림(세로가 길어 높이 한도에 걸린 그림 등)은 가운데에 둔다
-            p.set("paraPrIDRef", self.flat_para_pr(p.get("paraPrIDRef"), center=w < text_w))
-        drop_lineseg(p)
-        return w, h
+
+    def fit_frames(self, href: str) -> list:
+        """그림 파일(href)을 쓰는 그림 틀을 그 파일의 그림에 맞춘다. 맞춘 그림(hp:pic) 목록을 돌려준다(replace_bin 이 부른다).
+
+        틀에 잘라 보이기(hp:imgClip)가 있거나 틀 비율이 그림과 다르면, 잘라 보이기를 없애고 그림 전체를 비율대로 원래 틀 안에 넣는다.
+        그렇게 넣은 너비가 원래 틀 너비의 FIT_MIN 배보다 작으면(너무 작아지면), 글자처럼 취급한 본문 그림은 원래 너비를 두고
+        높이를 늘린다. 그 쪽에 자리가 모자라면 한글이 그림을 다음 쪽으로 넘긴다. 표 칸 안이나 글 위에 놓인 그림은 틀 안에만 넣는다.
+        잘라 보이기가 없고 비율도 그림과 같은(차이 FIT_TOL 이내) 틀은 건드리지 않는다.
+
+        회귀(2026-11-30 풀잎라인 v5.0 한글 PDF 확인): 2.7.1 의 범례는 2.3 범례와 같은 그림 파일을 쓰고, 문서 작성자가 위쪽 여백을
+        잘라 보이게(top 2592/48480) 해 두었다. 범례를 다시 그리면 제목이 그림 위쪽 끝에 붙어 있어 2.7.1 에서 제목 윗부분이 잘렸다."""
+        from PIL import Image, UnidentifiedImageError
+        if not getattr(self, "sections", None):          # 그림 파일만 다루는 객체(본문을 읽지 않음)
+            return []
+        try:
+            with Image.open(io.BytesIO(self.data[href])) as im:
+                px_w, px_h = im.size
+        except (UnidentifiedImageError, OSError, ValueError):
+            return []
+        ratio = px_h / px_w
+        num = lambda el, k: int(el.get(k) or 0)      # noqa: E731
+        out = []
+        for pic, _, h_ref, _ in self.pictures():
+            if h_ref != href:
+                continue
+            sz, clip, dim = (pic.find(f"hp:{t}", NS) for t in ("sz", "imgClip", "imgDim"))
+            if sz is None or clip is None or dim is None:
+                continue
+            fw, fh, dw, dh = num(sz, "width"), num(sz, "height"), num(dim, "dimwidth"), num(dim, "dimheight")
+            if min(fw, fh, dw, dh) <= 0:
+                continue
+            whole = (num(clip, "left") <= dw * FIT_TOL and num(clip, "top") <= dh * FIT_TOL
+                     and num(clip, "right") >= dw * (1 - FIT_TOL) and num(clip, "bottom") >= dh * (1 - FIT_TOL))
+            if whole and abs(fh / fw - ratio) <= ratio * FIT_TOL:
+                continue
+            w = min(fw, int(fh / ratio))                 # 원래 틀 안에 비율대로
+            pos = pic.find("hp:pos", NS)
+            inline = pos is not None and pos.get("treatAsChar") == "1"
+            if w < fw * FIT_MIN and inline and next(pic.iterancestors(HP + "tc"), None) is None:
+                w = fw                                   # 너무 작다: 너비를 두고 높이를 늘린다(자리가 없으면 다음 쪽으로)
+            self._set_frame(pic, w, round(w * ratio), px_w, px_h)
+            drop_lineseg(next(pic.iterancestors(HP + "p")))
+            out.append(pic)
+        return out
 
     def flat_para_pr(self, pid: str, center: bool = False) -> str:
         """문단 모양 pid 에서 들여쓰기·내어쓰기와 왼쪽·오른쪽 여백을 0 으로 한 문단 모양의 id. 이미 0 이면 pid 를, 같은 정의가
@@ -1197,11 +1251,13 @@ class HwpxDoc:
             props.set("itemCnt", str(len(props.findall("hh:paraPr", NS))))
         return hit
 
-    def replace_bin(self, href: str, payload: bytes) -> None:
-        """그림 파일을 바꾼다. 인쇄·PDF 에서 화소가 줄지 않게 해상도 정보를 적는다(print_ready)."""
+    def replace_bin(self, href: str, payload: bytes) -> list:
+        """그림 파일을 바꾼다. 인쇄·PDF 에서 화소가 줄지 않게 해상도 정보를 적는다(print_ready).
+        그 파일을 쓰는 그림 틀(다른 절에서 같은 그림을 쓰는 틀 포함)은 새 그림에 맞추고(fit_frames), 맞춘 그림 목록을 돌려준다."""
         if href not in self.data:
             raise KeyError(href)
         self.data[href] = print_ready(payload)
+        return self.fit_frames(href)
 
     @property
     def header(self):

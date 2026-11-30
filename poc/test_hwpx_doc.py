@@ -179,5 +179,109 @@ class TestPrintReady(unittest.TestCase):
             doc.replace_bin("BinData/none.png", b"")
 
 
+def _png(size) -> bytes:
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", size, "white").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _pic(w: int, h: int, clip_top: int = 0, inline: bool = True, dim=(56280, 48480)) -> str:
+    """같은 그림 파일(image1)을 쓰는 그림 틀. 옮김·배율 값은 풀잎라인 v5.0 2.7.1 범례 틀에서 가져왔다."""
+    return (f'<hp:pic id="1" zOrder="1"><hp:offset x="4294948642" y="4294961152"/>'
+            f'<hp:orgSz width="45000" height="38760"/><hp:curSz width="{w}" height="{h}"/>'
+            f'<hp:rotationInfo angle="0" centerX="{w // 2}" centerY="{h // 2}" rotateimage="1"/>'
+            '<hp:renderingInfo><hc:transMatrix e1="1" e2="0" e3="-18654" e4="0" e5="1" e6="-6144"/>'
+            '<hc:scaMatrix e1="0.528444" e2="0" e3="18654" e4="0" e5="0.500206" e6="6144"/>'
+            '<hc:rotMatrix e1="1" e2="0" e3="0" e4="0" e5="1" e6="0"/></hp:renderingInfo>'
+            '<hc:img binaryItemIDRef="image1"/>'
+            '<hp:imgRect><hc:pt0 x="0" y="0"/><hc:pt1 x="45000" y="0"/><hc:pt2 x="45000" y="38760"/>'
+            '<hc:pt3 x="0" y="38760"/></hp:imgRect>'
+            f'<hp:imgClip left="0" right="{dim[0]}" top="{clip_top}" bottom="{dim[1]}"/>'
+            f'<hp:imgDim dimwidth="{dim[0]}" dimheight="{dim[1]}"/>'
+            f'<hp:sz width="{w}" widthRelTo="ABSOLUTE" height="{h}" heightRelTo="ABSOLUTE" protect="0"/>'
+            f'<hp:pos treatAsChar="{int(inline)}" vertRelTo="PARA" horzRelTo="PARA"/></hp:pic>')
+
+
+def _pic_doc(tmp: str, body: list[str]):
+    """그림 틀(body: 문단마다 그림 하나, "cell:" 로 시작하면 표 칸 안)만 든 작은 HWPX 를 만들어 연다."""
+    import zipfile
+    from pathlib import Path
+    from hwpx_doc import HwpxDoc
+    paras = []
+    for pic in body:
+        if pic.startswith("cell:"):
+            pic = (f'<hp:tbl><hp:tr><hp:tc><hp:subList><hp:p><hp:run>{pic[5:]}</hp:run><hp:linesegarray/></hp:p>'
+                   '</hp:subList></hp:tc></hp:tr></hp:tbl>')
+        paras.append(f'<hp:p><hp:run>{pic}</hp:run><hp:linesegarray/></hp:p>')
+    sec = (f'<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="{NS["hp"]}" '
+           f'xmlns:hc="{NS["hc"]}">{"".join(paras)}</hs:sec>')
+    hpf = (f'<opf:package xmlns:opf="{NS["opf"]}"><opf:manifest><opf:item id="image1" href="BinData/image1.png" '
+           'media-type="image/png" isEmbeded="1"/></opf:manifest></opf:package>')
+    path = Path(tmp) / "pic.hwpx"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("Contents/content.hpf", hpf)
+        z.writestr("Contents/section0.xml", sec)
+        z.writestr("BinData/image1.png", _png((750, 611)))
+    return HwpxDoc(str(path))
+
+
+class TestFitFrames(unittest.TestCase):
+    """그림 파일을 바꾸면 그 파일을 쓰는 그림 틀을 새 그림에 맞춘다(HwpxDoc.fit_frames, replace_bin 이 부른다)."""
+
+    @staticmethod
+    def _frame(pic):
+        clip = pic.find("hp:imgClip", NS)
+        return (int(pic.find("hp:sz", NS).get("width")), int(pic.find("hp:sz", NS).get("height")),
+                tuple(int(clip.get(k)) for k in ("left", "top", "right", "bottom")))
+
+    def test_cropped_copy_shows_whole_picture_in_its_frame(self):
+        """회귀(2026-11-30 풀잎라인 v5.0 한글 PDF 확인): 2.7.1 범례는 2.3 범례와 같은 그림 파일을 쓰고 위쪽을 잘라 보이게(top 2592)
+        해 두었다. 범례를 다시 그리면 그림 위쪽 끝의 '범례' 제목이 잘렸다. 잘라 보이기를 없애고 원래 틀 안에 비율대로 넣는다."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = _pic_doc(tmp, [_pic(29287, 25226, dim=(56250, 48450)), _pic(23780, 19388, clip_top=2592)])
+            main, copy_ = (p for p, *_ in doc.pictures())
+            before = etree.tostring(main)
+            fitted = doc.replace_bin("BinData/image1.png", _png((750, 646)))
+            self.assertEqual(fitted, [copy_])
+            self.assertEqual(etree.tostring(main), before)            # 잘라 보이기가 없고 비율이 같은 틀은 그대로
+            w, h, clip = self._frame(copy_)
+            self.assertEqual(clip, (0, 0, 750 * 75, 646 * 75))      # 그림 전체가 보인다
+            self.assertAlmostEqual(h / w, 646 / 750, places=3)        # 그림 비율
+            self.assertEqual(h, 19388)                                # 원래 틀 안(높이에 맞춰 너비가 조금 준다)
+            self.assertLess(w, 23780)
+            self.assertEqual({copy_.find("hp:offset", NS).get(k) for k in ("x", "y")}, {"0"})
+            self.assertEqual({m.get("e3") for m in copy_.find("hp:renderingInfo", NS)}, {"0"})
+            self.assertIsNone(next(copy_.iterancestors(HP + "p")).find("hp:linesegarray", NS))
+
+    def test_too_small_keeps_width_and_grows_height(self):
+        """틀 안에 비율대로 넣으면 원래 너비의 FIT_MIN 배보다 작아지는 그림: 본문 그림은 너비를 두고 높이를 늘린다(자리가 모자라면
+        한글이 다음 쪽으로 넘긴다). 표 칸 안의 그림과 글 위에 놓인 그림은 틀 안에만 넣는다."""
+        import tempfile
+        from hwpx_doc import FIT_MIN
+        with tempfile.TemporaryDirectory() as tmp:
+            wide = _pic(30000, 15000)
+            doc = _pic_doc(tmp, [wide, "cell:" + wide, _pic(30000, 15000, inline=False)])
+            body, cell, floating = (p for p, *_ in doc.pictures())
+            self.assertEqual(len(doc.replace_bin("BinData/image1.png", _png((750, 646)))), 3)
+            fit_w = int(15000 * 750 / 646)
+            self.assertLess(fit_w, 30000 * FIT_MIN)
+            w, h, _ = self._frame(body)
+            self.assertEqual((w, h), (30000, round(30000 * 646 / 750)))
+            for pic in (cell, floating):
+                w, h, _ = self._frame(pic)
+                self.assertEqual(w, fit_w)
+                self.assertLessEqual(h, 15000)
+
+    def test_not_a_picture_leaves_frames(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = _pic_doc(tmp, [_pic(23780, 19388, clip_top=2592)])
+            self.assertEqual(doc.replace_bin("BinData/image1.png", b"not a picture"), [])
+            self.assertEqual(self._frame(doc.pictures()[0][0])[2], (0, 2592, 56280, 48480))
+
+
 if __name__ == "__main__":
     unittest.main()

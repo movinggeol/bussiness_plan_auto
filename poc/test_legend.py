@@ -218,5 +218,34 @@ class TestServer(TestSetLegend):
         self.assertIn("도면에 배치된 설비", bad["errors"][0])
 
 
+PULIP = SAMPLES / "pulip"
+
+
+@unittest.skipUnless((PULIP / "plan_v5.hwpx").exists() and (PULIP / "project_fixture.json").exists(),
+                     "samples/pulip 의 풀잎라인 v5.0 사업계획서가 있어야 합니다")
+class TestLegendSharedPicture(unittest.TestCase):
+    def test_cropped_legend_copy_in_271_shows_whole_legend(self):
+        """회귀(2026-11-30 풀잎라인 v5.0 반영 결과 한글 PDF 41쪽): 2.7.1 의 범례는 2.3 범례와 같은 그림 파일을 쓰고 위쪽을 잘라
+        보이게 해 두었다. 범례를 다시 그리면 2.7.1 에서 '범례' 제목 윗부분이 잘렸다. 그 틀도 그림 전체를 비율대로 보인다."""
+        from hwpx_doc import NS, HwpxDoc
+        from legend import apply_legend, find_legend_picture
+        doc = HwpxDoc(str(PULIP / "plan_v5.hwpx"))
+        _, _, href, _ = find_legend_picture(doc)
+        copy_ = doc.pictures_in_section("2.7.1")[1][0]
+        self.assertEqual(doc.pictures_in_section("2.7.1")[1][2], href)      # 2.3 범례와 같은 그림 파일
+        old_w, old_h = (int(copy_.find("hp:sz", NS).get(k)) for k in ("width", "height"))
+        self.assertNotEqual(copy_.find("hp:imgClip", NS).get("top"), "0")   # 문서 작성자가 위쪽을 잘라 두었다
+        apply_legend(doc, Project.load(PULIP / "project_fixture.json"))
+        with Image.open(io.BytesIO(doc.data[href])) as im:
+            px_w, px_h = im.size
+        clip, dim = copy_.find("hp:imgClip", NS), copy_.find("hp:imgDim", NS)
+        self.assertEqual((clip.get("left"), clip.get("top")), ("0", "0"))
+        self.assertEqual((clip.get("right"), clip.get("bottom")), (dim.get("dimwidth"), dim.get("dimheight")))
+        w, h = (int(copy_.find("hp:sz", NS).get(k)) for k in ("width", "height"))
+        self.assertAlmostEqual(h / w, px_h / px_w, places=3)
+        self.assertLessEqual(w, old_w)                                      # 원래 자리 안(같은 쪽에 남는다)
+        self.assertLessEqual(h, old_h)
+
+
 if __name__ == "__main__":
     unittest.main()
