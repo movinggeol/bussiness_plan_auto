@@ -132,6 +132,24 @@ class TestChangePictures(unittest.TestCase):
             self.assertGreater(im.width, im.height)                                  # 쪽 너비, 높이는 쪽의 절반 이하
         self.assertIsNone(section_capture(SAMPLES / "plan_v5.pdf", "없는 절 제목입니다"))
 
+    def test_capture_whole_section_and_marks(self):
+        """절 전체를 자르고(전에는 쪽 절반이라 표가 잘렸다, 2026-11-27 시연 회의) 바뀐 값을 주황 상자로 표시한다. 빈 바탕은 잘라 낸다."""
+        import io
+        from PIL import Image
+        from change_table import MARK_COLOR, change_marks, section_capture
+        half = 841 * 110 / 72 * 0.5                                                 # 전의 높이(쪽 절반, 110 dpi)
+        with Image.open(io.BytesIO(section_capture(SAMPLES / "plan_v5.pdf", "4.3 H/W 구입비"))) as im:
+            self.assertGreater(im.height, half)                                     # 4.3 표가 합계 행까지 들어간다
+        with Image.open(io.BytesIO(section_capture(SAMPLES / "plan_v5.pdf", "4.1 총괄"))) as im:
+            self.assertLess(im.height, half)                                        # 표 아래 빈 바탕은 잘라 낸다
+        changes = [Change("4.3 H/W 구입비", "관제모니터", "단가", "1,000", "890"), Change("4.3 H/W 구입비", "청소기", "행 추가", "", "1대"),
+                   Change("2.2 도입예정 장비 세부내역", "관제모니터", "단가", "1", "2")]
+        before, after = change_marks(changes, "4.3 H/W 구입비")
+        self.assertEqual((before, after), ([("관제모니터", "1,000")], [("관제모니터", "890"), ("청소기", "")]))
+        orange = lambda png: sum(1 for p in Image.open(io.BytesIO(png)).convert("RGB").getdata() if p == MARK_COLOR)   # noqa: E731
+        self.assertEqual(orange(section_capture(SAMPLES / "plan_v5.pdf", "4.3 H/W 구입비")), 0)
+        self.assertGreater(orange(section_capture(SAMPLES / "plan_v5.pdf", "4.3 H/W 구입비", after)), 50)   # 관제모니터 행의 890 두 곳
+
     def test_build_with_pictures(self):
         import tempfile
         from change_table import CAPTURE_TAG, build_change_table, section_capture

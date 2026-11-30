@@ -373,7 +373,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     if change_table and draft:
         notes.append("양식 초안은 고치기 전 판이 없어 수정전후 대비표를 만들지 않았습니다")
     elif change_table and changes:
-        from change_table import build_change_table, section_capture
+        from change_table import build_change_table, change_marks, section_capture
         from hwp_auto import printed_pages
         heads = section_headings(doc, changes)
         pages = printed_pages(files["pdf"], heads) if files["pdf"] else None
@@ -381,7 +381,11 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
         if files["pdf"]:                              # 수정 전후 그림(2026-11-23 결정): 원본도 PDF 가 있어야 한다
             try:
                 before_pdf = _before_pdf(Path(doc_path), out, pdf_convert, say)
-                pictures = {sec: (section_capture(before_pdf, h), section_capture(files["pdf"], h)) for sec, h in heads.items()}
+                # 바뀐 값은 주황 상자로 표시한다(2026-11-27 시연 회의, change_table.change_marks)
+                pictures = {}
+                for sec, h in heads.items():
+                    mb, ma = change_marks(changes, sec)
+                    pictures[sec] = (section_capture(before_pdf, h, mb), section_capture(files["pdf"], h, ma))
                 proto = next((pic for pic, *_ in doc.pictures()), None)
                 files["before_pdf"] = before_pdf
             except Exception as e:                    # 그림을 못 넣어도 글자 대비표는 만든다

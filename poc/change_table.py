@@ -5,7 +5,9 @@
 쪽 번호는 결과 PDF 에서 절 제목(표의 절과 본문 문장을 고친 절)을 찾아 읽고, 찾지 못하면 'OOp'로 남긴다.
 변경 사유는 사람이 써야 하므로 작성법 규칙대로 빨간 글씨 '나중에 작성'으로 남긴다.
 수정 전·후 그림(2026-11-23 사용자 결정 "남긴다", roadmap 5.11 방안 B): 원본과 결과의 PDF에서 절 제목이 있는 쪽을 찾아
-제목부터 쪽 높이의 절반까지 잘라(section_capture) 수정 전·수정 후 칸의 글자 아래에 넣는다. 설계: docs/change_table.md.
+제목부터 그 절의 끝(다음 절 제목, 없으면 쪽 끝에서 다음 쪽으로 이어 최대 CAPTURE_PAGES 쪽)까지 잘라(section_capture) 수정 전·수정 후 칸의
+글자 아래에 칸 너비로 줄여 넣는다(2026-11-27 시연 회의: 그림이 잘린 것이 더 문제). 바뀐 값은 주황 상자로 표시한다(MARK_COLOR, 같은 회의:
+"수정된 부분을 색깔 있는 박스로"). 설계: docs/change_table.md.
 """
 from __future__ import annotations
 
@@ -15,7 +17,9 @@ import re
 from hwpx_doc import HP, NS, HwpxDoc, Table, delete_row, norm, para_text, set_para_text, set_tc_lines
 
 CAPTURE_TAG = "bpa:change-capture"     # 대비표에 넣은 쪽 그림의 표시
-CAPTURE_SPAN = 0.5                       # 절 제목부터 자를 높이(쪽 높이에 대한 비율)
+CAPTURE_PAGES = 2                        # 절이 다음 쪽으로 이어지면 이어 붙일 쪽 수(첫 쪽 포함)
+MARK_COLOR = (242, 140, 40)              # 바뀐 값 표시 상자(주황. 빨간색은 쓰지 않는다)
+HEAD_RE = re.compile(r"^\d+(\.\d+)*\.?\s*\S")   # 절 제목 줄(번호로 시작)
 CAPTURE_DPI = 110
 LAYOUT_FIELDS = ("쪽 경계 나눔",)          # 내용 변경이 아니므로 대비표에 넣지 않는다
 TODO_TEXT = "(변경 사유: 나중에 작성)"
@@ -86,15 +90,66 @@ def _black_like(doc: HwpxDoc, char_id: str) -> str | None:
     return same[0] if same else None
 
 
-def section_capture(pdf, heading: str) -> bytes | None:
-    """PDF 에서 절 제목(heading)이 있는 첫 쪽을 찾아 제목부터 쪽 높이의 CAPTURE_SPAN 만큼 자른 PNG. 찾지 못하면 None.
+def change_marks(changes, section: str) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """절의 바뀐 곳을 그림에 표시할 (행 이름, 값) 목록: (수정 전, 수정 후). 값이 빈 것은 행 이름 자체를 표시한다(행 추가·삭제)."""
+    before, after = [], []
+    for c in changes:
+        if c.section != section or c.field in LAYOUT_FIELDS:
+            continue
+        if c.field == "행 추가":
+            after.append((c.item, ""))
+        elif c.field == "행 삭제":
+            before.append((c.item, ""))
+        else:
+            b, a = _line_diff(c.before, c.after) if ("\n" in c.before or "\n" in c.after) else ([c.before], [c.after])
+            first = lambda xs: next((x.strip()[:24] for x in xs if x.strip()), "")   # noqa: E731
+            before.append((c.item, first(b)))
+            after.append((c.item, first(a)))
+    return before, after
+
+
+def _mark_rects(page, clip, marks) -> list:
+    """표시할 상자(PDF 좌표). 값은 같은 행(행 이름과 높이가 겹치는 줄)에 있는 것만, 행 이름을 못 찾으면 값이 두 곳 이하일 때만 쓴다."""
+    out = []
+    for item, value in marks or ():
+        items = page.search_for(item.strip(), clip=clip) if item and item.strip() else []
+        if not value:
+            out += items
+            continue
+        vals = page.search_for(value, clip=clip)
+        if items:
+            vals = [v for v in vals if any(v.y0 < i.y1 + 3 and v.y1 > i.y0 - 3 for i in items)]
+        elif len(vals) > 2:
+            vals = []
+        out += vals
+    return out
+
+
+def section_capture(pdf, heading: str, marks=None) -> bytes | None:
+    """PDF 에서 절 제목(heading)이 있는 첫 쪽을 찾아 제목부터 그 절의 끝까지 자른 PNG. 찾지 못하면 None.
+    절의 끝은 같은 쪽에서 제목 아래의 다음 절 제목(왼쪽 여백 근처의 번호 줄, 글자 크기가 제목과 같거나 큼)이다. 그 쪽에 없으면 쪽 끝까지 자르고
+    다음 쪽 위부터 다음 절 제목까지 이어 붙인다(최대 CAPTURE_PAGES 쪽, 2026-11-27 시연 회의: 그림이 잘렸다. 전에는 쪽 높이의 절반만 잘랐다).
+    머리글·바닥글(쪽 위아래 6%)은 뺀다. marks: [(행 이름, 값)] 바뀐 곳(change_marks). 찾은 자리에 주황 상자를 그린다.
     쪽은 hwp_auto.printed_pages 처럼 띄어쓰기를 무시한 글자로 찾고, 제목 위치는 제목 앞부분 글자로 찾는다(못 찾으면 쪽 위부터)."""
+    import io
     import pymupdf
+    from PIL import Image, ImageDraw
     key = norm(heading)
     if not key:
         return None
+
+    def heads(page):
+        """제목처럼 보이는 줄 [(y0, x0, 글자 크기)]."""
+        out = []
+        for b in page.get_text("dict")["blocks"]:
+            for ln in b.get("lines", []):
+                t = "".join(s["text"] for s in ln["spans"]).strip()
+                if t and HEAD_RE.match(t):
+                    out.append((ln["bbox"][1], ln["bbox"][0], max(s["size"] for s in ln["spans"])))
+        return out
+
     with pymupdf.open(str(pdf)) as d:
-        for page in d:
+        for i, page in enumerate(d):
             if key not in norm(page.get_text()):
                 continue
             r = page.rect
@@ -104,9 +159,51 @@ def section_capture(pdf, heading: str) -> bytes | None:
                 if hits:
                     break
             top = max(r.y0, hits[0].y0 - 8) if hits else r.y0 + r.height * 0.06
-            bottom = min(r.y1 - r.height * 0.06, top + r.height * CAPTURE_SPAN)    # 바닥글(쪽 번호)은 뺀다
-            clip = pymupdf.Rect(r.x0 + r.width * 0.05, top, r.x1 - r.width * 0.05, bottom)
-            return page.get_pixmap(dpi=CAPTURE_DPI, clip=clip).tobytes("png")
+            mine = [h for h in heads(page) if hits and abs(h[0] - hits[0].y0) < 4]
+            size = mine[0][2] if mine else 12.0
+            left = hits[0].x0 if hits else r.x0 + r.width * 0.1
+
+            def end_of(pg, y_from):
+                ys = [y for y, x, s in heads(pg) if y > y_from + 2 and x < left + 15 and s >= size - 0.6]
+                return min(ys) - 4 if ys else None
+
+            x0, x1 = r.x0 + r.width * 0.05, r.x1 - r.width * 0.05
+            foot, head_h = r.y1 - r.height * 0.06, r.y0 + r.height * 0.06
+            clips, end = [], end_of(page, (hits[0].y1 if hits else top))
+            clips.append((page, pymupdf.Rect(x0, top, x1, end if end else foot)))
+            k = i + 1
+            while end is None and k < len(d) and len(clips) < CAPTURE_PAGES:
+                nxt = d[k]
+                end = end_of(nxt, head_h - 1)
+                clips.append((nxt, pymupdf.Rect(x0, head_h, x1, end if end else foot)))
+                k += 1
+            parts = []
+            for pg, clip in clips:
+                with Image.open(io.BytesIO(pg.get_pixmap(dpi=CAPTURE_DPI, clip=clip).tobytes("png"))) as im:
+                    im = im.convert("RGB")
+                f = CAPTURE_DPI / 72
+                dr = ImageDraw.Draw(im)
+                for m in _mark_rects(pg, clip, marks):
+                    box = [(m.x0 - clip.x0) * f - 3, (m.y0 - clip.y0) * f - 2, (m.x1 - clip.x0) * f + 3, (m.y1 - clip.y0) * f + 2]
+                    dr.rectangle(box, outline=MARK_COLOR, width=3)
+                # 아래쪽 빈 바탕은 잘라 낸다(절이 쪽 중간에서 끝나면 쪽 끝까지 흰 바탕이 남는다). 다 빈 쪽은 넣지 않는다
+                ink = im.convert("L").point(lambda v: 255 if v < 235 else 0).getbbox()
+                if ink is None:
+                    continue
+                parts.append(im.crop((0, 0, im.width, min(im.height, ink[3] + 10))))
+            if not parts:
+                return None
+            out = Image.new("RGB", (max(p.width for p in parts), sum(p.height for p in parts) + 6 * (len(parts) - 1)), "white")
+            y = 0
+            for n, p in enumerate(parts):
+                out.paste(p, (0, y))
+                y += p.height
+                if n < len(parts) - 1:                 # 쪽이 이어지는 곳에 옅은 점선
+                    ImageDraw.Draw(out).line([(0, y + 3), (out.width, y + 3)], fill=(190, 190, 190), width=1)
+                    y += 6
+            buf = io.BytesIO()
+            out.save(buf, "PNG")
+            return buf.getvalue()
     return None
 
 
