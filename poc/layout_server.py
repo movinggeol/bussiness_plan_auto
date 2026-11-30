@@ -840,6 +840,9 @@ class App:
                 return {"ok": True, "removed_items": delete_equipment(self.dir, eq_id)}
             if action == "image":
                 return {"ok": True, "file": set_equipment_image(self.dir, eq_id, filename, body).name}
+            if action == "image_clear":             # 이미지 빼기(2026-11-30)
+                from master_edit import clear_equipment_image
+                return {"ok": True, "removed": clear_equipment_image(self.dir, eq_id)}
             if action == "library":                 # 라이브러리 사진을 골라 고객사 폴더로 복사(그림 올리기와 같다)
                 from library import LibraryError, read_library
                 rel = str((data or {}).get("path", ""))
@@ -1826,6 +1829,9 @@ def make_handler(studio: Studio):
                 elif path == "/api/collection/edit":     # 작업판 "구성" 모드의 고치기 하나 {"op", ...}
                     req = json.loads(body.decode("utf-8"))
                     self._json(app.edit_collection(req if isinstance(req, dict) else {}))
+                elif path == "/api/collection/picture/delete":   # 자유 글자 설비의 이미지 빼기 {"name"}(2026-11-30)
+                    from collection import remove_picture
+                    self._json({"ok": True, "removed": remove_picture(app.dir, str(data.get("name") or ""))})
                 elif path == "/api/collection/picture":
                     self._json(app.collection_picture(unquote(self.headers.get("X-Name", "")),
                                                       unquote(self.headers.get("X-Filename", "")), body))

@@ -279,6 +279,24 @@ class TestDeleteAndImage(_TempProject):
         self.assertEqual(prj.image_path(prj.find("데이터 수집장치")), self.dir.resolve() / "images" / "col.png")
         self.assertEqual(self.overrides()["equipment"]["데이터 수집장치"]["image"], "images/col.png")
 
+    def test_image_clear(self):
+        """이미지 빼기(2026-11-30 사용자 요청): 설비는 마스터의 image 를 비우고, 자유 글자는 수집 구성의 pictures 에서 뺀다. 파일은 남긴다."""
+        from collection import load_collection, normalize, remove_picture, save_collection, set_picture
+        from master_edit import clear_equipment_image
+        path = set_equipment_image(self.dir, "col", "a.png", _png())
+        self.assertTrue(clear_equipment_image(self.dir, "col"))
+        self.assertEqual(self.project().find("데이터 수집장치").image, "")
+        self.assertTrue(path.exists())
+        self.assertFalse(clear_equipment_image(self.dir, "col"))                       # 뺄 것이 없으면 False
+        save_collection(self.dir, normalize({"upper": ["GPU 서버"]}))
+        set_picture(self.dir, "GPU 서버", "g.png", _png())
+        self.assertIn("GPU 서버", load_collection(self.dir)["pictures"])
+        self.assertTrue(remove_picture(self.dir, "GPU 서버"))
+        self.assertNotIn("GPU 서버", load_collection(self.dir).get("pictures") or {})
+        self.assertFalse(remove_picture(self.dir, "GPU 서버"))
+        app = App(self.dir)                                                            # 서버 주소 처리
+        self.assertEqual(app.edit_equipment("image_clear", "col"), {"ok": True, "removed": False})
+
     def test_image_rejects_other_files(self):
         with self.assertRaises(MasterError):
             set_equipment_image(self.dir, "col", "a.gif", _png())

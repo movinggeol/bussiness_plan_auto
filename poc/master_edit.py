@@ -628,6 +628,18 @@ def set_equipment_image(pdir: Path, eq_id: str, filename: str, body: bytes) -> P
     return path
 
 
+def clear_equipment_image(pdir: Path, eq_id: str) -> bool:
+    """설비의 이미지를 뺀다(마스터의 image 를 비운다, 2026-11-30 사용자 요청). 파일은 지우지 않는다. 뺀 것이 있으면 True."""
+    prj = _load(pdir)
+    e = _find(prj, eq_id, any_cost=True)
+    if not e.image:
+        return False
+    backup_master(pdir, "이미지 삭제")
+    e.image = ""
+    save_master(pdir, prj)
+    return True
+
+
 def external_images(prj: Project) -> list[Equipment]:
     """그림이 프로젝트 폴더 밖(전체 경로)에 있는 설비."""
     return [e for e in prj.hw_items if e.image and Path(e.image).is_absolute()]

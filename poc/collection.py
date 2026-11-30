@@ -431,6 +431,20 @@ def set_picture(project_dir: str | Path, name: str, filename: str, body: bytes) 
     return col["pictures"][name]
 
 
+def remove_picture(project_dir: str | Path, name: str) -> bool:
+    """자유 글자 설비의 이미지를 뺀다(collection.json 의 pictures 에서 지운다, 2026-11-30 사용자 요청). 파일은 지우지 않는다.
+    뺀 것이 있으면 True(바꾸기 전 사본을 남긴다)."""
+    from master_edit import backup_master
+    pdir = Path(project_dir)
+    col = load_collection(pdir)
+    if _text(name) not in (col.get("pictures") or {}):
+        return False
+    backup_master(pdir, "이미지 삭제")
+    col["pictures"].pop(_text(name))
+    save_collection(pdir, col)
+    return True
+
+
 def free_names(prj: Project, col: dict) -> list[str]:
     """수집 구성에 나오는 자유 글자 설비(마스터에 없는 대상·사무실 기기) 명칭. 그림을 붙일 수 있다."""
     refs = list(col["office"]) + list(col.get("upper") or [])
