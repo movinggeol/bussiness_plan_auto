@@ -420,6 +420,37 @@ class TestPulipV5Form(unittest.TestCase):
         self.assertIsNotNone(s)
 
 
+class TestWireHandles(unittest.TestCase):
+    """위치 탭에서 선 자리도 옮긴다(2026-11-30 사용자 요청): 줄마다 집계 선 높이(wire:obus:<줄>), TCP-IP 선 높이(wire:tcp:<순번>),
+    오른쪽 TCP-IP 세로선(wire:net)은 한 방향으로 끄는 손잡이를 주고, 위치 조정으로 옮긴다."""
+
+    def test_handles_move_lines(self):
+        from layout_server import App
+        prj, col = _project(), _collection()
+        geo = layout_hw(prj, col, mode="group")
+        hd = {x["id"]: x for x in geo["handles"]}
+        self.assertTrue({"wire:obus:0", "wire:tcp:0", "wire:net"} <= set(hd))
+        self.assertEqual((hd["wire:obus:0"]["axis"], hd["wire:net"]["axis"]), ("y", "x"))
+        by = hd["wire:obus:0"]["y"] + 10
+        nx = hd["wire:net"]["x"] + 10
+        moved = layout_hw(prj, col, mode="group", offsets={"wire:obus:0": {"dx": 0, "dy": 30}, "wire:net": {"dx": 40, "dy": 0}})
+        hm = {x["id"]: x for x in moved["handles"]}
+        self.assertAlmostEqual(hm["wire:obus:0"]["y"] + 10, by + 30)
+        self.assertAlmostEqual(hm["wire:net"]["x"] + 10, nx + 40)
+        self.assertTrue(any(len(ln["pts"]) == 2 and ln["pts"][0][1] == ln["pts"][1][1] == by + 30 for ln in moved["lines"]))   # 집계 선
+        self.assertTrue(any(ln["pts"][0][0] == ln["pts"][-1][0] == nx + 40 for ln in moved["lines"]))   # TCP-IP 세로선
+        self.assertEqual(moved["unused"], [])                                   # 손잡이 식별자는 알려진 것
+        with tempfile.TemporaryDirectory() as tmp:                             # 화면 값과 저장(모르는 식별자는 버린다)
+            pdir = Path(tmp)
+            prj.save(pdir / "project.json")
+            (pdir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+            app = App(pdir)
+            g = {b["id"]: b for b in app.hw_geometry(False, "group")["boxes"]}
+            self.assertEqual((g["wire:tcp:0"]["kind"], g["wire:tcp:0"]["axis"]), ("wire", "y"))
+            app.save_hw_layout({"boxes": {"wire:tcp:0": {"dx": 0, "dy": -20}}, "figure": "group"})
+            self.assertEqual(load_offsets(pdir, "group"), {"wire:tcp:0": {"dx": 0, "dy": -20}})
+
+
 class TestCarryOffsets(unittest.TestCase):
     """구성을 고친 뒤 다른 틀로 옮겨 간 상자의 위치 조정은 버린다(2026-11-30: 옛 자리에서 잰 거리라 엉뚱한 곳에 놓였다)."""
 
@@ -1047,3 +1078,460 @@ class TestBuildSlots(unittest.TestCase):
             self.assertIn("빠진 것: 2열(데이터 수집장치)에 데이터 항목이 없습니다", app.state()["checks"])
             with Image.open(io.BytesIO(app.hw_png(True))) as im:
                 self.assertEqual(im.format, "PNG")
+
+
+class TestFrameEdits1130(unittest.TestCase):
+    """2026-11-30 사용자 요청 묶음: 틀의 둥근 모서리, 연결 기기 선이 붙는 쪽, 틀 안에 넣으면 틀이 늘어남, 구성 탭과 위치 탭의 자리, 라인 한 틀."""
+
+    def _col(self, **extra):
+        return normalize({"upper": ["MES", "Edge PC"], "office": ["mon", "PC - 생산량"], "groups": [
+            {"id": "g1", "collector": "col", "kind": "new", "targets": ["feeder"], "plc": True, "data": ["가동 시간"]},
+            {"id": "g2", "collector": "col", "kind": "new", "targets": ["침지기"], "plc": True, "data": ["수온"]},
+            {"id": "g3", "collector": "col", "kind": "new", "targets": ["pop"], "plc": False, "data": ["생산량"]}], **extra})
+
+    def test_rounded_corner_does_not_cut_boxes(self):
+        """대상 설비 상자의 아래 모서리가 틀의 둥근 모서리 밖으로 삐져나왔다(반지름 80, 안쪽 여백 14·24): 반지름을 줄인다."""
+        geo = layout_hw(_project(), self._col(), mode="group")
+        for fb in [b for b in geo["boxes"] if b["kind"] == "frame"]:
+            r = fb["r"]
+            self.assertLess(r, 80)
+            inner = [b for b in geo["boxes"] if b.get("frame") == fb["id"]] + [w for w in geo["wraps"]
+                                                                               if fb["x"] <= w["x"] + w["w"] / 2 <= fb["x"] + fb["w"]]
+            for b in inner:
+                for px, py in ((b["x"] - fb["x"], b["y"] - fb["y"]), (fb["x"] + fb["w"] - b["x"] - b["w"], fb["y"] + fb["h"] - b["y"] - b["h"])):
+                    if px < r and py < r:                  # 둥근 모서리 자리의 꼭짓점은 원호 안이다
+                        self.assertLessEqual((r - px) ** 2 + (r - py) ** 2, r * r + 1e-6, (fb["id"], b.get("id")))
+
+    def test_office_line_ends_at_chosen_side(self):
+        """세로선 왼쪽으로 옮긴 연결 기기는 선이 기기를 뚫고 왼쪽 끝까지 갔다. 기본은 세로선 쪽 면, office_side 로 위·아래·왼쪽·오른쪽."""
+        prj, offs = _project(), {"office:0": {"dx": -900, "dy": 500}}
+        geo = layout_hw(prj, self._col(), offsets=offs, mode="group")
+        m = _box(geo, "office:0")
+        ends = [ln["pts"][-1] for ln in geo["lines"] if ln.get("dot") and m["y"] - 40 <= ln["pts"][-1][1] <= m["y"] + m["h"] + 40]
+        self.assertIn((m["x"] + m["w"], m["y"] + m["h"] / 2), ends)               # 세로선을 향한 오른쪽 면 가운데
+        self.assertNotIn((m["x"], m["y"] + m["h"] / 2), ends)
+        want = {"top": (m["x"] + m["w"] / 2, m["y"]), "bottom": (m["x"] + m["w"] / 2, m["y"] + m["h"]),
+                "left": (m["x"], m["y"] + m["h"] / 2), "right": (m["x"] + m["w"], m["y"] + m["h"] / 2)}
+        for side, pt in want.items():
+            g = layout_hw(prj, self._col(office_side={"mon": side}), offsets=offs, mode="group")
+            line = next(ln for ln in g["lines"] if ln.get("dot") and ln["pts"][-1] == pt)
+            xs = [p[0] for p in line["pts"]]
+            self.assertFalse(any(m["x"] < x < m["x"] + m["w"] and m["y"] < y < m["y"] + m["h"] for x, y in line["pts"][:-1]), (side, xs))
+
+    def test_office_side_normalize_and_edit(self):
+        from collection import apply_edit
+        col = self._col(office_side={"mon": "left", "없는 기기": "top", "PC - 생산량": "가운데"})
+        self.assertEqual(col["office_side"], {"mon": "left"})
+        col = apply_edit(col, _project(), {"op": "set_office_side", "index": 1, "side": "bottom"})
+        self.assertEqual(col["office_side"], {"mon": "left", "PC - 생산량": "bottom"})
+        col = apply_edit(col, _project(), {"op": "remove_office", "index": 0})
+        self.assertEqual(col["office_side"], {"PC - 생산량": "bottom"})                  # 뺀 기기의 값은 뗀다
+        col = apply_edit(col, _project(), {"op": "set_office_side", "index": 0, "side": ""})
+        self.assertNotIn("office_side", col)
+
+    def test_group_frame_grows_with_box_moved_below_and_shrinks_back(self):
+        """그룹 틀 안 상자를 틀 아래 너머로 옮기면 틀이 그만큼 늘고, 되돌리면 처음 높이로(전에는 공정 틀만 늘었다)."""
+        prj, col = _project(), self._col()
+        base = _box(layout_hw(prj, col, mode="group"), "frame:g1")
+        t = _box(layout_hw(prj, col, mode="group"), "group:g1/target:0")
+        geo = layout_hw(prj, col, offsets={"group:g1/target:0": {"dx": 0, "dy": 300}}, mode="group")
+        fr = _box(geo, "frame:g1")
+        self.assertAlmostEqual(fr["y"] + fr["h"], t["y"] + t["h"] + 300 + 24, delta=1)
+        geo = layout_hw(prj, col, offsets={"group:g1/target:0": {"dx": 0, "dy": -10}}, mode="group")
+        self.assertAlmostEqual(_box(geo, "frame:g1")["h"], base["h"], delta=1)          # 처음 높이보다 줄지는 않는다
+
+    def test_slot_layout_uses_position_tab_places(self):
+        """위치 탭에서 틀 순서를 바꿔 놓으면 구성 탭(빈 자리 있는 그림)에서 틀이 겹쳤다: 위치 탭과 같은 자리에 둔다."""
+        prj, col = _project(), self._col(office=["mon"])
+        a, b = _box(layout_hw(prj, col, mode="group"), "frame:g1"), _box(layout_hw(prj, col, mode="group"), "frame:g2")
+        offs = {"frame:g1": {"dx": b["x"] - a["x"], "dy": 0}, "frame:g2": {"dx": a["x"] - b["x"], "dy": 0}}
+        real = layout_hw(prj, col, offsets=offs, mode="group")
+        slot = layout_hw(prj, col, offsets=offs, slots=True, mode="group")
+        frames = [x for x in slot["boxes"] if x["kind"] == "frame"]
+        for f in frames:
+            r = _box(real, f["id"])
+            self.assertEqual((round(f["x"]), round(f["y"])), (round(r["x"]), round(r["y"])))
+        for f in frames:
+            for o in frames + [x for x in slot["boxes"] if x["id"] == "slot:newcol"]:
+                if o is not f:
+                    self.assertFalse(f["x"] < o["x"] + o["w"] and o["x"] < f["x"] + f["w"] and f["y"] < o["y"] + o["h"]
+                                     and o["y"] < f["y"] + f["h"], (f["id"], o["id"]))
+
+    def test_line_box_puts_groups_in_one_frame(self):
+        """라인 묶음의 '한 틀에 묶기'(Figma 담꽃 V3.1 2.1): 그룹들을 감싸는 틀 하나, 그룹 틀은 그리지 않는 안쪽 틀. 띠를 끄면 이름 띠가 없다."""
+        prj = _project()
+        col = self._col(lines=[{"name": "라인A", "groups": ["g1", "g2"], "box": True, "band": False}])
+        self.assertEqual(col["lines"][0], {"name": "라인A", "groups": ["g1", "g2"], "box": True, "band": False})
+        geo = layout_hw(prj, col, mode="group")
+        lf, f1, f2, f3 = (_box(geo, k) for k in ("lframe:라인A", "frame:g1", "frame:g2", "frame:g3"))
+        self.assertTrue(f1["inner"] and f2["inner"] and not f3.get("inner"))
+        self.assertEqual((f1["frame"], f2["frame"]), ("lframe:라인A", "lframe:라인A"))
+        self.assertEqual((lf["x"], lf["x"] + lf["w"]), (f1["x"], f2["x"] + f2["w"]))
+        self.assertFalse(any(b["kind"] == "line" for b in geo["boxes"]))
+        # 라인 틀을 옮기면 안쪽 그룹 틀과 그 안 상자가 함께, 그룹 틀만 옮기면 라인 틀이 그만큼 넓어진다
+        c0 = _box(geo, "group:g1/collector")
+        g = layout_hw(prj, col, offsets={"lframe:라인A": {"dx": 40, "dy": 30}}, mode="group")
+        self.assertEqual((_box(g, "group:g1/collector")["x"], _box(g, "group:g1/collector")["y"]), (c0["x"] + 40, c0["y"] + 30))
+        g = layout_hw(prj, col, offsets={"frame:g2": {"dx": 100, "dy": 0}}, mode="group")
+        self.assertAlmostEqual(_box(g, "lframe:라인A")["w"], lf["w"] + 100, delta=1)
+        # 그림: 그룹 틀(안쪽)은 그리지 않는다. PPT 에도 안쪽 틀은 없고 라인 틀은 있다
+        with_band = layout_hw(prj, self._col(lines=[{"name": "라인A", "groups": ["g1", "g2"], "box": True}]), mode="group")
+        self.assertTrue(any(b["id"] == "line:라인A" for b in with_band["boxes"]))
+        from diagram_ppt import add_hw_slide
+        from pptx_writer import Deck
+        deck = Deck()
+        add_hw_slide(deck, prj, col)
+        self.assertEqual(repr(deck.slides[-1].shapes).count("round2DiagRect"), 2)    # 라인 틀과 그룹 3 틀만(안쪽 틀 2개는 없다)
+
+    def test_drop_overlapping_frame_bottom_puts_device_in_and_frame_grows(self):
+        """틀 아래에 둔 기기를 틀 아래 테두리에 걸쳐 놓았더니(가운데는 틀 밖) '틀 아래에 두었습니다'가 되어 틀이 늘지 않았다(2026-11-30
+        사용자 요청: 넣으면 틀 아래가 넓어지고 다시 빼면 좁아진다)."""
+        from layout_server import App
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            _project().save(pdir / "project.json")
+            col = self._col(office=["mon"], office_at={"mon": {"host": "g1", "place": "below"}})
+            (pdir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+            app = App(pdir)
+            geo = lambda: {b["id"]: b for b in app.hw_geometry(False, "group")["boxes"]}   # noqa: E731
+            g = geo()
+            m, fr = g["office:0"], g["frame:g1"]
+            base_h = fr["h"]
+            dy = fr["y"] + fr["h"] - 50 - m["y"]                     # 위쪽이 틀 아래보다 50 위, 가운데는 틀 밖
+            self.assertGreater(m["y"] + dy + m["h"] / 2, fr["y"] + fr["h"])
+            r = app.hw_drop({"id": "office:0", "dx": 0, "dy": dy, "figure": "group"})
+            self.assertTrue(r["ok"] and r["changed"], r)
+            self.assertNotIn("place", app.collection()["office_at"]["mon"])
+            g2 = geo()
+            self.assertAlmostEqual(g2["office:0"]["y"], m["y"] + dy, delta=1)                # 놓은 자리
+            self.assertGreaterEqual(g2["frame:g1"]["y"] + g2["frame:g1"]["h"], g2["office:0"]["y"] + g2["office:0"]["h"])   # 틀이 늘었다
+            # 다시 틀 아래 밖으로 빼면 틀 아래, 틀은 처음 높이로 줄어든다
+            f2, m2 = g2["frame:g1"], g2["office:0"]
+            r = app.hw_drop({"id": "office:0", "dx": 0, "dy": f2["y"] + f2["h"] + 80 - m2["y"], "figure": "group"})
+            self.assertTrue(r["changed"], r)
+            self.assertEqual(app.collection()["office_at"]["mon"].get("place"), "below")
+            self.assertAlmostEqual(geo()["frame:g1"]["h"], base_h, delta=1)
+
+    def test_straight_snap_makes_leader_straight(self):
+        """누른 채 멈추면 지시선대로 맞추되 꺾인 선 없이 곧게(2026-11-30 사용자 요청): 꺾인 선은 상자 쪽 마디를 다른 끝에, 두 점 선은
+        다른 끝에서 꺾여 이어지는 선의 다음 점(TCP-IP 세로선)에 맞춘다."""
+        from hw_diagram import NET, straight_snap
+        prj = _project()
+        col = self._col()
+        geo = layout_hw(prj, col, offsets={"upper:1": {"dx": 12, "dy": 0}}, mode="group")
+        self.assertEqual(straight_snap(geo, ["upper:1"], 50)["x"]["d"], -12)             # 상위 시스템 사이 Z 선
+        self.assertIsNone(straight_snap(geo, ["upper:1"], 5)["x"])                         # 허용 거리 밖
+        col = self._col(office=["mon", "PC - 생산량"], office_at={"mon": {"host": "g1", "place": "below"}})
+        base = layout_hw(prj, col, mode="group")
+        m = _box(base, "office:0")
+        bus = next(ln for ln in base["lines"] if ln["color"] == NET and len(ln["pts"]) == 2 and ln["pts"][0][0] == ln["pts"][1][0]
+                   and abs(ln["pts"][0][1] - ln["pts"][1][1]) > 300)["pts"][0][0]          # 오른쪽 TCP-IP 세로선
+        off = {"office:0": {"dx": bus + 20 - (m["x"] + m["w"] / 2), "dy": 0}}
+        geo = layout_hw(prj, col, offsets=off, mode="group")
+        s = straight_snap(geo, ["office:0"], 50)
+        self.assertAlmostEqual(s["x"]["d"], -20, delta=0.2)
+        self.assertEqual(s["x"]["at"], round(bus, 1))
+        off["office:0"]["dx"] += s["x"]["d"]                                                # 맞춘 뒤에는 더 맞출 것이 없다
+        self.assertIsNone(straight_snap(layout_hw(prj, col, offsets=off, mode="group"), ["office:0"], 50)["x"])
+
+    def test_device_line_segments_move_and_line_below_attaches_to_bottom(self):
+        """기기 쪽 꺾인 마디도 옮긴다(2026-11-30 사용자 요청: 줄의 TCP-IP 선은 옮겨지는데 태블릿 쪽 마디는 옮길 수 없었다). 줄의 TCP-IP 선을
+        기기 아래로 옮기면 선이 기기 아래 가운데에 닿는다(전에는 위 가운데로 가며 기기를 뚫었다)."""
+        prj = _project()
+        col = self._col(office=["mon", "PC - 생산량"], office_at={"mon": {"host": "g1", "place": "below"}}, office_side={"mon": "bottom"})
+        geo = layout_hw(prj, col, mode="group")
+        hs = {h["id"]: h for h in geo["handles"]}
+        self.assertEqual((hs["wire:office:0:v"]["axis"], hs["wire:office:0:h"]["axis"]), ("x", "y"))
+        line = lambda g: next(ln["pts"] for ln in g["lines"] if ln.get("dot") and len(ln["pts"]) == 4)   # noqa: E731
+        p0, b0 = line(geo), _box(geo, "office:0")
+        g2 = layout_hw(prj, col, offsets={"wire:office:0:v": {"dx": -40, "dy": 0}, "wire:office:0:h": {"dx": 0, "dy": 25}}, mode="group")
+        p1, b1 = line(g2), _box(g2, "office:0")                                          # 그림이 왼쪽으로 넓어지면 전체가 밀리므로 기기 기준으로 잰다
+        self.assertEqual((p1[0][0] - b1["x"], p1[1][0] - b1["x"]), (p0[0][0] - b0["x"] - 40, p0[1][0] - b0["x"] - 40))   # 세로 마디가 왼쪽으로
+        self.assertEqual((p1[1][1] - b1["y"], p1[2][1] - b1["y"]), (p0[1][1] - b0["y"] + 25, p0[2][1] - b0["y"] + 25))   # 가로 마디가 아래로
+        self.assertIn("wire:office:0:v", {h["id"] for h in geometry_for_screen(prj, col, False, "group",
+                                                                               {"wire:office:0:v": {"dx": -40, "dy": 0}})["boxes"]})
+        # 줄의 TCP-IP 선을 기기 아래로(위 가운데 대신 아래 가운데에 닿는다)
+        col = self._col(office=["mon", "PC - 생산량"], office_at={"mon": {"host": "g1", "place": "below"}})
+        m = _box(layout_hw(prj, col, mode="group"), "office:0")
+        g3 = layout_hw(prj, col, offsets={"wire:tcp:0": {"dx": 0, "dy": m["h"] + 120}}, mode="group")
+        m3 = _box(g3, "office:0")
+        from hw_diagram import NET
+        drop = next(ln["pts"] for ln in g3["lines"] if ln.get("dot") and ln["color"] == NET and ln["pts"][-1][0] == m3["x"] + m3["w"] / 2)
+        self.assertEqual(drop[-1][1], m3["y"] + m3["h"])
+        self.assertFalse(any(m3["y"] < y < m3["y"] + m3["h"] for _, y in drop))
+
+    def test_zone_size_and_merge(self):
+        """구성 탭 = 구역 편집(2026-11-30 사용자 결정): 틀 크기("size:<틀>" 위치 조정, 안에 든 것보다 작아지지 않음), 한 틀로 묶기·풀기."""
+        from collection import CollectionError, apply_edit
+        prj, col = _project(), self._col()
+        f0 = _box(layout_hw(prj, col, mode="group"), "frame:g1")
+        g = layout_hw(prj, col, offsets={"size:frame:g1": {"dx": 120, "dy": 80}}, mode="group")
+        f1 = _box(g, "frame:g1")
+        self.assertEqual((f1["w"], f1["h"]), (f0["w"] + 120, f0["h"] + 80))
+        self.assertNotIn("size:frame:g1", g["unused"])
+        f2 = _box(layout_hw(prj, col, offsets={"size:frame:g1": {"dx": -500, "dy": -900}}, mode="group"), "frame:g1")
+        self.assertTrue(f0["w"] - 30 <= f2["w"] <= f0["w"] and f2["h"] >= f0["h"] - 30)                 # 안에 든 것보다 작아지지 않는다
+        scr = geometry_for_screen(prj, col, False, "group", {"size:frame:g1": {"dx": 120, "dy": 80}})
+        self.assertEqual(next(b for b in scr["boxes"] if b["id"] == "frame:g1")["size"], {"dx": 120, "dy": 80})
+        # 한 틀로 묶기: 새 묶음(이름 띠 없음), 둘 미만이면 오류, 같은 라인이면 그 라인을 한 틀로, 풀기
+        m = apply_edit(col, prj, {"op": "merge_groups", "ids": ["g3", "g1"]})
+        self.assertEqual(m["lines"], [{"name": "묶음 1", "groups": ["g1", "g3"], "box": True, "band": False}])
+        self.assertEqual(_box(layout_hw(prj, m, mode="group"), "frame:g1")["frame"], "lframe:묶음 1")
+        with self.assertRaises(CollectionError):
+            apply_edit(col, prj, {"op": "merge_groups", "ids": ["g1"]})
+        self.assertEqual(apply_edit(m, prj, {"op": "unmerge_line", "name": "묶음 1"})["lines"], [])
+        named = self._col(lines=[{"name": "두부라인", "groups": ["g1", "g2"]}])
+        m2 = apply_edit(named, prj, {"op": "merge_groups", "ids": ["g1", "g2"]})
+        self.assertEqual(m2["lines"], [{"name": "두부라인", "groups": ["g1", "g2"], "box": True}])
+        self.assertEqual(apply_edit(m2, prj, {"op": "unmerge_line", "name": "두부라인"})["lines"], [{"name": "두부라인", "groups": ["g1", "g2"]}])
+        # 라인 틀 크기: 안쪽 틀을 감싼 뒤 늘어난다
+        lf = _box(layout_hw(prj, m, mode="group"), "lframe:묶음 1")
+        lf2 = _box(layout_hw(prj, m, offsets={"size:lframe:묶음 1": {"dx": 0, "dy": 200}}, mode="group"), "lframe:묶음 1")
+        self.assertEqual(lf2["h"], lf["h"] + 200)
+
+    def test_zone_size_is_saved_by_server(self):
+        from layout_server import App
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            _project().save(pdir / "project.json")
+            (pdir / "collection.json").write_text(json.dumps(self._col(), ensure_ascii=False), encoding="utf-8")
+            app = App(pdir)
+            r = app.save_hw_layout({"boxes": {"size:frame:g2": {"dx": 60, "dy": 40}, "size:없는틀": {"dx": 5, "dy": 5}}, "figure": "group"})
+            self.assertTrue(r["ok"])
+            self.assertEqual(load_offsets(pdir, "group"), {"size:frame:g2": {"dx": 60, "dy": 40}})
+            self.assertEqual(next(b for b in r["boxes"] if b["id"] == "frame:g2")["size"], {"dx": 60, "dy": 40})
+
+    def test_zones_data_and_layout(self):
+        """구역(2026-11-30 사용자 결정: 구성 탭에서 구역을 만들고 요소를 더한다, Figma 담꽃 V3.1 2.1 의 작업자·태블릿 PC·데이터 목록 칸)."""
+        from collection import CollectionError, apply_edit, remove_refs, restore_refs
+        from hw_diagram import NET
+        prj = _project()
+        raw = self._col(zones=[{"id": "z1", "host": "lframe:A", "items": [{"t": "text", "lines": "작업자"}, {"t": "eq", "ref": "pop"},
+                                                                            {"t": "list", "lines": ["콩 종류", "작업일자"]}, {"t": "모름"}]},
+                                {"id": "z1", "items": []}, {"id": "bad"}, {"id": "z2", "host": "엉뚱함", "items": [{"t": "text", "lines": []}]}])
+        self.assertEqual(raw["zones"], [{"id": "z1", "host": "lframe:A", "items": [{"t": "text", "lines": ["작업자"]}, {"t": "eq", "ref": "pop"},
+                                                                                {"t": "list", "lines": ["콩 종류", "작업일자"]}]},
+                                        {"id": "z2", "items": []}])
+        # 고치기
+        col = self._col(office=["mon"], lines=[{"name": "A", "groups": ["g1", "g2"], "box": True, "band": False}])
+        col = apply_edit(col, prj, {"op": "add_zone", "host": "lframe:A"})
+        for it in ({"t": "text", "lines": ["작업자"]}, {"t": "eq", "ref": "pop"}, {"t": "list", "lines": ["콩 종류", "작업일자"]}):
+            col = apply_edit(col, prj, {"op": "add_zone_item", "id": "z1", **it})
+        self.assertEqual([i["t"] for i in col["zones"][0]["items"]], ["text", "eq", "list"])
+        self.assertEqual([i["t"] for i in apply_edit(col, prj, {"op": "move_zone_item", "id": "z1", "index": 2, "to": 0})["zones"][0]["items"]],
+                         ["list", "text", "eq"])
+        self.assertEqual(apply_edit(col, prj, {"op": "set_zone_item", "id": "z1", "index": 0, "lines": ["작업자", "관리자"]})["zones"][0]["items"][0]["lines"],
+                         ["작업자", "관리자"])
+        with self.assertRaises(CollectionError):
+            apply_edit(col, prj, {"op": "set_zone_item", "id": "z1", "index": 1, "lines": ["x"]})     # 기기는 글자가 없다
+        with self.assertRaises(CollectionError):
+            apply_edit(col, prj, {"op": "add_zone", "host": "틀 아님"})
+        self.assertNotIn("zones", apply_edit(col, prj, {"op": "remove_zone", "id": "z1"}))
+        # 그림: 라인 틀 안 그룹 아래, 요소는 가로로, 기기는 오른쪽 TCP-IP 세로선에서 구역 위 선으로 잇는다
+        geo = layout_hw(prj, col, mode="group")
+        lf, z = _box(geo, "lframe:A"), _box(geo, "zone:z1")
+        tg = max(b["y"] + b["h"] for b in geo["boxes"] if b["kind"] == "target" and b.get("group") in ("g1", "g2"))
+        self.assertEqual(z["frame"], "lframe:A")
+        self.assertTrue(lf["x"] < z["x"] and z["x"] + z["w"] < lf["x"] + lf["w"] and tg + 30 < z["y"] and z["y"] + z["h"] < lf["y"] + lf["h"])
+        items = [_box(geo, f"zone:z1/item:{k}") for k in range(3)]
+        self.assertEqual([i["kind"] for i in items], ["ztext", "zdev", "zlist"])
+        self.assertTrue(items[0]["x"] + items[0]["w"] < items[1]["x"] < items[1]["x"] + items[1]["w"] < items[2]["x"])
+        dev = items[1]
+        self.assertTrue(any(ln.get("dot") and ln["color"] == NET and ln["pts"][-1] == (dev["x"] + dev["w"] / 2, dev["y"]) for ln in geo["lines"]))
+        self.assertTrue(any(h["id"] == "wire:zone:z1" for h in geo["handles"]))
+        # 옮기기: 라인 틀을 옮기면 구역과 요소가 함께(세 겹), 구역만 옮겨도 요소가 함께
+        g2 = layout_hw(prj, col, offsets={"lframe:A": {"dx": 30, "dy": 40}, "zone:z1": {"dx": 5, "dy": 0}}, mode="group")
+        self.assertEqual((_box(g2, "zone:z1/item:0")["x"], _box(g2, "zone:z1/item:0")["y"]), (items[0]["x"] + 35, items[0]["y"] + 40))
+        # 그룹 틀에 넣으면 그 틀(과 줄의 틀)이 늘어나 감싸고, 넣을 틀이 없으면 그림 아래
+        c2 = apply_edit(col, prj, {"op": "set_zone_host", "id": "z1", "host": "frame:g3"})
+        g3 = layout_hw(prj, c2, mode="group")
+        f3, z3 = _box(g3, "frame:g3"), _box(g3, "zone:z1")
+        self.assertTrue(f3["y"] < z3["y"] and z3["y"] + z3["h"] + 20 <= f3["y"] + f3["h"])
+        c3 = apply_edit(col, prj, {"op": "set_zone_host", "id": "z1", "host": ""})
+        for mode in ("group", "process"):
+            g4 = layout_hw(prj, c3, mode=mode)
+            z4 = _box(g4, "zone:z1")
+            self.assertNotIn("frame", z4)
+            self.assertGreater(z4["y"], max((b["y"] + b["h"] for b in g4["boxes"] if b["kind"] in ("frame", "target", "upper")), default=0))
+        # 구역 크기, PPT, 설비 삭제·되살리기
+        g5 = layout_hw(prj, col, offsets={"size:zone:z1": {"dx": 0, "dy": 60}}, mode="group")
+        self.assertEqual(_box(g5, "zone:z1")["h"], z["h"] + 60)
+        self.assertGreaterEqual(_box(g5, "lframe:A")["y"] + _box(g5, "lframe:A")["h"], _box(g5, "zone:z1")["y"] + _box(g5, "zone:z1")["h"] + 20)
+        from diagram_ppt import add_hw_slide
+        from pptx_writer import Deck
+        deck = Deck()
+        add_hw_slide(deck, prj, col)
+        shapes = repr(deck.slides[-1].shapes)
+        self.assertIn("구역", shapes)
+        self.assertIn("데이터 목록", shapes)
+        pruned, rec = remove_refs(col, "pop")
+        self.assertEqual([i["t"] for i in pruned["zones"][0]["items"]], ["text", "list"])
+        self.assertEqual([i.get("ref") for i in restore_refs(pruned, rec, "pop2")["zones"][0]["items"]], [None, "pop2", None])
+
+    def test_merge_keeps_frames_in_place(self):
+        """틀을 옮겨 둔 그림에서 한 틀로 묶으면 열 순서가 바뀌어 틀이 겹쳤다(2026-11-30 마우스 시험): 묶기·풀기 뒤에도 그룹 틀은 제자리에 남는다."""
+        from layout_server import App
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            _project().save(pdir / "project.json")
+            (pdir / "collection.json").write_text(json.dumps(self._col(), ensure_ascii=False), encoding="utf-8")
+            app = App(pdir)
+            g = {b["id"]: b for b in app.hw_geometry(False, "group")["boxes"]}
+            a, b = g["frame:g1"], g["frame:g2"]                       # 그룹 1·2 자리를 바꿔 둔다
+            app.save_hw_layout({"boxes": {"frame:g1": {"dx": b["x"] - a["x"], "dy": 0}, "frame:g2": {"dx": a["x"] - b["x"], "dy": 0}}, "figure": "group"})
+            before = {k: (round(v["x"]), round(v["y"])) for k, v in ((b_["id"], b_) for b_ in app.hw_geometry(False, "group")["boxes"]) if k.startswith("frame:")}
+            self.assertTrue(app.edit_collection({"op": "merge_groups", "ids": ["g1", "g3"]})["ok"])
+            after = {b_["id"]: b_ for b_ in app.hw_geometry(False, "group")["boxes"]}
+            near = lambda got: all(abs(got[k]["x"] - before[k][0]) <= 1 and abs(got[k]["y"] - before[k][1]) <= 1 for k in before)   # noqa: E731
+            self.assertTrue(near(after), {k: (after[k]["x"], after[k]["y"]) for k in before})    # 위치 조정은 정수라 1 안쪽
+            lf = after["lframe:묶음 1"]                                 # 묶음 틀은 묶인 틀이 있던 자리를 감싼다
+            self.assertAlmostEqual(lf["x"], min(after["frame:g1"]["x"], after["frame:g3"]["x"]), delta=0.5)
+            self.assertAlmostEqual(lf["x"] + lf["w"], max(after["frame:g1"]["x"] + after["frame:g1"]["w"], after["frame:g3"]["x"] + after["frame:g3"]["w"]), delta=0.5)
+            self.assertTrue(app.edit_collection({"op": "unmerge_line", "name": "묶음 1"})["ok"])
+            again = {b_["id"]: b_ for b_ in app.hw_geometry(False, "group")["boxes"]}
+            self.assertTrue(near(again), {k: (again[k]["x"], again[k]["y"]) for k in before})
+
+    def test_zone_fits_moved_inner_frames(self):
+        """묶음 틀 안의 그룹 틀을 옮겨 둔 그림에서 구역이 묶음 틀보다 좁았다(2026-11-30 점검): 구역은 옮긴 자리까지 넣은 묶음 틀 너비이고,
+        안쪽 그룹 틀이 늘어나 내려오면 구역도 그 아래로 내려간다."""
+        from collection import apply_edit
+        prj = _project()
+        col = self._col(office=["mon"], lines=[{"name": "A", "groups": ["g1", "g2", "g3"], "box": True, "band": False}])
+        col = apply_edit(apply_edit(col, prj, {"op": "add_zone", "host": "lframe:A"}), prj, {"op": "add_zone_item", "id": "z1", "t": "text", "lines": ["작업자"]})
+        g = layout_hw(prj, col, offsets={"frame:g3": {"dx": 300, "dy": 0}, "group:g1/target:0": {"dx": 0, "dy": 200}}, mode="group")
+        lf, z, f1 = _box(g, "lframe:A"), _box(g, "zone:z1"), _box(g, "frame:g1")
+        self.assertAlmostEqual(z["x"], lf["x"] + 14, delta=1)
+        self.assertAlmostEqual(z["x"] + z["w"], lf["x"] + lf["w"] - 14, delta=1)
+        self.assertGreaterEqual(z["y"], f1["y"] + f1["h"] + 40 - 1)
+        self.assertGreaterEqual(lf["y"] + lf["h"], z["y"] + z["h"] + 20)
+        t0 = _box(g, "zone:z1/item:0")
+        self.assertTrue(z["y"] <= t0["y"] and t0["y"] + t0["h"] <= z["y"] + z["h"])                # 요소도 함께 내려간다
+
+    def test_zone_only_in_its_figure(self):
+        """그룹별 그림에서 만든 구역이 공정별 그림에도 아래에 나왔다(2026-11-30 점검): 구역은 만든 그림(fig)에만 그린다."""
+        from collection import apply_edit
+        prj = _project()
+        col = apply_edit(self._col(), prj, {"op": "add_zone", "fig": "group"})
+        self.assertEqual(col["zones"][0]["fig"], "group")
+        self.assertTrue(any(b["kind"] == "zone" for b in layout_hw(prj, col, mode="group")["boxes"]))
+        self.assertFalse(any(b["kind"] == "zone" for b in layout_hw(prj, col, mode="process")["boxes"]))
+        self.assertEqual(normalize({**col, "zones": [{"id": "z1", "fig": "엉뚱함", "items": []}]})["zones"], [{"id": "z1", "items": []}])
+
+    def _col4(self, **extra):
+        col = self._col(**extra)
+        return normalize({**col, "groups": col["groups"] + [{"id": "g4", "collector": "col", "kind": "new", "targets": ["pop"], "plc": False, "data": ["x"]}]})
+
+    def test_review_keep_places_with_moved_box_and_shifted_figure(self):
+        """2026-11-30 검토: 다른 묶음 틀을 옮겨 둔 채 묶으면 그 안 틀에 거리가 한 번 더 더해졌고, 틀 하나를 그림 왼쪽 밖으로 옮겨 둔 채 묶으면
+        모든 틀이 상위 시스템에 비해 밀렸다."""
+        from collection import apply_edit
+        from hw_diagram import keep_frame_places
+        prj = _project()
+        old = self._col4(lines=[{"name": "A", "groups": ["g1", "g2"], "box": True, "band": False}])
+        offs = {"lframe:A": {"dx": 0, "dy": 150}}
+        new = apply_edit(old, prj, {"op": "merge_groups", "ids": ["g3", "g4"]})
+        kept = keep_frame_places(prj, old, new, offs, dict(offs), "group")
+        g0, g1 = layout_hw(prj, old, offsets=offs, mode="group"), layout_hw(prj, new, offsets=kept, mode="group")
+        for fid in ("frame:g1", "frame:g2"):
+            self.assertAlmostEqual(_box(g1, fid)["y"], _box(g0, fid)["y"], delta=1)
+        # 틀 하나를 왼쪽 밖으로 옮겨 그림이 오른쪽으로 밀린 경우: 상위 시스템과의 상대 자리를 지킨다
+        old2 = self._col4()
+        offs2 = {"frame:g4": {"dx": -1800, "dy": 0}}                                       # 그림 왼쪽 밖(x < 0)으로: 그림 맞춤이 전체를 민다
+        self.assertGreater(_box(layout_hw(prj, old2, offsets=offs2, mode="group"), "upper:0")["x"],
+                           _box(layout_hw(prj, old2, mode="group"), "upper:0")["x"] + 100)
+        new2 = apply_edit(old2, prj, {"op": "merge_groups", "ids": ["g1", "g2"]})
+        kept2 = keep_frame_places(prj, old2, new2, offs2, dict(offs2), "group")
+        a, b = layout_hw(prj, old2, offsets=offs2, mode="group"), layout_hw(prj, new2, offsets=kept2, mode="group")
+        for fid in ("frame:g1", "frame:g2", "frame:g3", "frame:g4"):
+            self.assertAlmostEqual(_box(b, fid)["x"] - _box(b, "upper:0")["x"], _box(a, fid)["x"] - _box(a, "upper:0")["x"], delta=1)
+
+    def test_review_zone_offsets_follow_items_and_removed_zone(self):
+        """2026-11-30 검토: 구역을 지우고 새로 만들면 옛 위치 조정이 같은 번호의 새 구역에 붙었고, 요소를 빼거나 옮기면 위치 조정이 다른 요소에 붙었다."""
+        from collection import apply_edit
+        from hw_diagram import carry_offsets
+        prj = _project()
+        col = apply_edit(self._col(), prj, {"op": "add_zone"})
+        for it in ({"t": "text", "lines": ["작업자"]}, {"t": "list", "lines": ["콩 종류"]}):
+            col = apply_edit(col, prj, {"op": "add_zone_item", "id": "z1", **it})
+        offs = {"zone:z1": {"dx": 400, "dy": 0}, "size:zone:z1": {"dx": 300, "dy": 0}, "zone:z1/item:1": {"dx": 0, "dy": 30},
+                "zone:z1/item:1#text": {"dx": 5, "dy": 0}}
+        gone = apply_edit(col, prj, {"op": "remove_zone_item", "id": "z1", "index": 0})
+        moved = carry_offsets(prj, col, gone, offs, "group")
+        self.assertEqual(moved.get("zone:z1/item:0"), {"dx": 0, "dy": 30})                     # 목록이 0번이 되어 따라간다
+        self.assertEqual(moved.get("zone:z1/item:0#text"), {"dx": 5, "dy": 0})
+        self.assertNotIn("zone:z1/item:1", moved)
+        swapped = apply_edit(col, prj, {"op": "move_zone_item", "id": "z1", "index": 1, "to": 0})
+        self.assertEqual(carry_offsets(prj, col, swapped, offs, "group").get("zone:z1/item:0"), {"dx": 0, "dy": 30})
+        removed = apply_edit(col, prj, {"op": "remove_zone", "id": "z1"})
+        again = apply_edit(removed, prj, {"op": "add_zone"})
+        left = carry_offsets(prj, col, removed, offs, "group")
+        self.assertFalse([k for k in left if "zone:" in k])                                    # 뺀 구역의 위치 조정은 버린다
+        self.assertEqual(again["zones"][0]["id"], "z1")
+
+    def test_review_zone_wraps_items_in_narrow_frame(self):
+        """2026-11-30 검토: 좁은 그룹 틀에 요소 셋을 넣으면 구역이 틀보다 넓어져 옆 틀과 겹쳤다. 틀 너비 안에서 여러 줄로 놓는다."""
+        from collection import apply_edit
+        prj = _project()
+        col = apply_edit(self._col(), prj, {"op": "add_zone", "host": "frame:g1"})
+        for it in ({"t": "text", "lines": ["작업자"]}, {"t": "eq", "ref": "pop"}, {"t": "list", "lines": ["콩 종류", "콩 크기"]}):
+            col = apply_edit(col, prj, {"op": "add_zone_item", "id": "z1", **it})
+        g = layout_hw(prj, col, mode="group")
+        f1, f2, z = _box(g, "frame:g1"), _box(g, "frame:g2"), _box(g, "zone:z1")
+        self.assertLessEqual(z["x"] + z["w"], f1["x"] + f1["w"])
+        self.assertLess(z["x"] + z["w"], f2["x"])
+        items = [_box(g, f"zone:z1/item:{k}") for k in range(3)]
+        for it in items:
+            self.assertTrue(z["x"] <= it["x"] and it["x"] + it["w"] <= z["x"] + z["w"] and z["y"] <= it["y"] and it["y"] + it["h"] <= z["y"] + z["h"])
+        for i, a in enumerate(items):                                                          # 요소끼리 겹치지 않는다(여러 줄)
+            for b in items[i + 1:]:
+                self.assertFalse(a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"],
+                                 (a["id"], b["id"]))
+        self.assertGreaterEqual(f1["y"] + f1["h"], z["y"] + z["h"] + 20)
+
+    def test_review_drop_and_unmerge_with_box(self):
+        """2026-11-30 검토: 묶음 안 그룹의 기기를 보이는 묶음 틀 아래 테두리에 걸쳐 놓아도 바뀌지 않았고, 묶음을 풀면 그 틀의 구역이 그림 맨 아래로
+        떨어졌으며, 구역이 없는 묶음 틀은 24 더 높아 틀 아래 기기가 다른 틀보다 멀었다."""
+        from collection import apply_edit
+        from layout_server import App
+        prj = _project()
+        col = self._col(office=["mon"], office_at={"mon": {"host": "g1", "place": "below"}},
+                        lines=[{"name": "A", "groups": ["g1", "g2"], "box": True, "band": False}])
+        g = layout_hw(prj, col, mode="group")
+        lf, f1, m = _box(g, "lframe:A"), _box(g, "frame:g1"), _box(g, "office:0")
+        self.assertAlmostEqual(lf["y"] + lf["h"], f1["y"] + f1["h"], delta=1)                  # 구역이 없으면 안쪽 틀 높이 그대로
+        self.assertAlmostEqual(m["y"] - (lf["y"] + lf["h"]), 90, delta=2)                       # 틀 아래 기기 간격은 다른 틀과 같다
+        # 묶음 틀에 구역을 넣어 묶음 틀 아래가 안쪽 틀 아래보다 낮을 때, 보이는 묶음 틀 아래 테두리에 걸쳐 놓는다
+        zcol = apply_edit(apply_edit(col, prj, {"op": "add_zone", "host": "lframe:A"}), prj, {"op": "add_zone_item", "id": "z1", "t": "text", "lines": ["작업자"]})
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            prj.save(pdir / "project.json")
+            (pdir / "collection.json").write_text(json.dumps(zcol, ensure_ascii=False), encoding="utf-8")
+            app = App(pdir)
+            gg = {b["id"]: b for b in app.hw_geometry(False, "group")["boxes"]}
+            m, lf = gg["office:0"], gg["lframe:A"]
+            self.assertGreater(lf["y"] + lf["h"], gg["frame:g1"]["y"] + gg["frame:g1"]["h"] + 100)
+            dy = lf["y"] + lf["h"] - 50 - m["y"]
+            r = app.hw_drop({"id": "office:0", "dx": (lf["x"] + 100) - m["x"], "dy": dy, "figure": "group"})
+            self.assertTrue(r["ok"] and r["changed"], r)
+            self.assertNotIn("place", app.collection()["office_at"]["mon"])
+        z = apply_edit(apply_edit(col, prj, {"op": "add_zone", "host": "lframe:A"}), prj, {"op": "unmerge_line", "name": "A"})
+        self.assertEqual(z["zones"][0]["host"], "frame:g1")
+
+    def test_review_zone_device_without_office_and_side_segment_gap(self):
+        """2026-11-30 검토: 연결 기기가 없으면 구역의 기기에 TCP-IP 선이 없었고, 틀에 붙인 기기의 왼쪽 선 마디가 바로 옆 기기를 세로로 지나갔다."""
+        from collection import apply_edit
+        from hw_diagram import NET
+        prj = _project()
+        col = apply_edit(apply_edit(self._col(office=[]), prj, {"op": "add_zone", "host": "frame:g1"}), prj,
+                         {"op": "add_zone_item", "id": "z1", "t": "eq", "ref": "pop"})
+        g = layout_hw(prj, col, mode="group")
+        d = _box(g, "zone:z1/item:0")
+        self.assertTrue(any(ln.get("dot") and ln["color"] == NET and ln["pts"][-1] == (d["x"] + d["w"] / 2, d["y"]) for ln in g["lines"]))
+        self.assertTrue(any(h["id"] == "wire:net" for h in g["handles"]))                     # 오른쪽 TCP-IP 세로선
+        # 같은 설비 아래 나란한 기기(틈 8): 오른쪽 기기의 선을 왼쪽에 붙이면 세로 마디는 틈 안
+        col2 = self._col(office=["mon"], office_at={"mon": {"host": "g1", "under": "feeder"}}, office_side={"mon": "left"})
+        col2["groups"][0]["inputs"] = [{"ref": "pop", "under": "feeder", "data": []}]
+        g2 = layout_hw(prj, normalize(col2), mode="group")
+        left, m = _box(g2, "group:g1/input:0"), _box(g2, "office:0")
+        pts = next(ln["pts"] for ln in g2["lines"] if ln.get("dot") and ln["pts"][-1] == (m["x"], ln["pts"][-1][1]) and len(ln["pts"]) == 3)
+        self.assertTrue(left["x"] + left["w"] <= pts[0][0] <= m["x"], (left["x"] + left["w"], pts[0][0], m["x"]))

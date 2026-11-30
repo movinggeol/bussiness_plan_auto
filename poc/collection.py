@@ -9,7 +9,8 @@ collection.json (프로젝트 폴더에 둔다)
   "upper_link": "OPC-UA",                         집계 서버와 수집 장치 사이 선의 표기
   "office_link": "TCP-IP",                        상위 시스템과 사무실 기기 사이 선의 표기
   "office": ["control_monitor", "PC - 생산량"],   사무실 기기(HW 구성도 오른쪽 열). 마스터 설비 식별자·명칭 또는 자유 글자
-  "lines": [{"name": "두부라인_제조실", "groups": ["g1", "g2"]}],   라인 묶음(HW 구성도의 머리 띠). 그룹 순서가 열 순서다
+  "lines": [{"name": "두부라인_제조실", "groups": ["g1", "g2"]}],   라인 묶음(HW 구성도의 머리 띠). 그룹 순서가 열 순서다.
+                                                  "box": true 면 그 그룹들을 한 틀에 묶고, "band": false 면 이름 띠를 그리지 않는다
   "per_row": 3,                                   HW 구성도 한 줄의 칸 수(선택, 1~12). 없으면 그림 너비에 맞춰 자동으로 나눈다
   "columns": "group",                             사업계획서(2.1)에 넣는 HW 구성도: group(그룹별 그림, 수집 그룹마다) | process(공정별 그림,
                                                   공정마다, 담꽃 v3.1 2.1, Figma 양식). 적지 않은 파일은 group. 파일이 없는 새 고객사는 process.
@@ -148,7 +149,9 @@ def normalize(col: dict) -> dict:
     out["upper_link"] = _text(col.get("upper_link"), DEFAULT_UPPER_LINK)
     out["office_link"] = _text(col.get("office_link"), DEFAULT_OFFICE_LINK)
     out["office"] = _texts(col.get("office"))
-    out["lines"] = [{"name": _text(ln.get("name")), "groups": _texts(ln.get("groups"))}
+    # 라인 묶음. box: 라인의 그룹들을 한 틀에 묶는다, band: 라인 이름 띠(기본 그린다)(2026-11-30 사용자 요청, 담꽃 V3.1 2.1)
+    out["lines"] = [{"name": _text(ln.get("name")), "groups": _texts(ln.get("groups")),
+                     **({"box": True} if ln.get("box") is True else {}), **({"band": False} if ln.get("band") is False else {})}
                     for ln in col.get("lines") or [] if isinstance(ln, dict) and _text(ln.get("name"))]
     if _text(col.get("columns")) == "process":    # 기본(수집 그룹마다)은 적지 않는다(이전 파일과 같게)
         out["columns"] = "process"
@@ -191,6 +194,9 @@ def normalize(col: dict) -> dict:
     oat = _office_at(col.get("office_at"), out["office"], groups)
     if oat:
         out["office_at"] = oat
+    oside = _office_side(col.get("office_side"), out["office"])
+    if oside:
+        out["office_side"] = oside
     # 상위 시스템 옆 상자·메모(2026-11-30, Figma (주)풀잎라인_v5.0 2.1: AI Server 옆 'GPU 서버' 상자와 노란 메모). 없는 상위 시스템의 것은 버린다
     notes = []
     for x in col.get("upper_notes") or []:
@@ -200,6 +206,9 @@ def normalize(col: dict) -> dict:
                           "side": "right" if _text(x.get("side")) == "right" else "left"})
     if notes:
         out["upper_notes"] = notes
+    zones = _zones(col.get("zones"))               # 구역과 그 안의 요소(2026-11-30, 구성 탭)
+    if zones:
+        out["zones"] = zones
     std = normalize_std(col.get("std"))            # 2.8 표준연계를 사용자가 고친 값(2026-11-30). 없으면 수집 그룹으로 자동
     if std is not None:
         out["std"] = std
@@ -211,6 +220,39 @@ def normalize(col: dict) -> dict:
         out["renamed"] = {_text(k): _text(v) for k, v in col["renamed"].items()
                           if _text(k) and _text(v) and norm(_text(k)) != norm(_text(v))}
     return out
+
+
+def _zones(raw) -> list[dict]:
+    """구역 목록 [{"id": "z1", "fig": 만든 그림(group|process, 그 그림에만 그린다), "host": 넣을 틀(그룹별 그림의 "frame:<그룹>"·"lframe:<라인>",
+    없으면 그림 아래), "items": [요소]}].
+    요소: {"t": "eq", "ref": 설비} | {"t": "text"|"list", "lines": [글 줄]}. 모르는 요소·빈 글은 버린다. 그 틀이 그림에 없으면 그림 아래에 둔다."""
+    out, ids = [], set()
+    for z in raw or []:
+        if not isinstance(z, dict) or len(out) >= ZONES_MAX:
+            continue
+        zid = _text(z.get("id"))
+        if not re.fullmatch(r"z\d{1,4}", zid) or zid in ids:
+            continue
+        host = _text(z.get("host"))
+        items = []
+        for it in z.get("items") or []:
+            t = _text((it or {}).get("t")) if isinstance(it, dict) else ""
+            if t == "eq" and _text(it.get("ref")):
+                items.append({"t": "eq", "ref": _text(it["ref"])})
+            elif t in ("text", "list") and _lines(it.get("lines")):
+                items.append({"t": t, "lines": [s[:TEXT_MAX] for s in _lines(it["lines"])][:ZONE_LINES_MAX]})
+        ids.add(zid)
+        fig = _text(z.get("fig"))                    # 만든 그림(group | process). 그 그림에만 그린다(두 그림은 서로 독립, 2026-11-30)
+        out.append({"id": zid, **({"fig": fig} if fig in ("group", "process") else {}),
+                    **({"host": host} if re.fullmatch(r"(l?frame):.+", host) else {}), "items": items[:ZONE_ITEMS_MAX]})
+    return out
+
+
+def _office_side(raw, office: list[str]) -> dict:
+    """연결 기기 선이 붙는 쪽 {기기: top|bottom|left|right}(2026-11-30 사용자 요청). 연결 기기 목록에 없는 기기와 모르는 값은 버린다."""
+    if not isinstance(raw, dict):
+        return {}
+    return {_text(k): _text(v) for k, v in raw.items() if _text(k) in office and _text(v) in OFFICE_SIDES}
 
 
 def _office_at(raw, office: list[str], groups: list[dict]) -> dict:
@@ -243,6 +285,10 @@ def _office_at(raw, office: list[str], groups: list[dict]) -> dict:
 STD_STYLES = ("pic", "pill", "pill_pic")            # 표준연계 시스템 표시: 사진(옆에 명칭), 둥근 띠 글자, 둥근 띠 글자와 사진
 STD_CHAIN_MAX, STD_TARGETS_MAX = 6, 12
 NOTE_LINES_MAX = 8                                  # 상위 시스템 옆 상자·메모의 줄 수
+OFFICE_SIDES = ("top", "bottom", "left", "right")    # 연결 기기 선이 붙는 쪽(office_side). 없으면 자동(세로선을 향한 쪽, 틀에 붙인 기기는 위)
+# 구역(2026-11-30 사용자 결정: 구성 탭에서 구역을 만들고 그 안에 요소를 더한다. Figma 담꽃 V3.1 2.1 의 작업자 · 태블릿 PC · 데이터 목록 칸)
+ZONES_MAX, ZONE_ITEMS_MAX, ZONE_LINES_MAX = 12, 6, 20
+ZONE_ITEM_KINDS = ("eq", "text", "list")              # 기기(사진·이름, TCP-IP 선으로 잇는다), 글 상자(회색 점선), 데이터 목록(검은 점선)
 
 
 def normalize_std(std) -> dict | None:
@@ -764,7 +810,9 @@ EDIT_OPS = ("add_upper", "move_upper", "remove_upper", "add_group", "remove_grou
             "add_target", "remove_target", "move_target", "set_plc", "set_port", "set_data", "add_input", "remove_group_input",
             "add_office", "remove_office", "move_office", "set_link", "set_count", "set_space_process",
             "add_space", "remove_space", "move_space", "attach_input", "set_input_under", "set_host", "set_place",
-            "set_office_at", "set_office_place", "set_process", "add_upper_note", "set_upper_note", "remove_upper_note")
+            "set_office_at", "set_office_place", "set_process", "add_upper_note", "set_upper_note", "remove_upper_note",
+            "set_office_side", "merge_groups", "unmerge_line", "add_zone", "remove_zone", "set_zone_host", "add_zone_item",
+            "set_zone_item", "remove_zone_item", "move_zone_item")
 
 
 def _new_group_id(col: dict) -> str:
@@ -1094,6 +1142,93 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         g["process"] = p
         if "process_spaces" in col and p not in col["process_spaces"]:
             col["process_spaces"] = list(col["process_spaces"]) + [p]
+    elif name in ("add_zone", "remove_zone", "set_zone_host", "add_zone_item", "set_zone_item", "remove_zone_item", "move_zone_item"):
+        zones = col.setdefault("zones", [])         # 구역(2026-11-30 사용자 결정, 구성 탭의 구역 만들기·요소 더하기)
+        host = _text(op.get("host"))
+        if host and not re.fullmatch(r"(l?frame):.+", host):
+            raise CollectionError("구역을 넣을 틀이 올바르지 않습니다")
+        if name == "add_zone":
+            if len(zones) >= ZONES_MAX:
+                raise CollectionError(f"구역은 {ZONES_MAX}개까지입니다")
+            used, n = {z["id"] for z in zones}, 1
+            while f"z{n}" in used:
+                n += 1
+            fig = _text(op.get("fig"))
+            zones.append({"id": f"z{n}", **({"fig": fig} if fig in ("group", "process") else {}), **({"host": host} if host else {}), "items": []})
+        else:
+            z = next((x for x in zones if x["id"] == _text(op.get("id"))), None)
+            if z is None:
+                raise CollectionError("구역을 찾지 못했습니다")
+            items = z.setdefault("items", [])
+            if name == "remove_zone":
+                zones.remove(z)
+            elif name == "set_zone_host":
+                if host:
+                    z["host"] = host
+                else:
+                    z.pop("host", None)
+            elif name == "add_zone_item":
+                if len(items) >= ZONE_ITEMS_MAX:
+                    raise CollectionError(f"구역 하나에 요소는 {ZONE_ITEMS_MAX}개까지입니다")
+                t = _text(op.get("t"))
+                if t == "eq" and _text(op.get("ref")):
+                    items.append({"t": "eq", "ref": _text(op["ref"])})
+                elif t in ("text", "list") and _lines(op.get("lines")):
+                    items.append({"t": t, "lines": _lines(op["lines"])[:ZONE_LINES_MAX]})
+                else:
+                    raise CollectionError("추가할 요소가 올바르지 않습니다")
+            else:
+                k = idx("index", items)
+                if name == "remove_zone_item":
+                    items.pop(k)
+                elif name == "set_zone_item":
+                    if items[k]["t"] == "eq" or not _lines(op.get("lines")):
+                        raise CollectionError("고칠 글자가 없습니다")
+                    items[k]["lines"] = _lines(op["lines"])[:ZONE_LINES_MAX]
+                else:
+                    to = max(0, min(len(items) - 1, int(op.get("to", k))))
+                    items.insert(to, items.pop(k))
+        if not zones:
+            col.pop("zones")
+    elif name == "merge_groups":                     # 여러 수집 그룹을 한 틀에 묶는다(2026-11-30 사용자 결정, 구성 탭의 병합 = 라인 묶음 box)
+        want = set(_texts(op.get("ids")))
+        ids = [g["id"] for g in col["groups"] if not g.get("manual") and g["id"] in want]   # 구성 순서
+        if len(ids) < 2:
+            raise CollectionError("묶을 수집 그룹을 둘 이상 선택하십시오")
+        lines = col.get("lines") or []
+        same = next((ln for ln in lines if set(ln["groups"]) == set(ids)), None)
+        if same is not None:                         # 이미 한 라인이면 그 라인을 한 틀로
+            same["box"] = True
+        else:                                        # 다른 라인에서 빼고 새 묶음(이름 띠 없음)
+            lines = [{**ln, "groups": [g for g in ln["groups"] if g not in ids]} for ln in lines]
+            lines = [ln for ln in lines if ln["groups"]]
+            names, n = {ln["name"] for ln in lines}, 1
+            while f"묶음 {n}" in names:
+                n += 1
+            col["lines"] = lines + [{"name": f"묶음 {n}", "groups": ids, "box": True, "band": False}]
+    elif name == "unmerge_line":                     # 한 틀 묶음 풀기: 이름 띠가 있는 라인은 라인으로 남기고, 띠 없는 묶음은 없앤다
+        nm = _text(op.get("name"))
+        ln = next((x for x in col.get("lines") or [] if x["name"] == nm), None)
+        if ln is None:
+            raise CollectionError("묶음을 찾지 못했습니다")
+        for z in col.get("zones") or []:            # 그 묶음 틀에 넣은 구역은 첫 그룹 틀로(그림 맨 아래로 떨어지지 않게, 2026-11-30 검토)
+            if z.get("host") == "lframe:" + nm and ln["groups"]:
+                z["host"] = "frame:" + ln["groups"][0]
+        if ln.get("band", True):
+            ln.pop("box", None)
+        else:
+            col["lines"] = [x for x in col["lines"] if x is not ln]
+    elif name == "set_office_side":                  # 연결 기기 선이 붙는 쪽(2026-11-30 사용자 요청). 빈 값이면 자동
+        ref, side = col["office"][idx("index", col["office"])], _text(op.get("side"))
+        if side and side not in OFFICE_SIDES:
+            raise CollectionError("선이 붙는 쪽이 올바르지 않습니다")
+        os_ = col.setdefault("office_side", {})
+        if side:
+            os_[ref] = side
+        else:
+            os_.pop(ref, None)
+        if not os_:
+            col.pop("office_side")
     elif name == "set_office_place":                 # 붙인 연결 기기를 틀 안 / 틀 아래(below)
         ref = col["office"][idx("index", col["office"])]
         x = (col.get("office_at") or {}).get(ref)
@@ -1114,6 +1249,12 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             col["office_at"] = oat
         else:
             del col["office_at"]
+    if "office_side" in col:                         # 뺀 연결 기기의 선 붙는 쪽도 뗀다
+        oside = _office_side(col["office_side"], col["office"])
+        if oside:
+            col["office_side"] = oside
+        else:
+            del col["office_side"]
     return col
 
 

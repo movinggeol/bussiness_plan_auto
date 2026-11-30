@@ -417,9 +417,12 @@ class App:
             save_input(self.dir, new, prj)
         except CollectionError as e:
             return {"ok": False, "errors": [str(e)]}
+        from hw_diagram import keep_frame_places
         for mode in ("group", "process"):             # 두 그림의 위치 조정 모두(그림마다 따로, 2026-11-30)
             offsets = load_offsets(self.dir, mode)
             moved = carry_offsets(prj, old, new, offsets, mode)   # 순번 옮기기, 다른 틀로 간 상자는 버린다(2026-11-30)
+            if data.get("op") in ("merge_groups", "unmerge_line") and mode == "group":   # 열 순서가 바뀌어도 틀은 제자리에
+                moved = keep_frame_places(prj, old, self.collection(), offsets, moved, mode)
             if moved != offsets:
                 save_offsets(self.dir, moved, mode)
         return {"ok": True, "collection": self.collection()}
@@ -430,7 +433,8 @@ class App:
           연결 기기는 놓은 공간에 붙인다.
         - 그룹별 그림: 사람 입력 그룹·연결 기기를 다른 수집 그룹 틀에 놓으면 그 그룹에 붙인다.
         - 붙인 기기(사람 입력 그룹, 입력 장치, 연결 기기)를 제 틀 안에 놓으면 틀 안(틀이 늘어난다), 틀 아래에 놓으면 틀 아래(틀은 그대로)로 바꾸고
-          놓은 자리에 둔다.
+          놓은 자리에 둔다. 틀 아래 테두리에 걸쳐 놓으면(상자 위쪽이 틀 아래보다 DROP_IN 이상 위) 틀 안이다(2026-11-30 사용자 요청: 틀 아래에
+          걸쳐 넣어도 가운데가 틀 밖이면 틀 아래로 되어 틀이 늘지 않았다). 화면의 hwDropMay 와 같은 기준이다.
         바꿀 것이 없으면 {"ok", "changed": False}(화면이 위치만 저장한다). 바꾸면 구성을 저장하고(백업을 남긴다) {"ok", "changed": True, "message"}."""
         import re as _re
         from collection import apply_edit, check_input
@@ -452,6 +456,8 @@ class App:
         hits = [f for f in frames if f["x"] <= cx <= f["x"] + f["w"] and f["y"] <= cy <= f["y"] + f["h"]]
         hit = min(hits, key=lambda f: f["w"] * f["h"]) if hits else None
         own = next((f for f in frames if f["id"] == box.get("frame")), None)
+        # 묶음 틀 안의 그룹 틀(그리지 않는 안쪽 틀)이면 보이는 묶음 틀을 기준으로 안·아래를 판단한다(2026-11-30 검토)
+        vis = next((f for f in frames if own is not None and own.get("inner") and f["id"] == own.get("frame")), own)
         gm = _re.fullmatch(r"group:([^/]+)/(collector|plc|target:\d+|input:(\d+))", bid or "")
         mm = _re.fullmatch(r"manual:(.+)", bid or "")
         om = _re.fullmatch(r"office:(\d+)", bid or "")
@@ -473,8 +479,10 @@ class App:
                 ops.append({"op": "set_host", "id": mm.group(1), "host": host})
             msg = "놓은 그룹에 붙였습니다"
         elif own is not None and (mm or om or (gm and gm.group(3))):   # 제 틀: 안 / 아래
-            inside = hit is not None and hit["id"] == own["id"]
-            below = hit is None and own["x"] <= cx <= own["x"] + own["w"] and cy > own["y"] + own["h"]
+            within, bottom = vis["x"] <= cx <= vis["x"] + vis["w"], vis["y"] + vis["h"]
+            inside = (hit is not None and hit["id"] in (own["id"], vis["id"])) or (hit is None and within and cy > bottom
+                                                                                   and box["y"] + dy < bottom - DROP_IN)
+            below = hit is None and within and cy > bottom and not inside
             was_below = bool(box.get("outside"))
             if (inside and was_below) or (below and not was_below):
                 place = "below" if below else "in"
@@ -512,7 +520,8 @@ class App:
 
     def hw_route(self, data: dict) -> dict:
         """끄는 동안 선의 예상 경로(2026-11-30 사용자 요청: 맞출 때 긴 안내선 대신 이어지는 선을 미리 보인다).
-        boxes: 끄는 중의 위치 조정 전체 {식별자: {dx, dy}}, figure: group | process, ids: 끄는 상자. 저장한 위치로 그린 선과 다르고
+        boxes: 끄는 중의 위치 조정 전체 {식별자: {dx, dy}}, figure: group | process, ids: 끄는 상자, tol: (선택) 선을 곧게 하는 옮김을 찾을
+        거리(그림 좌표). tol 을 주면 "straight": {"x", "y"}(hw_diagram.straight_snap)도 돌려준다. 저장한 위치로 그린 선과 다르고
         끄는 상자(그 틀에 든 상자 포함)에 닿는 선만 돌려준다 {"ok", "lines": [{"pts": [[x, y], ...], "dash"}]}(그림 좌표). 파일은 바꾸지 않는다.
         닿는 선만 주는 까닭(2026-11-30 사용자 지적 "선 미리보기가 이상하다"): 상자 하나를 옮겨도 TCP-IP 묶음선 등 여러 선의 좌표가 함께 바뀌어,
         바뀐 선을 모두 그리면 그림 전체에 파란 선이 깔렸다."""
@@ -528,8 +537,8 @@ class App:
         geo = layout_hw(prj, col, 1.0, {k: {"dx": v["dx"], "dy": v["dy"]} for k, v in boxes.items()}, False, mode)
         ids = {i for i in data.get("ids") or [] if isinstance(i, str)}
         pad = 20                                           # 선 끝은 상자 가장자리에서 조금 떨어져 끝나기도 한다(점·화살촉 자리)
-        rects = [(b["x"] - pad, b["y"] - pad, b["x"] + b["w"] + pad, b["y"] + b["h"] + pad) for b in geo["boxes"]
-                 if b["id"] in ids or b.get("frame") in ids]
+        rects = [(b["x"] - pad, b["y"] - pad, b["x"] + b["w"] + pad, b["y"] + b["h"] + pad) for b in geo["boxes"] + geo.get("handles", [])
+                 if b["id"] in ids or b.get("frame") in ids]       # 선 손잡이(wire:)를 끌면 그 선이 예상 경로로 보인다
         holders = {b.get("frame") for b in geo["boxes"]} & ids     # 다른 상자를 품고 함께 옮기는 틀
         inner = [(b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]) for b in geo["boxes"] if b["id"] in holders]
 
@@ -542,8 +551,13 @@ class App:
                 if any(x0 <= r[2] and x1 >= r[0] and y0 <= r[3] and y1 >= r[1] for r in rects):
                     return True
             return False
-        return {"ok": True, "lines": [{"pts": [[round(x, 1), round(y, 1)] for x, y in ln["pts"]], "dash": bool(ln.get("dash"))}
-                                      for ln in geo["lines"] if key(ln) not in base and (not ids or touches(ln))]}
+        out = {"ok": True, "lines": [{"pts": [[round(x, 1), round(y, 1)] for x, y in ln["pts"]], "dash": bool(ln.get("dash"))}
+                                     for ln in geo["lines"] if key(ln) not in base and (not ids or touches(ln))]}
+        tol = data.get("tol")
+        if isinstance(tol, (int, float)) and 0 < tol <= 2000 and ids:   # 누른 채 멈춘 자리: 선을 곧게 하는 옮김(2026-11-30)
+            from hw_diagram import straight_snap
+            out["straight"] = straight_snap(geo, ids, float(tol))
+        return out
 
     def save_hw_layout(self, data: dict) -> dict:
         """상자 위치 조정을 통째로 저장한다. boxes: {식별자: {dx, dy}}. 지금 구성에 없는 식별자는 버린다."""
@@ -555,7 +569,8 @@ class App:
         fig = data.get("figure") if data.get("figure") in ("group", "process") else None   # 그 그림의 위치 조정(그림마다 따로)
         from hw_diagram import figure_mode
         mode = figure_mode(self.collection(), fig)
-        known = {b["id"] for b in geometry_for_screen(self.project(), self.collection(), False, mode)["boxes"]}
+        geo_boxes = geometry_for_screen(self.project(), self.collection(), False, mode)["boxes"]
+        known = {b["id"] for b in geo_boxes} | {"size:" + b["id"] for b in geo_boxes if b["kind"] in ("frame", "zone")}   # 구역 크기(구성 탭)
         save_offsets(self.dir, {k: v for k, v in boxes.items() if k in known}, mode)
         return self.hw_geometry(bool(data.get("slots")), mode)
 

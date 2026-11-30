@@ -336,8 +336,9 @@ def _compare_offsets(pdir: Path, key: str, srec: dict, fig: dict) -> tuple[list[
         if "#" in bid:                                    # 상자 안 요소: 상자를 옮긴 만큼 뺀다
             parent = disp.get(bid.split("#", 1)[0], (0.0, 0.0))
             own_dx, own_dy = dx - parent[0], dy - parent[1]
-        elif frames.get(bid):                             # 틀 안 상자: 틀을 옮긴 만큼 뺀다
-            fr = disp.get(frames[bid], (0.0, 0.0))
+        elif frames.get(bid):                             # 틀 안 상자: 틀을 옮긴 만큼 뺀다(라인 틀 안 그룹 틀은 PPT 에 없어 라인 틀을 본다)
+            fid = frames[bid]
+            fr = disp.get(fid) or disp.get(frames.get(fid, ""), (0.0, 0.0))
             own_dx, own_dy = dx - fr[0], dy - fr[1]
         if abs(own_dx) < MOVE_TOL and abs(own_dy) < MOVE_TOL:
             continue

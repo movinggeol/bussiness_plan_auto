@@ -226,9 +226,9 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     s = deck.slide(geo["w"], geo["h"], "HW 구성도")
     lw = 4
     for b in geo["boxes"]:
-        if b["kind"] == "frame":
+        if b["kind"] == "frame" and not b.get("inner"):      # 라인 틀 안의 그룹 틀(inner)은 그리지 않는다(그림과 같다)
             s.shape("round2DiagRect", b["x"], b["y"], b["w"], b["h"], fill="#FFFFFF", line=FRAME, line_w=lw,     # 양식의 공간 틀
-                    radius=frame_radius(b["w"], b["h"]), shadow=True, name="그룹 영역", tag=f"box:{b['id']}")
+                    radius=b.get("r", frame_radius(b["w"], b["h"])), shadow=True, name="그룹 영역", tag=f"box:{b['id']}")
         elif b["kind"] == "line":
             s.rect(b["x"], b["y"], b["w"], b["h"], fill=_tint(new_hex), text=b["name"], size=40, bold=True, color=INK, name="라인명",
                    tag=f"box:{b['id']}")
@@ -286,6 +286,20 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
         elif k == "loc":                              # 공정 열의 설치 위치
             s.rect(x0, y0, w, h, fill="#FFFFFF", line="#8C8C8C", line_w=3, dash=True, text=b["name"], size=28, bold=True,
                    color=INK, name="설치 위치")
+            name = b["name"]
+        elif k == "zone":                             # 구역(2026-11-30): 장비 색 점선 테두리
+            s.rect(x0, y0, w, h, line=kc(b["color"]), line_w=lw, dash=True, name="구역")
+            name = "구역"
+        elif k in ("ztext", "zlist"):                 # 구역의 글 상자·데이터 목록
+            s.rect(x0, y0, w, h, fill="#FFFFFF", line="#8C8C8C" if k == "ztext" else INK, line_w=2, dash=True, text=NL.join(b["lines"]),
+                   size=24, color=INK, name="글 상자" if k == "ztext" else "데이터 목록")
+            name = b["lines"][0]
+        elif k == "zdev":                             # 구역의 기기: 사진과 이름
+            if b.get("pic") is not None:
+                s.picture(b["pic"], *at("pic"), name="사진", tag=ptag("pic"))
+                s.text(*at("name"), b["name"], size=28, bold=True, color=INK, name="명칭", tag=ptag("name"))
+            else:
+                s.text(x0, y0, w, h, b["name"], size=28, bold=True, color=INK, name="명칭")
             name = b["name"]
         elif k == "device":
             s.rect(x0, y0, w, h, fill="#FFFFFF", name="상자")
