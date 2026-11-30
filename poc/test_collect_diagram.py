@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from collect_diagram import (assign, build_areas, collect_points, geometry_for_screen, groups_elsewhere, layout_collect,
                              load_offsets, render, save_offsets)
@@ -459,6 +459,35 @@ class TestZones(Base):
         bus0 = [h for h in geo["handles"] if h["id"] == "wire:bus"][0]["y"]
         bus1 = [h for h in moved["handles"] if h["id"] == "wire:bus"][0]["y"]
         self.assertEqual(bus1 - bus0, 40)
+
+    def test_side_lines_of_two_uppers_do_not_cross(self):
+        """AI Server 와 MES 에 각각 왼쪽 원을 이으면 위 상자(AI Server)의 선이 바깥으로 나가 깊이 내려온다.
+        전에는 AI Server 의 세로 선이 MES 의 가로 토막과 TCP-IP 표기를 가로질렀다(2026-11-30 표본 그림에서 확인)."""
+        from hw_diagram import link_pill
+        prj, col = _project(), _collection()
+        col["office_link"] = "TCP-IP"
+        lay = self._lay()
+        for it in lay["items"]:
+            it.pop("area", None)
+        lay["items"][1]["area"] = "@z1"                                     # 투입기(왼쪽) -> AI Server
+        lay["items"][2]["area"] = "@z2"                                     # 수집 장치(왼쪽) -> MES
+        zones = [{"id": "z1", "to": "AI Server"}, {"id": "z2", "to": "MES"}]
+        geo = layout_collect(prj, col, lay, self.dir, {}, zones=zones)
+        up = geo["uppers"]
+        side = {t: next(ln for ln in geo["lines"] if len(ln["pts"]) == 3 and ln["pts"][0] == (up[t]["x"] + up[t]["w"],
+                                                                                          up[t]["y"] + up[t]["h"] / 2))
+                for t in (0, 1)}
+        ai_x, ai_top, ai_level = side[0]["pts"][1][0], side[0]["pts"][1][1], side[0]["pts"][2][1]
+        mes_x0, mes_y, mes_x1, mes_level = side[1]["pts"][0][0], side[1]["pts"][0][1], side[1]["pts"][1][0], side[1]["pts"][2][1]
+        self.assertGreater(ai_x, mes_x1)                                    # MES 가로 토막 바깥에서 내려온다
+        self.assertGreater(ai_level, mes_level)                             # 더 깊이: AI 가로 선이 MES 세로 선을 지나지 않는다
+        probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+        from diagrams import FONT_B, _font
+        for lb in geo["labels"]:
+            if lb["text"] == "TCP-IP" and lb["y"] == mes_y:                  # MES 의 TCP-IP 표기를 AI 선이 지나지 않는다
+                x0, y0, x1, y1 = link_pill(lb, probe.textlength(lb["text"], font=_font(FONT_B, 28)))
+                self.assertFalse(x0 <= ai_x <= x1 and ai_top <= y1, (x0, x1, ai_x))
+        self.assertTrue(mes_x0 < mes_x1 and ai_top < mes_y)
 
     def test_zone_style_color_alpha_line(self):
         """원마다 색·투명도·외곽선(2026-11-27 사용자 요청). 빨간색은 받지 않는다. 그림과 PPT 가 같은 값을 쓴다."""

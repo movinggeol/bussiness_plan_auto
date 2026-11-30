@@ -577,7 +577,8 @@ def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, 
     - 마지막 상위 시스템(집계 서버)으로 잇는 원: 그 아래 집계 선(upper_link 표기, 상위 시스템 쪽 화살촉, 원의 신규·기존 색)
     - 그 밖의 상위 시스템으로 잇는 원: 그 상자 오른쪽에서 나와 내려오는 선(office_link 표기, 사무실 선 색). 대상마다 높이를 달리한다.
       내려오는 자리는 원 중 가장 오른쪽 것의 닿는 자리다(2026-11-30 사용자 요청: 원 하나면 꺾임 없이 곧게 내려온다).
-      원이 상자보다 왼쪽에만 있으면 상자 오른쪽으로 조금 나가서 내려온다
+      원이 상자보다 왼쪽에만 있으면 상자 오른쪽으로 조금 나가서 내려온다. 위 상자의 선일수록 바깥으로 나가 깊이 내려온다
+      (아래 상자의 선과 통신 표기를 가로지르지 않는다)
     - 상위 시스템 목록에 없는 이름이면 마지막 상위 시스템으로 본다. 연결 대상이 "" 이면 잇지 않는다.
     - 꺾이는 자리 옮기기(2026-11-30 사용자 요청: 설치 위치도 지시선처럼): 위치 조정 offsets 의 "wire:bus"(집계 선 높이, dy),
       "wire:u<순번>:x"(내려오는 세로 선의 가로 자리, dx), "wire:u<순번>:y"(원으로 갈라지는 가로 선의 높이, dy). 손잡이 목록을 돌려준다"""
@@ -612,14 +613,32 @@ def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, 
             x0, x1 = (x0 + x1) / 2 - 30, (x0 + x1) / 2 + 30
         handles.append({"id": "wire:bus", "kind": "wire", "axis": "y", "x": x0, "y": bus_y - 10, "w": x1 - x0, "h": 20,
                         "label": "집계 선: 위아래로 끌어 높이를 바꿉니다"})
-    for k, t in enumerate(sorted(i for i in by_t if i != last)):
+    side = sorted(i for i in by_t if i != last)     # 위 상자부터
+    # 겹치지 않게(2026-11-30): 위 상자의 선일수록 바깥(오른쪽)으로 나가 깊이 내려온다. 아래 상자의 가로 토막과 통신 표기를
+    # 위 상자의 세로 선이 가로지르지 않는다. 위 상자가 원으로 곧게 내려오면 아래 상자의 선은 그 앞에서 내려온다
+    plan: dict[int, dict] = {}
+    for j, t in enumerate(reversed(side)):
         src = uppers[t]
         sx, sy = src["x"] + src["w"], src["y"] + src["h"] / 2
-        level = net_y + 40 * k + off(f"wire:u{t}:y", "dy")
+        level = net_y + 40 * j + off(f"wire:u{t}:y", "dy")
         tg = [{"kind": "area", "cx": a["cx"], "cy": a["cy"], "rx": a["rx"], "ry": a["ry"]} for a in by_t[t]]
         pts = [attach(x, level) for x in tg]
         right = max(p[0] for p in pts)
-        xr = (right if right >= sx + 40 else sx + 120 + 40 * k) + off(f"wire:u{t}:x", "dx")
+        plan[t] = {"sx": sx, "sy": sy, "level": level, "pts": pts, "straight": right if right >= sx + 40 else None}
+    outer = -float("inf")
+    for i, t in enumerate(reversed(side)):
+        q = plan[t]
+        xr = q["straight"]
+        if xr is None:
+            xr = max(q["sx"] + 120, outer + 40)
+            cap = min((plan[u]["straight"] for u in side[:len(side) - 1 - i] if plan[u]["straight"] is not None), default=None)
+            if cap is not None and q["sx"] + 60 <= cap - 40 < xr:
+                xr = cap - 40
+        q["xr"] = xr + off(f"wire:u{t}:x", "dx")
+        outer = max(outer, q["xr"])
+    for k, t in enumerate(side):
+        q = plan[t]
+        sx, sy, level, pts, xr = q["sx"], q["sy"], q["level"], q["pts"], q["xr"]
         lines.append({"pts": [(sx, sy), (xr, sy), (xr, level)], "color": NET, "dash": True})
         lo, hi = min([p[0] for p in pts] + [xr]), max([p[0] for p in pts] + [xr])
         if hi - lo > 0.5:
