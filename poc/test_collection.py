@@ -121,9 +121,32 @@ class TestCheckCollection(unittest.TestCase):
     def test_collector_count_must_match_master(self):
         prj, col = _project(), _collection()
         col["groups"] = [g for g in col["groups"] if g["id"] != "g3"]
-        self.assertIn("데이터 수집장치 신규 1대가 어느 수집 그룹에도 들어 있지 않습니다", check_collection(prj, col))
+        self.assertIn("데이터 수집장치(신규) 1대가 어느 수집 그룹에도 들어 있지 않습니다", check_collection(prj, col))
         col["groups"].append(dict(col["groups"][0], id="g9"))
-        self.assertIn("데이터 수집장치 기존: 수집 그룹 2개 / 마스터 1대(그룹이 장치보다 많습니다)", check_collection(prj, col))
+        self.assertIn("데이터 수집장치(기존): 설비 표에는 1대뿐인데 수집 그룹 2개를 기존으로 정했습니다. "
+                      "데이터 수집장치(신규) 1대가 남으니 그룹 1개의 집계 장치 구분을 신규로 바꾸십시오", check_collection(prj, col))
+
+    def test_collector_kind_overuse_names_the_kind(self):
+        """신규 2대·기존 1대인데 세 그룹을 모두 신규로 정한 경우(2026-11-30 사용자 지적): '수집 그룹 3개 / 마스터 2대'로만 알려
+        장치를 3대 쓴 것이 잘못인 것처럼 읽혔다. 신규로 정한 그룹이 신규 수량보다 많다는 것과 고칠 방법을 한 문구로 알린다."""
+        prj, col = _project(), _collection()
+        col["groups"][0]["kind"] = "new"                  # g1 을 기존에서 신규로: 신규 그룹 3개, 기존 그룹 0개
+        msgs = check_collection(prj, col)
+        self.assertIn("데이터 수집장치(신규): 설비 표에는 2대뿐인데 수집 그룹 3개를 신규로 정했습니다. "
+                      "데이터 수집장치(기존) 1대가 남으니 그룹 1개의 집계 장치 구분을 기존으로 바꾸십시오", msgs)
+        self.assertFalse([m for m in msgs if "어느 수집 그룹에도" in m], msgs)   # 남는 기존 장치는 위 문구로 함께 알렸다
+        # 남는 장치가 없으면 설비 표의 수량을 늘리거나 그룹을 빼라고 한다
+        prj = Project("테스트", "사업", ["침지", "포장"], [
+            Equipment("col", "데이터 수집장치", spec=G02X_SPEC, qty_new={"침지": 2}), *_project().equipment[1:]])
+        self.assertIn("데이터 수집장치(신규): 설비 표에는 2대뿐인데 수집 그룹 3개를 신규로 정했습니다. "
+                      "설비 표의 신규 수량을 3대로 늘리거나 그룹 1개를 빼십시오", check_collection(prj, col))
+        # 남는 장치가 넘친 수보다 적으면 남는 만큼만 구분을 바꾸고 나머지는 수량·그룹으로
+        prj = Project("테스트", "사업", ["침지", "포장"], [
+            Equipment("col", "데이터 수집장치", spec=G02X_SPEC, qty_new={"침지": 1}, qty_existing={"침지": 1}),
+            *_project().equipment[1:]])
+        self.assertIn("데이터 수집장치(신규): 설비 표에는 1대뿐인데 수집 그룹 3개를 신규로 정했습니다. "
+                      "데이터 수집장치(기존) 1대가 남으니 그룹 1개의 집계 장치 구분을 기존으로 바꾸십시오"
+                      "(나머지 1개는 설비 표의 신규 수량을 늘리거나 그룹을 빼십시오)", check_collection(prj, col))
 
     def test_new_equipment_missing_from_collection_is_reported(self):
         prj, col = _project(), _collection()

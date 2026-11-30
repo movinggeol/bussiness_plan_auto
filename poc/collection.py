@@ -600,6 +600,45 @@ def gateway_findings(prj: Project, col: dict) -> list[str]:
     return out
 
 
+_KIND_LABEL = {"new": "신규", "existing": "기존"}
+_KIND_AS = {"new": "신규로", "existing": "기존으로"}
+
+
+def collector_count_findings(prj: Project, groups: list[dict]) -> list[str]:
+    """집계 장치 대수: 그룹 하나가 장치 1대다. (장치, 신규·기존)별 그룹 수가 설비 표의 신규·기존 수량과 맞아야 한다.
+    넘친 쪽은 구분(신규·기존)을 앞세워 알리고, 다른 구분에 남는 장치가 있으면 구분을 바꾸라고 함께 알린다(그 남는 장치는 따로 알리지 않는다).
+    2026-11-30 사용자 지적: 신규 2대·기존 1대인데 세 그룹을 모두 신규로 정하자 '수집 그룹 3개 / 마스터 2대'로만 알려,
+    장치 3대를 쓴 것이 잘못인 것처럼 읽혔다. 실제 잘못은 신규로 정한 그룹이 신규 수량보다 많은 것이다."""
+    out = []
+    for cid in dict.fromkeys(g["collector"] for g in groups):
+        e = resolve(prj, cid)
+        if e is None:
+            continue
+        have = {"new": e.new_total, "existing": e.existing_total}
+        used = {k: sum(1 for g in groups if g["collector"] == cid and g["kind"] == k) for k in have}
+        told = set()
+        for kind, other in (("new", "existing"), ("existing", "new")):
+            over, spare = used[kind] - have[kind], have[other] - used[other]
+            if over <= 0:
+                continue
+            label = _KIND_LABEL[kind]
+            msg = (f"{e.name}({label}): 설비 표에는 " + (f"{have[kind]}대뿐인데" if have[kind] else "없는데")
+                   + f" 수집 그룹 {used[kind]}개를 {_KIND_AS[kind]} 정했습니다.")
+            if spare > 0:
+                msg += (f" {e.name}({_KIND_LABEL[other]}) {spare}대가 남으니 그룹 {min(over, spare)}개의 집계 장치 구분을"
+                        f" {_KIND_AS[other]} 바꾸십시오")
+                if over > spare:
+                    msg += f"(나머지 {over - spare}개는 설비 표의 {label} 수량을 늘리거나 그룹을 빼십시오)"
+                told.add(other)
+            else:
+                msg += f" 설비 표의 {label} 수량을 {used[kind]}대로 늘리거나 그룹 {over}개를 빼십시오"
+            out.append(msg)
+        for kind in have:
+            if have[kind] > used[kind] and kind not in told:
+                out.append(f"{e.name}({_KIND_LABEL[kind]}) {have[kind] - used[kind]}대가 어느 수집 그룹에도 들어 있지 않습니다")
+    return out
+
+
 def check_collection(prj: Project, col: dict) -> list[str]:
     """수집 구성과 마스터의 어긋남. 그룹이 없으면 지운 설비가 남은 것만 알린다."""
     groups = col["groups"]
@@ -611,17 +650,7 @@ def check_collection(prj: Project, col: dict) -> list[str]:
             out.append(f"수집 그룹 {g['id']}: 집계 장치({g['collector']})가 설비 기준정보에 없습니다")
         if g["process"] and g["process"] not in prj.processes:
             out.append(f"수집 그룹 {g['id']}: 공정 '{g['process']}'이(가) 공정 목록에 없습니다")
-    # 집계 장치 대수: 그룹 하나가 장치 1대다. 마스터의 신규·기존 수량과 맞아야 한다.
-    for cid in dict.fromkeys(g["collector"] for g in groups):
-        e = resolve(prj, cid)
-        if e is None:
-            continue
-        for kind, label, have in (("new", "신규", e.new_total), ("existing", "기존", e.existing_total)):
-            n = sum(1 for g in groups if g["collector"] == cid and g["kind"] == kind)
-            if n > have:
-                out.append(f"{e.name} {label}: 수집 그룹 {n}개 / 마스터 {have}대(그룹이 장치보다 많습니다)")
-            elif have > n and any(g["collector"] == cid for g in groups):
-                out.append(f"{e.name} {label} {have - n}대가 어느 수집 그룹에도 들어 있지 않습니다")
+    out += collector_count_findings(prj, groups)
     # 2.2 의 신규 도입 장비는 2.1 HW 구성도에 나와야 한다(작성법: 2.2 와 2.1 일치)
     used = mentioned_ids(prj, col)
     for e in prj.hw_items:
