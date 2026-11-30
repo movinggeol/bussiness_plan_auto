@@ -104,18 +104,27 @@ def companies(root: Path) -> list[dict]:
 
 # ---------- 고객사 그룹(2026-11-27 사용자 요청: 고객사끼리 자율적으로 묶는다) ----------
 def company_groups(root: Path) -> list[dict]:
-    """그룹 목록 [{"name", "companies": [업체 폴더 이름]}]. 없는 업체는 빼고, 업체가 없는 그룹도 뺀다(파일은 바꾸지 않는다)."""
+    """그룹 목록 [{"name", "companies": [업체 폴더 이름]}]. 없는 업체는 뺀다(파일은 바꾸지 않는다). 고객사가 없는 그룹도 남는다
+    (2026-11-30 사용자 요청: 그룹을 먼저 만들 수 있게. 지우는 것은 '그룹 풀기')."""
     ids = {c["id"] for c in companies(root)}
     out = []
     for g in _read(Path(root) / GROUPS_FILE, {}).get("groups", []):
-        members = [c for c in g.get("companies", []) if c in ids]
-        if g.get("name") and members:
-            out.append({"name": g["name"], "companies": members})
+        if g.get("name"):
+            out.append({"name": g["name"], "companies": [c for c in g.get("companies", []) if c in ids]})
     return out
 
 
 def _save_groups(root: Path, groups: list[dict]) -> None:
-    _write(Path(root) / GROUPS_FILE, {"groups": [g for g in groups if g["companies"]]})
+    _write(Path(root) / GROUPS_FILE, {"groups": groups})
+
+
+def create_group(root: Path, name: str, cids: list[str] | None = None) -> None:
+    """그룹을 새로 만든다(고객사 머리글의 등록 → 그룹 만들기, 2026-11-30 사용자 요청). 고른 고객사를 넣는다(다른 그룹에 있던 것은 옮긴다).
+    고객사 없이도 만든다. 같은 이름(띄어쓰기 무시)의 그룹이 있으면 거부한다."""
+    name = _name(name, "그룹 이름")
+    if _group_of(company_groups(root), name) is not None:
+        raise WorkspaceError(f"같은 이름의 그룹이 있습니다: {name}")
+    set_group_members(root, name, list(cids or []))
 
 
 def _group_of(groups: list[dict], name: str) -> dict | None:
@@ -142,7 +151,7 @@ def set_company_group(root: Path, cid: str, group: str) -> None:
 
 def set_group_members(root: Path, name: str, cids: list[str]) -> None:
     """그룹에 든 고객사를 한 번에 정한다(2026-11-27 사용자 요청: 체크 상자로 넣고 빼기). 다른 그룹에 있던 고객사는 이 그룹으로 옮긴다.
-    남는 고객사는 원래 순서, 새로 든 고객사는 준 순서로 뒤에 붙는다. 없는 그룹 이름이면 끝에 새로 만든다. 비우면 그룹이 없어진다."""
+    남는 고객사는 원래 순서, 새로 든 고객사는 준 순서로 뒤에 붙는다. 없는 그룹 이름이면 끝에 새로 만든다. 비워도 그룹은 남는다."""
     ids = {c["id"] for c in companies(root)}
     want = list(dict.fromkeys(str(c) for c in cids or []))
     bad = [c for c in want if c not in ids]

@@ -504,6 +504,36 @@ class TestServer(unittest.TestCase):
         self.assertEqual(r["placements"], [])
         self.assertTrue(any("'세척실'" in n for n in r["notes"]))
 
+    def test_spot_clicked_on_drawing_places_without_claude(self):
+        """도면을 눌러 고른 자리(2026-11-27 시연 회의): Claude 로 읽지 않아도 그 자리의 방 안에 놓는다. 다시 읽어도, 이름을 바꿔도 따라간다."""
+        import time
+        from layout_server import App
+        from room_find import cached_rooms
+        app = App(self.dir)
+        self.assertFalse(app.rooms_spot({"location": "없는 곳", "x": 10, "y": 10})["ok"])
+        self.assertFalse(app.rooms_spot({"location": "세척실", "x": 900, "y": 10})["ok"])       # 도면 밖
+        self.assertTrue(app.rooms_spot({"location": "세척실", "x": 150, "y": 200})["ok"])
+        st = app.rooms_status()
+        self.assertEqual((st["found"]["rooms"][0]["text"], st["found"]["read"], st["mapping"]), ("세척실", False, {"세척실": 0}))
+        r = app.rooms_place(None)
+        self.assertEqual(len(r["placements"]), 2)
+        self.assertTrue(all(inside((p["x"], p["y"]), ROOM_A) for p in r["placements"]))
+        app.rooms_runner = lambda path, names, progress=None: rooms()       # 다시 읽어도 고른 자리는 남고, 고른 자리가 먼저 맞춰진다
+        app.rooms_find()
+        for _ in range(100):
+            if app.rooms_status()["state"] != "running":
+                break
+            time.sleep(0.05)
+        st = app.rooms_status()
+        self.assertEqual((len(st["found"]["rooms"]), st["mapping"]), (3, {"세척실": 0, "포장실": 2}))
+        self.assertTrue(app.set_locations(["세척장", "포장실"], {"세척실": "세척장"})["ok"])   # 이름을 바꾸면 자리도 따라간다
+        self.assertEqual(cached_rooms(self.dir, self.dir / "drawing.png")["spots"], {"세척장": [150, 200]})
+        self.assertTrue(app.set_locations(["포장실"], {})["ok"])                                # 빼면 자리도 지운다
+        self.assertEqual(cached_rooms(self.dir, self.dir / "drawing.png")["spots"], {})
+        self.assertTrue(app.rooms_spot({"location": "포장실", "x": 400, "y": 200})["ok"])
+        self.assertTrue(app.rooms_spot({"location": "포장실"})["ok"])                         # x 가 없으면 지운다
+        self.assertEqual(cached_rooms(self.dir, self.dir / "drawing.png")["spots"], {})
+
 
 if __name__ == "__main__":
     unittest.main()

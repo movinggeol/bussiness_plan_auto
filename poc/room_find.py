@@ -27,7 +27,8 @@ from PIL import Image, ImageDraw
 from equipment import Project, atomic_write
 from hwpx_doc import norm
 
-ROOMS_FILE = "rooms.json"         # 고객사 폴더: {"<도면 그림 SHA1>": {"size", "rooms", "names", "at"}}
+ROOMS_FILE = "rooms.json"         # 고객사 폴더: {"<도면 그림 SHA1>": {"size", "rooms", "names", "at", "spots"}}
+SPOT_HALF = 12                    # 도면에서 고른 자리를 장소 이름 사각형처럼 쓸 때의 반 변(원래 좌표)
 KEEP = 20                         # rooms.json 에 남기는 도면 수
 SEND_MAX = 1568                   # Claude 에 보내는 그림의 긴 변(화소). 이보다 크면 줄인다
 WORK_MAX = 1000                   # 방 영역을 찾을 때 줄이는 크기(채우기 시간)
@@ -151,11 +152,68 @@ def find_rooms(pdir: str | Path, drawing: str | Path, names: list[str], runner=N
     rooms = (runner or call_rooms)(drawing, names, progress=progress)
     entry = {"size": list(size), "rooms": rooms, "names": list(names), "at": f"{datetime.now():%Y-%m-%d %H:%M:%S}"}
     cache = load_cache(pdir)
-    cache.pop(drawing_key(drawing), None)
+    old = cache.pop(drawing_key(drawing), None)
+    if old and old.get("spots"):                  # 도면에서 고른 자리는 다시 읽어도 남긴다
+        entry["spots"] = old["spots"]
     cache[drawing_key(drawing)] = entry
+    _save_cache(pdir, cache)
+    return entry
+
+
+def _save_cache(pdir: str | Path, cache: dict) -> None:
     keep = dict(list(cache.items())[-KEEP:])
     atomic_write(Path(pdir) / ROOMS_FILE, json.dumps(keep, ensure_ascii=False, indent=1))
+
+
+# ---------- 1-1. 도면에서 고른 자리(2026-11-27 시연 회의: 글자를 읽지 않고 도면을 눌러 위치를 정한다) ----------
+def set_spot(pdir: str | Path, drawing: str | Path, loc: str, xy) -> dict:
+    """설치 위치 loc 의 자리를 도면 그림 좌표 xy=(x, y)로 정한다(None 이면 지운다). 도면 그림 내용별 항목(rooms.json)의 spots 에 둔다.
+    Claude 로 읽지 않은 도면이면 빈 항목을 만든다. 그 항목을 돌려준다."""
+    cache, key = load_cache(pdir), drawing_key(drawing)
+    entry = cache.pop(key, None)
+    if entry is None:
+        with Image.open(drawing) as im:
+            size = im.size
+        entry = {"size": list(size), "rooms": [], "names": [], "at": ""}
+    spots = entry.setdefault("spots", {})
+    if xy is None:
+        spots.pop(loc, None)
+    else:
+        x, y = float(xy[0]), float(xy[1])
+        W, H = entry["size"]
+        if not (0 <= x <= W and 0 <= y <= H):
+            raise RoomError("도면 그림 안을 누르십시오.")
+        spots[loc] = [round(x), round(y)]
+    cache[key] = entry                             # 고친 항목을 끝에 두어 오래된 것부터 지울 때 남긴다
+    _save_cache(pdir, cache)
     return entry
+
+
+def rename_spots(pdir: str | Path, renamed: dict | None, names: list[str]) -> None:
+    """설치 위치 이름을 바꾸거나 뺐을 때 고른 자리의 이름도 따라 고친다(모든 도면)."""
+    cache, changed = load_cache(pdir), False
+    for entry in cache.values():
+        spots = entry.get("spots") if isinstance(entry, dict) else None
+        if not spots:
+            continue
+        new = {}
+        for k, v in spots.items():
+            k2 = (renamed or {}).get(k, k)
+            if k2 in names:
+                new[k2] = v
+        if new != spots:
+            entry["spots"], changed = new, True
+    if changed:
+        _save_cache(pdir, cache)
+
+
+def with_spots(entry: dict | None) -> list[dict]:
+    """장소 목록: 도면에서 고른 자리(앞, 그 설치 위치에 맞춘다)와 Claude 가 찾은 장소. 고른 자리는 작은 사각형을 장소 이름처럼 쓴다
+    (방 영역은 그 자리에서 채우기로 찾는다)."""
+    entry = entry or {}
+    h = SPOT_HALF
+    out = [{"text": loc, "box": [x - h, y - h, x + h, y + h], "match": loc, "spot": True} for loc, (x, y) in (entry.get("spots") or {}).items()]
+    return out + list(entry.get("rooms") or [])
 
 
 # ---------- 2. 이름 맞추기 ----------

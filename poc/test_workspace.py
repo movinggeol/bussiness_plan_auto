@@ -145,7 +145,9 @@ class TestCompanyGroups(_Root):
         set_company_group(self.root, "다업체", "시험")
         self.assertEqual(company_groups(self.root), [{"name": "2027 업종특화", "companies": ["가업체", "나업체"]},
                                                      {"name": "시험", "companies": ["다업체"]}])
-        set_company_group(self.root, "다업체", "2027 업종특화")                   # 옮기면 빈 그룹은 없어진다
+        set_company_group(self.root, "다업체", "2027 업종특화")                   # 옮겨도 빈 그룹은 남는다(2026-11-30, 지우는 것은 그룹 풀기)
+        self.assertEqual(company_groups(self.root)[1], {"name": "시험", "companies": []})
+        ungroup_companies(self.root, "시험")
         self.assertEqual([g["name"] for g in company_groups(self.root)], ["2027 업종특화"])
         set_company_group(self.root, "나업체", "")                                # 빈 값이면 그룹에서 뺀다
         self.assertEqual(company_groups(self.root)[0]["companies"], ["가업체", "다업체"])
@@ -162,23 +164,45 @@ class TestCompanyGroups(_Root):
 
     def test_members_checked_in_one_go(self):
         """그룹의 고객사를 체크 상자로 한 번에 정한다(2026-11-27 사용자 요청). 다른 그룹에 있던 고객사는 옮겨 온다."""
-        from workspace import company_groups, set_company_group, set_group_members
+        from workspace import company_groups, set_company_group, set_group_members, ungroup_companies
         for n in ("가업체", "나업체", "다업체", "라업체"):
             create_company(self.root, {"name": n, "business": "사업"})
         set_company_group(self.root, "가업체", "A")
         set_company_group(self.root, "나업체", "A")
         set_company_group(self.root, "다업체", "B")
         set_group_members(self.root, "A", ["나업체", "다업체", "라업체", "다업체"])   # 가 빼기, 다(B 에서 옮김)·라 넣기
-        self.assertEqual(company_groups(self.root), [{"name": "A", "companies": ["나업체", "다업체", "라업체"]}])   # 빈 B 는 없어진다
+        self.assertEqual(company_groups(self.root), [{"name": "A", "companies": ["나업체", "다업체", "라업체"]},
+                                                     {"name": "B", "companies": []}])       # 빈 B 도 남는다
         set_group_members(self.root, "새 그룹", ["가업체"])                           # 없는 이름이면 만든다
-        self.assertEqual([g["name"] for g in company_groups(self.root)], ["A", "새 그룹"])
-        set_group_members(self.root, "A", [])                                          # 비우면 그룹이 없어진다
-        self.assertEqual([g["name"] for g in company_groups(self.root)], ["새 그룹"])
+        self.assertEqual([g["name"] for g in company_groups(self.root)], ["A", "B", "새 그룹"])
+        set_group_members(self.root, "A", [])                                          # 비워도 그룹은 남는다
+        self.assertEqual(company_groups(self.root)[0], {"name": "A", "companies": []})
+        ungroup_companies(self.root, "A")
+        ungroup_companies(self.root, "B")
         with self.assertRaises(WorkspaceError):
             set_group_members(self.root, "A", ["없는업체"])
         st = make_studio(self.root)
         self.assertTrue(st.company_group({"action": "members", "group": "새 그룹", "companies": ["가업체", "나업체"]})["ok"])
         self.assertEqual(st.workspace()["groups"], [{"name": "새 그룹", "companies": ["가업체", "나업체"]}])
+
+    def test_create_group_first(self):
+        """그룹을 먼저 만든다(2026-11-30 사용자 요청: 고객사 머리글의 등록에서 고객사·그룹 중 고른다). 고객사 없이도, 고른 고객사와 함께도."""
+        from workspace import company_groups, create_group, set_company_group
+        for n in ("가업체", "나업체"):
+            create_company(self.root, {"name": n, "business": "사업"})
+        set_company_group(self.root, "가업체", "기존")
+        create_group(self.root, "빈 그룹")
+        create_group(self.root, "새 그룹", ["가업체", "나업체"])                         # 가업체는 '기존'에서 옮긴다
+        self.assertEqual(company_groups(self.root), [{"name": "기존", "companies": []}, {"name": "빈 그룹", "companies": []},
+                                                     {"name": "새 그룹", "companies": ["가업체", "나업체"]}])
+        for bad in (lambda: create_group(self.root, "빈그룹"), lambda: create_group(self.root, " "),
+                    lambda: create_group(self.root, "다른 그룹", ["없는업체"])):
+            with self.assertRaises(WorkspaceError):
+                bad()
+        st = make_studio(self.root)
+        self.assertTrue(st.company_group({"action": "create", "group": "화면에서", "companies": []})["ok"])
+        self.assertFalse(st.company_group({"action": "create", "group": "화면에서"})["ok"])
+        self.assertEqual(st.workspace()["groups"][-1], {"name": "화면에서", "companies": []})
 
     def test_deleted_company_drops_out_and_screen_route(self):
         from workspace import company_groups, set_company_group

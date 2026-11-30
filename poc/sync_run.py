@@ -72,7 +72,7 @@ def _apply_collection(doc, prj: Project, pdir: Path, color: str | None, notes: l
 def _labels(keys: list[str], lays) -> list[str]:
     """반영 항목 키(t16, layout:d1 …)를 화면과 같은 이름으로 바꾼다(변경 내역 파일에 쓴다)."""
     names = {f"layout:{m['id']}": m["name"] for m, _ in lays}
-    return [LABELS.get(k) or (f"2.3 설치 위치도: {names[k]}" if k in names else k) for k in keys]
+    return [LABELS.get(k) or (f"설치 위치도 그림: {names[k]}" if k in names else k) for k in keys]   # 반영 창과 같은 이름(장 번호 없음, 2026-11-30)
 
 
 def _before_pdf(doc_path: Path, out: Path, pdf_convert, say) -> Path:

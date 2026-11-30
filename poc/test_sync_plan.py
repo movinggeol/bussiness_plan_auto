@@ -79,7 +79,7 @@ class TestSyncPlan(unittest.TestCase):
         plan0 = self.plan()
         r = self.sync(["layout:d1"])                                                  # 범례는 고르지 않았다
         self.assertEqual(r["applied"], ["layout:d1"])
-        self.assertIn("반영한 항목: 2.3 설치 위치도: ", r["lines"][1])                     # 변경 내역에는 키 대신 화면의 항목 이름
+        self.assertIn("반영한 항목: 설치 위치도 그림: ", r["lines"][1])                     # 변경 내역에는 키 대신 화면의 항목 이름
         out = HwpxDoc(str(r["files"]["hwpx"]))
         legend_href = plan0["legend"]["picture"]["href"]
         self.assertEqual(out.data[legend_href], src.data[legend_href])                # 고르지 않은 범례 그림은 그대로

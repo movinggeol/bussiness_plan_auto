@@ -25,12 +25,13 @@ from equipment import Project, atomic_write
 from form_config import absent, find_table, heading, open_doc
 
 STATE_FILE = "sync_state.json"
+# 반영 창의 항목 이름. 장 번호는 붙이지 않는다(2026-11-30 사용자 요청: 사업계획서 양식마다 구성·순서가 다르다). 그림 항목은 "… 그림"으로 맞춘다
 LABELS = {
-    "draft": "양식 초안(2.2 공정 열, 1.6 기존 설비 행)",
-    "tables": "2.2·4.1·4.3·4.4 표와 본문 문장",
-    "t16": "1.6 SW·HW 보유현황 표",
+    "draft": "양식 초안(장비 세부내역 공정 열, 보유현황 기존 설비 행)",
+    "tables": "장비 세부내역·사업비 표와 본문 문장",
+    "t16": "SW·HW 보유현황 표",
     "legend": "범례 그림",
-    "hw": "2.1 HW 구성도",
+    "hw": "HW 구성도 그림",
     "collect": "데이터 집계 포인트 그림",
     "standard": "표준연계 그림",
     "text": "검토한 문장(설비 값)",
@@ -171,7 +172,7 @@ def plan(pdir: Path, doc_path: str | Path, key: str, check: bool = True) -> dict
     keys = item_keys(lays, col, doc, pdir)
     items = []
     for k in [*keys, *([] if "hw" in keys else ["hw"])]:
-        label = LABELS.get(k) or f"2.3 설치 위치도: {names[k]}"
+        label = LABELS.get(k) or f"설치 위치도 그림: {names[k]}"
         it = {"key": k, "label": label, "available": True, "reason": "", "picture": None}
         if ("layout" if k == "legend" or k.startswith("layout:") else k) in gone:      # 양식 설정의 absent(2027 자율형공장의 1.6·HW 구성도)
             it.update(available=False, reason="이 양식에는 없는 항목입니다")

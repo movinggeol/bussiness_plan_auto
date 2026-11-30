@@ -37,7 +37,7 @@ from layout import (ELEMENT_SCALE, card_size, check_layout, draw_element, elemen
                     drop_anchors, drop_collect_view, validate_layout)
 from legend import LEGEND_DEFAULTS, detect_legend_style, find_legend_picture, in_legend, legend_items, legend_style, render_legend
 from workspace import (WorkspaceError, add_drawing, add_plan, companies, company_groups, convert_plan, create_company, delete_company,
-                       rename_company_group, set_company_group, set_group_members, ungroup_companies,
+                       create_group, rename_company_group, set_company_group, set_group_members, ungroup_companies,
                        delete_drawing, delete_plan, find_drawing, find_plan, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
                        rename_drawing, save_drawing_image, update_company, update_plan)
 from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, catalog_file, collect_images, delete_equipment,
@@ -548,12 +548,32 @@ class App:
 
     def rooms_status(self) -> dict:
         """진행 상태와, 지금 도면에서 찾아 둔 장소·설치 위치 맞춤. {"state", "step", "error", "found", "names", "mapping"}"""
-        from room_find import cached_rooms, match_rooms
+        from room_find import cached_rooms, match_rooms, with_spots
         drawing = self.drawing_file()
         found = cached_rooms(self.dir, drawing) if drawing is not None and drawing.exists() else None
+        if found:                                   # 도면에서 고른 자리(spots)를 장소 목록 앞에 둔다(2026-11-27 시연 회의)
+            found = {**found, "rooms": with_spots(found), "read": bool(found.get("at"))}
+            if not found["rooms"]:
+                found = None
         names = self.project().columns
         return {"ok": True, **self._job_view(self._rooms), "has_drawing": drawing is not None and drawing.exists(), "found": found,
                 "names": names, "mapping": match_rooms(names, found["rooms"]) if found else {}}
+
+    def rooms_spot(self, data: dict) -> dict:
+        """도면에서 고른 설치 위치의 자리 {"location", "x", "y"}(도면 그림 좌표). x 가 없으면 지운다(room_find.set_spot)."""
+        from room_find import RoomError, set_spot
+        drawing = self.drawing_file()
+        if drawing is None or not drawing.exists():
+            return {"ok": False, "errors": ["도면 그림이 없습니다. 도면 그림을 올려 주십시오."]}
+        loc = str(data.get("location") or "")
+        if loc not in self.project().columns:
+            return {"ok": False, "errors": [f"없는 설치 위치입니다: {loc}"]}
+        try:
+            xy = None if data.get("x") is None else (float(data["x"]), float(data["y"]))
+            entry = set_spot(self.dir, drawing, loc, xy)
+        except (RoomError, TypeError, ValueError, KeyError) as e:
+            return {"ok": False, "errors": [str(e) if isinstance(e, RoomError) else "자리 좌표가 잘못되었습니다."]}
+        return {"ok": True, "spots": entry.get("spots", {})}
 
     def rooms_find(self) -> dict:
         """지금 도면 그림을 Claude 로 읽는다(사용자가 "도면 읽기"를 눌렀을 때만, 따로 실행하고 화면은 상태를 묻는다)."""
@@ -584,13 +604,13 @@ class App:
         """찾아 둔 장소에 설치 위치별 수량을 다시 놓을 자리(room_find.replace_placements: 이미 놓인 표시는 옮기고 모자라면 새로 놓는다,
         2026-11-26 사용자 요청). 배치는 화면이 고친다(실행 취소 한 번).
         mapping: {설치 위치: 장소 번호 또는 null}. 없으면 자동으로 맞춘 것을 쓴다."""
-        from room_find import cached_rooms, match_rooms, plan_placements, room_fit
+        from room_find import cached_rooms, match_rooms, plan_placements, room_fit, with_spots
         prj, lay, meta = self.project(), self.load(), self.meta()
         drawing = self.drawing_file(lay)
         found = cached_rooms(self.dir, drawing) if drawing is not None and drawing.exists() else None
-        if not found:
-            return {"ok": False, "errors": ["먼저 '도면 읽기'로 도면의 장소를 찾으십시오."]}
-        rooms = found["rooms"]
+        rooms = with_spots(found)
+        if not rooms:
+            return {"ok": False, "errors": ["도면에서 설치 위치의 자리를 누르거나 '도면 읽기'로 장소를 찾으십시오."]}
         if isinstance(mapping, dict):
             maps = {str(k): (int(v) if isinstance(v, int) or (isinstance(v, str) and v.isdigit()) else None) for k, v in mapping.items()}
         else:
@@ -617,6 +637,8 @@ class App:
             prj = set_locations(self.dir, names, renamed if isinstance(renamed, dict) else None, moved)
         except MasterError as e:
             return {"ok": False, "errors": [str(e)]}
+        from room_find import rename_spots
+        rename_spots(self.dir, renamed if isinstance(renamed, dict) else None, prj.locations or [])   # 도면에서 고른 자리의 이름도 따라간다
         # unassigned: 뺀 위치에 있던 수량을 '미정'으로 돌린 대수 {위치: 대수}(2026-11-26). 화면이 알린다
         return {"ok": True, "locations": prj.locations, "unassigned": moved}
 
@@ -666,6 +688,11 @@ class App:
             return {"ok": True, **add_icon(name, filename, body)}
         except LibraryError as e:
             return {"ok": False, "errors": [str(e)]}
+
+    def equipment_presets(self) -> dict:
+        """설비 추가 창의 명칭 ▼ 목록(library.equipment_presets). 라이브러리에 닿지 못해도 다른 고객사에서 쓴 설비는 돌려준다."""
+        from library import equipment_presets
+        return {"ok": True, **equipment_presets(self.dir)}
 
     def library_file(self, rel: str) -> bytes | None:
         from library import LibraryError, read_library
@@ -1194,6 +1221,8 @@ class Studio:
             action = data.get("action")
             if action == "assign":
                 set_company_group(self.root, str(data.get("company") or ""), str(data.get("group") or ""))
+            elif action == "create":                   # 그룹 만들기(고객사 머리글의 등록, 고객사 없이도)
+                create_group(self.root, str(data.get("group") or ""), list(data.get("companies") or []))
             elif action == "members":                  # 그룹의 고객사를 한 번에 정한다(체크 상자 창)
                 set_group_members(self.root, str(data.get("group") or ""), list(data.get("companies") or []))
             elif action == "rename":
@@ -1400,6 +1429,8 @@ def make_handler(studio: Studio):
                     self._json(app.sync_plan((parse_qs(url.query).get("doc") or [""])[0]))
                 elif path == "/api/sync/check":          # 반영 전 점검(항목 목록과 따로, 몇 초 걸린다)
                     self._json(app.sync_check((parse_qs(url.query).get("doc") or [""])[0]))
+                elif path == "/api/equipment/presets":   # 설비 추가 창의 자주 쓰는 설비(다른 고객사에서 쓴 값, 라이브러리 사진)
+                    self._json(app.equipment_presets())
                 elif path == "/api/library":             # 라이브러리 사진 목록(설비 이름과 맞는 것 먼저)
                     q = parse_qs(url.query)
                     self._json(app.library_list((q.get("name") or [""])[0], (q.get("q") or [""])[0]))
@@ -1606,6 +1637,8 @@ def make_handler(studio: Studio):
                 elif path == "/api/rooms/place":          # {"mapping": {설치 위치: 장소 번호}} 남은 수량을 놓을 자리
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.rooms_place(req.get("mapping")))
+                elif path == "/api/rooms/spot":           # 도면에서 고른 설치 위치의 자리 {"location", "x", "y"}(x 가 없으면 지움)
+                    self._json(app.rooms_spot(data))
                 elif path == "/api/locations":          # 설치 위치(설비 표의 열) {"locations": [...], "renamed": {이전: 새}}
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.set_locations(req.get("locations"), req.get("renamed")))

@@ -542,6 +542,13 @@ async function main() {
       if ((await value()) !== "8") throw new Error("칸에 들어와 친 숫자가 값을 바꾸지 않았습니다: " + await value());
       await evaluate("document.activeElement.blur(); 0");
       await until(saved + " === 8", "바꾼 값 저장", 20000);
+      // 5) 칸을 고른 직후 표가 다시 그려져도 값 전체를 고른 채로 둔다: 치면 값이 바뀐다(전에는 "8"에 9 를 쳐서 "89", 2026-11-30)
+      await focus();
+      await evaluate("drawList(); 0");
+      await send("Input.insertText", { text: "9" });
+      if ((await value()) !== "9") throw new Error("다시 그린 뒤 친 숫자가 값을 바꾸지 않았습니다: " + await value());
+      await evaluate("document.activeElement.blur(); 0");
+      await until(saved + " === 9", "다시 그린 뒤 바꾼 값 저장", 20000);
     } finally {                                                        // 실패해도 뒤의 점검이 쓰는 상태(수량, 표 너비)를 되돌린다
       await evaluate(`(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
         const i = document.querySelector(${JSON.stringify(sel)}); i.value = ${JSON.stringify(before ? String(before) : "")};
@@ -1096,6 +1103,19 @@ async function main() {
   });
 
   // 라이브러리 사진 고르기: 이름이 같은 폴더의 사진이 앞에 나오고, 누르면 그 설비의 그림이 된다(test_ui 가 시험용 라이브러리를 만든다)
+  // 설비 추가 창의 명칭 ▼(자주 쓰는 설비, 2026-11-27 시연 회의): 라이브러리 이름이 목록에 있고, 고르면 그 이름의 라이브러리 사진을 골라 둔다.
+  // 저장하지 않고 닫는다(시험 작업 폴더에는 다른 고객사가 없어 값 채우기는 단위 테스트 test_library.TestPresets 에서 본다)
+  await check("equipment_presets_pick", async () => {
+    await evaluate("openEquipment(null); 0");
+    await until("document.getElementById('eqDlg').open && document.getElementById('eqName').getAttribute('list') === 'eqPresets' && document.querySelectorAll('#eqPresets option').length > 0", "자주 쓰는 설비 목록");
+    await evaluate(`(() => { const i = document.getElementById("eqName"); i.value = "데이터 수집장치"; i.dispatchEvent(new Event("input", { bubbles: true })); return 0; })()`);
+    const got = await evaluate("[eqPending && eqPending.lib, !!document.querySelector('#eqPic img'), document.getElementById('eqMsg').textContent]");
+    if (got[0] !== "데이터 수집장치/1.png" || !got[1] || !got[2].includes("그림을 골랐습니다")) throw new Error("고른 설비의 그림: " + JSON.stringify(got));
+    await evaluate("document.getElementById('eqClose').click(); 0");
+    await evaluate("openEquipment(S.equipment[0].id); 0");                       // 고칠 때는 목록을 붙이지 않는다
+    if (await evaluate("document.getElementById('eqName').hasAttribute('list')")) throw new Error("설비 정보 창에 자주 쓰는 설비 목록이 붙었습니다");
+    await evaluate("document.getElementById('eqClose').click(); 0");
+  });
   await check("equipment_library_pick", async () => {
     await evaluate(`document.querySelector('#eqList .eq[data-eq="data_collector"] .nm').click(); 0`);
     await until("document.getElementById('eqDlg').open && !document.getElementById('eqLibBtn').hidden", "설비 정보 창");
@@ -1383,6 +1403,9 @@ async function main() {
     // 항목은 점검을 기다리지 않고 먼저 보인다. 여러 시험이 함께 돌면 느려지므로 대기는 넉넉히 둔다
     await until("document.querySelectorAll('#syncItems li').length > 3", "반영할 항목", 20000);
     const items = await evaluate(`[...document.querySelectorAll("#syncItems li")].map((li) => [li.dataset.key, li.querySelector("input").checked, !!li.querySelector("img")])`);
+    // 항목 이름에는 장 번호를 붙이지 않는다(2026-11-30 사용자 요청: 양식마다 구성·순서가 다르다)
+    const numbered = await evaluate(`[...document.querySelectorAll("#syncItems li")].map((li) => li.textContent.trim()).filter((t) => /(^|[(\\s])\\d+\\.\\d/.test(t))`);
+    if (numbered.length) throw new Error("장 번호가 붙은 반영 항목: " + JSON.stringify(numbered));
     const lay = items.find((x) => x[0].startsWith("layout:"));
     if (!items.find((x) => x[0] === "tables")[1] || !lay || lay[1] || !lay[2]) throw new Error("처음 반영 항목: " + JSON.stringify(items));
     // 반영 전 점검(명령줄 check 와 같은 점검)을 반영 항목 아래에 보인다(따로 받아 "N건"이 붙으면 끝난 것이다)
@@ -2266,7 +2289,7 @@ async function main() {
   // 고객사 등록 창의 사업명(2026-11-26 사용자 요청): NAS 사업 폴더(점검은 같은 구조의 임시 폴더, BPA_BIZ_DIR)에서 사업을 고르면
   // 사업명에 넣고 그 사업의 사업계획서 양식을 내려받을 수 있다. 등록은 하지 않고 닫는다
   await check("company_business_forms", async () => {
-    await evaluate("document.getElementById('coAdd').click(); 0");
+    await evaluate("document.getElementById('coAdd').click(); document.getElementById('addCo').click(); 0");   // 등록 → 고객사 등록(2026-11-30)
     await until("document.getElementById('coDlg').open", "고객사 등록 창");
     await evaluate("document.getElementById('coBizPick').click(); 0");
     await until("!document.getElementById('coBizBox').hidden && [...document.querySelectorAll('#coBizItems li:not(.yr)')].some((l) => l.textContent.startsWith('정부형 스마트공장 구축사업'))", "NAS 사업 목록", 15000);
@@ -2324,8 +2347,8 @@ async function main() {
     await evaluate(`${head("planList")}.querySelector(".fold").click(); 0`);
     if (await evaluate(`document.getElementById("planList").hidden`)) throw new Error("사업계획서 펴기");
     await evaluate(`document.getElementById("coAdd").click(); 0`);                 // 단추를 누르면 접힌 목록을 편다
-    await until(`document.getElementById("coDlg").open`, "고객사 등록 창");
-    await evaluate(`document.getElementById("coDlg").close(); 0`);
+    await until(`document.getElementById("addDlg").open`, "등록 고르기 창");
+    await evaluate(`document.getElementById("addDlg").close(); 0`);
     if (await evaluate(`document.getElementById("coList").hidden || ${head("coList")}.classList.contains("folded")`)) throw new Error("단추를 눌러도 펴지지 않습니다");
     await evaluate(`${head("drList")}.querySelector(".fold").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); 0`);
     if (await evaluate(`document.getElementById("drList").hidden`)) throw new Error("Enter 로 펴기");
@@ -2363,16 +2386,24 @@ async function main() {
     const groupMenu = (label) => evaluate(`[...document.querySelectorAll('#coList > li.coGroup[data-group="시험 묶음"] .acts button')].find((b) => b.textContent === ${JSON.stringify(label)}).click(), 0`);
     await groupMenu("고객사 고르기");
     await until(`document.getElementById('memDlg').open && document.querySelector('#memList input[data-co="${cid}"]').checked`, "고객사 고르기 창");
+    // 모두 빼고 저장해도 그룹은 남고(2026-11-30: 그룹을 먼저 만들 수 있으므로), 빈 그룹 안내 줄이 보인다. 지우는 것은 "그룹 풀기"
     await evaluate(`document.getElementById("memNone").click(); document.getElementById("memOk").click(); 0`);
-    await until("!document.getElementById('memDlg').open && (WS.groups || []).length === 0 && !document.querySelector('#coList > li.coGroup')", "모두 빼고 저장");
-    // 다시 묶은 뒤 "그룹 풀기"
-    await evaluate(`document.querySelector('#coList > li[data-co="${cid}"] .acts button').click(); 0`);
-    await until("document.getElementById('grpDlg').open", "그룹 지정 창 다시");
-    await evaluate(`document.getElementById("grpName").value = "시험 묶음"; document.getElementById("grpOk").click(); 0`);
-    await until(`!document.getElementById('grpDlg').open && (WS.groups || []).length === 1`, "그룹 다시 저장");
+    await until(`!document.getElementById('memDlg').open && (WS.groups || []).length === 1 && !WS.groups[0].companies.length
+      && document.querySelector('#coList > li.empty.inGroup')`, "모두 빼고 저장");
     await groupMenu("그룹 풀기");
     await until("(WS.groups || []).length === 0 && !document.querySelector('#coList > li.coGroup')", "그룹 풀기");
+    // 고객사 머리글의 등록 → 그룹 만들기: 이름과 체크 상자로 만든다(2026-11-30 사용자 요청: 그룹을 먼저 만들 수 있게)
+    await evaluate("document.getElementById('coAdd').click(); 0");
+    await until("document.getElementById('addDlg').open", "등록 고르기 창");
+    await evaluate("document.getElementById('addGrp').click(); 0");
+    await until("document.getElementById('memDlg').open && !document.getElementById('memNameRow').hidden && document.getElementById('memTitle').textContent === '그룹 만들기'", "그룹 만들기 창");
+    await evaluate(`document.getElementById("memName").value = "먼저 만든 그룹"; document.querySelector('#memList input[data-co="${cid}"]').click(); document.getElementById("memOk").click(); 0`);
+    await until(`!document.getElementById('memDlg').open && (WS.groups || []).length === 1 && WS.groups[0].name === "먼저 만든 그룹" && WS.groups[0].companies[0] === ${JSON.stringify(cid)}`, "그룹 만들기 저장");
+    await evaluate(`[...document.querySelectorAll('#coList > li.coGroup[data-group="먼저 만든 그룹"] .acts button')].find((b) => b.textContent === "그룹 풀기").click(); 0`);
+    await until("(WS.groups || []).length === 0 && !document.querySelector('#coList > li.coGroup')", "그룹 풀기");
   });
+  // 자세히 창의 도면(2026-11-27 시연 회의): 도면을 누르면 그 자리에 위치를 더하고(이름 칸), 위치를 고른 뒤 누르면 자리를 옮기며, ×로 뺀다.
+  // 자동 배치는 고른 자리의 방 안에 놓는다(Claude 로 읽지 않아도). 끝에 더한 위치와 자리, 배치를 되돌린다
   // 4.1 설비 행의 재원(2026-11-27 시연 회의, 2026-11-30 사용자 요청으로 비율 대신 금액): 반영 창 3단계에 지금 H/W 금액과 문서의 이전 값을
   // 보이고 금액(천원)을 적는다. 현금을 적으면 정부지원금에 나머지가 채워져 저장되고, 합이 틀리면 알리고 저장하지 않으며, 모두 비우면 지운다
   await check("sync_funding", async () => {
@@ -2395,17 +2426,75 @@ async function main() {
     await until("S.funding && !S.funding.hw", "모두 비우면 지움");
     await evaluate("document.getElementById('syncClose').click(); 0");
   });
+  await check("equipment_full_map_locations", async () => {
+    const cols0 = await evaluate("JSON.stringify(S.columns)"), items0 = await evaluate("JSON.stringify(S.layout.items)");
+    await evaluate("openEqFull(); 0");
+    await until("document.getElementById('eqFullDlg').open && document.getElementById('lpImg').naturalWidth > 0 && document.querySelectorAll('#lpChips .lc').length === S.columns.length", "자세히 창의 도면");
+    const clickAt = (fx, fy) => evaluate(`(() => { const im = document.getElementById("lpImg"), r = im.getBoundingClientRect();
+      im.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return 0; })()`);
+    const spot = (loc) => evaluate(`JSON.stringify(((lpRooms && lpRooms.found && lpRooms.found.spots) || {})[${JSON.stringify(loc)}] || null)`);
+    await clickAt(0.3, 0.6);
+    await until("!!document.querySelector('#lpAddBox input')", "위치 이름 칸");
+    await evaluate(`(() => { const i = document.querySelector("#lpAddBox input"); i.value = "시험방";
+      i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); return 0; })()`);
+    await until(`S.columns.includes("시험방") && document.querySelector('#lpChips .lc[data-loc="시험방"].has') && [...document.querySelectorAll("#eqFull thead th.loc")].some((t) => t.textContent === "시험방")`, "도면을 눌러 위치 더하기");
+    const first = await spot("시험방");
+    await evaluate(`document.querySelector('#lpChips .lc[data-loc="시험방"]').click(); 0`);
+    if (!(await evaluate("document.getElementById('lpHint').classList.contains('armed')"))) throw new Error("위치를 고른 안내");
+    await clickAt(0.7, 0.3);
+    await until(`JSON.stringify(((lpRooms && lpRooms.found && lpRooms.found.spots) || {})["시험방"] || null) !== ${JSON.stringify(first)}`, "자리 옮기기");
+    // 자동 배치: 자리를 고른 위치에 수량을 나눈 설비가 없으면 그렇다고 알린다
+    await evaluate("document.getElementById('lpPlace').click(); 0");
+    await until("document.getElementById('lpMsg').textContent.includes('놓았습니다') || document.getElementById('lpMsg').textContent.includes('나눈 수량이 없습니다')", "자동 배치");
+    await evaluate(`document.querySelector('#lpChips .lc[data-loc="시험방"] .x').click(); 0`);
+    await until(`!S.columns.includes("시험방") && !document.querySelector('#lpChips .lc[data-loc="시험방"]')`, "위치 빼기");
+    await until(`!((lpRooms && lpRooms.found && lpRooms.found.spots) || {})["시험방"]`, "뺀 위치의 자리 지우기");
+    await evaluate("document.getElementById('eqFullClose').click(); 0");
+    if ((await evaluate("JSON.stringify(S.columns)")) !== cols0) throw new Error("위치 목록을 되돌리지 못했습니다");
+    if ((await evaluate("JSON.stringify(S.layout.items)")) !== items0) {
+      await evaluate("undo(); 0");
+      await until(`JSON.stringify(S.layout.items) === ${JSON.stringify(items0)}`, "배치 되돌리기");
+    }
+    await until("!unsaved", "저장");
+  });
+  // 설치 위치도와 데이터 집계 포인트는 도면마다 한 작업판(2026-11-30 사용자 결정): 왼쪽 '결과물'(이전 이름 '작성 그림')은 도면마다 한 줄, 작업판의 단계 탭
+  // ① 설치 위치 → ② 집계 포인트. 보기 필터: ① 에서 집계 원을 흐리게 겹쳐 보기(눌리지 않음), ② 에서 설비 표시 끄기. 미리 보기는 그림별로 나눈다
   await check("drawing_views_in_tree", async () => {
     const order = await evaluate(`(() => { const box = document.getElementById("coBox"), hw = document.getElementById("hwList"), dr = document.getElementById("drList");
       const plan = document.getElementById("planList"), after = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+      const sec = document.querySelectorAll("#coBox .coSec");
       // HW 구성도 줄에는 "⋯" 메뉴가 없다(2026-11-27 사용자 요청: '수정'뿐이고 작업판 도구 줄에 같은 단추가 있다)
       return [after(plan, dr) && after(dr, hw) && !hw.querySelector(".more, .acts"), !document.querySelector('#wsBox h2[data-fold="hwList"]'),
-        document.querySelector("#hwList li b").textContent, [...document.querySelectorAll("#drList li.on ul.views li")].map((x) => x.textContent)]; })()`);
-    if (!order[0] || !order[1] || order[2] !== "HW 구성도" || JSON.stringify(order[3]) !== '["설치 위치도","데이터 집계 포인트"]') throw new Error("트리 구성: " + JSON.stringify(order));
-    await evaluate(`document.querySelector('#drList li.on ul.views li[data-view="collect"]').click(); 0`);
-    await until("board === 'collect' && document.querySelector('#drList li.on ul.views li[data-view=\"collect\"]').classList.contains('on')", "데이터 집계 포인트 열기", 15000);
-    await evaluate(`document.querySelector('#drList li.on ul.views li[data-view="layout"]').click(); 0`);
-    await until("board === 'layout' && document.querySelector('#drList li.on ul.views li[data-view=\"layout\"]').classList.contains('on')", "설치 위치도로 돌아가기");
+        document.querySelector("#hwList li b").textContent, [...document.querySelectorAll("#figList li[data-view]")].map((x) => x.querySelector("b").textContent),
+        [...sec].map((x) => x.textContent), after(sec[0], plan) && after(dr, sec[1]) && after(sec[1], document.getElementById("figList")) && after(document.getElementById("figList"), hw),
+        [document.getElementById("tabLayout").textContent, document.getElementById("tabCollect").textContent]]; })()`);
+    // 입력 자료(사업계획서, 도면)와 결과물(설치 위치도·집계 포인트, HW 구성도)로 나눈다(2026-11-30 사용자 요청)
+    if (!order[0] || !order[1] || order[2] !== "HW 구성도" || JSON.stringify(order[3]) !== '["설치 위치도·집계 포인트"]'
+        || JSON.stringify(order[4]) !== '["입력 자료","결과물"]' || !order[5] || JSON.stringify(order[6]) !== '["① 설치 위치","② 집계 포인트"]') throw new Error("트리 구성: " + JSON.stringify(order));
+    const cur = await evaluate("S.drawing_id"), fig = `#figList li[data-view="layout"][data-dr="${cur}"]`;
+    // 두 단은 고객사마다 접고 편다(2026-11-30 사용자 요청): 결과물을 접으면 그 목록이 숨고, 다시 누르면 보인다
+    await evaluate(`document.querySelector('#coBox .coSec[data-sec="out"]').click(); 0`);
+    if (!(await evaluate(`document.querySelector('#coBox .secBody[data-sec="out"]').hidden && document.getElementById("figList").getClientRects().length === 0
+      && document.querySelector('#coBox .coSec[data-sec="out"]').classList.contains("shut") && !document.querySelector('#coBox .secBody[data-sec="in"]').hidden`))) throw new Error("결과물 접기");
+    await evaluate("renderWorkspace(); 0");                                      // 다시 그려도 접은 채
+    if (!(await evaluate(`document.querySelector('#coBox .secBody[data-sec="out"]').hidden`))) throw new Error("다시 그린 뒤 접은 상태");
+    await evaluate(`document.querySelector('#coBox .coSec[data-sec="out"]').click(); 0`);
+    if (await evaluate(`document.querySelector('#coBox .secBody[data-sec="out"]').hidden`)) throw new Error("결과물 펴기");
+    // ① 보기 필터: 집계 원 겹쳐 보기(받은 집계 그림의 원 수만큼, 눌리지 않는다). 끄면 없어진다
+    await evaluate(`(() => { const c = document.getElementById("viewZones"); if (!c.checked) { c.checked = true; c.dispatchEvent(new Event("change")); } return 0; })()`);
+    await until("OVL && ovlFor === S.drawing_id && document.querySelectorAll('#svg .ovl .ovlZone').length === OVL.boxes.filter((b) => b.kind === 'area').length", "집계 원 겹쳐 보기", 15000);
+    if ((await evaluate("getComputedStyle(document.querySelector('#svg .ovl')).pointerEvents")) !== "none") throw new Error("겹쳐 본 집계 원이 눌립니다");
+    await evaluate(`(() => { const c = document.getElementById("viewZones"); c.checked = false; c.dispatchEvent(new Event("change")); return 0; })()`);
+    await until("!document.querySelector('#svg .ovl .ovlZone')", "집계 원 끄기");
+    await evaluate(`(() => { const c = document.getElementById("viewZones"); c.checked = true; c.dispatchEvent(new Event("change")); return 0; })()`);
+    // 미리 보기는 그림별: 설치 위치도·데이터 집계 포인트 두 단추
+    if (!(await evaluate("!!document.getElementById('render') && !!document.getElementById('renderCol')"))) throw new Error("그림별 새 창 단추");
+    // ② 집계 포인트 단계: 보기 필터는 숨기고 설비 표시는 늘 보인다(2026-11-30 사용자 요청: '설비 보기' 체크를 없앤다)
+    await evaluate("document.getElementById('tabCollect').click(); 0");
+    await until(`board === 'collect' && HW && document.querySelector('${fig}').classList.contains('on') && document.getElementById('viewOpts').hidden && !document.getElementById('viewItems')`, "② 집계 포인트", 15000);
+    await until("!!document.querySelector('#hwSvg [data-item]')", "② 집계 포인트의 설비 표시", 15000);
+    await evaluate(`document.querySelector('${fig}').click(); 0`);
+    await until(`board === 'layout' && document.querySelector('${fig}').classList.contains('on')`, "① 설치 위치로 돌아가기");
   });
 
   // 파일 끌어 놓기: 왼쪽 목록에 놓으면 등록·추가 창이 그 파일을 고른 채로 열리고, 형식이 다르면 알린다.
@@ -2743,7 +2832,7 @@ async function main() {
     await btnIn(`#drList li[data-dr="${d2}"]`, "삭제");
     await until(`S.drawings.length === 1 && S.drawing_id === "${d1}" && !S.placed_elsewhere["${eq}"]`, "도면 삭제");
     // 3) 고객사 등록: 새 고객사가 열리고 설비·도면이 없다. 정보를 고치고, 원래 고객사로 돌아온다.
-    await click("#coAdd");
+    await click("#coAdd"); await click("#addCo");                                   // 등록 → 고객사 등록(2026-11-30)
     if (await evaluate("!!document.getElementById('coProc')")) throw new Error("등록 창에 공정 칸이 남아 있습니다");   // 고객사명·사업명만(2026-11-26)
     await setVal("coName", "시험 고객사"); await setVal("coBiz", "시험 사업");
     await click("#coOk");
@@ -2769,7 +2858,7 @@ async function main() {
     await click("#coOk");
     await until(`WS.companies.some((c) => c.business === "시험 사업(수정)")`, "고객사 정보 수정");
     // 고객사 삭제: 지울 고객사를 등록해 지우면 목록에서 빠지고 남은 첫 고객사가 열린다(폴더는 작업 폴더의 trash 로 옮긴다)
-    await click("#coAdd");
+    await click("#coAdd"); await click("#addCo");
     await setVal("coName", "지울 고객사");
     await click("#coOk");
     await until(`WS.companies.length === 3 && S && S.company === "지울 고객사"`, "지울 고객사 등록");
