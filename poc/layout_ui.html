@@ -801,9 +801,11 @@
     .steps li small { display:none; }
   }
 
-  /* ---- 범례 창: 왼쪽 번호 순서·범례 포함, 오른쪽 모양과 미리 보기 ---- */
-  #legendDlg { width:980px; }
-  #legendDlg .lbody { display:grid; grid-template-columns:1fr 1fr; gap:var(--sp-5); padding:var(--sp-5) var(--sp-6); }
+  /* ---- 범례 창: 왼쪽 칸에 번호 순서와 모양, 오른쪽에 미리 보기와 문서의 범례를 나란히(2026-11-30 빈 곳을 줄임) ---- */
+  #legendDlg { width:min(1240px, 96vw); }
+  #legendDlg .lbody { display:grid; grid-template-columns:minmax(280px, 340px) minmax(0, 1fr) minmax(0, 1fr); gap:var(--sp-5); padding:var(--sp-5) var(--sp-6); align-items:start; }
+  #legendDlg h3 { font-size:var(--fs-md); margin:0 0 var(--sp-3); }
+  #legendDlg .lgNote { font-size:var(--fs-sm); color:var(--sub); margin:var(--sp-2) 0 var(--sp-5); }
   #lgList { list-style:none; margin:0; padding:0; border:1px solid var(--line2); border-radius:var(--r-sm); }
   #lgList li { display:grid; grid-template-columns:18px 30px 1fr auto; align-items:center; gap:var(--sp-3); padding:var(--sp-2) var(--sp-3); border-bottom:1px solid var(--line2); font-size:var(--fs-md); }
   #lgList li .grip { color:var(--sub); text-align:center; cursor:grab; user-select:none; }      /* 손잡이를 끌어서 순서를 바꾼다(2026-11-24 ▲▼ 대신, 2026-11-26 손잡이로만) */
@@ -814,13 +816,17 @@
   #lgList li.off { color:var(--sub); }
   #lgList li button { height:var(--h-xs); padding:0 var(--sp-3); }
   #lgList .n { font-weight:bold; text-align:center; }
-  .lgform { display:grid; grid-template-columns:110px 1fr; gap:var(--sp-3) var(--sp-4); align-items:center; font-size:var(--fs-md); margin-bottom:var(--sp-4); }
-  .lgform input[type=color] { width:56px; height:26px; padding:0; border:1px solid var(--line); }
-  .lgpics { display:grid; gap:var(--sp-4); }
-  .lgpics figure { margin:0; border:1px solid var(--line2); border-radius:var(--r-sm); padding:var(--sp-3); }
-  .lgpics figcaption { font-size:var(--fs-sm); color:var(--sub); margin-bottom:var(--sp-2); display:flex; gap:var(--sp-3); align-items:center; flex-wrap:wrap; }
-  .lgpics figcaption select, .lgpics figcaption button { height:var(--h-sm); font-size:var(--fs-md); }
-  .lgpics img { max-width:100%; max-height:260px; object-fit:contain; display:block; }
+  #lgList { max-height:42vh; overflow:auto; }
+  .lgform { display:grid; grid-template-columns:72px minmax(0, 1fr); gap:var(--sp-3) var(--sp-4); align-items:center; font-size:var(--fs-md); }
+  .lgform select { width:100%; }
+  .lgform .lgBadgeRow { display:flex; gap:var(--sp-3); align-items:center; }
+  .lgform .lgBadgeRow select { flex:1 1 auto; width:auto; min-width:0; }
+  .lgform input[type=color] { width:56px; height:26px; padding:0; border:1px solid var(--line); flex:none; }
+  .lgpic { margin:0; border:1px solid var(--line2); border-radius:var(--r-sm); padding:var(--sp-3); }
+  .lgpic figcaption { font-size:var(--fs-sm); color:var(--sub); margin-bottom:var(--sp-2); display:flex; gap:var(--sp-3); align-items:center; flex-wrap:wrap; min-height:var(--h-sm); }
+  .lgpic figcaption select, .lgpic figcaption button { height:var(--h-sm); font-size:var(--fs-md); }
+  .lgpic img { max-width:100%; max-height:calc(100vh - 240px); object-fit:contain; display:block; margin:0 auto; }
+  @media (max-width:900px) { #legendDlg .lbody { grid-template-columns:minmax(0, 1fr); } }
   /* 설치 위치 창, 장소로 놓기 창 */
   #locList, #procList { list-style:none; margin:0 0 var(--sp-4); padding:0; border:1px solid var(--line2); border-radius:var(--r-sm); }
   #locList li, #procList li { display:grid; grid-template-columns:18px 1fr auto; align-items:center; gap:var(--sp-3); padding:var(--sp-2) var(--sp-3); border-bottom:1px solid var(--line2); }
@@ -1251,22 +1257,20 @@
 <dialog id="legendDlg">
   <h2>범례: 번호 순서와 모양</h2>
   <div class="lbody">
-    <div>
+    <div class="lgSide">
+      <h3>번호 순서</h3>
       <ul id="lgList"></ul>
-      <p class="sub" style="font-size:12px;color:var(--sub)">번호는 고객사 안의 모든 도면·버전에서 같습니다. 도면에 배치된 설비는 범례에서 뺄 수 없습니다.</p>
-    </div>
-    <div>
+      <p class="lgNote">번호는 고객사 안의 모든 도면·버전에서 같습니다. 도면에 배치된 설비는 범례에서 뺄 수 없습니다.</p>
+      <h3>모양</h3>
       <div class="lgform">
         <label for="lgCols">표 단 수</label><select id="lgCols"><option value="1">1단</option><option value="2">2단</option></select>
-        <label for="lgHeader">머리줄 색</label><input type="color" id="lgHeader">
-        <label for="lgBadge">번호 원 색</label><span><select id="lgBadge"><option value="kind">신규·기존 색</option><option value="single">한 가지 색</option></select> <input type="color" id="lgBadgeColor"></span>
+        <label for="lgHeader">머리줄 색</label><span><input type="color" id="lgHeader"></span>
+        <label for="lgBadge">번호 원 색</label><span class="lgBadgeRow"><select id="lgBadge"><option value="kind">신규·기존 색</option><option value="single">한 가지 색</option></select><input type="color" id="lgBadgeColor"></span>
         <label for="lgSpace">수량 표기</label><select id="lgSpace"><option value="0">2(1)</option><option value="1">2 (1)</option></select>
       </div>
-      <div class="lgpics">
-        <figure><figcaption>미리 보기</figcaption><img id="lgPreview" alt="범례 미리 보기"></figure>
-        <figure><figcaption>문서의 범례 <select id="lgPlan" title="범례를 볼 사업계획서 버전"></select><button id="lgTake" title="문서 범례의 표 모양·색을 가져옵니다">모양 가져오기</button></figcaption><img id="lgDoc" alt="문서의 범례"></figure>
-      </div>
     </div>
+    <figure class="lgpic"><figcaption>미리 보기</figcaption><img id="lgPreview" alt="범례 미리 보기"></figure>
+    <figure class="lgpic"><figcaption>문서의 범례 <select id="lgPlan" title="범례를 볼 사업계획서 버전"></select><button id="lgTake" title="문서 범례의 표 모양·색을 가져옵니다">모양 가져오기</button></figcaption><img id="lgDoc" alt="문서의 범례"></figure>
   </div>
   <div class="foot"><span id="lgMsg" class="msgtxt"></span><button id="lgReset" title="기본 모양으로 되돌립니다">기본 모양</button><button id="lgSave" class="primary">저장</button><button id="lgClose">닫기</button></div>
 </dialog>
