@@ -8157,6 +8157,8 @@ async function cResizeEnd(d) {
   z.rx = Math.round(Math.min(6000, Math.max(20, d.rx))); z.ry = Math.round(Math.min(6000, Math.max(20, d.ry)));
   await cApply(zones, null, cZoneName(d.zid) + "의 크기를 바꿨습니다");
 }
+// 고른 원의 모양 칸을 마지막으로 보이게 한 원(2026-11-30: 작은 화면에서 그 칸이 창 아래로 밀려 원을 골라도 보이지 않았다)
+let cStyleShown = null;
 function drawColZones() {                          // 왼쪽 목록: 원마다 든 설비, 연결, 크기 자동, 삭제
   const ul = $("colZones");
   if (!ul || colMode !== "collect" || !HW || !S.layout) return;
@@ -8218,6 +8220,8 @@ function drawColZones() {                          // 왼쪽 목록: 원마다 �
   toSel.value = keep != null && [...toSel.options].some((o) => o.value === keep) ? keep : (ups.length ? ups[ups.length - 1] : "");
   const cur = cZone && zones.find((z) => z.id === cZone);   // 고른 원의 모양(2026-11-27 사용자 요청: 투명도·색·외곽선)
   $("colZoneStyle").hidden = !cur;
+  if (cur && cStyleShown !== cZone) requestAnimationFrame(() => $("colZoneStyle").scrollIntoView({ block: "nearest" }));   // 고른 원이 바뀔 때만
+  cStyleShown = cur ? cZone : null;
   if (cur) {
     const auto = !cur.color;
     $("colZoneColor").value = cur.color || cZoneAutoColor(cZone);

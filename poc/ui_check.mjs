@@ -2403,6 +2403,21 @@ async function main() {
     await until(`HW.zones.find((z) => z.id === '${zid}').to === ''`, "연결 빼기", 20000);
     // 원 모양(2026-11-27 사용자 요청): 외곽선 점선, 투명도, 색. 빨간색은 받지 않는다
     await until("!document.getElementById('colZoneStyle').hidden", "원 모양 칸");
+    // 작은 화면에서도 원을 고르면 모양 칸이 보이게 왼쪽 칸을 그 자리까지 내린다(2026-11-30: 1366x768 에서 창 아래로 밀려 보이지 않았다)
+    await send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 600, deviceScaleFactor: 1, mobile: false });
+    try {
+      await evaluate(`(() => { let p = document.getElementById("colZoneStyle").parentElement;
+        while (p && !/(auto|scroll)/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+        if (p) p.scrollTop = 0; cZone = null; drawHw(); drawColZones(); return 0; })()`);
+      await evaluate(`cZone = '${zid}'; cPick = []; drawHw(); drawColZones(); 0`);          // 목록의 원 이름을 누른 것과 같다
+      await until(`(() => { const e = document.getElementById("colZoneStyle"); if (e.hidden) return false; let p = e.parentElement;
+        while (p && !/(auto|scroll)/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+        const r = e.getBoundingClientRect(), q = (p || document.documentElement).getBoundingClientRect();
+        return r.bottom <= q.bottom + 1 && r.top >= q.top - 1; })()`, "고른 원의 모양 칸이 보입니다");
+    } finally {
+      await send("Emulation.clearDeviceMetricsOverride");
+    }
+    await until(`cZone === '${zid}' && !document.getElementById('colZoneStyle').hidden`, "원 다시 고르기");
     const setv = (id, v) => evaluate(`(() => { const e = document.getElementById("${id}"); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
     await setv("colZoneLine", "dash");
     await until(`HW.zones.find((z) => z.id === '${zid}').line === 'dash' && !unsaved`, "외곽선 점선", 20000);
