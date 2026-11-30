@@ -1407,6 +1407,30 @@ async function main() {
     if (!budget.some((r) => r[0] === "4.1 총사업비(천원)" && r[1] === r[2])) throw new Error("사업비 표: " + JSON.stringify(budget));
     const notes = await evaluate(`[...document.querySelectorAll("#syncNotes li")].map((li) => li.textContent)`);
     if (!notes.some((x) => x.includes("설치 위치도 그림을 다시 그렸습니다"))) throw new Error("알림: " + notes.join(" | "));
+    // 결과물 저장(docs/nas_store.md): 분류를 고르면 파일 목록을 먼저 보이고, 고른 파일을 이 PC 에 내려받거나 NAS 에 저장한다
+    // (test_ui 가 임시 폴더를 NAS 와 내려받을 폴더로 준다)
+    const nasPick = (on) => evaluate(`(() => { for (const v of ["doc", "report"]) { const c = document.querySelector('#nasCats input[value="' + v + '"]');
+      c.checked = ${on}; c.dispatchEvent(new Event("change", { bubbles: true })); } })(); 0`);
+    const nasDone = async (what) => {
+      await until("!/중입니다/.test(document.getElementById('nasMsg').textContent) && document.getElementById('nasMsg').textContent !== ''", what);
+      return evaluate("document.getElementById('nasMsg').textContent");
+    };
+    if (!(await evaluate("document.getElementById('nasDl').value")).includes("pc_down")) throw new Error("내려받을 폴더가 보이지 않습니다");
+    await nasPick(true);
+    await until("!document.getElementById('nasBox').hidden && document.querySelectorAll('#nasList li.copy input:checked').length === 2 && !document.getElementById('nasPut').disabled", "저장할 목록");
+    const nasFolder = await evaluate("document.getElementById('nasFolder').textContent");
+    if (!nasFolder.includes("nas_save")) throw new Error("넣을 곳: " + nasFolder);
+    await evaluate("document.querySelectorAll('#nasList input')[1].click(); 0");        // 변경 내역은 빼고 수정본만 내려받는다
+    await evaluate("document.getElementById('nasPc').click(); 0");
+    const pcMsg = await nasDone("이 PC 에 내려받기");
+    if (!pcMsg.includes("pc_down") || !pcMsg.endsWith("1개를 저장했습니다.")) throw new Error("이 PC 에 내려받기: " + pcMsg);
+    await evaluate("document.querySelectorAll('#nasList input')[1].click(); 0");
+    await evaluate("document.getElementById('nasPut').click(); 0");
+    const nasMsg = await nasDone("NAS 에 저장");
+    if (nasMsg !== "NAS 에 2개를 저장했습니다.") throw new Error("NAS 에 저장: " + nasMsg);
+    await until("document.querySelectorAll('#nasList li.skip').length === 2", "저장 뒤 목록(이미 있음)");
+    await nasPick(false);                                // 고른 분류는 이 PC 에 기억하므로 뒤의 점검을 위해 되돌린다
+    if (!(await evaluate("document.getElementById('nasBox').hidden"))) throw new Error("분류를 모두 빼도 저장 목록이 보입니다");
     // 같은 원본으로 다시 열면 반영할 수 있는 항목과 확인한 그림이 모두 미리 골라진다(지난 반영과 비교하지 않는다)
     await evaluate("loadSyncPlan(); 0");
     await until(`!!document.querySelector('#syncItems li[data-key="${lay[0]}"]')`, "다시 연 반영 항목");

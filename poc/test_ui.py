@@ -158,7 +158,11 @@ def run_checks(browser: str, tmp: Path, shot: str | None = None) -> dict:
     _Image.new("RGB", (60, 40), "#3060c0").save(lib / "데이터 수집장치" / "1.png")
     _Image.new("RGB", (60, 40), "#808080").save(lib / "PLC.png")
     old_lib, old_cat = os.environ.get("BPA_LIBRARY_DIR"), os.environ.get("BPA_CATALOG")
-    old_biz = {k: os.environ.get(k) for k in ("BPA_BIZ_DIR", "BPA_BIZ_YEARS")}
+    old_biz = {k: os.environ.get(k) for k in ("BPA_BIZ_DIR", "BPA_BIZ_YEARS", "BPA_NAS_SAVE_DIR", "BPA_NAS_SETTINGS", "BPA_DOWNLOAD_DIR")}
+    (tmp / "nas_save").mkdir()                            # 결과물 저장 점검(nas_store.py): 실제 NAS·다운로드 폴더 대신 임시 폴더
+    (tmp / "pc_down").mkdir()
+    os.environ["BPA_NAS_SAVE_DIR"], os.environ["BPA_DOWNLOAD_DIR"] = str(tmp / "nas_save"), str(tmp / "pc_down")
+    os.environ["BPA_NAS_SETTINGS"] = str(tmp / "nas.json")   # 화면에서 바꾼 경로(사용자 설정)가 시험의 경로를 바꾸지 않게 한다
     from test_biz_forms import make_nas                   # 고객사 등록 창의 사업명 고르기: 실제 NAS 대신 같은 구조의 임시 폴더
     make_nas(tmp / "nas")
     os.environ["BPA_BIZ_DIR"], os.environ["BPA_BIZ_YEARS"] = str(tmp / "nas"), "2026,2027"

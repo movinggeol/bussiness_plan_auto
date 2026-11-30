@@ -21,6 +21,10 @@
   python bpa.py layout   [<작업 폴더|프로젝트 폴더>] [--port 8765]   (폴더를 빼면 BPA_WORKSPACE)
                          설치 위치도 배치 화면을 연다. 작업 폴더(예: ../samples)를 주면 그 아래 업체를 모두 왼쪽 목록에서 고른다
   python bpa.py images   <프로젝트 폴더>                  프로젝트 폴더 밖의 설비 그림을 images/ 로 모은다(상대 경로로 바꿈)
+  python bpa.py nas      <프로젝트 폴더> [--cats doc,pdf,report,change_table,drawings,master,assets,common] [--result <결과.hwpx>]
+                         [--apply] [--pc]
+                         결과물을 NAS 의 <사업명>\\<업체명>\\<분류> 에(공용 자료는 <뿌리>\\0. 공용 자료) 넣는다. 기본은 미리 보기,
+                         --apply 면 복사, --pc 면 이 PC 의 내려받을 폴더\\<업체명> 에 넣는다(docs/nas_store.md)
 """
 from __future__ import annotations
 
@@ -240,6 +244,34 @@ def cmd_images(a) -> int:
     return 1 if r["missing"] else 0
 
 
+def cmd_nas(a) -> int:
+    import nas_store
+    cats = [c.strip() for c in a.cats.split(",") if c.strip()]
+    p = nas_store.plan(a.project, _project(a.project), cats, a.result)
+    if not p["ok"]:
+        for e in p["errors"]:
+            print(f"[오류] {e}")
+        return 1
+    act = {"copy": "새로 넣음", "rename": "새 이름", "skip": "건너뜀", "": "NAS 닿지 않음"}
+    print(f"넣을 곳: {p['folder'] if p['nas_ok'] else p['nas_error']}")
+    for it in p["items"]:
+        print(f"  [{act[it['action']]}] {it['cat_label']} · {Path(it['src']).name} -> {it['dest']}")
+    if not p["items"]:
+        print("넣을 파일이 없습니다.")
+    if not a.apply:
+        print("미리 보기만 했습니다. 넣으려면 --apply 를 붙이십시오(이 PC 에 내려받으려면 --pc 도 붙인다).")
+        return 0
+    if a.pc:
+        r = nas_store.download(a.project, _project(a.project), p["items"])
+        print(f"내려받은 폴더: {r['folder']}")
+    else:
+        r = nas_store.put(a.project, p["items"])
+    print(f"넣음 {len(r['copied'])}개, 건너뜀 {len(r['skipped'])}개(기록: {nas_store.LOG_FILE})")
+    for e in r["errors"]:
+        print(f"[오류] {e}")
+    return 0 if r["ok"] else 1
+
+
 def cmd_layout(a) -> int:
     import os
     import time
@@ -324,6 +356,14 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_hw)
     s = sub.add_parser("images", help="설비 그림을 프로젝트 폴더로 모으기")
     s.add_argument("project"), s.set_defaults(fn=cmd_images)
+    s = sub.add_parser("nas", help="고객사 자료를 NAS 의 사업·업체 폴더에 넣기(기본은 미리 보기, docs/nas_store.md)")
+    s.add_argument("project")
+    s.add_argument("--cats", default="doc,pdf,report,change_table,drawings,master,assets",
+                   help="넣을 분류(쉼표): doc(수정본), pdf, report(변경 내역), change_table, drawings, master, assets(설비 그림), common(공용 자료)")
+    s.add_argument("--result", help="반영 결과 문서 이름(out/ 아래). 없으면 가장 최근의 *_synced*.hwpx")
+    s.add_argument("--apply", action="store_true", help="미리 보기에 보인 파일을 실제로 넣는다")
+    s.add_argument("--pc", action="store_true", help="NAS 대신 이 PC 의 내려받을 폴더\\업체명 에 넣는다")
+    s.set_defaults(fn=cmd_nas)
     s = sub.add_parser("layout", help="설치 위치도 배치 화면")
     s.add_argument("project", nargs="?", help="작업 폴더(업체 폴더들을 담은 폴더) 또는 업체 폴더. 없으면 환경변수 BPA_WORKSPACE")
     s.add_argument("--port", type=int, default=8765), s.set_defaults(fn=cmd_layout)

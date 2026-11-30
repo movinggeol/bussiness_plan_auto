@@ -732,6 +732,15 @@
   #syncFiles { display:flex; gap:var(--sp-3); flex-wrap:wrap; margin:0 0 var(--sp-4); }
   #syncFiles a.btn:first-child { background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-weight:bold; }
   #syncFiles a.btn:first-child:hover { background:var(--accent2); border-color:var(--accent2); }
+  #nasList { max-height:180px; }
+  #nasList li { font-size:var(--fs-sm); padding:var(--sp-2) var(--sp-4); }
+  #nasList li.skip { color:var(--sub); }
+  #nasList li label { display:flex; align-items:flex-start; gap:var(--sp-3); }
+  #nasCats { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); column-gap:var(--sp-4); }
+  .nasPaths { display:grid; grid-template-columns:auto minmax(0, 1fr); align-items:center; gap:var(--sp-2) var(--sp-3); margin:var(--sp-2) 0 var(--sp-4); }
+  .nasPaths input { width:100%; box-sizing:border-box; }
+  .nasAct { display:flex; align-items:center; gap:var(--sp-3); margin:var(--sp-3) 0 var(--sp-4); }
+  .nasPaths .nasAct { margin:0; }
   #syncBudget { border-collapse:collapse; width:100%; font-size:var(--fs-md); background:var(--panel); }
   #syncBudget tr.chg td { font-weight:bold; }
   #syncBudget tr.chg td:last-child { color:var(--accent2); }
@@ -1223,6 +1232,23 @@
         <h3 class="stepHead"><i>3</i>선택 사항</h3>
         <label class="chk"><input type="checkbox" id="syncPdf"> PDF 로도 저장합니다(한글 필요, 1~2분)</label>
         <label class="chk"><input type="checkbox" id="syncCt"> 수정전후 대비표 초안을 만듭니다(쪽 번호와 수정 전후 그림을 위해 원본과 결과를 PDF 로 만듭니다, 2~4분)</label>
+        <!-- 결과물 저장(docs/nas_store.md): 반영이 끝나면 고른 분류의 파일 목록을 보이고, 파일을 골라 NAS 에 저장하거나 이 PC 에 내려받는다 -->
+        <p class="sub">저장할 결과물(반영이 끝나면 목록에서 파일을 골라 NAS 에 저장하거나 이 PC 에 내려받습니다)</p>
+        <div id="nasCats">
+          <label class="chk"><input type="checkbox" value="doc"> 수정본(.hwpx)</label>
+          <label class="chk"><input type="checkbox" value="pdf"> PDF</label>
+          <label class="chk"><input type="checkbox" value="report"> 변경 내역</label>
+          <label class="chk"><input type="checkbox" value="change_table"> 수정전후 대비표</label>
+          <label class="chk"><input type="checkbox" value="drawings"> 도면·구성도 그림·PPT</label>
+          <label class="chk"><input type="checkbox" value="master"> 견적서·기준정보</label>
+          <label class="chk"><input type="checkbox" value="assets"> 설비 그림</label>
+          <label class="chk"><input type="checkbox" value="common"> 공용 자료(양식·아이콘)</label>
+        </div>
+        <div class="nasPaths">
+          <label for="nasRoot">NAS 기본 경로</label><input id="nasRoot" type="text" spellcheck="false">
+          <label for="nasDl">내려받을 폴더</label><input id="nasDl" type="text" spellcheck="false">
+          <span></span><span class="nasAct"><button id="nasPathSave" title="경로를 이 PC 에 저장합니다">경로 저장</button><span id="nasPathMsg" class="msgtxt"></span></span>
+        </div>
       </div>
     </div>
     <div class="qbody syncOut">
@@ -1237,6 +1263,12 @@
       </div>
       <div id="syncResult" hidden>
         <div id="syncFiles"></div>
+        <div id="nasBox" hidden>
+          <h3>결과물 저장</h3>
+          <p id="nasFolder" class="sub"></p>
+          <ul id="nasList" class="msg"></ul>
+          <p class="nasAct"><button id="nasPut" class="primary">NAS 에 저장</button><button id="nasPc">이 PC 에 내려받기</button><span id="nasMsg" class="msgtxt"></span></p>
+        </div>
         <h3>사업비</h3>
         <table id="syncBudget"><thead><tr><th>항목</th><th>반영 전</th><th>반영 후</th></tr></thead><tbody></tbody></table>
         <h3 id="syncCount"></h3>
@@ -1506,7 +1538,7 @@
 "use strict";
 // 설치 위치도 배치 화면. 설계와 동작 규칙은 docs/layout_tool.md 에 적는다.
 const NS = "http://www.w3.org/2000/svg";
-const API_VERSION = 27;   // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
+const API_VERSION = 32;   // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
 const BASE = 46;           // 표시 크기의 기본값(layout.py 의 CARD). 도면 위 요소의 크기는 모두 (표시 크기 / BASE) 배율로 그린다
 const DOT_R = 13;          // 번호 점의 반지름(BASE 기준). layout.py 의 DOT_R 과 같다
 const ZOOM_MIN = 0.5, ZOOM_MAX = 8, ZOOM_STEP = 1.25;
@@ -4006,6 +4038,7 @@ function showSync(st) {
   if (r.files.pdf) files.append(fileLink("PDF 열기", r.files.pdf, false));
   if (r.files.change_table) files.append(fileLink("대비표 초안 내려받기", r.files.change_table, true));
   files.append(fileLink("변경 내역 내려받기", r.files.report, true));
+  nasShow(r);
   const body = $("syncBudget").tBodies[0];
   body.innerHTML = "";
   for (const b of r.budget || []) {
@@ -4018,6 +4051,87 @@ function showSync(st) {
   fillList($("syncChanges"), r.changes, "바뀐 곳이 없습니다.");
   fillList($("syncNotes"), r.notes, "알림이 없습니다.");
 }
+// 결과물 저장(docs/nas_store.md): 반영이 끝나면 고른 분류의 파일 목록(NAS 에 넣을 곳과 처리)을 보이고, 고른 파일을
+// "NAS 에 저장"(업체 폴더의 분류별 위치) 또는 "이 PC 에 내려받기"(내려받을 폴더\업체명 한 폴더)로 복사한다.
+// 고른 분류는 이 PC 에 기억한다. 같은 결과·같은 분류의 목록은 다시 묻지 않는다(진행 상태를 물을 때마다 showSync 가 부른다).
+const NAS_KEY = "bpa.nasCats", NAS_ACT = { copy: "NAS: 새로 넣음", rename: "NAS: 새 이름으로 넣음", skip: "NAS: 이미 있음" };
+let nasResult = null, nasKey = "", nasPlan = null;
+function nasCats() { return [...$("nasCats").querySelectorAll("input:checked")].map((c) => c.value); }
+function nasPicks() { return [...$("nasList").querySelectorAll("input:checked")].map((c) => Number(c.value)); }
+try {
+  const saved = JSON.parse(localStorage.getItem(NAS_KEY) || "[]");
+  for (const c of $("nasCats").querySelectorAll("input")) c.checked = saved.includes(c.value);
+} catch (e) { /* 기억이 없으면 고르지 않은 채로 둔다 */ }
+function nasButtons() {
+  const n = nasPicks().length;
+  $("nasPut").disabled = !nasPlan || !nasPlan.nas_ok || !n;
+  $("nasPc").disabled = !nasPlan || !n;
+}
+async function nasPaths() {
+  const s = await api("/api/nas/settings", undefined, true);
+  if (s.ok) { $("nasRoot").value = s.root; $("nasDl").value = s.download; }
+}
+async function nasShow(r, keepMsg) {
+  nasResult = r;
+  const cats = nasCats(), key = r.files.hwpx + "|" + r.at + "|" + cats.join(",");
+  $("nasBox").hidden = !cats.length;
+  if (!cats.length || key === nasKey) return;
+  nasKey = key; nasPlan = null;
+  nasButtons();
+  if (!keepMsg) $("nasMsg").textContent = "";
+  $("nasFolder").textContent = "저장할 목록을 만드는 중입니다.";
+  fillList($("nasList"), [], "");
+  const p = await api("/api/nas/plan", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cats, result: r.files.hwpx }) }, true);
+  if (key !== nasKey) return;                          // 그사이 분류를 바꿨으면 늦게 온 결과는 버린다
+  if (!p.ok) { $("nasFolder").textContent = errorText(p); return; }
+  $("nasFolder").textContent = p.nas_ok ? "NAS 에 저장할 곳: " + p.folder : p.nas_error;
+  const ul = $("nasList");
+  ul.innerHTML = "";
+  for (const it of p.items) {
+    const li = document.createElement("li"), lab = document.createElement("label"), cb = document.createElement("input");
+    li.className = it.action || "nonas";
+    cb.type = "checkbox"; cb.value = it.id; cb.checked = true;
+    lab.append(cb, it.cat_label + " · " + it.rel + (it.action ? " (" + NAS_ACT[it.action] + ")" : ""));
+    if (it.note) li.title = it.note;
+    li.append(lab);
+    ul.append(li);
+  }
+  if (!p.items.length) fillList(ul, [], "저장할 파일이 없습니다.");
+  nasPlan = p;
+  nasButtons();
+}
+$("nasList").addEventListener("change", nasButtons);
+$("nasCats").addEventListener("change", () => {
+  try { localStorage.setItem(NAS_KEY, JSON.stringify(nasCats())); } catch (e) { /* 기억하지 못해도 이번에는 고른 대로 한다 */ }
+  if (nasResult && !$("syncResult").hidden) nasShow(nasResult);
+});
+async function nasSave(target) {
+  if (!nasPlan) return;
+  const picks = nasPicks();
+  $("nasPut").disabled = $("nasPc").disabled = true;
+  $("nasMsg").textContent = "저장하는 중입니다.";
+  const r = await api("/api/nas/put", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: nasPlan.id, picks, target }) }, true);
+  if (!r.copied) { $("nasMsg").textContent = errorText(r); nasButtons(); return; }
+  $("nasMsg").textContent = (target === "pc" ? r.folder + " 에 " : "NAS 에 ") + r.copied.length + "개를 저장했습니다"
+    + (r.skipped.length ? ", " + r.skipped.length + "개는 같은 파일이 있어 건너뛰었습니다" : "") + "."
+    + (r.errors.length ? " 실패: " + r.errors.join(" ") : "");
+  if (target === "nas") { nasKey = ""; nasShow(nasResult, true); }   // NAS 에 넣은 뒤에는 목록(이미 있음)을 다시 만든다
+  else nasButtons();
+}
+$("nasPut").addEventListener("click", () => nasSave("nas"));
+$("nasPc").addEventListener("click", () => nasSave("pc"));
+$("nasPathSave").addEventListener("click", async () => {
+  $("nasPathMsg").textContent = "";
+  const r = await api("/api/nas/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ root: $("nasRoot").value, download: $("nasDl").value }) }, true);
+  if (!r.ok) { $("nasPathMsg").textContent = errorText(r); return; }
+  $("nasRoot").value = r.root; $("nasDl").value = r.download;
+  $("nasPathMsg").textContent = "저장했습니다.";
+  if (nasResult && !$("syncResult").hidden) { nasKey = ""; nasShow(nasResult); }
+});
+$("syncBtn").addEventListener("click", () => { $("nasPathMsg").textContent = ""; nasPaths(); });
 async function pollSync() {
   clearTimeout(syncTimer);
   const st = await api("/api/sync", undefined, true);
@@ -7603,7 +7717,7 @@ load(true);
     const loading = !!opt && !boxes.length && !$("syncMsg").textContent;
     $("syncItems").classList.toggle("loading", loading);
     $("stepV2").textContent = boxes.length ? picked + "개 고름(전체 " + boxes.length + "개)" : loading ? "읽는 중" : "";
-    const extra = [$("syncPdf").checked ? "PDF" : "", $("syncCt").checked ? "수정전후 대비표" : ""].filter(Boolean);
+    const extra = [$("syncPdf").checked ? "PDF" : "", $("syncCt").checked ? "수정전후 대비표" : "", nasCats().length ? "결과물 저장" : ""].filter(Boolean);
     $("stepV3").textContent = extra.length ? extra.join(", ") : "고르지 않음";
     $("syncSum").hidden = !done;
     let need = 0;
@@ -7640,7 +7754,7 @@ load(true);
   watch(["syncItems", "syncStep", "syncMsg", "syncDoc"], syncUpdate);
   watch(["syncNotes"], () => { applied = null; askApplied(); syncUpdate(); });
   new MutationObserver(syncUpdate).observe($("syncResult"), { attributes: true, attributeFilter: ["hidden"] });
-  for (const id of ["syncDoc", "syncItems", "syncPdf", "syncCt"]) $(id).addEventListener("change", syncUpdate);
+  for (const id of ["syncDoc", "syncItems", "syncPdf", "syncCt", "nasCats"]) $(id).addEventListener("change", syncUpdate);
 
   checkUpdate();
   syncUpdate();

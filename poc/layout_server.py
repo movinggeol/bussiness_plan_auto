@@ -48,7 +48,7 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, cat
 UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
-API_VERSION = 27
+API_VERSION = 32
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -76,6 +76,7 @@ class App:
         self._pptx = {"state": "idle", "step": "", "error": ""}    # 새 도형 Claude 로 읽기
         self.pptx_runner = None              # Claude 로 읽는 함수(ppt_import.claude_proposals 와 같은 꼴). 시험에서 바꿔 끼운다
         self.drawing_id: str | None = None   # 지금 보는 도면(없으면 첫 도면)
+        self._nas_plans: dict[str, list] = {}   # 결과물 저장 목록(nas_plan) {id: items}, 최근 것 몇 개
 
     # ---- 지금 보는 도면
     def meta(self) -> dict | None:
@@ -855,6 +856,40 @@ class App:
         p = self.dir / OUT_DIR / name
         return p if Path(name).name == name and p.is_file() else None
 
+    # ---- NAS 에 넣기(nas_store.py, docs/nas_store.md): 미리 보기를 보이고, 확인을 받은 그 목록만 복사한다
+    def nas_plan(self, cats: list[str], result: str | None = None) -> dict:
+        """cats: 넣을 분류. result: 반영 결과 문서 이름(out/ 아래, 없으면 가장 최근). 목록은 기억해 두고 nas_put 이 id 로 고른다."""
+        import nas_store
+        if self._sync["state"] == "running":
+            return {"ok": False, "errors": ["문서 반영이 끝난 뒤 넣으십시오."]}
+        if not cats:
+            return {"ok": False, "errors": ["넣을 자료를 하나 이상 고르십시오."]}
+        r = nas_store.plan(self.dir, self.project(), cats, result)
+        if not r["ok"]:
+            return r
+        # 최근 목록 몇 개를 id 별로 둔다: 화면이 분류를 연달아 바꾸면 요청이 겹치고, 서버가 처리하는 순서가 보낸 순서와 다를 수 있다
+        # (2026-11-30 Edge 화면 점검). 화면은 마지막으로 보낸 요청의 id 로 넣는다
+        import uuid
+        pid = "n" + uuid.uuid4().hex[:12]
+        self._nas_plans[pid] = r["items"]
+        while len(self._nas_plans) > 8:
+            self._nas_plans.pop(next(iter(self._nas_plans)))
+        return {**r, "id": pid}
+
+    def nas_put(self, pid: str, picks: list[int] | None = None, target: str = "nas") -> dict:
+        """미리 보기(pid)에서 보인 목록 중 고른 것(picks: id)을 넣는다. target: "nas"(NAS 의 업체 폴더) 또는 "pc"(이 PC 의
+        내려받을 폴더\\업체명). 미리 보기가 바뀌었으면 거부한다. NAS 에 넣은 뒤에는 미리 보기를 버린다(같은 목록을 두 번 넣지 않는다)."""
+        import nas_store
+        items = self._nas_plans.get(pid)
+        if items is None:
+            return {"ok": False, "errors": ["미리 보기가 바뀌었습니다. 목록을 다시 만든 뒤 하십시오."]}
+        if picks is not None and not picks:
+            return {"ok": False, "errors": ["저장할 파일을 하나 이상 고르십시오."]}
+        if target == "pc":
+            return nas_store.download(self.dir, self.project(), items, picks)
+        self._nas_plans.clear()                        # NAS 가 바뀌었으므로 앞서 만든 목록(넣을 곳·처리)은 모두 버린다
+        return nas_store.put(self.dir, items, picks=picks)
+
     # ---- 설비 부분 찾기(Claude API, plan_review.py)
     def review_get(self, doc: str, check: bool = False) -> dict:
         """저장한 찾기 결과와 진행 상태. 찾은 곳마다 고칠 수 있는지(fixable)와 캡처 주소를 붙인다.
@@ -1280,6 +1315,9 @@ def make_handler(studio: Studio):
                     self._send(200, UI_FILE.read_bytes(), "text/html; charset=utf-8")
                 elif path == "/api/workspace":
                     self._json(studio.workspace())
+                elif path == "/api/nas/settings":          # 결과물 저장 경로(NAS 기본 경로, 내려받을 폴더)
+                    import nas_store
+                    self._json(nas_store.paths())
                 elif path == "/api/bizforms":              # NAS 의 사업명과 사업계획서 양식(고객사 등록 창, biz_forms.py). 고객사가 없어도 쓴다
                     from biz_forms import businesses
                     self._json(businesses(refresh=(parse_qs(url.query).get("refresh") or [""])[0] == "1"))
@@ -1413,6 +1451,13 @@ def make_handler(studio: Studio):
                 if path == "/api/company-groups":           # 고객사 그룹(고객사가 없어도 받는다)
                     self._json(studio.company_group(data))
                     return
+                if path == "/api/nas/settings":             # 결과물 저장 경로 {root, download}(빈 값이면 기본값, 고객사가 없어도 받는다)
+                    import nas_store
+                    try:
+                        self._json(nas_store.save_settings(data.get("root"), data.get("download")))
+                    except nas_store.NasError as e:
+                        self._json({"ok": False, "errors": [str(e)]})
+                    return
                 if path.startswith("/api/companies/"):
                     cid, _, action = unquote(path)[len("/api/companies/"):].partition("/")
                     if action == "delete":
@@ -1500,6 +1545,15 @@ def make_handler(studio: Studio):
                     only = req.get("only")
                     self._json(app.start_sync(str(req.get("doc", "")), bool(req.get("pdf")), bool(req.get("change_table")),
                                               [str(x) for x in only] if isinstance(only, list) else None))
+                elif path == "/api/nas/plan":              # NAS 에 넣기 미리 보기 {cats, result}(NAS 에 쓰지 않는다)
+                    cats = data.get("cats")
+                    self._json(app.nas_plan([str(c) for c in cats] if isinstance(cats, list) else [],
+                                            str(data.get("result") or "") or None))
+                elif path == "/api/nas/put":               # 미리 본 목록 중 고른 것을 복사 {id, picks, target: nas|pc}
+                    picks = data.get("picks")
+                    self._json(app.nas_put(str(data.get("id", "")),
+                                           [int(x) for x in picks] if isinstance(picks, list) else None,
+                                           "pc" if data.get("target") == "pc" else "nas"))
                 elif path.startswith("/api/manage/"):
                     self._json(app.manage_action(path[len("/api/manage/"):], json.loads(body.decode("utf-8")) if body else {}))
                 elif path == "/api/quotes":                # 견적서 올리기(X-Replace: 1 이면 같은 이름을 바꿔 쓴다)
