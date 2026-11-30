@@ -561,6 +561,23 @@ async function main() {
     }
     if ((await evaluate(saved)) !== before) throw new Error("수량을 되돌리지 못했습니다");
   });
+  // 설치 위치 창의 도면 읽기(2026-11-30 사용자 요청): 읽어 둔 장소(미리 넣은 rooms.json, 실제 Claude 는 부르지 않는다)를 행마다 고르고,
+  // 고르면 이름 칸에 들어간다. 이름 칸은 직접 적어도 되고, 적은 이름이 읽은 장소면 선택 상자도 따라간다. 저장하지 않고 닫는다
+  await check("location_names_from_drawing", async () => {
+    await evaluate("document.getElementById('locBtn').click(); 0");
+    await until("document.getElementById('locDlg').open && document.getElementById('locList').classList.contains('rooms')", "읽은 장소 선택 상자");
+    const names = await evaluate("[...document.querySelector('#locList li select.locPick').options].slice(1).map((o) => o.value)");
+    if (!names.length || (await evaluate("document.getElementById('locRead').textContent")) !== "다시 읽기") throw new Error("읽은 장소: " + JSON.stringify(names));
+    await evaluate("document.getElementById('locAdd').click(); 0");
+    if (!(await evaluate("document.activeElement === [...document.querySelectorAll('#locList li select.locPick')].pop()"))) throw new Error("새 행은 고르기부터");
+    await evaluate(`(() => { const p = [...document.querySelectorAll('#locList li select.locPick')].pop(); p.value = ${JSON.stringify(names[1] || names[0])};
+      p.dispatchEvent(new Event("change")); return 0; })()`);
+    if ((await evaluate("[...document.querySelectorAll('#locList li input')].pop().value")) !== (names[1] || names[0])) throw new Error("고른 장소가 이름 칸에 들어가지 않았습니다");
+    await evaluate(`(() => { const i = [...document.querySelectorAll('#locList li input')].pop(); i.value = "직접 적은 곳"; i.dispatchEvent(new Event("input")); return 0; })()`);
+    if ((await evaluate("[...document.querySelectorAll('#locList li select.locPick')].pop().value")) !== "") throw new Error("직접 적으면 고르기가 비어야 합니다");
+    await evaluate("document.getElementById('locClose').click(); 0");
+    if (await evaluate("S.columns.includes('직접 적은 곳')")) throw new Error("닫았는데 저장되었습니다");
+  });
   // 장소로 놓기(2026-11-25): 도면을 읽어 둔 결과(시험에서는 미리 넣은 rooms.json, 실제 Claude 는 부르지 않는다)로 설치 위치를 장소와
   // 맞추고, "자동 배치"가 아직 놓지 않은 수량을 그 방(사각형) 안에 놓는다. 실행 취소 한 번으로 되돌린다
   await check("place_by_room_names", async () => {

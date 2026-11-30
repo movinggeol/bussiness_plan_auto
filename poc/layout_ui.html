@@ -831,6 +831,11 @@
   #locList li.over, #procList li.over { box-shadow:inset 0 2px 0 var(--accent); }
   #locList li input, #procList li input { height:var(--h-sm); padding:0 var(--sp-3); min-width:0; }
   #locList li button, #procList li button { height:var(--h-sm); font-size:var(--fs-md); }
+  /* 도면에서 읽은 장소 고르기(2026-11-30): 읽은 장소가 있을 때만 행마다 선택 상자를 보인다 */
+  #locList .locPick { display:none; height:var(--h-sm); font-size:var(--fs-md); min-width:0; }
+  #locList.rooms li { grid-template-columns:18px minmax(0, 200px) 1fr auto; }
+  #locList.rooms .locPick { display:block; }
+  #locReadRow { margin-bottom:var(--sp-3); }
   #roomDlg { width:560px; }
   /* PPT 올리기·버전(docs/ppt_roundtrip.md) */
   #pptDlg { width:720px; }
@@ -1478,7 +1483,9 @@
 <dialog id="locDlg">
   <h2>설치 위치</h2>
   <div class="qbody">
-    <p class="sub">설비 표와 2.2 설치 수량의 열입니다. 이름을 고치면 그 위치의 수량도 따라갑니다. 위치를 빼면 그 수량은 '미정'으로 돌아갑니다. 왼쪽 손잡이를 끌어 순서를 바꿉니다.</p>
+    <p class="sub">설비 표와 2.2 설치 수량의 열입니다. 이름을 고치면 그 위치의 수량도 따라갑니다. 위치를 빼면 그 수량은 '미정'으로 돌아갑니다. 왼쪽 손잡이를 끌어 순서를 바꿉니다.
+      '도면 읽기'를 누르면 도면 그림과 설치 위치 이름을 Claude로 보내 장소 이름을 읽고, 위치마다 고를 수 있게 합니다. 직접 적어도 됩니다.</p>
+    <div class="row" id="locReadRow"><button id="locRead" title="도면을 Claude로 읽어 장소 이름을 찾습니다">도면 읽기</button> <span id="locReadStep"></span></div>
     <ul id="locList"></ul>
     <div class="row"><button id="locAdd" title="위치를 하나 더합니다">위치 추가</button></div>
     <!-- 장소로 놓기를 설치 위치 창에 함께 둔다(2026-11-26 사용자 요청): 위치를 정하고 수량을 나눈 다음 단계 -->
@@ -3964,6 +3971,14 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
   const del = document.createElement("button");
   del.type = "button"; del.className = "danger"; del.textContent = "삭제"; del.title = "이 " + what + "을(를) 뺍니다";
   del.addEventListener("click", () => li.remove());
+  // 설치 위치 행은 도면에서 읽은 장소를 고르는 선택 상자를 함께 둔다(2026-11-30 사용자 요청). 고르면 이름 칸에 넣고, 이름 칸은 직접 적어도 된다
+  let pick = null;
+  if (what === "위치") {
+    pick = document.createElement("select");
+    pick.className = "locPick"; pick.title = "도면에서 읽은 장소를 고릅니다";
+    pick.addEventListener("change", () => { if (pick.value) inp.value = pick.value; });
+    inp.addEventListener("input", () => locSyncPick(li));
+  }
   li.addEventListener("dragstart", (ev) => {
     if (ev.target !== li || !li.draggable) return;   // 입력 칸의 글자 끌기 등은 행 옮기기가 아니다
     locDrag = li; ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/x-loc", "1");
@@ -3972,18 +3987,61 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
   li.addEventListener("dragleave", () => li.classList.remove("over"));
   li.addEventListener("drop", (ev) => { ev.preventDefault(); li.classList.remove("over"); if (locDrag && locDrag !== li) li.before(locDrag); });
   li.addEventListener("dragend", () => { locDrag = null; li.draggable = false; });
-  li.append(grip, inp, del);
+  li.append(grip, ...(pick ? [pick] : []), inp, del);
+  if (pick) locFillPick(li);
   return li;
 }
+// 설치 위치 창의 도면 읽기(2026-11-30 사용자 요청: 위치를 하나하나 적지 않고 Claude 로 도면을 읽은 뒤 골라 넣는다. 직접 적어도 된다).
+// 장소로 놓기와 같은 읽기와 결과(/api/rooms, room_find.py)를 쓴다. 도면에서 고른 자리(spot)는 빼고 Claude 가 읽은 장소 이름만 고르게 한다
+let locRoomNames = [], locTimer = null;
+function locSyncPick(li) {
+  const pick = li.querySelector("select.locPick"), v = li.querySelector("input").value.trim();
+  if (pick) pick.value = locRoomNames.includes(v) ? v : "";
+}
+function locFillPick(li) {
+  const pick = li.querySelector("select.locPick");
+  if (!pick) return;
+  pick.innerHTML = "";
+  pick.add(new Option("도면 장소 고르기", ""));
+  for (const n of locRoomNames) pick.add(new Option(n, n));
+  locSyncPick(li);
+}
+async function locLoadRooms() {
+  clearTimeout(locTimer);
+  const r = await api("/api/rooms", undefined, true);
+  if (!r.ok) { $("locReadStep").textContent = errorText(r); return; }
+  const rooms = r.found ? r.found.rooms.filter((rm) => !rm.spot) : [];
+  locRoomNames = [...new Set(rooms.map((rm) => String(rm.text || "").trim()).filter(Boolean))];
+  $("locReadStep").textContent = r.state === "running" ? "읽는 중: " + r.step : r.state === "error" ? "실패했습니다. " + r.error
+    : locRoomNames.length ? "도면에서 장소 " + locRoomNames.length + "곳을 읽었습니다. 위치마다 고르거나 직접 적습니다."
+    : r.has_drawing ? "아직 읽지 않았습니다." : "도면 그림이 없습니다. 위치 이름을 직접 적습니다.";
+  showProgress($("locReadStep"), r);
+  $("locRead").textContent = locRoomNames.length ? "다시 읽기" : "도면 읽기";
+  $("locRead").disabled = r.state === "running" || !r.has_drawing;
+  $("locList").classList.toggle("rooms", locRoomNames.length > 0);
+  for (const li of $("locList").children) locFillPick(li);
+  if (r.state === "running" && $("locDlg").open) locTimer = setTimeout(locLoadRooms, 1000);
+}
+$("locRead").addEventListener("click", async () => {
+  $("locMsg").textContent = "";
+  const r = await api("/api/rooms/find", { method: "POST" }, true);
+  if (!r.ok) { $("locMsg").textContent = errorText(r); return; }
+  locLoadRooms();
+});
 $("locBtn").addEventListener("click", () => {
   const ul = $("locList");
   ul.innerHTML = "";
   for (const name of S.columns || S.processes || []) ul.append(locRow(name, name));
   $("locMsg").textContent = S.locations == null ? "지금은 공정 이름을 열로 씁니다. 저장하면 설치 위치가 되고 공정은 그대로 남습니다." : "";
   $("locDlg").showModal();
+  locLoadRooms();
 });
-$("locAdd").addEventListener("click", () => { const li = locRow("", null); $("locList").append(li); li.querySelector("input").focus(); });
-$("locClose").addEventListener("click", () => $("locDlg").close());
+$("locAdd").addEventListener("click", () => {
+  const li = locRow("", null);
+  $("locList").append(li);
+  (locRoomNames.length ? li.querySelector("select.locPick") : li.querySelector("input")).focus();   // 읽은 장소가 있으면 고르기부터
+});
+$("locClose").addEventListener("click", () => { clearTimeout(locTimer); $("locDlg").close(); });
 $("locSave").addEventListener("click", async () => {
   const rows = [...$("locList").children], names = rows.map((li) => li.querySelector("input").value.trim()), renamed = {};
   rows.forEach((li, i) => { if (li.dataset.old != null && names[i] !== li.dataset.old) renamed[li.dataset.old] = names[i]; });
