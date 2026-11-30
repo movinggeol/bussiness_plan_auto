@@ -472,6 +472,103 @@ def group_label(prj: Project, g: dict) -> str:
     return f"{head}{targets} ← {display_name(prj, g['collector'])}({'신규' if g['kind'] == 'new' else '기존'})"
 
 
+# ---------- 기준정보에서 지운 설비(2026-11-30 결함: 설비를 지워도 2.1 에 식별자 'control_monitor' 가 그대로 그려졌다) ----------
+def remove_refs(col: dict, eq_id: str) -> tuple[dict, dict]:
+    """수집 구성에서 설비 하나(eq_id)를 가리키는 곳을 뺀 새 구성과, 되살릴 때 쓸 기록.
+    연결 기기·붙일 곳, 상위 시스템, 대상 설비(수량 포함), 입력 장치, 붙인 대상(under), 표준연계 설비에서 빼고, 그 설비가 집계 장치인
+    그룹은 통째로 뺀다(집계 장치는 기준정보 H/W 설비여야 저장할 수 있다). 그 그룹에 붙인 사람 입력 그룹·연결 기기는 뗀다."""
+    import copy
+    col = copy.deepcopy(col)
+    rec: dict = {}
+    oat = col.get("office_at") or {}
+    rec["office"] = [[i, r, oat.pop(r, None)] for i, r in enumerate(col.get("office") or []) if r == eq_id]
+    col["office"] = [r for r in col.get("office") or [] if r != eq_id]
+    rec["upper"] = [[i, r] for i, r in enumerate(col.get("upper") or []) if r == eq_id]
+    col["upper"] = [r for r in col.get("upper") or [] if r != eq_id]
+    rec["groups"] = [[i, g] for i, g in enumerate(col["groups"]) if g.get("collector") == eq_id]
+    gone = {g["id"] for _, g in rec["groups"]}
+    col["groups"] = [g for g in col["groups"] if g.get("collector") != eq_id]
+    rec["targets"], rec["inputs"] = [], []
+    for g in col["groups"]:
+        for j, t in enumerate(g.get("targets") or []):
+            if t == eq_id:
+                rec["targets"].append([g["id"], j, (g.get("counts") or {}).pop(f"t:{t}", None)])
+        g["targets"] = [t for t in g.get("targets") or [] if t != eq_id]
+        rec["inputs"] += [[g["id"], j, x] for j, x in enumerate(g.get("inputs") or []) if x.get("ref") == eq_id]
+        g["inputs"] = [x for x in g.get("inputs") or [] if x.get("ref") != eq_id]
+        for x in g["inputs"]:
+            if x.get("under") == eq_id:
+                x.pop("under")
+        if g.get("under") == eq_id or g.get("host") in gone:
+            g.pop("under", None)
+        if g.get("host") in gone:
+            g.pop("host")
+    for r, at in list(oat.items()):                  # 뺀 그룹·설비에 붙인 연결 기기는 뗀다
+        if at.get("host") in gone:
+            at.pop("host", None)
+            at.pop("under", None)
+        if at.get("under") == eq_id:
+            at.pop("under")
+        if not at.get("host") and not at.get("space"):
+            oat.pop(r)
+    std = col.get("std")
+    if std:
+        rec["std"] = [[j, t] for j, t in enumerate(std.get("targets") or []) if t == eq_id]
+        std["targets"] = [t for t in std.get("targets") or [] if t != eq_id]
+    rec["zones"] = []                                # 구역의 기기 요소(2026-11-30)
+    for z in col.get("zones") or []:
+        rec["zones"] += [[z["id"], k, it] for k, it in enumerate(z.get("items") or []) if it.get("t") == "eq" and it.get("ref") == eq_id]
+        z["items"] = [it for it in z.get("items") or [] if not (it.get("t") == "eq" and it.get("ref") == eq_id)]
+    return col, {k: v for k, v in rec.items() if v}
+
+
+def restore_refs(col: dict, rec: dict, new_id: str) -> dict:
+    """remove_refs 의 기록으로 되살린 설비(new_id, 식별자가 바뀌었을 수 있다)를 수집 구성에 다시 넣는다. 이미 있으면 넣지 않는다."""
+    import copy
+    col = copy.deepcopy(col)
+    for i, _, at in rec.get("office", []):
+        if new_id not in col["office"]:
+            col["office"].insert(min(i, len(col["office"])), new_id)
+            if at:
+                col.setdefault("office_at", {})[new_id] = at
+    for i, _ in rec.get("upper", []):
+        if new_id not in col["upper"]:
+            col["upper"].insert(min(i, len(col["upper"])), new_id)
+    ids = {g["id"] for g in col["groups"]}
+    for i, g in rec.get("groups", []):
+        if g["id"] not in ids:
+            col["groups"].insert(min(i, len(col["groups"])), {**g, "collector": new_id})
+    by_id = {g["id"]: g for g in col["groups"]}
+    for gid, j, n in rec.get("targets", []):
+        g = by_id.get(gid)
+        if g is not None and new_id not in g["targets"]:
+            g["targets"].insert(min(j, len(g["targets"])), new_id)
+            if n:
+                g.setdefault("counts", {})[f"t:{new_id}"] = n
+    for gid, j, x in rec.get("inputs", []):
+        g = by_id.get(gid)
+        if g is not None:
+            g.setdefault("inputs", []).insert(min(j, len(g["inputs"])), {**x, "ref": new_id})
+    if rec.get("std") and col.get("std") is not None:
+        for j, _ in rec["std"]:
+            if new_id not in col["std"]["targets"]:
+                col["std"]["targets"].insert(min(j, len(col["std"]["targets"])), new_id)
+    for zid, k, it in rec.get("zones", []):           # 구역의 기기 요소
+        z = next((x for x in col.get("zones") or [] if x["id"] == zid), None)
+        if z is not None and not any(i.get("t") == "eq" and i.get("ref") == new_id for i in z["items"]):
+            z["items"].insert(min(k, len(z["items"])), {**it, "ref": new_id})
+    return col
+
+
+def removed_names(pdir) -> dict[str, str]:
+    """overrides.json 의 삭제 기록에서 {지운 설비 식별자: 명칭}."""
+    p = Path(pdir) / "overrides.json" if pdir else None
+    if p is None or not p.exists():
+        return {}
+    ov = json.loads(p.read_text(encoding="utf-8"))
+    return {d["equipment"]["id"]: d["equipment"].get("name") or d["equipment"]["id"] for d in ov.get("removed_detail", [])}
+
+
 def mentioned_ids(prj: Project, col: dict) -> set[str]:
     """수집 구성 어딘가(집계 장치, 대상 설비, 사무실 기기)에 나오는 마스터 설비 식별자."""
     refs = list(col["office"])
@@ -504,10 +601,10 @@ def gateway_findings(prj: Project, col: dict) -> list[str]:
 
 
 def check_collection(prj: Project, col: dict) -> list[str]:
-    """수집 구성과 마스터의 어긋남. 그룹이 없으면 점검하지 않는다(빈 목록)."""
+    """수집 구성과 마스터의 어긋남. 그룹이 없으면 지운 설비가 남은 것만 알린다."""
     groups = col["groups"]
     if not groups:
-        return []
+        return removed_ref_findings(prj, col)
     out = []
     for g in groups:
         if resolve(prj, g["collector"]) is None:
@@ -531,7 +628,26 @@ def check_collection(prj: Project, col: dict) -> list[str]:
         if e.new_total and e.id not in used:
             out.append(f"'{e.name}'이(가) 수집 구성(집계 장치, 대상 설비, 연결 기기)에 없어 HW 구성도에 나오지 않습니다")
     out += gateway_findings(prj, col)
+    out += removed_ref_findings(prj, col)
     return out
+
+
+def removed_ref_findings(prj: Project, col: dict) -> list[str]:
+    """기준정보에서 지운 설비가 수집 구성에 남아 있으면 알린다(2026-11-30 결함: 2.1 에 식별자가 그대로 그려졌다).
+    이 고침 전에 지운 설비는 수집 구성이 정리되지 않았다. 지운 기록(overrides.json)의 식별자와 같은 참조를 찾는다."""
+    gone = removed_names(getattr(prj, "base_dir", None))
+    if not gone:
+        return []
+    places = []
+    places += [(r, "연결 기기") for r in col.get("office") or []] + [(r, "상위 시스템") for r in col.get("upper") or []]
+    for g in col["groups"]:
+        places += [(g["collector"], "집계 장치")] + [(t, "대상 설비") for t in g["targets"]] + [(x["ref"], "입력 장치") for x in g.get("inputs", [])]
+    places += [(t, "표준연계 설비") for t in ((col.get("std") or {}).get("targets") or [])]
+    out = []
+    for ref, where in places:
+        if ref in gone and resolve(prj, ref) is None:
+            out.append(f"[수집 구성] 삭제한 설비 '{gone[ref]}'이(가) 수집 구성({where})에 남아 있습니다. HW 구성도 '수정'에서 빼거나 바꾸십시오")
+    return list(dict.fromkeys(out))
 
 
 

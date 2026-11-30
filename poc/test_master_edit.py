@@ -287,6 +287,62 @@ class TestDeleteAndImage(_TempProject):
         self.assertFalse((self.dir / "images" / "col.png").exists())
 
 
+class TestDeleteCleansCollection(_TempProject):
+    """설비를 지우면 수집 구성(2.1 HW 구성도·2.8 표준연계)의 참조도 뺀다(2026-11-30 결함: 2.1 의 연결 기기 줄에 식별자 'control_monitor' 가
+    그대로 그려졌고 점검도 알리지 않았다). 되살리면 뺀 자리에 다시 넣는다."""
+
+    def _setup(self):
+        from collection import normalize, save_collection
+        mon = add_equipment(self.dir, {"name": "관제 모니터", "qty_new": {"침지": 1}})
+        save_collection(self.dir, normalize({"upper": ["MES"], "office": [mon.id, "PC - 생산량"], "office_at": {mon.id: {"host": "g1"}},
+            "std": {"chain": [{"name": "MES", "style": "pill"}], "targets": [mon.id]},
+            "groups": [{"id": "g1", "collector": "col", "kind": "new", "targets": [mon.id], "counts": {f"t:{mon.id}": 2},
+                        "inputs": [{"ref": mon.id, "data": ["a"]}]},
+                       {"id": "g2", "collector": "col", "kind": "new", "targets": ["침지기"]}]}))
+        return mon
+
+    def test_delete_and_restore_references(self):
+        from collection import check_collection, display_name, load_collection
+        mon = self._setup()
+        delete_equipment(self.dir, mon.id)
+        col = load_collection(self.dir)
+        self.assertEqual(col["office"], ["PC - 생산량"])
+        self.assertNotIn("office_at", col)
+        self.assertEqual((col["groups"][0]["targets"], col["groups"][0]["inputs"], col["groups"][0]["counts"]), ([], [], {}))
+        self.assertEqual(col["std"]["targets"], [])
+        prj = self.project()
+        self.assertNotIn(mon.id, [display_name(prj, r) for r in col["office"]])        # 2.1 에 식별자가 그려지지 않는다
+        self.assertFalse([m for m in check_collection(prj, col) if "삭제한 설비" in m])
+        trash = next(d for d in self.overrides()["removed_detail"] if d["equipment"]["id"] == mon.id)
+        self.assertIn("collection", trash)
+        e = restore_equipment(self.dir, trash["trash_id"])
+        col = load_collection(self.dir)
+        self.assertEqual(col["office"], [e.id, "PC - 생산량"])
+        self.assertEqual(col["office_at"], {e.id: {"host": "g1"}})
+        self.assertEqual((col["groups"][0]["targets"], col["groups"][0]["counts"]), ([e.id], {f"t:{e.id}": 2}))
+        self.assertEqual([x["ref"] for x in col["groups"][0]["inputs"]], [e.id])
+        self.assertEqual(col["std"]["targets"], [e.id])
+
+    def test_delete_collector_removes_its_groups_and_restore_brings_back(self):
+        from collection import load_collection
+        self._setup()
+        delete_equipment(self.dir, "col")
+        self.assertEqual(load_collection(self.dir)["groups"], [])                       # 집계 장치가 없는 그룹은 저장할 수 없다
+        trash = next(d for d in self.overrides()["removed_detail"] if d["equipment"]["id"] == "col")
+        restore_equipment(self.dir, trash["trash_id"])
+        self.assertEqual([g["id"] for g in load_collection(self.dir)["groups"]], ["g1", "g2"])
+
+    def test_check_warns_about_references_left_before_fix(self):
+        """이 고침 전에 지운 설비는 수집 구성에 남아 있다: 점검이 알린다(반영 결과·변경 내역에 나온다)."""
+        from collection import check_collection, load_collection, save_collection
+        mon = self._setup()
+        before = load_collection(self.dir)
+        delete_equipment(self.dir, mon.id)
+        save_collection(self.dir, before)                                                # 고침 전처럼 참조가 남은 구성
+        msgs = check_collection(self.project(), load_collection(self.dir))
+        self.assertTrue(any("삭제한 설비 '관제 모니터'" in m and "연결 기기" in m for m in msgs), msgs)
+
+
 class TestBackupAndRestore(_TempProject):
     def test_every_master_change_leaves_a_copy_of_the_state_before(self):
         before = (self.dir / "project.json").read_bytes()

@@ -375,7 +375,7 @@ def drop_zero_placements(pdir: Path, eq_id: str) -> int:
     e = next((x for x in prj.hw_items if x.id == eq_id), None)
     if e is None or e.new_total or e.existing_total:
         return 0
-    changes, placed, _ = _removal(pdir, [e])
+    changes, placed, _, _ = _removal(pdir, [e])            # 수량 0 은 지운 것이 아니므로 수집 구성은 그대로 둔다
     _drop_placements(pdir, changes)
     return placed[e.id]
 
@@ -397,10 +397,18 @@ def delete_equipment(pdir: Path, eq_id: str) -> int:
     prj = _load(pdir)
     e = _find(prj, eq_id)
     prj.equipment.remove(e)
-    changes, placed, edit = _removal(pdir, [e])
-    save_master(pdir, prj, "설비 삭제", edit)        # 사본에는 지우기 전의 배치가 들어간다
+    changes, placed, edit, col = _removal(pdir, [e])
+    save_master(pdir, prj, "설비 삭제", edit)        # 사본에는 지우기 전의 배치·수집 구성이 들어간다
     _drop_placements(pdir, changes)
+    _save_collection(pdir, col)
     return placed[e.id]
+
+
+def _save_collection(pdir: Path, col: dict | None) -> None:
+    """지운 설비를 뺀 수집 구성을 저장한다(바뀐 것이 있을 때만, 2026-11-30)."""
+    if col is not None:
+        from collection import save_collection
+        save_collection(pdir, col)
 
 
 def placed_counts(pdir: Path) -> dict[str, int]:
@@ -429,6 +437,14 @@ def _removal(pdir: Path, removed: list[Equipment]):
             changes.append((meta["layout"], lay, kept))
     stamp = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
     dups = quote_dups(_load(pdir).hw_items) if (pdir / "project.json").exists() else set()   # 지우기 전 기준정보로 센다
+    # 수집 구성(2.1 HW 구성도·2.8 표준연계)에서 지운 설비를 가리키는 곳도 뺀다(2026-11-30 결함: 2.1 에 식별자가 그대로 그려졌다).
+    # 뺀 자리는 삭제 기록에 두어 되살릴 때 다시 넣는다(restore_equipment)
+    from collection import load_collection, remove_refs
+    col = load_collection(pdir) if (pdir / "collection.json").exists() else None
+    col_recs, col_new = {}, col
+    for e in removed:
+        if col_new is not None:
+            col_new, col_recs[e.id] = remove_refs(col_new, e.id)
 
     def edit(ov: dict) -> None:
         for e in removed:
@@ -436,8 +452,9 @@ def _removal(pdir: Path, removed: list[Equipment]):
                 key = quote_label_key(e.quote_label, e.model, e.spec, norm(e.quote_label) in dups)
                 ov["removed"] = sorted(set(ov.get("removed", [])) | {key})
             ov.setdefault("removed_detail", []).append(
-                {"trash_id": f"{e.id}@{stamp}", "deleted_at": stamp, "placed": placed[e.id], "equipment": asdict(e)})
-    return changes, placed, edit
+                {"trash_id": f"{e.id}@{stamp}", "deleted_at": stamp, "placed": placed[e.id], "equipment": asdict(e),
+                 **({"collection": col_recs[e.id]} if col_recs.get(e.id) else {})})
+    return changes, placed, edit, (col_new if col_new != col else None)
 
 
 def _drop_placements(pdir: Path, changes) -> None:
@@ -464,9 +481,10 @@ def apply_edits(pdir: Path, edits: dict[str, dict], adds: list[dict], deletes: l
         at = max((i for i, x in enumerate(prj.equipment) if x.cost_type == "HW"), default=-1) + 1
         prj.equipment.insert(at, e)
         added.append(e.id)
-    changes, placed, edit = _removal(pdir, gone) if gone else ([], {}, None)
+    changes, placed, edit, col = _removal(pdir, gone) if gone else ([], {}, None, None)
     save_master(pdir, prj, reason, edit)
     _drop_placements(pdir, changes)
+    _save_collection(pdir, col)
     return {"added": added, "placed_removed": sum(placed.values())}
 
 
@@ -488,7 +506,8 @@ def list_removed(pdir: Path) -> list[dict]:
 
 
 def restore_equipment(pdir: Path, trash_id: str) -> Equipment:
-    """삭제한 설비를 마스터에 되살린다(H/W 항목의 끝). 도면에 놓았던 표시는 되살리지 않는다."""
+    """삭제한 설비를 마스터에 되살린다(H/W 항목의 끝). 도면에 놓았던 표시는 되살리지 않는다.
+    지울 때 수집 구성에서 뺀 자리(삭제 기록의 collection)는 다시 넣는다(2026-11-30)."""
     ov_path = pdir / "overrides.json"
     ov = json.loads(ov_path.read_text(encoding="utf-8")) if ov_path.exists() else {}
     hit = next((d for d in ov.get("removed_detail", []) if d["trash_id"] == trash_id), None)
@@ -513,6 +532,9 @@ def restore_equipment(pdir: Path, trash_id: str) -> Equipment:
                 o.pop(key)
 
     save_master(pdir, prj, "설비 되살리기", edit)
+    if hit.get("collection") and (pdir / "collection.json").exists():
+        from collection import load_collection, restore_refs, save_collection
+        save_collection(pdir, restore_refs(load_collection(pdir), hit["collection"], e.id))
     return e
 
 
