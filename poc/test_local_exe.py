@@ -69,11 +69,137 @@ class TestBuild(unittest.TestCase):
     def test_packages_exclude_anthropic(self):
         self.assertNotIn("anthropic", build_dist.PACKAGES)
 
+    @unittest.skipUnless(build_dist.CSC.is_file(), "C# 컴파일러가 없는 PC")
+    def test_launcher_compiles(self):
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / "설비편집.exe"
+            build_dist.build_launcher(exe)
+            self.assertGreater(exe.stat().st_size, 0)
+
     def test_launcher_and_build_agree_on_parts_and_nas_folder(self):
         src = (BUILD / "launcher.cs").read_text(encoding="utf-8")
         self.assertIn('@"' + build_dist.DEFAULT_UPDATE_DIR + '"', src)
         for key, rel in build_dist.PARTS:
             self.assertIn('new[] { "%s", @"%s" }' % (key, rel.replace("/", "\\")), src)
+
+
+class TestShutdown(unittest.TestCase):
+    """프로그램 끝내기(docs/local_exe.md 5.3절): 실행 중인 작업이 있으면 거부하고, 없으면 서버를 멈춘다. 화면 알림이 오래 없으면 끝난다."""
+
+    def setUp(self):
+        import json
+        import threading
+        import urllib.request
+        import layout_server
+        self.json, self.request, self.ls = json, urllib.request, layout_server
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.srv = layout_server.serve(str(self.dir), 0)      # 빈 작업 폴더, 빈 포트
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        if self.thread.is_alive():
+            self.srv.shutdown()
+        self.srv.server_close()
+        self.tmp.cleanup()
+
+    def call(self, path, post=False):
+        req = self.request.Request(self.base + path, data=b"{}" if post else None,
+                                   headers={"Content-Type": "application/json"}, method="POST" if post else "GET")
+        with self.request.urlopen(req, timeout=5) as r:
+            return self.json.loads(r.read().decode("utf-8"))
+
+    def fake_company(self, name, **jobs):
+        from types import SimpleNamespace
+        d = self.dir / name
+        d.mkdir(exist_ok=True)
+        app = SimpleNamespace(dir=d, **{k: {"state": "idle"} for k in ("_sync", "_review", "_rooms", "_pptx")})
+        for k, v in jobs.items():
+            setattr(app, k, {"state": v})
+        self.srv.studio.apps[name] = app
+        return app
+
+    def test_alive_records_time(self):
+        self.srv.studio.last_seen = 0
+        self.assertEqual(self.call("/api/alive"), {"ok": True})
+        self.assertGreater(self.srv.studio.last_seen, 0)
+
+    def test_refused_while_job_runs_then_stops(self):
+        app = self.fake_company("가나식품", _sync="running")
+        r = self.call("/api/shutdown", post=True)
+        self.assertFalse(r["ok"])
+        self.assertEqual(r["busy"], ["가나식품: 사업계획서 반영"])
+        self.assertIn("끝난 뒤 다시", r["errors"][0])
+        self.thread.join(0.5)
+        self.assertTrue(self.thread.is_alive())             # 거부하면 서버는 그대로 돈다
+        self.assertEqual(self.call("/api/alive"), {"ok": True})
+        app._sync = {"state": "done"}
+        self.assertEqual(self.call("/api/shutdown", post=True), {"ok": True})
+        self.thread.join(5)
+        self.assertFalse(self.thread.is_alive())            # serve_forever 가 끝나 프로그램이 끝난다
+
+    def test_each_job_and_hwp_conversion_count_as_busy(self):
+        for attr, label in self.ls.Studio.JOBS:
+            self.srv.studio.apps.clear()
+            self.fake_company("가", **{attr: "running"})
+            self.assertEqual(self.srv.studio.busy(), [f"가: {label}"])
+        self.srv.studio.apps.clear()
+        app = self.fake_company("나")
+        (app.dir / "plans.json").write_text('{"plans": [{"id": "p1", "status": "converting"}]}', encoding="utf-8")
+        self.assertEqual(self.srv.studio.busy(), ["나: 사업계획서 한글 변환"])
+
+    def test_idle_exit_waits_for_minutes_and_jobs(self):
+        studio = self.srv.studio
+        clock = {"t": 1000.0}
+        stopped = []
+
+        class Fake:
+            pass
+        fake = Fake()
+        fake.studio, fake.shutdown = studio, lambda: stopped.append(clock["t"])
+        app = self.fake_company("가", _review="running")
+
+        def wait(sec):
+            clock["t"] += sec
+            if clock["t"] >= 1000 + 30 * 6:
+                app._review = {"state": "done"}               # 3분째에 작업이 끝난다
+
+        studio.last_seen = 1000.0
+        t = self.ls.start_idle_exit(fake, 1, interval=30, clock=lambda: clock["t"], wait=wait)
+        t.join(5)
+        self.assertEqual(stopped, [1000 + 30 * 6])          # 1분이 지났어도 작업이 끝날 때까지 기다린다
+
+    def test_idle_exit_restarts_count_after_pc_sleep(self):
+        studio = self.srv.studio
+        clock = {"t": 0.0, "n": 0}
+        stopped = []
+
+        class Fake:
+            pass
+        fake = Fake()
+        fake.studio, fake.shutdown = studio, lambda: stopped.append(clock["t"])
+
+        def wait(sec):
+            clock["n"] += 1
+            clock["t"] += 3600 if clock["n"] == 1 else sec   # 처음 기다리는 사이 PC 가 한 시간 잠들었다
+
+        studio.last_seen = 0.0
+        t = self.ls.start_idle_exit(fake, 1, interval=30, clock=lambda: clock["t"], wait=wait)
+        t.join(5)
+        self.assertEqual(stopped, [3600 + 30 * 3])          # 깬 뒤부터 1분을 다시 센다(바로 끝내지 않는다)
+
+    def test_layout_command_starts_idle_exit_only_when_asked(self):
+        ws = str(self.dir / "ws")
+        for env, want in (({"BPA_WORKSPACE": ws, "BPA_IDLE_EXIT_MIN": "30"}, [30.0]), ({"BPA_WORKSPACE": ws}, [])):
+            calls = []
+            clean = {k: v for k, v in os.environ.items() if k != "BPA_IDLE_EXIT_MIN"}
+            with mock.patch.dict(os.environ, {**clean, **env}, clear=True), \
+                    mock.patch("layout_server.serve", return_value=_Server()), \
+                    mock.patch("layout_server.start_idle_exit", side_effect=lambda srv, m: calls.append(m)):
+                bpa.main(["layout"])
+            self.assertEqual(calls, want, env)
 
 
 class TestPublish(unittest.TestCase):
@@ -92,7 +218,14 @@ class TestPublish(unittest.TestCase):
         (self.dist / "설비편집.exe").write_bytes(b"exe-1")
         self.src = self.dir / "launcher.cs"
         self.src.write_text("// 1", encoding="utf-8")
-        self.commits = build_dist.git("log", "-2", "--format=%h").split()   # [HEAD, HEAD~1]
+        # [HEAD, HEAD~1]. git 저장소가 아닌 사본(git archive 로 꺼낸 시험 사본 등)에서는 없는 커밋을 쓰고, 바뀐 내용은 "찾지 못함"으로 적힌다
+        try:
+            self.commits = build_dist.git("log", "-2", "--format=%h").split()
+            self.in_git = len(self.commits) == 2
+        except SystemExit:
+            self.in_git = False
+        if not self.in_git:
+            self.commits = ["0000002", "0000001"]
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -141,7 +274,8 @@ class TestPublish(unittest.TestCase):
         self.assertNotEqual(kv2["poc"], kv["poc"])
         self.assertEqual((kv2["python"], kv2["templates"], kv2["launcher"]), (kv["python"], kv["templates"], kv["launcher"]))
         self.assertEqual((rel2 / "설비편집.exe").read_bytes(), b"exe-1")
-        self.assertIn(self.commits[0], (rel2 / "바뀐 내용.txt").read_text(encoding="utf-8"))
+        notes = (rel2 / "바뀐 내용.txt").read_text(encoding="utf-8")
+        self.assertIn(self.commits[0] if self.in_git else "찾지 못했습니다", notes)
         new = {p for p in self.nas.rglob("*") if p.is_file()} - set(before)
         self.assertEqual({p.name for p in new}, {kv2["poc"], "설비편집.exe", "바뀐 내용.txt", "release.txt"})
         for p, t in before.items():            # 있던 파일은 그대로다
@@ -162,13 +296,6 @@ class TestPublish(unittest.TestCase):
             (self.nas / v / "release.txt").write_text("version=" + v, encoding="utf-8")
         (self.nas / "2026.12.02-1").mkdir()            # release.txt 가 없는 판은 보지 않는다
         self.assertEqual(build_dist.releases(self.nas), ["2026.11.30-2", "2026.11.30-10", "2026.12.01-1"])
-
-    @unittest.skipUnless(build_dist.CSC.is_file(), "C# 컴파일러가 없는 PC")
-    def test_launcher_compiles(self):
-        with tempfile.TemporaryDirectory() as d:
-            exe = Path(d) / "설비편집.exe"
-            build_dist.build_launcher(exe)
-            self.assertGreater(exe.stat().st_size, 0)
 
 
 if __name__ == "__main__":

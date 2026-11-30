@@ -14,6 +14,7 @@
 //   3. 8765부터 비어 있는 포트를 골라 python.exe 로 bpa.py layout 을 숨긴 콘솔로 띄운다
 //      (pythonw 를 쓰면 한글·PowerShell·Claude Code 를 부를 때 창이 깜박인다).
 //   4. 서버가 답하면 기본 브라우저로 화면을 연다. 20초 안에 답하지 않으면 기록 위치를 알린다.
+//   5. 서버는 화면의 "프로그램 끝내기"로 끝나고, 브라우저를 닫은 채 30분(BPA_IDLE_EXIT_MIN)이 지나도 끝난다.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -36,6 +37,7 @@ static class Launcher
     const int FirstPort = 8765;
     const int WaitSeconds = 20;
     const int NasSeconds = 8;                  // NAS 에 닿는지 기다리는 시간(연결이 없을 때 오래 멈추지 않게)
+    const int IdleExitMinutes = 30;            // 화면 알림(1분마다)이 이만큼 없으면 서버가 스스로 끝난다(docs/local_exe.md 5.3절)
     static readonly Regex VersionRe = new Regex(@"^(\d{4}\.\d{2}\.\d{2})-(\d+)$");
     // (release.txt 의 키, 프로그램 폴더 안의 위치)
     static readonly string[][] Parts = {
@@ -133,6 +135,7 @@ static class Launcher
         psi.EnvironmentVariables.Remove("PYTHONHOME");
         psi.EnvironmentVariables["BPA_WORKSPACE"] = workspace;
         psi.EnvironmentVariables["BPA_LOG_FILE"] = log;
+        psi.EnvironmentVariables["BPA_IDLE_EXIT_MIN"] = IdleExitMinutes.ToString();   // 브라우저를 닫은 채 이만큼 지나면 서버가 끝난다
         if (!devMode) psi.EnvironmentVariables["BPA_ENV_FILE"] = settingsFile;
         Log("서버 시작: " + python + " " + psi.Arguments + (devMode ? " (개발 PC)" : ""));
         Process proc = Process.Start(psi);

@@ -1426,6 +1426,7 @@ class Studio:
         self.apps: dict[str, App] = {}
         ids = [c["id"] for c in companies(self.root)]
         self.current = initial if initial in ids else (ids[0] if ids else None)
+        self.last_seen = time.monotonic()    # 마지막 요청 시각. 실행 파일로 띄운 서버는 화면 알림이 오래 없으면 끝난다(start_idle_exit)
 
     def app(self) -> App | None:
         if not self.current or not (self.root / self.current / "project.json").exists():
@@ -1437,6 +1438,30 @@ class Studio:
     def workspace(self) -> dict:
         return {"ok": True, "api_version": API_VERSION, "companies": companies(self.root), "current": self.current,
                 "groups": company_groups(self.root)}
+
+    # 프로그램 끝내기(docs/local_exe.md 5.3절): 연 고객사에서 오래 걸리는 작업이 실행 중이면 끝내지 않는다
+    JOBS = (("_sync", "사업계획서 반영"), ("_review", "설비 관련 부분 찾기"), ("_rooms", "도면에서 장소 찾기"), ("_pptx", "PPT 새 도형 읽기"))
+
+    def busy(self) -> list[str]:
+        """실행 중인 작업의 이름들(고객사 이름과 함께). 없으면 빈 목록."""
+        out = []
+        for cid, app in list(self.apps.items()):
+            for attr, label in self.JOBS:
+                if (getattr(app, attr, None) or {}).get("state") == "running":
+                    out.append(f"{cid}: {label}")
+            try:
+                if any(p.get("status") == "converting" for p in list_plans(app.dir)):
+                    out.append(f"{cid}: 사업계획서 한글 변환")
+            except (OSError, ValueError):
+                pass
+        return out
+
+    def shutdown_check(self) -> dict:
+        jobs = self.busy()
+        if jobs:
+            return {"ok": False, "busy": jobs,
+                    "errors": [f"실행 중인 작업이 있어 끝내지 않았습니다({', '.join(jobs)}). 끝난 뒤 다시 누르십시오."]}
+        return {"ok": True}
 
     def company_group(self, data: dict) -> dict:
         """고객사 그룹(workspace.company_groups): assign(company, group: 빈 값이면 그룹에서 뺌) | members(group, companies) |
@@ -1584,10 +1609,12 @@ def make_handler(studio: Studio):
         # 요청은 한 번에 하나씩 처리한다(studio.lock). 자동 저장과 조회가 같은 순간에 겹치지 않게 한다.
         def do_GET(self):  # noqa: N802 (표준 라이브러리 규약 이름)
             with studio.lock:
+                studio.last_seen = time.monotonic()
                 self._get()
 
         def do_POST(self):  # noqa: N802
             with studio.lock:
+                studio.last_seen = time.monotonic()
                 self._post()
 
         def _get(self) -> None:
@@ -1599,6 +1626,8 @@ def make_handler(studio: Studio):
                     self._send(200, UI_FILE.read_bytes(), "text/html; charset=utf-8")
                 elif path == "/api/workspace":
                     self._json(studio.workspace())
+                elif path == "/api/alive":                 # 화면이 열려 있다는 알림(1분마다). 시각은 do_GET 이 적는다
+                    self._json({"ok": True})
                 elif path == "/api/nas/settings":          # 결과물 저장 경로(NAS 기본 경로, 내려받을 폴더)
                     import nas_store
                     self._json(nas_store.paths())
@@ -1737,6 +1766,12 @@ def make_handler(studio: Studio):
                 header = lambda k: unquote(self.headers.get(k, ""))     # noqa: E731  (한글은 encodeURIComponent 로 보낸다)
                 if path == "/api/select":
                     self._json(studio.select(data.get("company"), data.get("drawing")))
+                    return
+                if path == "/api/shutdown":                 # 프로그램 끝내기: 답을 보낸 뒤 서버를 멈춘다(serve_forever 가 끝나 프로그램이 끝난다)
+                    r = studio.shutdown_check()
+                    self._json(r)
+                    if r["ok"]:
+                        threading.Thread(target=self.server.shutdown, daemon=True).start()
                     return
                 if path == "/api/companies":
                     self._json(studio.create_company(data))
@@ -1947,7 +1982,38 @@ class _Server(ThreadingHTTPServer):
 
 def serve(folder: str, port: int = 8765) -> ThreadingHTTPServer:
     """port 를 이미 다른 프로그램(먼저 띄운 이 서버 등)이 쓰면 OSError 를 낸다."""
-    return _Server(("127.0.0.1", port), make_handler(make_studio(folder)))
+    studio = make_studio(folder)
+    srv = _Server(("127.0.0.1", port), make_handler(studio))
+    srv.studio = studio
+    return srv
+
+
+def idle_due(studio: Studio, minutes: float, now: float) -> bool:
+    """화면 알림(요청)이 minutes 분 넘게 없고 실행 중인 작업도 없으면 True."""
+    return now - studio.last_seen > minutes * 60 and not studio.busy()
+
+
+def start_idle_exit(srv, minutes: float, interval: float = 30, clock=time.monotonic, wait=time.sleep):
+    """실행 파일로 띄운 서버(환경변수 BPA_IDLE_EXIT_MIN)는 브라우저를 닫은 채 minutes 분이 지나면 스스로 끝난다(docs/local_exe.md 5.3절).
+    PC 가 잠들었다 깨면 그사이 알림이 없었으므로, 감시 간격이 크게 벌어지면 그때부터 다시 센다(열어 둔 화면이 다시 알릴 틈을 준다)."""
+    def loop() -> None:
+        prev = clock()
+        while True:
+            wait(interval)
+            now = clock()
+            with srv.studio.lock:
+                if now - prev > interval * 3:
+                    srv.studio.last_seen = max(srv.studio.last_seen, now)
+                prev = now
+                due = idle_due(srv.studio, minutes, now)
+            if due:
+                print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 화면 알림이 {minutes:g}분 넘게 없어 끝냅니다")
+                srv.shutdown()
+                return
+
+    t = threading.Thread(target=loop, daemon=True)
+    t.start()
+    return t
 
 
 if __name__ == "__main__":

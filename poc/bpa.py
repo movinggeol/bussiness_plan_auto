@@ -315,12 +315,17 @@ def cmd_layout(a) -> int:
     except FileNotFoundError as e:
         sys.exit(str(e))
     except OSError as e:          # 이미 띄운 서버가 같은 포트를 쓴다
-        sys.exit(f"포트 {a.port}을(를) 이미 쓰고 있습니다. 먼저 띄운 화면 서버를 끄거나 --port 로 다른 번호를 주십시오. ({e})")
-    print(f"설치 위치도 배치 도구: http://127.0.0.1:{a.port}  (끝내려면 Ctrl+C)")
+        sys.exit(f"포트 {a.port}을(를) 이미 쓰고 있습니다. 먼저 띄운 화면 서버를 끄거나 --port로 다른 번호를 주십시오. ({e})")
+    print(f"설치 위치도 배치 도구: http://127.0.0.1:{a.port}  (끝내려면 Ctrl+C 또는 화면의 '프로그램 끝내기')")
+    idle = os.environ.get("BPA_IDLE_EXIT_MIN")   # 실행 파일의 실행기가 준다: 화면 알림이 이만큼(분) 없으면 끝난다
+    if idle:
+        from layout_server import start_idle_exit
+        start_idle_exit(srv, float(idle))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    print(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] 끝남")
     return 0
 
 
