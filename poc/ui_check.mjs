@@ -2978,6 +2978,13 @@ async function main() {
     if (B.cx !== 300) throw new Error("0.5초 누르고 있어도 맞춰지지 않았습니다: " + JSON.stringify(B));
     if (guides < 1) throw new Error("맞춘 기준 안내선이 보이지 않았습니다");
     if (await evaluate("guideLayer !== null")) throw new Error("놓은 뒤에도 안내선이 남았습니다");
+    // 끄는 카드의 가장자리는 다른 카드의 가운데에 맞추지 않는다(2026-11-30 사용자 요청: 카드끼리는 중심점끼리만).
+    // B 의 위쪽 가장자리를 A 의 가운데 높이(y 150)에서 6픽셀 아래로 끌어 누르고 있어도 그 자리에 남는다
+    await reset();
+    const hc = await evaluate("cardSize() / 2"), edgeTo = await scr(700, 150 + hc + 6 * px);
+    await hold(from, edgeTo, 700);
+    const E = await item(1);
+    if (Math.abs(E.cy - (150 + hc + 6 * px)) > px) throw new Error("가장자리가 옆 카드의 가운데에 맞춰졌습니다: " + JSON.stringify(E));
     // 선 토막: B 의 가로 토막을 A 의 위치점 높이(y 650)에서 6픽셀 위로 끌어 누르고 있으면 y 650 에 맞는다.
     await reset();
     await evaluate(`selectItems([1]); 0`);
