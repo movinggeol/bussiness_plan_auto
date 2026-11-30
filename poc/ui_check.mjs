@@ -2319,6 +2319,8 @@ async function main() {
     if (await evaluate("cSel !== null || !!document.getElementById('hwMini') || !!document.querySelector('#hwSvg .hi.on')")) throw new Error("기본 작업판에서 설비가 골라졌습니다");
     await evaluate("document.querySelector('#eqList tbody tr').click(); 0");                // 설비 표의 행을 눌러도 고르지 않는다
     if (await evaluate("cSel !== null")) throw new Error("설비 표의 행이 작업판의 설비를 골랐습니다");
+    // 도구 줄의 자동 정렬도 보이지 않는다(2026-11-30: 전에는 보기 전용 작업판에서 "모든 상자"로 위치 조정이 모두 지워졌다)
+    if (!(await evaluate("document.getElementById('hwAutoAll').closest('.mnu').hidden"))) throw new Error("보기 전용 작업판에 자동 정렬이 보입니다");
     // '데이터 집계 포인트 수정' 창(작업판 그림을 창 안으로 옮겨 온다)에서 설비 둘을 눌러 고르고 원을 만든다. 고치면 바로 저장된다
     await evaluate("document.getElementById('colBtn').click(); 0");
     await until("document.getElementById('colDlg').open && hwInDialog() && !document.getElementById('colZoneBox').hidden && document.querySelectorAll('#hwSvg .hi[data-part=\"item\"]').length === 2", "수정 창의 설비 손잡이", 20000);

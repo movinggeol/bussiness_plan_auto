@@ -6651,7 +6651,7 @@ function applyBoard() {
   $("checkHint").hidden = sb;
   $("drTabs").hidden = hw;
   $("hwModes").hidden = true;                        // 구성·위치 다듬기 탭은 '수정' 창의 미리 보기 위에 있다(2026-11-27)
-  $("hwAutoSel").closest(".mnu").hidden = hw;        // 자동 정렬도 창의 위치 다듬기에서(기본 작업판은 보기만)
+  $("hwAutoSel").closest(".mnu").hidden = sb;        // 자동 정렬도 창의 위치 다듬기에서(기본 작업판은 보기만. 2026-11-30: 집계 포인트도)
   $("hwModeBuild").classList.toggle("on", hwMode === "build"); $("hwModeMove").classList.toggle("on", hwMode !== "build");
   $("hwAutoSel").hidden = $("hwAutoAll").hidden = hw && hwMode === "build";     // 자동 정렬은 위치 다듬기에서만
   if (!hw || hwMode !== "build") { hwArmSet(null); hwCloseMini(); }
