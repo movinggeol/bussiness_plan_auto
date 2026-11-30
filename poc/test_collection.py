@@ -128,7 +128,7 @@ class TestCheckCollection(unittest.TestCase):
     def test_new_equipment_missing_from_collection_is_reported(self):
         prj, col = _project(), _collection()
         col["office"] = []
-        self.assertIn("'관제 모니터'이(가) 수집 구성(집계 장치, 대상 설비, 사무실 기기)에 없어 HW 구성도에 나오지 않습니다",
+        self.assertIn("'관제 모니터'이(가) 수집 구성(집계 장치, 대상 설비, 연결 기기)에 없어 HW 구성도에 나오지 않습니다",
                       check_collection(prj, col))
 
     def test_gateway_rule(self):

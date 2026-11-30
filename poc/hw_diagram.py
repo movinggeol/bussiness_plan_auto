@@ -40,6 +40,7 @@ BAND_H = 72                   # 공정명 띠 높이
 FRAME_OVER = 34               # 공간 틀 위 변이 집계 선보다 위에 있는 거리(선이 틀 안을 지난다)
 SHADOW = "#C9C9C9"            # 공간 틀 그림자
 LINK_W = 2                    # 집계 장치·PLC·대상 설비 사이의 가는 점선(양식 1pt)
+LINK_ROOM = 64                # 공정명 띠 위의 빈 높이: 집계 선 표기 띠(높이 44)가 상위 시스템과 공정명 띠 사이에 들어간다
 
 
 def frame_radius(w: float, h: float) -> float:
@@ -47,7 +48,22 @@ def frame_radius(w: float, h: float) -> float:
     return min(80.0, min(w, h) / 6)
 
 
-def load_offsets(pdir) -> dict:
+# 위치 조정은 열 기준마다 따로 둔다(2026-11-27 사용자 요청: 열 기준은 공정별과 그룹별을 독립적으로 지정하고 그림도 독립적으로 띄운다).
+# hw_layout.json: {"group": {식별자: {dx, dy}}, "process": {...}}. 예전 형식 {"boxes": {...}} 은 지금 구성(collection.json)의 열 기준 것으로 읽는다.
+# columns 를 주지 않으면 업체 폴더의 collection.json 의 열 기준을 쓴다(저장 전 구성을 그리는 미리 보기는 그 구성의 columns 를 준다)
+OFFSET_MODES = ("group", "process")
+
+
+def offset_mode(pdir, columns=None) -> str:
+    if columns is None and pdir:
+        try:
+            columns = json.loads((Path(pdir) / "collection.json").read_text(encoding="utf-8")).get("columns")
+        except (OSError, ValueError, AttributeError):
+            columns = None
+    return "process" if columns == "process" else "group"
+
+
+def _offset_file(pdir) -> dict:
     p = Path(pdir) / HW_LAYOUT_FILE if pdir else None
     if p is None or not p.exists():
         return {}
@@ -55,14 +71,36 @@ def load_offsets(pdir) -> dict:
         data = json.loads(p.read_text(encoding="utf-8"))
     except ValueError:
         return {}
-    return {k: v for k, v in (data.get("boxes") or {}).items()
-            if isinstance(v, dict) and all(isinstance(v.get(a), (int, float)) for a in ("dx", "dy"))}
+    return data if isinstance(data, dict) else {}
 
 
-def save_offsets(pdir, offsets: dict) -> None:
+def load_offsets(pdir, columns=None) -> dict:
+    data, mode = _offset_file(pdir), offset_mode(pdir, columns)
+    if mode in data:
+        raw = data.get(mode) or {}
+    else:                                              # 예전 형식: 지금 구성의 열 기준에서 만든 위치 조정
+        raw = (data.get("boxes") or {}) if mode == offset_mode(pdir) else {}
+    return {k: v for k, v in raw.items() if isinstance(v, dict) and all(isinstance(v.get(a), (int, float)) for a in ("dx", "dy"))}
+
+
+def pin_legacy_offsets(pdir) -> None:
+    """예전 형식(boxes)을 지금 구성의 열 기준 칸으로 옮겨 적는다. 열 기준을 바꿔 저장하기 전에 부른다(옮기지 않으면 예전 위치 조정이
+    새 열 기준의 것으로 읽힌다)."""
+    data = _offset_file(pdir)
+    if "boxes" in data:
+        save_offsets(pdir, load_offsets(pdir), offset_mode(pdir))
+
+
+def save_offsets(pdir, offsets: dict, columns=None) -> None:
     from equipment import atomic_write
     clean = {k: {"dx": round(v["dx"]), "dy": round(v["dy"])} for k, v in offsets.items() if round(v["dx"]) or round(v["dy"])}
-    atomic_write(Path(pdir) / HW_LAYOUT_FILE, json.dumps({"boxes": clean}, ensure_ascii=False, indent=2))
+    data, mode = _offset_file(pdir), offset_mode(pdir, columns)
+    legacy = data.pop("boxes", None)
+    if legacy is not None and offset_mode(pdir) not in data:
+        data[offset_mode(pdir)] = legacy               # 예전 형식은 지금 구성의 열 기준 것
+    data[mode] = clean
+    out = {m: data[m] for m in OFFSET_MODES if m in data}
+    atomic_write(Path(pdir) / HW_LAYOUT_FILE, json.dumps(out, ensure_ascii=False, indent=2))
 
 
 def remap_offsets(offsets: dict, old: dict, new: dict) -> dict:
@@ -365,7 +403,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     def titled(row: list[dict]) -> bool:
         return by_process and any(c.get("title") for c in row)
     if by_process:                                     # 공간 틀(과 공정명 띠) 위에 집계 선 표기가 들어갈 자리를 둔다
-        bus_y = max(bus_y, top + FRAME_OVER + (40 + BAND_H if titled(rows[0]) else 90))
+        bus_y = max(bus_y, top + FRAME_OVER + (LINK_ROOM + BAND_H if titled(rows[0]) else 90))
 
     inner = cw - 28
     lh = 30
@@ -572,13 +610,25 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 bottoms.append(y)
                 pending.append((ins, x0, fr, fi))
             inputs_y = max(bottoms + [chain_y0]) + 40 * s
-            col_bottom = inputs_y if any(p[0] for p in pending) else max(bottoms + [chain_y0])
-            for ins, x0, fr, fi in pending:
-                if ins:
-                    col_bottom = max(col_bottom, place_inputs(ins, x0, inputs_y, fr, r, fi))
-            frame_bottom = col_bottom + 24
-            for b in frames:
-                b["h"] = frame_bottom - frame_top
+            # 공정 틀마다 안에 든 것만큼의 높이(2026-11-27 사용자 요청: 같은 줄에서 가장 긴 틀에 맞추면 침지·포장 패널이 과하게 길었다).
+            # 입력 장치는 지금처럼 줄 안에서 같은 높이에서 시작한다
+            raw = [place_inputs(ins, x0, inputs_y, fr, r, fi) if ins else bottoms[k] for k, (ins, x0, fr, fi) in enumerate(pending)]
+
+            def fitted(fb: dict, default: float) -> float:
+                """틀 안에 남는 상자의 맨 아래(위치 조정으로 틀 밖에 옮긴 상자는 뺀다. 다음 줄도 그만큼 올라온다)."""
+                ys = []
+                for b in boxes:
+                    if b.get("frame") != fb["id"] or b["kind"] == "phead":
+                        continue
+                    o = (offsets or {}).get(b["id"]) or {}
+                    cx, y = b["x"] + b["w"] / 2 + o.get("dx", 0), b["y"] + o.get("dy", 0)
+                    if fb["x"] <= cx <= fb["x"] + fb["w"] and y >= fb["y"]:
+                        ys.append(y + b["h"])
+                return max(ys) if ys else default
+            own = [fitted(fb, bot) for fb, bot in zip(frames, raw)]
+            frame_bottom = max(own + [chain_y0]) + 24
+            for b, bot in zip(frames, own):
+                b["h"] = max(bot, chain_y0) + 24 - frame_top
             row_bottom = in_bottom = frame_bottom
         y_bus = row_bottom + 110 * s
         if r + 1 < len(rows) and titled(rows[r + 1]):   # 다음 줄의 공정명 띠 자리
@@ -607,7 +657,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             name=(e.name if e else ref), color=(_kind(prj, ref) if e else None))
         oy += h + 34
     if slots:
-        slot("slot:office", "+ 사무실 기기", W - M - ow, oy, ow, 90, "eq")
+        slot("slot:office", "+ 연결 기기", W - M - ow, oy, ow, 90, "eq")     # 이전 "+ 사무실 기기"(2026-11-27: 사무실이라는 보장이 없다)
     gcount = {g["id"]: g for g in col.get("groups", [])}
     for b in boxes:                                    # 대상 설비 이름: 상자 너비에서 줄을 나눈다(좁은 상자는 여러 줄, part_boxes)
         if b["kind"] == "target":
@@ -638,6 +688,15 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 o = offsets.get(pid)
                 if o:
                     b["parts"][key] = [r[0] + o["dx"], r[1] + o["dy"], r[2] + o["dx"], r[3] + o["dy"]]
+    # 공정별 공간 틀은 위치 조정 뒤 안에 든 상자에 맞춘다(2026-11-27 사용자 요청: 그룹을 틀 밖으로 옮겨도 그 자리만큼 틀이 길었다).
+    # 가운데가 틀의 가로 범위 밖이거나 틀 위로 나간 상자는 빼고 잰다
+    for fb in boxes:
+        if fb["kind"] != "frame" or not fb["id"].startswith("pframe:"):
+            continue
+        inside = [b for b in boxes if b.get("frame") == fb["id"] and b["kind"] != "phead"
+                  and fb["x"] <= b["x"] + b["w"] / 2 <= fb["x"] + fb["w"] and b["y"] >= fb["y"]]
+        if inside:
+            fb["h"] = max(b["y"] + b["h"] for b in inside) + 24 - fb["y"]
     unused = [k for k in offsets if k not in known]
 
     # 선
@@ -676,7 +735,9 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         if later:
             lines_out.append({"pts": [(xc, bus_y), (xc, row_buses[later[-1]])], "color": trunk, "dash": True})
         if col.get("upper_link") and ex is not None:   # 공정별 공간이면 틀 위(상위 시스템과 틀 사이), 아니면 집계 선 위
-            labels.append({"id": "link:upper", "x": ex + 18, "y": bus_y - (FRAME_OVER + 6 if by_process else 0), "text": col["upper_link"],
+            # 공정명 띠가 있으면 띠 위(상위 시스템과 띠 사이)에 둔다(2026-11-27 사용자 요청: 침지 공정명과 표기가 겹쳤다)
+            ly = bus_y - FRAME_OVER - BAND_H - 2 if titled(rows[0]) else bus_y - (FRAME_OVER + 6 if by_process else 0)
+            labels.append({"id": "link:upper", "x": ex + 18, "y": ly, "text": col["upper_link"],
                            "color": NET, "boxed": True, "align": "left"})
         for r in range(len(rows)):
             for g, h in heads[r]:
@@ -725,7 +786,8 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         tops = [bc(b, "top") for b in rin]
         ty = min(t[1] for t in tops) - 50 * s
         left = [lx] if loose_in and r == last else []
-        lines_out.append({"pts": [(min([t[0] for t in tops] + left), ty), (max([t[0] for t in tops] + right), ty)], "color": NET, "dash": True})
+        xs = [t[0] for t in tops] + left + right          # 옮긴 입력 장치가 연결 기기 선 밖이어도 선이 그 장치까지 간다(2026-11-27)
+        lines_out.append({"pts": [(min(xs), ty), (max(xs), ty)], "color": NET, "dash": True})
         for t in tops:
             lines_out.append({"pts": _orth((t[0], ty), t), "color": NET, "dash": True, "dot": (t[0], ty)})
         tcp_ys.append(ty)
@@ -736,7 +798,8 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     elif loose_in:
         tops = [bc(b, "top") for b in loose_in]
         ty = min(t[1] for t in tops) - 50 * s
-        lines_out.append({"pts": [(min([t[0] for t in tops] + [lx]), ty), (max([t[0] for t in tops] + right), ty)], "color": NET, "dash": True})
+        xs = [t[0] for t in tops] + [lx] + right
+        lines_out.append({"pts": [(min(xs), ty), (max(xs), ty)], "color": NET, "dash": True})
         for t in tops:
             lines_out.append({"pts": _orth((t[0], ty), t), "color": NET, "dash": True, "dot": (t[0], ty)})
         tcp_ys.append(ty)
@@ -1004,7 +1067,7 @@ def render(prj: Project, col: dict, color: str | None = None, width: int = W, st
     """HW 구성도 그림. offsets 가 없으면 업체 폴더(prj.base_dir)의 hw_layout.json 을 쓴다. width 로 크기를 바꾼다.
     slots: 작업판 "구성" 모드의 그림(빈 자리만큼 비워 둔다. 자리 표시는 화면이 겹쳐 그린다)"""
     if offsets is None:
-        offsets = load_offsets(prj.base_dir)
+        offsets = load_offsets(prj.base_dir, col.get("columns") or "group")   # 그리는 구성의 열 기준 것(미리 보기는 저장 전 구성)
     im = draw_hw(prj, col, layout_hw(prj, col, stretch, offsets, slots), color)
     if width != W:                                   # 요소의 크기 비율(width / W)을 지킨다. 넓어진 그림은 그만큼 넓게 나온다
         im = im.resize((max(1, round(im.width * width / W)), max(1, round(im.height * width / W))), Image.LANCZOS)
@@ -1022,7 +1085,7 @@ def box_sig(b: dict) -> str:
 
 def geometry_for_screen(prj: Project, col: dict, slots: bool = False) -> dict:
     """화면의 HW 구성도 작업판에 줄 값: 그림 크기와 옮길 수 있는 상자의 자리·이름. slots 이면 구성 모드의 빈 자리도 준다."""
-    offsets = load_offsets(prj.base_dir)
+    offsets = load_offsets(prj.base_dir, col.get("columns") or "group")
     geo = layout_hw(prj, col, 1.0, offsets, slots)
     names = {"legend": "범례", "frame": "그룹 영역", "line": "라인명", "plc": "PLC", "phead": "공정명", "loc": "설치 위치"}
     out = []
@@ -1051,5 +1114,5 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False) -> dict:
             continue
         x0, y0, x1, y1 = link_pill(lb, probe.textlength(lb["text"], font=_font(FONT_B, 28)))
         out.append({"id": lb["id"], "kind": "link", "x": round(x0, 1), "y": round(y0, 1), "w": round(x1 - x0, 1), "h": round(y1 - y0, 1),
-                    "label": ("집계 선 표기 " if lb["id"] == "link:upper" else "사무실 선 표기 ") + lb["text"], "offset": offsets.get(lb["id"])})
+                    "label": ("집계 선 표기 " if lb["id"] == "link:upper" else "연결 기기 선 표기 ") + lb["text"], "offset": offsets.get(lb["id"])})
     return {"w": geo["w"], "h": round(geo["h"]), "boxes": out, "unused": geo["unused"]}

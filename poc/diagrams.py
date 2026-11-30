@@ -143,7 +143,7 @@ def render_hw_fit(prj: Project, col: dict, ratio: float | None, color: str | Non
     """
     from hw_diagram import load_offsets
     base = render_hw(prj, col, color)
-    if not ratio or base.height / base.width >= ratio or load_offsets(prj.base_dir):
+    if not ratio or base.height / base.width >= ratio or load_offsets(prj.base_dir, col.get("columns") or "group"):
         return base
     if ratio * base.width - base.height < 3:
         # 틀이 한두 화소만 더 길다: 양식 초안에서 그린 그림을 쪽 크기로 줄이며 생긴 반올림이다. 늘려 그리면 내용이 같은 그림도

@@ -187,9 +187,9 @@ def validate(col: dict, prj: Project) -> list[str]:
         errs.append(f"상위 시스템은 1개 이상 {UPPER_MAX}개 이하여야 합니다")
     texts = col["upper"] + col["office"] + [col["upper_link"], col["office_link"]]
     if any(len(t) > TEXT_MAX for t in texts):
-        errs.append(f"상위 시스템·사무실 기기·선 표기는 {TEXT_MAX}자 이내여야 합니다")
+        errs.append(f"상위 시스템·연결 기기·선 표기는 {TEXT_MAX}자 이내여야 합니다")
     if len(col["office"]) > LIST_MAX:
-        errs.append(f"사무실 기기는 {LIST_MAX}개까지 둘 수 있습니다")
+        errs.append(f"연결 기기는 {LIST_MAX}개까지 둘 수 있습니다")
     if len(col["groups"]) > GROUPS_MAX:
         errs.append(f"수집 그룹은 {GROUPS_MAX}개까지 둘 수 있습니다")
     renamed = col.get("renamed") or {}
@@ -396,7 +396,7 @@ def check_collection(prj: Project, col: dict) -> list[str]:
     used = mentioned_ids(prj, col)
     for e in prj.hw_items:
         if e.new_total and e.id not in used:
-            out.append(f"'{e.name}'이(가) 수집 구성(집계 장치, 대상 설비, 사무실 기기)에 없어 HW 구성도에 나오지 않습니다")
+            out.append(f"'{e.name}'이(가) 수집 구성(집계 장치, 대상 설비, 연결 기기)에 없어 HW 구성도에 나오지 않습니다")
     out += gateway_findings(prj, col)
     return out
 
@@ -853,7 +853,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         e = resolve(prj, ref)
         ref = e.id if e is not None else ref
         if any(norm(o) == norm(ref) or (e is not None and resolve(prj, o) is e) for o in col["office"]):
-            raise CollectionError("이미 사무실 기기에 있습니다")
+            raise CollectionError("이미 연결 기기에 있습니다")
         col["office"].append(ref)
     elif name == "remove_office":
         col["office"].pop(idx("index", col["office"]))
@@ -894,7 +894,7 @@ def missing_parts(prj: Project, col: dict) -> list[str]:
         if g["plc"] and not g["port"]:
             out.append(f"{tag}의 PLC 통신 방식이 없습니다")
     if not col["office"] and not any(g.get("manual") or g.get("inputs") for g in col["groups"]):
-        out.append("입력 장치와 사무실 기기가 없습니다")
+        out.append("입력 장치와 연결 기기가 없습니다")
     if not col["upper_link"]:
         out.append("집계 선 표기가 없습니다")
     return out

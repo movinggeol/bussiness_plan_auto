@@ -252,6 +252,49 @@ class TestProcessColumns(unittest.TestCase):
         self.assertEqual({b["id"]: b.get("process") for b in scr["boxes"] if b["kind"] == "frame"},
                          {"pframe:침지": "침지", "pframe:기타": ""})
 
+    def test_upper_link_label_clears_process_band(self):
+        """집계 선 표기(OPC-UA 등)는 공정명 띠와 겹치지 않는다(2026-11-27 사용자 요청: 침지 공정명과 'TCP-IP'가 겹쳤다).
+        띠가 있으면 표기를 띠 위, 상위 시스템 아래에 둔다."""
+        from PIL import ImageDraw
+        from diagrams import FONT_B, _font
+        from hw_diagram import link_pill
+        probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+        col = _process_collection()
+        col["upper_link"] = "TCP-IP"
+        geo = layout_hw(_project(), col)
+        lb = next(x for x in geo["labels"] if x.get("id") == "link:upper")
+        pill = link_pill(lb, probe.textlength(lb["text"], font=_font(FONT_B, 28)))
+        heads = [b for b in geo["boxes"] if b["kind"] == "phead"]
+        self.assertTrue(heads)
+        for h in heads:
+            apart = pill[2] <= h["x"] or pill[0] >= h["x"] + h["w"] or pill[3] <= h["y"] or pill[1] >= h["y"] + h["h"]
+            self.assertTrue(apart, (pill, h["id"]))
+        up = _box(geo, "upper:0")
+        self.assertGreaterEqual(pill[1], up["y"] + up["h"])                       # 상위 시스템 상자와도 겹치지 않는다
+
+    def test_process_frames_fit_own_content_and_moved_out_boxes(self):
+        """공정 틀은 저마다 안에 든 것만큼의 높이다(2026-11-27 사용자 요청: 같은 줄의 가장 긴 틀에 맞춰 과하게 길었다).
+        위치 조정으로 틀 밖에 옮긴 상자는 빼고 재며, 다음 줄도 그만큼 올라온다. 옮긴 입력 장치가 연결 기기 선 밖이어도 TCP-IP 선이
+        그 장치 상단 가운데까지 간다(선이 길이 0 으로 끊겼다)."""
+        prj = _project()
+        prj.processes = ["침지", "포장"] + [f"공정{i}" for i in range(3)]
+        col = _process_collection(n_extra=3)
+        col["per_row"] = 2                                                       # 침지(2칸) 한 줄, 다음 줄에 포장·공정0
+        base = layout_hw(prj, col)
+        moved = layout_hw(prj, col, offsets={"manual:g3": {"dx": 2600, "dy": 0}, "group:g3/input:0": {"dx": 2600, "dy": 0}})
+        f0, f1 = _box(base, "pframe:침지"), _box(moved, "pframe:침지")
+        self.assertLess(f1["h"], f0["h"] - 100)                                  # 옮긴 입력 장치 자리만큼 줄었다
+        self.assertLess(_box(moved, "pframe:포장")["y"], _box(base, "pframe:포장")["y"] - 100)   # 다음 줄이 올라온다
+        tb = _box(moved, "manual:g3")
+        cx = tb["x"] + tb["w"] / 2
+        bus = [ln for ln in moved["lines"] if ln["dash"] and len(ln["pts"]) == 2 and ln["pts"][0][1] == ln["pts"][1][1]
+               and ln["pts"][0][1] < tb["y"] and ln["pts"][0][0] <= cx <= ln["pts"][1][0] and ln["pts"][1][0] - ln["pts"][0][0] > 50]
+        self.assertTrue(bus, "옮긴 입력 장치까지 가는 TCP-IP 가로선")
+        # 한 줄에 높이가 다른 틀: 각자 안에 든 것만큼
+        geo = layout_hw(prj, _process_collection())
+        a, b = _box(geo, "pframe:침지"), _box(geo, "pframe:포장")
+        self.assertNotEqual(round(a["h"]), round(b["h"]))
+
     def test_set_space_process(self):
         """공간 하나의 공정을 바꾸거나 뺀다(set_space_process): 그 공간의 수집 그룹이 모두 옮겨진다. 목록에 없는 공정은 거부한다."""
         from collection import CollectionError, apply_edit
@@ -464,7 +507,7 @@ class TestServer(unittest.TestCase):
             self.assertTrue(g["ok"] and g["has_groups"])
             r = app.save_hw_layout({"boxes": {"frame:g2": {"dx": 0, "dy": 50}, "모름": {"dx": 1, "dy": 1}}})
             self.assertTrue(r["ok"])
-            self.assertEqual(json.loads((pdir / "hw_layout.json").read_text(encoding="utf-8")), {"boxes": {"frame:g2": {"dx": 0, "dy": 50}}})
+            self.assertEqual(json.loads((pdir / "hw_layout.json").read_text(encoding="utf-8")), {"group": {"frame:g2": {"dx": 0, "dy": 50}}})   # 열 기준별
             self.assertFalse(app.save_hw_layout({"boxes": {"frame:g2": {"dx": "a", "dy": 0}}})["ok"])
             self.assertTrue(app.render_hw_file()["ok"])
             with Image.open(io.BytesIO(app.hw_png())) as im:
@@ -500,6 +543,61 @@ class TestServer(unittest.TestCase):
             self.assertIn("group:g1/collector", changed)
             self.assertTrue(any(k.startswith("group:g1/target:") and k not in base for k in got))   # 새 대상 설비 상자
             self.assertFalse({k for k in changed if "g2" in k})
+
+    def test_offsets_are_kept_per_column_mode(self):
+        """위치 조정은 열 기준(수집 그룹별·공정별)마다 따로 둔다(2026-11-27 사용자 요청: 공정별과 그룹별을 독립적으로, 그림도 독립적으로).
+        예전 형식(boxes)은 지금 구성의 열 기준 것이고, 열 기준을 바꿔 저장해도 다른 열 기준의 위치 조정은 그대로 남는다."""
+        from layout_server import App
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            _project().save(pdir / "project.json")
+            (pdir / "collection.json").write_text(json.dumps(_collection(), ensure_ascii=False), encoding="utf-8")
+            (pdir / "hw_layout.json").write_text(json.dumps({"boxes": {"upper:0": {"dx": 40, "dy": 0}}}), encoding="utf-8")   # 예전 형식
+            self.assertEqual(load_offsets(pdir), {"upper:0": {"dx": 40, "dy": 0}})            # 지금(수집 그룹별) 것
+            self.assertEqual(load_offsets(pdir, "process"), {})                               # 공정별은 아직 없다
+            app = App(pdir)
+            col = _collection()
+            col["columns"] = "process"
+            self.assertTrue(app.save_collection(col)["ok"])                                    # 공정별로 바꿔 저장
+            self.assertEqual(load_offsets(pdir), {})
+            save_offsets(pdir, {"upper:0": {"dx": -15, "dy": 5}})                              # 공정별에서 옮긴다
+            self.assertEqual(load_offsets(pdir, "group"), {"upper:0": {"dx": 40, "dy": 0}})    # 수집 그룹별 것은 그대로
+            self.assertEqual(load_offsets(pdir), {"upper:0": {"dx": -15, "dy": 5}})
+            # 미리 보기는 그리는 구성의 열 기준 것으로 그린다
+            g = app.preview_geometry("hw", _collection())
+            p = app.preview_geometry("hw", col)
+            self.assertNotEqual(next(b["x"] for b in g["boxes"] if b["id"] == "upper:0"), next(b["x"] for b in p["boxes"] if b["id"] == "upper:0"))
+
+    def test_dialog_preview_edits_draft_without_saving(self):
+        """구성은 '수정' 창 미리 보기에서 고친다(2026-11-27 사용자 요청: 작업판은 늘 위치 다듬기). 미리 보기는 빈 자리와 그 받는 것을 주고,
+        고치기 하나(draft_edit)는 저장 전 구성에만 적용한다. 저장할 때는 순번으로 가리키던 위치 조정을 새 순번으로 옮긴다."""
+        from layout_server import App
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            _project().save(pdir / "project.json")
+            (pdir / "collection.json").write_text(json.dumps(_collection(), ensure_ascii=False), encoding="utf-8")
+            app = App(pdir)
+            plain = app.preview_geometry("hw", _collection())
+            self.assertFalse(any(b["kind"] == "slot" for b in plain["boxes"]))
+            geo = app.preview_geometry("hw", {**_collection(), "_slots": True})
+            slots = {b["id"]: b for b in geo["boxes"] if b["kind"] == "slot"}
+            self.assertEqual((slots["slot:target:g2"]["accept"], slots["slot:target:g2"]["group"]), ("eq", "g2"))
+            self.assertIn("slot:newcol", slots)
+            with Image.open(io.BytesIO(app.hw_preview({**_collection(), "_slots": True}))) as a,                     Image.open(io.BytesIO(app.hw_preview(_collection()))) as b:
+                self.assertGreater(a.height, b.height)                      # 빈 자리만큼 비운 그림
+            before = (pdir / "collection.json").read_text(encoding="utf-8")
+            r = app.draft_edit({"collection": _collection(), "op": {"op": "add_target", "id": "g2", "ref": "feeder"}})
+            self.assertTrue(r["ok"])
+            self.assertIn("feeder", next(g for g in r["collection"]["groups"] if g["id"] == "g2")["targets"])
+            self.assertNotIn("pictures", r["collection"])
+            self.assertEqual((pdir / "collection.json").read_text(encoding="utf-8"), before)   # 파일은 그대로
+            self.assertFalse(app.draft_edit({"collection": _collection(), "op": {"op": "add_target", "id": "없음", "ref": "feeder"}})["ok"])
+            # 저장: 상위 시스템 첫째(MES)를 빼면 둘째의 위치 조정(upper:1)이 upper:0 으로 옮겨진다
+            save_offsets(pdir, {"upper:1": {"dx": 30, "dy": 0}})
+            col = _collection()
+            col["upper"] = col["upper"][1:]
+            self.assertTrue(app.save_collection(col)["ok"])
+            self.assertEqual(load_offsets(pdir), {"upper:0": {"dx": 30, "dy": 0}})
 
 
 if __name__ == "__main__":

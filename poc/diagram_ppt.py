@@ -222,7 +222,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     def kc(k):
         return new_hex if k == "new" else old_hex
 
-    geo = layout_hw(prj, col, 1.0, load_offsets(prj.base_dir))
+    geo = layout_hw(prj, col, 1.0, load_offsets(prj.base_dir, col.get("columns") or "group"))
     s = deck.slide(geo["w"], geo["h"], "2.1 HW 구성도")
     lw = 4
     for b in geo["boxes"]:
