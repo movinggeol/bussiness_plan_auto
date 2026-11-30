@@ -427,6 +427,61 @@ class TestZones(Base):
         self.assertTrue(app.save_collect_zones({"zones": None})["ok"])
         self.assertIsNone(app.collect_geometry()["zones"])
 
+    def test_zone_style_color_alpha_line(self):
+        """원마다 색·투명도·외곽선(2026-11-27 사용자 요청). 빨간색은 받지 않는다. 그림과 PPT 가 같은 값을 쓴다."""
+        from collect_diagram import area_style, check_zones
+        self.assertEqual(check_zones([{"id": "z1", "color": "#33aa55", "alpha": 0.3, "line": "dash"}]),
+                         [{"id": "z1", "to": "", "color": "#33AA55", "alpha": 0.3, "line": "dash"}])
+        for bad in ([{"id": "z1", "color": "#FF0000"}], [{"id": "z1", "color": "green"}], [{"id": "z1", "alpha": 0}],
+                    [{"id": "z1", "alpha": 1.5}], [{"id": "z1", "line": "dot"}]):
+            with self.assertRaises(ValueError):
+                check_zones(bad)
+        prj, col, lay = _project(), _collection(), self._lay()
+
+        def draw(**style):
+            zones = [{"id": "z1", "to": "Edge PC", **style}]
+            geo = layout_collect(prj, col, lay, self.dir, {}, zones=zones)
+            a = geo["areas"][0]
+            self.assertEqual(area_style(a, "#7030A0", "#2E75B6")[0], style.get("color", "#7030A0"))
+            im = render(prj, col, lay, self.dir, offsets={}, zones=zones)
+            # 외곽선 자리: 원의 왼쪽 끝(가운데 높이), 채우기 자리: 왼쪽 끝 조금 안
+            return im, (round(a["cx"] - a["rx"]), round(a["cy"])), (round(a["cx"] - a["rx"] + 25), round(a["cy"] + 10))
+        solid, edge, inner = draw()
+        none, _, _ = draw(line="none")
+        self.assertNotEqual(solid.getpixel(edge), none.getpixel(edge))     # 외곽선 없음
+        faint, _, _ = draw(alpha=0.1)
+        self.assertGreater(sum(faint.getpixel(inner)), sum(solid.getpixel(inner)))   # 더 투명하면 더 흰색에 가깝다
+        green, _, _ = draw(color="#2E8B57")
+        self.assertNotEqual(green.getpixel(inner), solid.getpixel(inner))
+        dash, _, _ = draw(line="dash")
+        self.assertFalse(any(is_red("#%02X%02X%02X" % c) for c in set(dash.resize((240, max(1, dash.height // 10))).getdata())))
+
+    def test_dialog_preview_with_unsaved_zones(self):
+        """'수정' 창(같은 날 사용자 요청: 작업판에서 바로 고치지 말고 '수정'에서)의 미리 보기는 저장하지 않은 원(_zones)으로 그린다.
+        파일(배치, collect_layout.json)은 바뀌지 않는다."""
+        from collection import CollectionError
+        from layout_server import App
+        _project().save(self.dir / "project.json")
+        (self.dir / "collection.json").write_text(json.dumps(_collection(), ensure_ascii=False), encoding="utf-8")
+        (self.dir / "layout.json").write_text(json.dumps(_layout(), ensure_ascii=False), encoding="utf-8")
+        app = App(self.dir)
+        before = (self.dir / "layout.json").read_bytes()
+        draft = {"zones": [{"id": "z1", "to": "MES", "rx": 200, "ry": 90}], "items": {"0": "z1", "3": "z1", "4": "없는 원"}}
+        geo = app.preview_geometry("collect", {**_collection(), "_zones": draft})
+        self.assertEqual(geo["item_group"], {"0": "@z1", "3": "@z1"})
+        area = next(b for b in geo["boxes"] if b["id"] == "area:@z1")
+        self.assertEqual((area["w"], area["h"]), (400, 180))
+        self.assertEqual(geo["zones"], [{"id": "z1", "to": "MES", "rx": 200, "ry": 90}])
+        plain = app.preview_geometry("collect", dict(_collection()))
+        self.assertIsNone(plain["zones"])                                   # 보내지 않으면 파일의 값(없음)
+        self.assertTrue(plain["auto_zones"])
+        with Image.open(io.BytesIO(app.collect_preview({**_collection(), "_zones": draft}))) as im:
+            self.assertEqual(im.format, "PNG")
+        self.assertEqual((self.dir / "layout.json").read_bytes(), before)
+        self.assertFalse((self.dir / "collect_layout.json").exists())
+        with self.assertRaises(CollectionError):
+            app.preview_geometry("collect", {**_collection(), "_zones": {"zones": [{"id": "x"}], "items": {}}})
+
 
 if __name__ == "__main__":
     unittest.main()

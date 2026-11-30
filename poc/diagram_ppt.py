@@ -349,7 +349,7 @@ def add_collect_slide(deck: Deck, prj: Project, col: dict, layout: dict, pdir: P
     집계 영역·상위 시스템·그룹 상자에는 다시 읽을 표시(box:<collect_layout.json 식별자>)를 붙인다."""
     import math
 
-    from collect_diagram import layout_collect, load_offsets, load_zones
+    from collect_diagram import area_style, layout_collect, load_offsets, load_zones
     from hw_diagram import INK, UPPER_PIC_W, W, _tint, link_fill, link_pill, part_boxes
     from layout import render_layout
 
@@ -363,9 +363,9 @@ def add_collect_slide(deck: Deck, prj: Project, col: dict, layout: dict, pdir: P
     base = base.resize((W, geo.get("base_h", geo["h"] - band)), Image.LANCZOS)
     s.picture(base, ox, band, base.width, base.height, fit=False, name="도면")
     for a in geo["areas"]:
-        c = new_hex if a["kind"] == "new" else old_hex
-        s.ellipse(a["cx"] - a["rx"], a["cy"] - a["ry"], 2 * a["rx"], 2 * a["ry"], fill=_tint(c, 0.6), alpha=0.47, line=c,
-                  line_w=3, name=f"집계 영역 {a['label']}", tag=f"box:{a['key']}")
+        c, alpha, kind = area_style(a, new_hex, old_hex)            # 집계 원에 정한 색·투명도·외곽선(2026-11-27)
+        s.ellipse(a["cx"] - a["rx"], a["cy"] - a["ry"], 2 * a["rx"], 2 * a["ry"], fill=_tint(c, 0.6), alpha=alpha,
+                  line=None if kind == "none" else c, line_w=3, dash=kind == "dash", name=f"집계 영역 {a['label']}", tag=f"box:{a['key']}")
     for ln in geo["lines"]:
         s.polyline(ln["pts"], ln["color"], width=4, dash=ln["dash"], name="연결선")
         if ln.get("dot"):

@@ -87,13 +87,18 @@ def save_offsets(pdir, drawing_id: str, offsets: dict) -> None:
 # 신규·기존과 유선·무선은 고르지 않는다(색은 든 설비의 구분으로 정한다). 수집 그룹(collection.json)과 따로 두며 2.1 에는 쓰지 않는다.
 # - 원 목록: collect_layout.json 의 drawings[도면 id].zones = [{"id": "z1", "to": "Edge PC", "rx"?: 250, "ry"?: 180}]
 #   to: 연결할 상위 시스템(collection.json 의 upper 이름, "" 이면 잇지 않음). rx·ry: 사람이 정한 반지름(그림 너비 2400 기준, 없으면 자동).
+#   모양(2026-11-27 사용자 요청, 없으면 지금처럼): color(#RRGGBB, 빨간색 안 됨, 없으면 든 설비의 신규·기존 색), alpha(채우기 불투명도 0.05~1,
+#   없으면 AREA_ALPHA), line(외곽선 "solid" 실선 | "dash" 점선 | "none" 없음, 없으면 실선).
 # - 든 설비: 설치 위치도 배치 items[].area = "@z1". 설비를 지우거나 옮겨도 표시를 따라간다.
 # - zones 가 있으면(빈 목록 포함) 그 도면은 이 원만 그린다(수집 그룹에서 거리로 고르는 자동 영역, 도면에 없는 그룹 글자는 그리지 않는다).
 #   처음 원을 만들 때 화면이 지금의 자동 영역을 원 목록으로 옮겨 그림이 그대로 이어지게 한다(geometry_for_screen 의 auto_zones).
 ZONE_MARK = "@"
+ZONES_FILE = object()               # render·geometry_for_screen: 원 목록을 collect_layout.json 에서 읽는다(기본)
 ZONE_ID = re.compile(r"^z\d{1,4}$")
 ZONES_MAX = 60
 ZONE_R = (20, 6000)                 # 사람이 정한 반지름의 범위(그림 너비 2400 기준)
+AREA_ALPHA = 0.47                   # 집계 영역 채우기의 기본 불투명도(흐린 색 위에 이만큼)
+ZONE_LINES = ("solid", "dash", "none")
 
 
 def load_zones(pdir, drawing_id: str | None) -> list[dict] | None:
@@ -128,6 +133,22 @@ def check_zones(zones) -> list[dict]:
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not ZONE_R[0] <= v <= ZONE_R[1]:
                 raise ValueError("집계 원의 크기가 올바르지 않습니다.")
             c[k] = round(v)
+        if z.get("color") is not None:
+            from equipment import is_red
+            if not isinstance(z["color"], str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", z["color"]):
+                raise ValueError("집계 원의 색이 올바르지 않습니다.")
+            if is_red(z["color"]):
+                raise ValueError("집계 원에 빨간색은 쓰지 않습니다. 다른 색을 고르십시오.")
+            c["color"] = z["color"].upper()
+        if z.get("alpha") is not None:
+            v = z["alpha"]
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.05 <= v <= 1:
+                raise ValueError("집계 원의 투명도가 올바르지 않습니다.")
+            c["alpha"] = round(v, 2)
+        if z.get("line") is not None:
+            if z["line"] not in ZONE_LINES:
+                raise ValueError("집계 원의 외곽선이 올바르지 않습니다.")
+            c["line"] = z["line"]
         out.append(c)
     return out
 
@@ -332,6 +353,7 @@ def zone_areas(prj: Project, layout: dict, zones: list[dict], card: float) -> li
                       "idx": idx, "box": (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)),
                       "kind": "new" if any(items[i].get("kind") == "new" for i in idx) else "existing",
                       "size": (z.get("rx"), z.get("ry")),
+                      "style": {k: z[k] for k in ("color", "alpha", "line") if k in z},
                       "label": f"집계 원 {n}: " + ", ".join(eqs) + (f" → {z['to']}" if z.get("to") else "")})
     return areas
 
@@ -651,11 +673,14 @@ def draw_collect(prj: Project, col: dict, geo: dict, project_dir, color: str | N
 
     def ellipses(d, k: float, x0: float, y0: float) -> None:
         for a in geo["areas"]:
-            c = new_hex if a["kind"] == "new" else old_hex
+            c, alpha, kind = area_style(a, new_hex, old_hex)
             cx, cy, rx, ry = (a["cx"] - x0) * k, (a["cy"] - y0) * k, a["rx"] * k, a["ry"] * k
-            fill = tuple(int(_tint(c, 0.6)[i:i + 2], 16) for i in (1, 3, 5)) + (120,)
+            fill = tuple(int(_tint(c, 0.6)[i:i + 2], 16) for i in (1, 3, 5)) + (round(255 * alpha),)
             line = tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) + (210,)
-            d.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=fill, outline=line, width=max(2, round(3 * k)))
+            w = max(2, round(3 * k))
+            d.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=fill, outline=line if kind == "solid" else None, width=w)
+            if kind == "dash":
+                _dashed_ellipse(d, cx, cy, rx, ry, line, w, 14 * k, 9 * k)
 
     def under(im: Image.Image, at) -> None:
         layer = Image.new("RGBA", im.size, (0, 0, 0, 0))
@@ -674,25 +699,51 @@ def draw_collect(prj: Project, col: dict, geo: dict, project_dir, color: str | N
     return im.convert("RGB")
 
 
+def area_style(area: dict, new_hex: str, old_hex: str) -> tuple[str, float, str]:
+    """집계 영역의 (색, 채우기 불투명도, 외곽선 종류). 집계 원에 정한 모양이 있으면 그것, 없으면 신규·기존 색·기본 불투명도·실선."""
+    st = area.get("style") or {}
+    return (st.get("color") or (new_hex if area["kind"] == "new" else old_hex), st.get("alpha", AREA_ALPHA), st.get("line", "solid"))
+
+
+def _dashed_ellipse(d, cx: float, cy: float, rx: float, ry: float, color, width: int, dash: float, gap: float) -> None:
+    """점선 타원(PIL 에는 점선이 없어 둘레를 따라 토막을 그린다). dash·gap 은 둘레 길이 기준."""
+    n = max(48, int(2 * math.pi * max(rx, ry) / 3))
+    pts = [(cx + rx * math.cos(2 * math.pi * i / n), cy + ry * math.sin(2 * math.pi * i / n)) for i in range(n + 1)]
+    run, on, seg = 0.0, True, [pts[0]]
+    for p, q in zip(pts, pts[1:]):
+        run += math.hypot(q[0] - p[0], q[1] - p[1])
+        if on:
+            seg.append(q)
+        if run >= (dash if on else gap):
+            if on and len(seg) > 1:
+                d.line(seg, fill=color, width=width)
+            on, run, seg = not on, 0.0, [q]
+    if on and len(seg) > 1:
+        d.line(seg, fill=color, width=width)
+
+
 def render(prj: Project, col: dict, layout: dict, project_dir, color: str | None = None, offsets: dict | None = None,
-           drawing_id: str | None = None, skip=(), draw_items: bool = True) -> Image.Image:
+           drawing_id: str | None = None, skip=(), draw_items: bool = True, zones=ZONES_FILE) -> Image.Image:
     """데이터 집계 포인트 그림. offsets 가 없으면 고객사 폴더의 collect_layout.json 에서 drawing_id 도면의 값을 쓴다.
     draw_items 가 거짓이면 설비 표시를 빼고 그린다(화면 작업판: 설비는 화면이 그린다)."""
     if offsets is None:
         offsets = load_offsets(project_dir, drawing_id)
-    zones = load_zones(project_dir, drawing_id) if drawing_id else None
+    if zones is ZONES_FILE:                         # 저장하지 않은 원(수정 창의 미리 보기)이면 그 값을 쓴다
+        zones = load_zones(project_dir, drawing_id) if drawing_id else None
     return draw_collect(prj, col, layout_collect(prj, col, layout, project_dir, offsets, color, skip, zones), project_dir, color,
                         draw_items)
 
 
-def geometry_for_screen(prj: Project, col: dict, layout: dict, project_dir, drawing_id: str | None, skip=()) -> dict:
+def geometry_for_screen(prj: Project, col: dict, layout: dict, project_dir, drawing_id: str | None, skip=(),
+                        zones=ZONES_FILE) -> dict:
     """화면의 데이터 집계 포인트 작업판에 줄 값: 그림 크기, 옮길 수 있는 상자(상위 시스템 묶음, 집계 영역, 도면에 없는 그룹),
     누르면 고치는 통신 표기 띠(kind "link", 옮기지 않는다), 설비 표시마다 든 그룹(item_group: {표시 번호: 그룹 id 또는 "office"})."""
     from collection import group_label
     from diagrams import FONT_B, _font
     from hw_diagram import link_pill
     offsets = load_offsets(project_dir, drawing_id)
-    zones = load_zones(project_dir, drawing_id)
+    if zones is ZONES_FILE:
+        zones = load_zones(project_dir, drawing_id)
     geo = layout_collect(prj, col, layout, project_dir, offsets, None, skip, zones)
     boxes = [{"id": h["id"], "kind": h["kind"], "x": round(h["x"], 1), "y": round(h["y"], 1), "w": round(h["w"], 1),
               "h": round(h["h"], 1), "label": h["label"], "offset": offsets.get(h["id"]),
