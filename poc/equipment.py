@@ -405,13 +405,34 @@ def _quote_items(ws, xlsx: str | Path) -> list[dict]:
 _PDF_CACHE: dict[tuple, dict[str, list[dict]]] = {}
 
 
+_NL = chr(10)
+_SPEC_BULLET = re.compile(r"^([-•·*※○●▶■□◆◇>]|\d+[.)]|[①-⑳]|[가-힣][.)])")   # 규격 칸에서 새 줄을 여는 머리표
+_HANGUL = re.compile(r"[가-힣]")
+
+
 def _pdf_cell(v, kind: str = "") -> str:
-    """PDF 표 칸의 글자. 품명은 줄바꿈(칸 폭에 맞춘 줄넘김)을 띄어쓰기로 잇고, 단가·수량은 숫자만 남긴다(₩, 원, 쉼표)."""
+    """PDF 표 칸의 글자. 품명은 줄바꿈(칸 폭에 맞춘 줄넘김)을 띄어쓰기로 잇고, 단가·수량은 숫자만 남긴다(₩, 원, 쉼표).
+    규격은 머리표("-", "•", "1." 등)로 시작하는 줄만 줄바꿈으로 두고 나머지 줄은 잇는다. 한글끼리 끊긴 자리는 붙이고(엑셀은 한글을
+    글자 단위로 넘겨 "디멘↵시티"처럼 끊는다), 그 밖에는 띄어 잇는다(2026-11-30 표본 견적서를 엑셀로 PDF 저장해 확인)."""
     t = "" if v is None else str(v).strip()
     if kind == "name":
         return re.sub(r"\s*\n\s*", " ", t)
     if kind == "num":
         return re.sub(r"[^0-9.]", "", t)
+    if kind == "spec":
+        out = ""
+        for line in (x.strip() for x in t.split(_NL)):
+            if not line:
+                continue
+            if not out:
+                out = line
+            elif _SPEC_BULLET.match(line):
+                out += _NL + line
+            elif _HANGUL.match(out[-1]) and _HANGUL.match(line[0]):
+                out += line
+            else:
+                out += " " + line
+        return out
     return t
 
 
@@ -451,7 +472,7 @@ def _pdf_quotes(pdf: str | Path) -> dict[str, list[dict]]:
                         continue
                     if cur is None or cols is None:
                         continue
-                    r = [_pdf_cell(v, "name" if j == cols["name"] else "num" if j in (cols.get("price"), cols.get("qty")) else "")
+                    r = [_pdf_cell(v, "name" if j == cols["name"] else "spec" if j == cols.get("spec") else "num" if j in (cols.get("price"), cols.get("qty")) else "")
                          for j, v in enumerate(raw)]
                     try:
                         it = _quote_row(r, cols)

@@ -520,6 +520,9 @@ def _quote(rows, sheets=("HW본견적",), cover=True) -> bytes:
     return buf.getvalue()
 
 
+NL = chr(10)
+
+
 def _quote_pdf(rows, compare=None) -> bytes:
     """엑셀 견적서를 PDF 로 저장한 것 같은 견적서: 1쪽 표지, 2쪽부터 선이 있는 본견적 표(행마다 한 쪽에 두 행, 다음 쪽에 머리글을 다시
     두고 이어진다), compare 가 있으면 그 뒤 쪽에 비교견적 표. 품명 칸은 줄을 나누고, 단가에는 ₩·원·쉼표를 붙인다."""
@@ -632,6 +635,16 @@ class TestQuotes(_TempProject):
         self.assertEqual(list_quotes(self.dir)[0]["items"], 1)
         r = rebuild_master(self.dir)                                    # 기준정보 다시 만들기도 PDF 품목을 쓴다
         self.assertIn("추가: 산업용 PDA (단가 600,000원, 견적 수량 1)", r["changes"])
+
+    def test_pdf_spec_joins_wrapped_lines_but_keeps_bullet_lines(self):
+        """PDF 규격 칸: 칸 폭으로 넘긴 줄은 잇고(한글끼리는 붙여서), 머리표로 시작하는 줄만 줄바꿈으로 둔다. 전에는 엑셀 견적서를 PDF 로
+        저장하면 '디멘시티'가 '디멘(줄바꿈)시티'로 들어와 4.3 표 규격에 끊긴 글자가 들어갔다(2026-11-30 표본으로 확인)."""
+        from equipment import _pdf_cell, import_quote
+        self.assertEqual(_pdf_cell("갤럭시탭 / 디멘" + NL + "시티 7300" + NL + "6GB", "spec"), "갤럭시탭 / 디멘시티 7300 6GB")
+        self.assertEqual(_pdf_cell("-전원: 220V" + NL + "- 주요구성: PLC," + NL + "터치스크린" + NL + "1. 설치", "spec"),
+                         "-전원: 220V" + NL + "- 주요구성: PLC, 터치스크린" + NL + "1. 설치")
+        add_quote(self.dir, "q.pdf", _quote_pdf([[1, "산업용 PDA", "갤럭시탭 디멘" + NL + "시티 7300", 500000, 1, "ea", 500000]]))
+        self.assertEqual(import_quote(self.dir / "q.pdf")[0]["spec"], "갤럭시탭 디멘시티 7300")
 
     def test_pdf_without_quote_table_is_rejected(self):
         import pymupdf
