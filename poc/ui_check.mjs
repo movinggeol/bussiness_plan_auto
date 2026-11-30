@@ -96,6 +96,11 @@ const results = {};
 async function check(name, fn) {
   try { results[name] = { ok: true, detail: String((await fn()) ?? "") }; }
   catch (e) { results[name] = { ok: false, detail: e.message }; }
+  // 점검이 끝난 뒤 열린 창(모달)이 남으면 뒤 점검의 마우스 입력을 모두 막는다. 어느 점검이 남겼는지 결과에 적는다(2026-11-30)
+  try {
+    const open = await evaluate("[...document.querySelectorAll('dialog[open]')].map((d) => d.id)");
+    if (open && open.length) results[name].detail += " [열린 창: " + open.join(", ") + "]";
+  } catch (e) { /* 페이지가 없으면 넘어간다 */ }
 }
 
 async function main() {
@@ -1918,7 +1923,9 @@ async function main() {
   await check("collect_tab_drag_undo_render", async () => {
     await evaluate(`S.layout.items = [{ eq: "data_collector", kind: "new", x: 584, y: 300 }, { eq: "texture_analyzer", kind: "new", x: 650, y: 300 }];
       selected = null; changed(); 0`);
-    if (await evaluate("document.getElementById('drTabs').hidden || !document.getElementById('tabLayout').classList.contains('on')")) throw new Error("설치 위치도 탭");
+    if (await evaluate("document.getElementById('drTabs').hidden || !document.getElementById('tabLayout').classList.contains('on')"))
+      throw new Error("설치 위치도 탭: " + JSON.stringify(await evaluate(`[board, document.getElementById('drTabs').hidden, document.getElementById('tabLayout').className,
+        document.getElementById('colDlg').open, !!document.querySelector('dialog[open]') && document.querySelector('dialog[open]').id]`)));
     await evaluate("document.getElementById('tabCollect').click(); 0");
     await until("board === 'collect' && HW && HW.boxes.some((b) => b.id === 'area:g1') && document.getElementById('hwImg').naturalWidth > 0", "데이터 집계 포인트 탭");
     if (!(await evaluate(`!document.getElementById('hwStage').hidden && document.getElementById('stage').hidden && document.getElementById('layTools').hidden
