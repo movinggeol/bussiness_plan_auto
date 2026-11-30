@@ -229,7 +229,7 @@ def _repeat_header(t: Table) -> None:
             c.tc.set("header", "1")
 
 
-def _allow_split(t: Table, sec: str, old: tuple[int, int], changes: list[Change]) -> None:
+def _allow_split(t: Table, sec: str, old: tuple[int, int], changes: list[Change], force: bool = False) -> None:
     """행이나 글 줄이 늘어난 표를 쪽 경계에서 나눌 수 있게 바꾼다. old: 고치기 전 _table_size.
 
     공고 양식처럼 예시 행이 많은 표는 행 수가 줄어도 규격 글이 길어 표가 더 높아질 수 있다(2026-11-23 담꽃 초안의 4.3 이
@@ -238,10 +238,15 @@ def _allow_split(t: Table, sec: str, old: tuple[int, int], changes: list[Change]
     '글자처럼 취급'(treatAsChar=1)인 표는 쪽 나눔 설정과 관계없이 나뉘지 않아, 커지면 통째로 다음 쪽으로
     넘어가고 제목만 남은 쪽이 생긴다(풀잎라인 4.3 시험에서 확인). 같은 문서에서 실제로 나뉘는 표의 설정
     (treatAsChar=0, pageBreak=CELL)으로 맞추고, 가로 위치는 가운데로 둔다. 머리글 반복은 문서 설정을 따른다.
+
+    force(양식 초안): 크기와 관계없이 바꾼다. 초안은 예시 행이 많은 양식에서 시작해 행·글 줄 수가 줄어든 것으로 세어지고,
+    글 줄 수는 문단 수라 좁은 칸에서 접히는 줄을 세지 못하며, 앞의 예시 그림을 본문 너비로 키워(grow_picture) 표가 아래로
+    밀린다. 회귀(2026-11-30 전 영역 기능 시험, 2026·2027 제조AI특화 초안 한글 PDF): 4.3 은 제목만 남은 빈 쪽 다음 쪽에
+    쪽 본문을 넘어 그려졌고, 2.2 는 제목만 앞 쪽 끝에 남았다.
     """
     _repeat_header(t)                    # 표가 작아져도 한다(다른 내용이 늘어 표가 쪽 끝에 걸릴 수 있다)
     rows, lines = _table_size(t)
-    if rows <= old[0] and lines <= old[1]:
+    if not force and rows <= old[0] and lines <= old[1]:
         return
     pos = t.tbl.find("hp:pos", NS)
     before = f"글자처럼 취급={pos.get('treatAsChar')}, 쪽 나눔={t.tbl.get('pageBreak')}"
@@ -360,7 +365,7 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
         if has_total and c.row == first + n and c.formula is None and c.col in want:
             _set_tc(c.tc, want[c.col])
     _diff_rows(sec, old, new, labels, changes)
-    _allow_split(t, sec, old_size, changes)
+    _allow_split(t, sec, old_size, changes, force=draft)
     return old, new, tot.get("new", tot.get("sum"))
 
 
@@ -446,7 +451,7 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
     recalc_table(t)
     _fill_sum_row(t, first, n)
     _diff_rows(sec, old, new, labels, changes)
-    _allow_split(t, sec, old_size, changes)
+    _allow_split(t, sec, old_size, changes, force=draft)
     return old, new, proc.get(norm("합계"))
 
 
@@ -611,7 +616,7 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
             _set_tc(total_cell.tc, want)
     _diff_rows(sec, old, new, {"구분": "구분", "규격": "규격", "단가": f"단가({unit})", "수량": "수량",
                                "소계": f"소계({unit})"}, changes)
-    _allow_split(t, sec, old_size, changes)
+    _allow_split(t, sec, old_size, changes, force=draft)
     return old, new
 
 
@@ -746,7 +751,7 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
             if c not in (0, 1, own_col, new_col, imp_col, no_col, amt_col):
                 _set_tc(cell.tc, "")
         changes.append(Change(sec, e.name, "행 추가", "없음", "있음"))
-    _allow_split(t, sec, old_size, changes)
+    _allow_split(t, sec, old_size, changes, force=draft)
 
 
 # ---------- 4.4 ----------

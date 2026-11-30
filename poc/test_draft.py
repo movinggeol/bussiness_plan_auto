@@ -240,6 +240,18 @@ class TestDraft(unittest.TestCase):
         self.assertFalse(HwpxDoc(str(FORM)).find_picture("bpa:legend"))        # 계획은 양식 파일을 바꾸지 않는다
         self.assertNotIn("draft", [it["key"] for it in plan(self.dir, PULIP / "plan_v5.hwpx", "p1")["items"]])
 
+    def test_draft_tables_can_split(self):
+        """회귀(2026-11-30 전 영역 기능 시험, 2026·2027 제조AI특화 초안 한글 PDF): 초안은 예시 행이 많은 양식에서 시작해 표가 줄어든 것으로
+        세어져 2.2·4.3 표가 '글자처럼 취급'(나뉘지 않는 표)으로 남았다. 앞 그림을 본문 너비로 키운 뒤 4.3 은 제목만 남은 빈 쪽 다음 쪽에
+        쪽 본문을 넘어 그려졌고, 2.2 는 제목만 앞 쪽 끝에 남았다. 초안에서 도구가 다시 만든 표는 쪽 경계에서 나눌 수 있게 둔다."""
+        from form_config import find_table, open_doc
+        from sync_run import run_sync
+        r = run_sync(self.dir, FORM, self.dir / "out" / "split.hwpx", state_key="p1")
+        doc = open_doc(r["files"]["hwpx"], self.dir)
+        for key in ("t16", "t22", "t43"):
+            t = find_table(doc, key)
+            self.assertEqual((t.tbl.find("hp:pos", NS).get("treatAsChar"), t.tbl.get("pageBreak")), ("0", "CELL"), key)
+
     def test_draft_from_form(self):
         from sync_run import run_sync
         prj = self.prj()
