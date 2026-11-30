@@ -283,6 +283,25 @@ class TestCardArrange(unittest.TestCase):
         d = 2 * DOT_R * 46 / CARD
         self.assertGreaterEqual((p["x"] - first["x"]) ** 2 + (p["y"] - first["y"]) ** 2, d * d, (p, first))
 
+    def test_replace_spreads_stacked_same_equipment(self):
+        """같은 설비가 같은 자리에 완전히 겹쳐 놓여 있고 수량보다 많으면(2026-11-30 사용자 요청: 12대가 놓였는데 8대처럼 보였다)
+        다시 놓을 때 남는 표시도 옆으로 비켜 완전히 겹친 표시가 없다."""
+        from layout import CARD, DOT_R
+        from room_find import plan_placements
+        prj = Project("시험", "사업", ["입고"], [Equipment("a", "설비 가", unit_price=1, qty_new={"세척실": 2})], locations=["세척실"])
+        lay = {"drawing": "drawing.png", "style": "dot", "items": [{"eq": "a", "kind": "new", "x": 300, "y": 300} for _ in range(4)]}
+        r = plan_placements(prj, lay, rooms(), {"세척실": 0}, self.im, 46, replace=True)
+        final = {i: (it["x"], it["y"]) for i, it in enumerate(lay["items"])}
+        for m in r["moves"]:
+            final[m["index"]] = (m["x"], m["y"])
+        pts = list(final.values()) + [(p["x"], p["y"]) for p in r["placements"]]
+        self.assertEqual(len(pts), 4)
+        d = DOT_R * 46 / CARD                                                # 반지름 이상 떨어져 있다(완전히 겹치지 않는다)
+        for i in range(len(pts)):
+            for j in range(i + 1, len(pts)):
+                self.assertGreaterEqual((pts[i][0] - pts[j][0]) ** 2 + (pts[i][1] - pts[j][1]) ** 2, d * d, (pts[i], pts[j]))
+        self.assertTrue(any("겹친 것은 옆으로" in n for n in r["notes"]))
+
     def test_replace_tidies_cards_and_moves_overlapping_list(self):
         from room_find import match_rooms, plan_placements
         prj = Project("시험", "사업", ["입고"], [Equipment("col", "데이터 수집장치", unit_price=1000, qty_new={"세척실": 2, "포장실": 1})],

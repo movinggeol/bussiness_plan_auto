@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import tempfile
 from collections import Counter
 from datetime import datetime
@@ -307,11 +308,29 @@ def room_points(image: Image.Image, box, count: int, step: float, min_gap: float
         report["short"] = count - (len(pts) if strict_n is None else strict_n)
     base = pts[-1] if pts else (round(lx), round(min(room[3], box[3] + step)))
     for j in range(count - len(pts)):                      # 방이 너무 작다: 남은 수만큼 이름 둘레에 비켜 둔다(알림은 부르는 쪽)
-        pts.append((round(base[0] + (j + 1) * gap * 0.5), round(base[1] + (j + 1) * gap * 0.5)))
+        # 이미 쓴 자리(taken, 다른 위치·앞서 놓은 표시)와 완전히 겹치지 않게 반지름만큼은 띄운다(2026-11-30 사용자 요청:
+        # 같은 자리에 같은 설비가 완전히 겹쳐 놓였다. 전에는 이름 둘레의 같은 자리를 다시 써서 다른 위치의 표시와 겹칠 수 있었다)
+        pts.append(free_near((base[0] + (j + 1) * gap * 0.5, base[1] + (j + 1) * gap * 0.5), [*taken, *pts], gap * 0.5))
     if report is not None:
         report["crowded"] = crowded
     taken.extend(pts)
     return pts, mask is not None
+
+
+def free_near(base, others, gap: float) -> tuple[int, int]:
+    """base 가까이에서 others 의 어느 점과도 gap 보다 가깝지 않은 자리(base 부터 둘레를 넓혀 가며 찾는다). 표시가 완전히 겹치지 않게 한다."""
+    bx, by = float(base[0]), float(base[1])
+    ok = lambda x, y: all((x - a) ** 2 + (y - b) ** 2 >= gap * gap for a, b in others)   # noqa: E731
+    if ok(bx, by):
+        return round(bx), round(by)
+    for ring in range(1, 60):
+        n = 8 * ring
+        for j in range(n):
+            ang = 2 * math.pi * j / n
+            x, y = bx + ring * gap * math.cos(ang), by + ring * gap * math.sin(ang)
+            if ok(x, y):
+                return round(x), round(y)
+    return round(bx + gap), round(by)
 
 
 def _clear(mask, k: float, x: float, y: float, r: float, square: bool = False) -> bool:
@@ -469,8 +488,25 @@ def replace_placements(prj: Project, layout: dict, rooms: list[dict], mapping: d
         if left:
             name = next((e.name for e in prj.hw_items if e.id == key[0]), key[0])
             extra.append(f"{name}({'신규' if key[1] == 'new' else '기존'}) {len(left)}개")
+    # 수량보다 많이 놓여 그대로 두는 표시가 다른 표시와 같은 자리(완전히 겹침)면 비켜 둔다(2026-11-30 사용자 요청: 같은 설비가 같은 자리에
+    # 완전히 겹쳐 남았다. 화면에는 한 대로 보였다). 옮긴 자리·새 자리·그대로 둔 자리를 모두 피한다
+    moved = {m["index"] for m in moves}
+    final = [(m["x"], m["y"]) for m in moves] + [(p["x"], p["y"]) for p in out]
+    final += [(it["x"], it["y"]) for i, it in enumerate(items) if i not in moved and "x" in it and "y" in it]
+    gap = point_gap(layout, card)
+    for i, it in enumerate(items):
+        if i in moved or (it.get("eq"), it.get("kind")) not in slots or "x" not in it or "y" not in it:
+            continue
+        rest = list(final)
+        rest.remove((it["x"], it["y"]))
+        if any((it["x"] - a) ** 2 + (it["y"] - b) ** 2 < (gap * 0.5) ** 2 for a, b in rest):
+            x, y = free_near((it["x"], it["y"]), rest, gap * 0.5)
+            moves.append({"index": i, "x": x, "y": y, "location": ""})
+            moved.add(i)
+            final.remove((it["x"], it["y"]))
+            final.append((x, y))
     if extra:
-        notes.append("설치 위치의 수량보다 많이 놓인 표시는 그대로 두었습니다: " + ", ".join(extra))
+        notes.append("설치 위치의 수량보다 많이 놓인 표시는 그대로 두었습니다(같은 자리에 겹친 것은 옆으로 비켰습니다): " + ", ".join(extra))
     elsewhere = sorted({it.get("eq") for it in (others or []) if (it.get("eq"), it.get("kind")) in slots})
     if elsewhere:
         names = [e.name for e in prj.hw_items if e.id in elsewhere]
