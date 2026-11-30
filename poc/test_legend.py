@@ -186,7 +186,7 @@ class TestSetLegend(unittest.TestCase):
                     {"legend": {"header": "#FF0000"}}, {"legend": {"columns": 3}}):
             with self.assertRaises(MasterError):
                 set_legend(self.dir, bad)
-        with self.assertRaisesRegex(MasterError, "도면에 배치된 설비는 범례에서 뺄 수 없습니다"):
+        with self.assertRaisesRegex(MasterError, "도면에 배치된 설비는 범례에서 제외할 수 없습니다"):
             set_legend(self.dir, {"in_legend": {"tab": False}})
 
     @unittest.skipUnless((SAMPLES / "catalog_equipment_spec.xlsx").exists(), "설비규격 파일이 없으면 건너뛴다")

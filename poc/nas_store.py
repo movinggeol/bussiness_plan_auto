@@ -133,7 +133,7 @@ def company_dir(project, root: Path | None = None) -> Path:
     if not business:
         raise NasError("기준정보에 사업명이 없습니다. 고객사 정보에서 사업명을 먼저 정하십시오.")
     if not company:
-        raise NasError("기준정보에 업체명이 없습니다.")
+        raise NasError("기준정보에 고객사명이 없습니다.")
     return Path(root or root_dir()) / business / company
 
 
@@ -417,7 +417,7 @@ def pc_list(project, items: list[dict], picks: list[int] | None = None) -> dict:
     files = [it for it in chosen if Path(it["src"]).is_file()]
     errors = [f"원본 파일이 없습니다: {Path(it['src']).name}" for it in chosen if it not in files]
     if not files:
-        raise NasError(" ".join(errors) or "내려받을 파일을 하나 이상 고르십시오.")
+        raise NasError(" ".join(errors) or "다운로드할 파일을 하나 이상 선택하십시오.")
     taken, out = set(), []
     for it in files:
         path = f"{CAT_DIR[it['cat']]}/{it['rel']}"
@@ -437,7 +437,7 @@ def pc_file(pdir: Path, items: list[dict], fid: int, dest: str | None = None) ->
     목록에 없거나 원본이 없으면 NasError."""
     it = next((x for x in items if x["id"] == fid), None)
     if it is None:
-        raise NasError("고른 파일이 목록에 없습니다. 목록을 다시 만든 뒤 하십시오.")
+        raise NasError("선택한 파일이 목록에 없습니다. 목록을 다시 만든 뒤 하십시오.")
     src = Path(it["src"])
     if not src.is_file():
         err = f"원본 파일이 없습니다: {src.name}"

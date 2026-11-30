@@ -101,7 +101,7 @@ class TestModel(unittest.TestCase):
         col["groups"][3]["process"] = "출하"              # 공정 목록에 없음
         col["groups"][0]["kind"] = "old"
         errs = " / ".join(validate(col, prj))
-        for want in ("식별자가 겹칩니다", "집계 장치는 설비 마스터의 H/W 설비여야", "공정 '출하'", "구분은 new 또는 existing"):
+        for want in ("식별자가 겹칩니다", "집계 장치는 설비 기준정보의 H/W 설비여야", "공정 '출하'", "구분은 new 또는 existing"):
             self.assertIn(want, errs)
         with self.assertRaises(CollectionError):
             check_input(col, prj)
@@ -445,7 +445,7 @@ class TestServer(unittest.TestCase):
         self.assertNotIn("collect_geometry", st)
         bad = app.save_collection({"groups": [{"id": "g1", "collector": "없음"}]})
         self.assertFalse(bad["ok"])
-        self.assertIn("집계 장치는 설비 마스터의 H/W 설비여야", bad["errors"][0])
+        self.assertIn("집계 장치는 설비 기준정보의 H/W 설비여야", bad["errors"][0])
         self.assertTrue(app.save_collection(_collection())["ok"])
         st = app.state()
         self.assertEqual(len(st["collection"]["groups"]), 4)

@@ -118,7 +118,7 @@ class TestCompanies(_Root):
         with self.assertRaises(WorkspaceError):                                  # 침지는 설비 수량에 쓰인다
             update_company(pdir, {"processes": "포장"})
         update_company(pdir, {"processes": "침지, 포장"})                         # 쓰이지 않는 출하는 뺄 수 있다
-        self.assertEqual(list_backups(pdir)[0]["reason"], "업체 정보 수정")
+        self.assertEqual(list_backups(pdir)[0]["reason"], "고객사 정보 수정")
 
     def test_process_only_in_old_zone_can_be_removed(self):
         """공정 구역 기능을 없앴으므로, 화면에 보이지 않는 이전 판 구역의 공정 때문에 공정을 못 빼는 일이 없어야 한다."""

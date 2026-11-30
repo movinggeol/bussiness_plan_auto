@@ -138,7 +138,7 @@ def check_zones(zones) -> list[dict]:
             if not isinstance(z["color"], str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", z["color"]):
                 raise ValueError("집계 원의 색이 올바르지 않습니다.")
             if is_red(z["color"]):
-                raise ValueError("집계 원에 빨간색은 쓰지 않습니다. 다른 색을 고르십시오.")
+                raise ValueError("집계 원에 빨간색은 쓰지 않습니다. 다른 색을 선택하십시오.")
             c["color"] = z["color"].upper()
         if z.get("alpha") is not None:
             v = z["alpha"]

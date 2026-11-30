@@ -60,7 +60,7 @@ class App:
     def __init__(self, project_dir: str | Path):
         self.dir = Path(project_dir).resolve()
         if not (self.dir / "project.json").exists():
-            raise FileNotFoundError(f"project.json 이 없습니다: {self.dir}")
+            raise FileNotFoundError(f"project.json이 없습니다: {self.dir}")
         self.lock = threading.RLock()        # 요청을 한 번에 하나씩 처리한다(저장과 조회가 겹치지 않게)
         self._quote_qty: dict[str, int] | None = None
         self._sync_lock = threading.Lock()
@@ -217,7 +217,7 @@ class App:
         from form_config import open_doc
         src = plan_hwpx(self.dir, doc)
         if src is None:
-            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 고르십시오."]}
+            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 선택하십시오."]}
         groups, notes = import_from_doc(open_doc(src, self.dir), self.project(), load_collection(self.dir))
         if not groups:
             return {"ok": False, "errors": notes or ["수집 표에서 가져올 행이 없습니다."]}
@@ -910,7 +910,7 @@ class App:
         from form_config import open_doc
         src = plan_hwpx(self.dir, pid)
         if src is None:
-            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 고르십시오."]}
+            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 선택하십시오."]}
         doc = open_doc(src, self.dir)
         found = find_legend_picture(doc)
         if found is None:
@@ -996,7 +996,7 @@ class App:
         from form_config import open_doc
         src = plan_hwpx(self.dir, doc)
         if src is None:
-            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 고르십시오."]}
+            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 선택하십시오."]}
         d = open_doc(src, self.dir)
         if picks is None:
             return {"ok": True, **candidates(d, self.project(), self.dir)}
@@ -1016,7 +1016,7 @@ class App:
         from sync_plan import plan
         src = plan_hwpx(self.dir, doc)
         if src is None:
-            return {"ok": False, "errors": ["반영할 사업계획서 버전을 고르십시오(한글 변환을 마친 버전만 고를 수 있습니다)."]}
+            return {"ok": False, "errors": ["반영할 사업계획서 버전을 선택하십시오(한글 변환을 마친 버전만 선택할 수 있습니다)."]}
         return {"ok": True, **plan(self.dir, src, doc, check=False)}
 
     def sync_check(self, doc: str) -> dict:
@@ -1024,7 +1024,7 @@ class App:
         from sync_plan import plan_check
         src = plan_hwpx(self.dir, doc)
         if src is None:
-            return {"ok": False, "errors": ["반영할 사업계획서 버전을 고르십시오(한글 변환을 마친 버전만 고를 수 있습니다)."]}
+            return {"ok": False, "errors": ["반영할 사업계획서 버전을 선택하십시오(한글 변환을 마친 버전만 선택할 수 있습니다)."]}
         return {"ok": True, **plan_check(self.dir, src)}
 
     def start_sync(self, doc: str, pdf: bool, change_table: bool, only: list[str] | None = None) -> dict:
@@ -1033,9 +1033,9 @@ class App:
         only: 반영할 항목(문서 반영 창에서 고른 것). None 이면 모두. 빈 목록이면 거부한다."""
         src, plan = plan_hwpx(self.dir, doc), find_plan(self.dir, doc)
         if src is None:
-            return {"ok": False, "errors": ["반영할 사업계획서 버전을 고르십시오(한글 변환을 마친 버전만 고를 수 있습니다)."]}
+            return {"ok": False, "errors": ["반영할 사업계획서 버전을 선택하십시오(한글 변환을 마친 버전만 선택할 수 있습니다)."]}
         if only is not None and not only:
-            return {"ok": False, "errors": ["반영할 항목을 하나 이상 고르십시오."]}
+            return {"ok": False, "errors": ["반영할 항목을 하나 이상 선택하십시오."]}
         template = self.template() if change_table else None
         if change_table and template is None:
             return {"ok": False, "errors": [f"수정전후 대비표 양식({TEMPLATE_NAME})이 없습니다."]}
@@ -1078,7 +1078,7 @@ class App:
         if self._sync["state"] == "running":
             return {"ok": False, "errors": ["문서 반영이 끝난 뒤 넣으십시오."]}
         if not cats:
-            return {"ok": False, "errors": ["넣을 자료를 하나 이상 고르십시오."]}
+            return {"ok": False, "errors": ["넣을 자료를 하나 이상 선택하십시오."]}
         r = nas_store.plan(self.dir, self.project(), cats, result)
         if not r["ok"]:
             return r
@@ -1099,7 +1099,7 @@ class App:
         if items is None:
             return {"ok": False, "errors": ["미리 보기가 바뀌었습니다. 목록을 다시 만든 뒤 하십시오."]}
         if picks is not None and not picks:
-            return {"ok": False, "errors": ["저장할 파일을 하나 이상 고르십시오."]}
+            return {"ok": False, "errors": ["저장할 파일을 하나 이상 선택하십시오."]}
         if target == "pc":
             return nas_store.download(self.dir, self.project(), items, picks)
         self._nas_plans.clear()                        # NAS 가 바뀌었으므로 앞서 만든 목록(넣을 곳·처리)은 모두 버린다
@@ -1114,7 +1114,7 @@ class App:
         if items is None:
             return {"ok": False, "errors": ["미리 보기가 바뀌었습니다. 목록을 다시 만든 뒤 하십시오."]}
         if picks is not None and not picks:
-            return {"ok": False, "errors": ["내려받을 파일을 하나 이상 고르십시오."]}
+            return {"ok": False, "errors": ["다운로드할 파일을 하나 이상 선택하십시오."]}
         try:
             return {"ok": True, **nas_store.pc_list(self.project(), items, picks)}
         except nas_store.NasError as e:
@@ -1167,7 +1167,7 @@ class App:
         if action not in ("analyze", "preview"):
             return {"ok": False, "errors": ["모르는 작업입니다."]}
         if plan_hwpx(self.dir, doc) is None:
-            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 고르십시오."]}
+            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 선택하십시오."]}
         with self._review_lock:
             if self._review["state"] == "running":
                 return {"ok": False, "errors": ["설비 부분 찾기가 이미 실행 중입니다."]}
@@ -1223,7 +1223,7 @@ class App:
         except ValueError as e:
             return {"ok": False, "errors": [str(e)]}
         except PermissionError:
-            return {"ok": False, "errors": [f"{name}.pptx 가 PowerPoint에서 열려 있어 저장하지 못했습니다. 닫은 뒤 다시 하십시오."]}
+            return {"ok": False, "errors": [f"{name}.pptx가 PowerPoint에서 열려 있어 저장하지 못했습니다. 닫은 뒤 다시 하십시오."]}
         return {"ok": True, "file": Path(r["file"]).name, "slides": r["slides"]}
 
     # ---- 고친 PPT 다시 올리기와 그림 버전(ppt_import.py, diagram_versions.py, 2026-11-26 사용자 결정 docs/ppt_roundtrip.md)
@@ -1234,7 +1234,7 @@ class App:
         if not body:
             return {"ok": False, "errors": ["올린 파일이 비어 있습니다."]}
         if len(body) > MAX_PPTX:
-            return {"ok": False, "errors": ["PPT 파일이 너무 큽니다(60MB 까지)."]}
+            return {"ok": False, "errors": ["PPT 파일이 너무 큽니다(60MB까지)."]}
         if not filename.lower().endswith(".pptx"):
             return {"ok": False, "errors": ["PowerPoint(.pptx) 파일을 올리십시오."]}
         folder = self.dir / "ppt_imports"
@@ -1264,12 +1264,12 @@ class App:
         imp = self._imports.get(iid)
         fig = next((f for f in (imp or {}).get("result", {}).get("figures", []) if f["key"] == key), None)
         if fig is None:
-            return {"ok": False, "errors": ["올린 PPT 를 찾지 못했습니다. 다시 올리십시오."]}
+            return {"ok": False, "errors": ["업로드한 PPT를 찾지 못했습니다. 다시 업로드하십시오."]}
         if not fig["new_shapes"]:
             return {"ok": False, "errors": ["새로 그린 도형이 없습니다."]}
         with self._pptx_lock:
             if self._pptx["state"] == "running":
-                return {"ok": False, "errors": ["Claude 가 읽는 중입니다. 끝난 뒤 다시 하십시오."]}
+                return {"ok": False, "errors": ["Claude가 읽는 중입니다. 끝난 뒤 다시 하십시오."]}
             self._pptx = {"state": "running", "step": "시작하는 중", "error": "", "import_id": iid, "key": key, **self._job_start("pptx")}
 
         def work() -> None:
@@ -1296,7 +1296,7 @@ class App:
         from ppt_import import ImportError_, apply
         imp = self._imports.get(iid)
         if imp is None:
-            return {"ok": False, "errors": ["올린 PPT 를 찾지 못했습니다. 다시 올리십시오."]}
+            return {"ok": False, "errors": ["업로드한 PPT를 찾지 못했습니다. 다시 업로드하십시오."]}
         picks = [str(x) for x in picks] if isinstance(picks, list) else []
         chosen = {str(x) for x in extra} if isinstance(extra, list) else set()
         extra_ops = {key: [p["op"] for p in props if p["id"] in chosen and p.get("op")] for key, props in imp["claude"].items()}
@@ -1641,7 +1641,7 @@ def make_handler(studio: Studio):
                 elif path.startswith("/library/"):          # 라이브러리 사진(읽기만)
                     body = app.library_file(unquote(path)[len("/library/"):])
                     if body is None:
-                        self._json({"ok": False, "errors": ["라이브러리 사진이 없습니다"]}, 404)
+                        self._json({"ok": False, "errors": ["라이브러리 이미지가 없습니다"]}, 404)
                     else:
                         self._send(200, body, mimetypes.guess_type(path)[0] or "application/octet-stream")
                 elif path == "/api/plan/import":         # 사업계획서에서 고친 설비 값 후보(저장하지 않는다)

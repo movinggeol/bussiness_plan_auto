@@ -43,7 +43,7 @@ from sync_run import _without_layout_section  # noqa: F401  (이전 위치에서
 def _project(pdir: str) -> Project:
     p = Path(pdir) / "project.json"
     if not p.exists():
-        sys.exit(f"설비 마스터가 없습니다: {p}\n먼저 'python bpa.py master <프로젝트 폴더> <설비규격.xlsx>' 를 실행하십시오.")
+        sys.exit(f"설비 기준정보가 없습니다: {p}\n먼저 'python bpa.py master <프로젝트 폴더> <설비규격.xlsx>' 를 실행하십시오.")
     return Project.load(p)
 
 
@@ -94,7 +94,7 @@ def cmd_processes(a) -> int:
     for old, new in r["renamed"].items():
         print(f"  이름 바꿈: {old} -> {new}(설비 수량·수집 그룹도 옮김)")
     if r["removed"]:
-        print("  뺀 공정: " + ", ".join(r["removed"]))
+        print("  제외한 공정: " + ", ".join(r["removed"]))
     return 0
 
 
@@ -104,7 +104,7 @@ def cmd_import(a) -> int:
     c = candidates(doc, prj, Path(a.project))
     base = c["base"]
     print(f"비교 기준: 반영 {base['mark']}({base['at']}, {base['doc']})" if base else
-          "비교 기준: 없음(반영 표시가 없거나 기록이 없습니다). 차이를 모두 보이고 미리 고르지 않습니다")
+          "비교 기준: 없음(반영 표시가 없거나 기록이 없습니다). 차이를 모두 보이고 미리 선택하지 않습니다")
     states = {"doc": "문서에서 고침", "both": "양쪽에서 고침", "nobase": "차이", "inner": "문서 안에서 다름"}
     for it in c["items"]:
         mark = "x" if it["check"] else ("-" if it["blocked"] else " ")
@@ -116,7 +116,7 @@ def cmd_import(a) -> int:
     for n in c["notes"]:
         print(f"  참고: {n}")
     picks = [it for it in c["items"] if not it["blocked"] and (it["check"] or a.all)]
-    print(f"후보 {len(c['items'])}건, 미리 고른 것 {sum(it['check'] for it in c['items'])}건")
+    print(f"후보 {len(c['items'])}건, 미리 선택한 것 {sum(it['check'] for it in c['items'])}건")
     if not (a.apply or a.all):
         return 0
     if not picks:
@@ -128,7 +128,7 @@ def cmd_import(a) -> int:
         sys.exit(f"가져오지 못했습니다: {e}")
     for line in r["changes"]:
         print(f"  가져옴: {line}")
-    print(f"기준정보에 {len(r['changes'])}건을 가져왔습니다. 문서에 맞추려면 sync 를 실행하십시오.")
+    print(f"기준정보에 {len(r['changes'])}건을 가져왔습니다. 문서에 맞추려면 sync를 실행하십시오.")
     return 0
 
 
@@ -180,13 +180,13 @@ def cmd_form(a) -> int:
     for k, cands in r["missing"].items():
         print(f"  찾지 못한 표 {label[k]}: 제목 후보 {', '.join(cands) if cands else '없음'}")
     if a.write:
-        print(f"  {write_base(a.project, r['best'])} 에 base 를 적었습니다")
+        print(f"  {write_base(a.project, r['best'])}에 base를 적었습니다")
         from form_config import open_doc
         from form_setup import complete
         for line in complete(open_doc(a.doc, a.project), a.project):      # 그 설정으로도 찾지 못하는 필수 항목의 제목을 문서에서 찾는다
-            print(f"  문서에서 찾아 form.json 에 적은 제목: {line}")
+            print(f"  문서에서 찾아 form.json에 적은 제목: {line}")
     elif r["best"] != r["current"]:
-        print(f'  form.json 초안: {{"base": "{r["best"]}"}} (--write 로 적습니다)')
+        print(f'  form.json 초안: {{"base": "{r["best"]}"}} (--write로 적습니다)')
     return 0
 
 
@@ -209,7 +209,7 @@ def cmd_form_setup(a) -> int:
     preset = as_preset(result, name.replace("_", " "))
     text = json.dumps(preset, ensure_ascii=False, indent=2)
     if not a.write:
-        print(f"  사업별 설정 초안(poc/forms/{name}.json, --name 과 --write 로 적습니다):")
+        print(f"  사업별 설정 초안(poc/forms/{name}.json, --name과 --write로 적습니다):")
         print("  " + text.replace("\n", "\n  "))
         return 0
     if not a.name:
@@ -261,7 +261,7 @@ def cmd_icons(a) -> int:
     for it in new:
         print(f"  [새로 넣음] {it['src']} -> {it['name']}")
     print(f"새로 넣을 그림 {len(new)}장, 같은 그림이 있어 건너뛸 그림 {len(r['items']) - len(new)}장"
-          + (f", 넣음 {r['copied']}장" if a.apply else ". 넣으려면 --apply 를 붙이십시오."))
+          + (f", 넣음 {r['copied']}장" if a.apply else ". 넣으려면 --apply를 붙이십시오."))
     return 0
 
 
@@ -280,7 +280,7 @@ def cmd_nas(a) -> int:
     if not p["items"]:
         print("넣을 파일이 없습니다.")
     if not a.apply:
-        print("미리 보기만 했습니다. 넣으려면 --apply 를 붙이십시오(이 PC 에 내려받으려면 --pc 도 붙인다).")
+        print("미리 보기만 했습니다. 넣으려면 --apply를 붙이십시오(이 PC에 다운로드하려면 --pc도 붙인다).")
         return 0
     if a.pc:
         r = nas_store.download(a.project, _project(a.project), p["items"])
@@ -327,9 +327,9 @@ def cmd_layout(a) -> int:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="사업계획서 설비 영역 도구")
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("convert", help=".hwp 를 .hwpx/.pdf 로 변환")
+    s = sub.add_parser("convert", help=".hwp를 .hwpx/.pdf로 변환")
     s.add_argument("src"), s.add_argument("dst"), s.set_defaults(fn=cmd_convert)
-    s = sub.add_parser("master", help="견적서로 설비 마스터 만들기")
+    s = sub.add_parser("master", help="견적서로 설비 기준정보 만들기")
     s.add_argument("project"), s.add_argument("catalog"), s.set_defaults(fn=cmd_master)
     s = sub.add_parser("standard-form", help="공고 양식에 그림 자리와 표시를 넣어 표준 초안 양식을 만든다")
     s.add_argument("form", help="공고 양식(.hwpx)")
@@ -340,13 +340,13 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("project"), s.add_argument("-o", "--out", required=True), s.set_defaults(fn=cmd_export)
     s = sub.add_parser("processes", help="공정 목록 파일(JSON)을 받아 기준정보 공정을 바꾼다(docs/exchange.md)")
     s.add_argument("project"), s.add_argument("file"), s.set_defaults(fn=cmd_processes)
-    s = sub.add_parser("check", help="마스터와 문서 대조")
+    s = sub.add_parser("check", help="기준정보와 문서 대조")
     s.add_argument("project"), s.add_argument("doc"), s.set_defaults(fn=cmd_check)
     s = sub.add_parser("mentions", help="본문의 설비 언급 위치")
     s.add_argument("project"), s.add_argument("doc"), s.set_defaults(fn=cmd_mentions)
-    s = sub.add_parser("form", help="문서에 맞는 양식 설정 고르기")
+    s = sub.add_parser("form", help="문서에 맞는 양식 설정 선택")
     s.add_argument("project"), s.add_argument("doc")
-    s.add_argument("--write", action="store_true", help="고객사 form.json 에 고른 설정(base)과 문서에서 찾은 제목을 적는다")
+    s.add_argument("--write", action="store_true", help="고객사 form.json에 선택한 설정(base)과 문서에서 찾은 제목을 적는다")
     s.set_defaults(fn=cmd_form)
     s = sub.add_parser("form-setup", help="새 공고 양식에서 설비 표·그림 절의 자리를 찾아 양식 설정 초안을 만든다(docs/form_setup.md)")
     s.add_argument("form", help="공고 양식 또는 사업계획서(.hwpx)")
@@ -354,11 +354,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--name", help="사업별 설정 이름(poc/forms/<이름>.json, 예: 정부일반형_2027)")
     s.add_argument("--write", action="store_true", help="사업별 설정 파일을 적는다(이미 있으면 적지 않는다)")
     s.set_defaults(fn=cmd_form_setup)
-    s = sub.add_parser("sync", help="마스터 기준으로 문서 고치기")
+    s = sub.add_parser("sync", help="기준정보에 맞춰 문서 수정")
     s.add_argument("project"), s.add_argument("doc")
     s.add_argument("-o", "--out", required=True)
-    s.add_argument("--color", metavar="색", help="신규 장비 색: 보라, 주황, 노랑 또는 #RRGGBB (없으면 마스터 값)")
-    s.add_argument("--existing-color", metavar="색", help="기존 장비 색: 파랑 또는 #RRGGBB (없으면 마스터 값)")
+    s.add_argument("--color", metavar="색", help="신규 장비 색: 보라, 주황, 노랑 또는 #RRGGBB (없으면 기준정보 값)")
+    s.add_argument("--existing-color", metavar="색", help="기존 장비 색: 파랑 또는 #RRGGBB (없으면 기준정보 값)")
     s.add_argument("--no-layout", action="store_true", help="설치 위치도 그림은 바꾸지 않는다")
     s.add_argument("--no-collect", action="store_true", help="수집 구성으로 그리는 HW 구성도·데이터 집계 포인트는 바꾸지 않는다")
     s.add_argument("--no-pictures", action="store_true",
@@ -368,29 +368,29 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(fn=cmd_sync)
     s = sub.add_parser("import", help="사업계획서에서 고친 설비 값을 기준정보로 가져오기(docs/doc_import.md)")
     s.add_argument("project"), s.add_argument("doc")
-    s.add_argument("--apply", action="store_true", help="미리 고른 값(문서에서 고친 값)을 가져온다")
+    s.add_argument("--apply", action="store_true", help="미리 선택한 값(문서에서 수정한 값)을 가져온다")
     s.add_argument("--all", action="store_true", help="가져올 수 있는 값을 모두 가져온다(비교 기준이 없는 문서용)")
     s.set_defaults(fn=cmd_import)
     s = sub.add_parser("hw", help="수집 구성으로 HW 구성도 그림 만들기")
     s.add_argument("project"), s.add_argument("-o", "--out", required=True)
-    s.add_argument("--color", metavar="색", help="신규 장비 색(없으면 마스터 값)")
+    s.add_argument("--color", metavar="색", help="신규 장비 색(없으면 기준정보 값)")
     s.set_defaults(fn=cmd_hw)
     s = sub.add_parser("images", help="설비 그림을 프로젝트 폴더로 모으기")
     s.add_argument("project"), s.set_defaults(fn=cmd_images)
-    s = sub.add_parser("icons", help="라이브러리 사진·아이콘 모음을 NAS 아이콘 폴더에 명칭 이름으로 옮겨 담기(기본은 미리 보기)")
+    s = sub.add_parser("icons", help="라이브러리 이미지·아이콘 모음을 NAS 아이콘 폴더에 명칭 이름으로 옮겨 담기(기본은 미리 보기)")
     s.add_argument("--dest", help="아이콘 폴더(없으면 NAS 기본 경로의 0. 공용 자료\\아이콘)")
     s.add_argument("--apply", action="store_true", help="미리 보기에 보인 그림을 실제로 넣는다")
     s.set_defaults(fn=cmd_icons)
-    s = sub.add_parser("nas", help="고객사 자료를 NAS 의 사업·업체 폴더에 넣기(기본은 미리 보기, docs/nas_store.md)")
+    s = sub.add_parser("nas", help="고객사 자료를 NAS의 사업·고객사 폴더에 넣기(기본은 미리 보기, docs/nas_store.md)")
     s.add_argument("project")
     s.add_argument("--cats", default="doc,pdf,report,change_table,drawings,master,assets",
                    help="넣을 분류(쉼표): doc(수정본), pdf, report(변경 내역), change_table, drawings, master, assets(설비 그림), common(공용 자료)")
     s.add_argument("--result", help="반영 결과 문서 이름(out/ 아래). 없으면 가장 최근의 *_synced*.hwpx")
     s.add_argument("--apply", action="store_true", help="미리 보기에 보인 파일을 실제로 넣는다")
-    s.add_argument("--pc", action="store_true", help="NAS 대신 이 PC 의 내려받을 폴더\\업체명 에 넣는다")
+    s.add_argument("--pc", action="store_true", help="NAS 대신 이 PC의 다운로드 폴더\\업체명에 넣는다")
     s.set_defaults(fn=cmd_nas)
     s = sub.add_parser("layout", help="설치 위치도 배치 화면")
-    s.add_argument("project", nargs="?", help="작업 폴더(업체 폴더들을 담은 폴더) 또는 업체 폴더. 없으면 환경변수 BPA_WORKSPACE")
+    s.add_argument("project", nargs="?", help="작업 폴더(고객사 폴더들을 담은 폴더) 또는 고객사 폴더. 없으면 환경변수 BPA_WORKSPACE")
     s.add_argument("--port", type=int, default=8765), s.set_defaults(fn=cmd_layout)
     a = p.parse_args(argv)
     return a.fn(a)

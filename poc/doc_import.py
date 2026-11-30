@@ -349,7 +349,7 @@ def candidates(doc, prj: Project, pdir: Path) -> dict:
         st = {f: s for f, s in st.items() if s}
         if not st:
             continue
-        found = ("명칭이 달라 한 글자 차이나 같은 단가·금액으로 같은 설비로 보았습니다. 다른 설비이면 고르지 마십시오"
+        found = ("명칭이 달라 한 글자 차이나 같은 단가·금액으로 같은 설비로 보았습니다. 다른 설비이면 선택하지 마십시오"
                  if vals["how"].get(eq_id) == "후보" else "")
         # 수량(2.2 공정별)
         q22 = [f for f in st if f.startswith("qty_")]
@@ -437,7 +437,7 @@ def candidates(doc, prj: Project, pdir: Path) -> dict:
             n = placed.get(e.id, 0)
             add(key=f"{e.id}|delete", eq=e.id, label=e.name, title="설비 삭제", doc="(행 없음)", master=e.qty_label() or "0",
                 state="doc" if has_base else "nobase", value=True, check=False,
-                note=(f"도면에 놓인 {n}개도 지웁니다. " if n else "") + "관리 창에서 되살릴 수 있습니다")
+                note=(f"도면에 놓인 {n}개도 삭제합니다. " if n else "") + "관리 창에서 되살릴 수 있습니다")
     count = sum(1 for it in items if it["state"] == "doc")
     info = {k: base[k] for k in ("mark", "at", "doc")} if base else None
     return {"base": info, "items": items, "notes": notes, "count": count}
@@ -460,7 +460,7 @@ def _add_data(d: dict, prj: Project, unit: str, group_cols: int) -> tuple[dict, 
             qn = {prj.columns[0]: d["q43"]}
         else:
             qn = {NO_PROCESS: d["q43"]}
-            note = "2.2 에 행이 없어 공정을 알 수 없으므로 '공정 없음'으로 넣습니다. 설비 정보 창에서 공정을 고치십시오"
+            note = "2.2에 행이 없어 공정을 알 수 없으므로 '공정 없음'으로 넣습니다. 설비 정보 창에서 공정을 수정하십시오"
     data["qty_new"], data["qty_existing"] = qn, qe
     if d.get("p43"):
         data["unit_price"] = round(d["p43"] * UNIT_DIV[unit])
@@ -490,7 +490,7 @@ def apply(pdir: Path, doc, picks: list[dict]) -> dict:
     prj = Project.load(pdir / "project.json")
     cands = {it["key"]: it for it in candidates(doc, prj, pdir)["items"]}
     if not picks:
-        raise DocImportError("가져올 항목을 고르십시오.")
+        raise DocImportError("가져올 항목을 선택하십시오.")
     by_id = {e.id: e for e in prj.equipment}
     edits: dict[str, dict] = {}
     adds, deletes, changes = [], [], []
@@ -523,7 +523,7 @@ def apply(pdir: Path, doc, picks: list[dict]) -> dict:
         elif field == "spec43":
             data.update(_split_spec(it["value"]))
     if set(deletes) & set(edits):
-        raise DocImportError("지울 설비의 값을 함께 고를 수 없습니다. 삭제나 값 가져오기 중 하나만 고르십시오.")
+        raise DocImportError("삭제할 설비의 값은 함께 선택할 수 없습니다. 삭제나 값 가져오기 중 하나만 선택하십시오.")
     try:
         r = apply_edits(pdir, edits, adds, deletes, REASON)
     except MasterError as e:

@@ -281,7 +281,7 @@ def validate_layout(layout: dict, prj: Project) -> list[str]:
             errs.append(f"구역 {i + 1}: 좌표가 올바르지 않습니다")
     for i, it in enumerate(layout.get("items", [])):
         if it.get("eq") not in ids:
-            errs.append(f"설비 {i + 1}: 기준정보에 없거나 범례에서 뺀 설비입니다({it.get('eq')})")
+            errs.append(f"설비 {i + 1}: 기준정보에 없거나 범례에서 제외한 설비입니다({it.get('eq')})")
         if it.get("kind") not in KINDS:
             errs.append(f"설비 {i + 1}: 구분은 new 또는 existing 이어야 합니다")
         if not all(isinstance(it.get(k), (int, float)) for k in ("x", "y")):
@@ -296,7 +296,7 @@ def validate_layout(layout: dict, prj: Project) -> list[str]:
         if hc is not None and not (isinstance(hc, dict) and all(isinstance(hc.get(k), (int, float)) for k in ("dx", "dy")) and (
                 hc.get("bends") is None or (isinstance(hc["bends"], list) and len(hc["bends"]) <= BENDS_MAX and all(
                     isinstance(p, list) and len(p) == 2 and all(isinstance(v, (int, float)) for v in p) for p in hc["bends"])))):
-            errs.append(f"설비 {i + 1}: 숨긴 사진 자리(hidden_card)가 올바르지 않습니다")
+            errs.append(f"설비 {i + 1}: 숨긴 이미지 자리(hidden_card)가 올바르지 않습니다")
         if it.get("area") is not None and not (isinstance(it["area"], str) and 0 < len(it["area"]) <= 40):
             errs.append(f"설비 {i + 1}: 집계 영역(area)이 올바르지 않습니다")
         b = it.get("bends")

@@ -224,7 +224,7 @@ def check_22(doc: HwpxDoc, prj: Project) -> list[Finding]:
             if not _num_eq(cell_number(got), want):
                 out.append(Finding(sec, e.name, label, got, _fmt(want), "불일치"))
     for k, r in rows.items():
-        out.append(Finding(sec, t.cell(r, 0).text.strip(), "행", "있음", "마스터에 없음", "문서에만 있음"))
+        out.append(Finding(sec, t.cell(r, 0).text.strip(), "행", "있음", "기준정보에 없음", "문서에만 있음"))
     return out + _formula_findings(sec, t)
 
 
@@ -278,7 +278,7 @@ def _check_22_single(t, lay, prj: Project, doc=None) -> list[Finding]:
             if (q[0] + q[1] if q else None) != want:
                 out.append(Finding(sec, e.name, f"{label} 수량", got, str(want) if want else "", "불일치"))
     for k, r in rows.items():
-        out.append(Finding(sec, t.cell(r, lay.name_col).text.strip(), "행", "있음", "마스터에 없음", "문서에만 있음"))
+        out.append(Finding(sec, t.cell(r, lay.name_col).text.strip(), "행", "있음", "기준정보에 없음", "문서에만 있음"))
     return out
 
 
@@ -343,7 +343,7 @@ def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:
     for k, r in rows.items():
         if k.startswith("합계"):
             continue
-        why = "기존 설비(신규 수량 없음)" if k in owned else "마스터에 없음"
+        why = "기존 설비(신규 수량 없음)" if k in owned else "기준정보에 없음"
         out.append(Finding(sec, t.cell(r, col["품명"]).text.strip(), "행", "있음", why, "문서에만 있음"))
     total = next((c for c in t.cells() if norm(c.text).startswith("합계")), None)
     if total is not None:
@@ -399,7 +399,7 @@ def check_44(doc: HwpxDoc, prj: Project) -> list[Finding]:
     for k, r in rows.items():
         if norm(t.cell(r, 0).text) in ("해당없음", "") or k in ("-", "해당없음"):   # 충남: 구분 "N/W 공사", 품명 "해당 없음"
             continue
-        out.append(Finding(sec, t.cell(r, 1).text.strip(), "행", "있음", "마스터에 없음", "문서에만 있음"))
+        out.append(Finding(sec, t.cell(r, 1).text.strip(), "행", "있음", "기준정보에 없음", "문서에만 있음"))
     total = next((c for c in t.cells() if norm(c.text).startswith("합계")), None)
     if total is not None:
         got = t.cell(total.row, t.cols - 1).text.strip()
@@ -485,7 +485,7 @@ def check_16(doc: HwpxDoc, prj: Project) -> list[Finding]:
         if k in used_category:
             continue
         got = t.cell(r, amt_col).text.strip()
-        out.append(Finding(sec, t.cell(r, 1).text.strip(), "행", f"신규 도입·추정금액 {got or '-'}", "마스터에 없음", "문서에만 있음"))
+        out.append(Finding(sec, t.cell(r, 1).text.strip(), "행", f"신규 도입·추정금액 {got or '-'}", "기준정보에 없음", "문서에만 있음"))
     return out
 
 

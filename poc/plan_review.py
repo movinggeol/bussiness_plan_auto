@@ -111,7 +111,7 @@ def plan_pdf(pdir: Path, pid: str, convert=None) -> Path:
     from workspace import plan_hwpx
     src = plan_hwpx(pdir, pid)
     if src is None:
-        raise ReviewError("한글 변환을 마친 사업계획서 버전을 고르십시오.")
+        raise ReviewError("한글 변환을 마친 사업계획서 버전을 선택하십시오.")
     pdf = src.with_suffix(".pdf")
     if not pdf.exists() or pdf.stat().st_mtime < src.stat().st_mtime:
         if convert is None:
@@ -160,7 +160,7 @@ def _client():
     has_env = any(os.environ.get(k) for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"))
     has_profile = (Path.home() / ".config" / "anthropic").exists()
     if not (has_env or has_profile):
-        raise ReviewError("Claude API 키가 없습니다. 저장소 맨 위 .env 나 환경변수에 ANTHROPIC_API_KEY 를 넣은 뒤 서버(bpa.py layout)를 다시 실행하십시오.")
+        raise ReviewError("Claude API 키가 없습니다. 저장소 맨 위 .env나 환경변수에 ANTHROPIC_API_KEY를 넣은 뒤 서버(bpa.py layout)를 다시 실행하십시오.")
     return anthropic.Anthropic()
 
 
@@ -202,8 +202,8 @@ def find_cli() -> str:
     for p in [*reversed(ext), Path.home() / ".local" / "bin" / "claude.exe"]:
         if p.is_file():
             return str(p)
-    raise ReviewError("Claude Code 실행 파일을 찾지 못했습니다. VS Code 에 Claude Code 확장을 설치하거나 "
-                      ".env 에 CLAUDE_CLI=<claude.exe 경로> 를 넣으십시오.")
+    raise ReviewError("Claude Code 실행 파일을 찾지 못했습니다. VS Code에 Claude Code 확장을 설치하거나 "
+                      ".env에 CLAUDE_CLI=<claude.exe 경로>를 넣으십시오.")
 
 
 def cli_env() -> dict:
@@ -249,7 +249,7 @@ def _cli_prompt(parts: list[tuple[str, int, int]], summary: dict) -> str:
 def _cli_error(text: str) -> str:
     t = (text or "").lower()
     if "login" in t or "log in" in t or "authenticat" in t:
-        return ("Claude Code 에 로그인되어 있지 않습니다. VS Code 의 Claude Code 에서 로그인한 뒤 다시 하십시오"
+        return ("Claude Code에 로그인되어 있지 않습니다. VS Code의 Claude Code에서 로그인한 뒤 다시 하십시오"
                 "(서버는 .env 의 CLAUDE_CODE_OAUTH_TOKEN 을 확인하십시오).")
     if "limit" in t:
         return "구독 사용 한도에 걸렸습니다. 한도가 풀린 뒤 다시 하십시오."
@@ -309,7 +309,7 @@ def run_cli(cmd: list[str], prompt: str, cwd: str, env: dict, on_event=None, pop
         timer.cancel()
     reader.join(5)
     if timed_out.is_set():
-        raise ReviewError(f"Claude Code 가 {CLI_TIMEOUT // 60}분 안에 끝나지 않았습니다. 다시 하십시오.")
+        raise ReviewError(f"Claude Code가 {CLI_TIMEOUT // 60}분 안에 끝나지 않았습니다. 다시 하십시오.")
     return final, "".join(err).strip()[-300:]
 
 
@@ -343,15 +343,15 @@ def call_claude_cli(pdf: Path, summary: dict, model: str | None = None, popen=No
         raise ReviewError(f"Claude Code 실행이 실패했습니다({model}). {_cli_error(err)} {err}".strip())
     if out.get("is_error") or out.get("subtype") != "success":
         msg = str(out.get("result") or out.get("subtype") or "")[:300]
-        raise ReviewError(f"Claude Code 가 답하지 못했습니다({model}). {_cli_error(msg)} {msg}".strip())
+        raise ReviewError(f"Claude Code가 답하지 못했습니다({model}). {_cli_error(msg)} {msg}".strip())
     result = out.get("structured_output")
     if result is None:
         try:
             result = json.loads(out.get("result") or "")
         except ValueError as e:
-            raise ReviewError("Claude Code 의 답을 읽지 못했습니다(JSON 형식 아님).") from e
+            raise ReviewError("Claude Code의 답을 읽지 못했습니다(JSON 형식 아님).") from e
     if not isinstance(result, dict) or not isinstance(result.get("findings"), list):
-        raise ReviewError("Claude Code 의 답에 찾은 곳 목록이 없습니다.")
+        raise ReviewError("Claude Code의 답에 찾은 곳 목록이 없습니다.")
     mu = out.get("modelUsage") or {}
     keys = {"input_tokens": "inputTokens", "output_tokens": "outputTokens",
             "cache_creation_input_tokens": "cacheCreationInputTokens", "cache_read_input_tokens": "cacheReadInputTokens"}
@@ -403,14 +403,14 @@ def call_claude(pdf: Path, summary: dict, client=None, model: str | None = None)
         detail = str(getattr(e, "message", "") or "")[:300]      # API 의 오류 설명(키 값은 들어 있지 않다)
         raise ReviewError(f"Claude API 호출이 실패했습니다({name}, {model}). {hint} {detail}".strip()) from e
     if msg.stop_reason == "refusal":
-        raise ReviewError("Claude 가 이 요청을 처리하지 않았습니다(refusal). 문서 내용을 확인하십시오.")
+        raise ReviewError("Claude가 이 요청을 처리하지 않았습니다(refusal). 문서 내용을 확인하십시오.")
     if msg.stop_reason == "max_tokens":
         raise ReviewError("답이 길어 중간에 잘렸습니다. 문서를 나눠 다시 하십시오.")
     text = next((b.text for b in msg.content if getattr(b, "type", "") == "text"), "")
     try:
         result = json.loads(text)
     except ValueError as e:
-        raise ReviewError("Claude 의 답을 읽지 못했습니다(JSON 형식 아님).") from e
+        raise ReviewError("Claude의 답을 읽지 못했습니다(JSON 형식 아님).") from e
     u = msg.usage
     usage = {k: int(getattr(u, k, 0) or 0) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens",
                                                      "cache_read_input_tokens")}
@@ -681,7 +681,7 @@ def preview(pdir: Path, pid: str, ids: list[str], convert=None, progress=None) -
     # 도구 대조 묶음(chk:t16, chk:tables)도 고를 수 있다. 전후 캡처는 Claude 가 찾은 곳만 만든다
     checked = [i[len(CHECK_PREFIX):] for i in ids if i.startswith(CHECK_PREFIX) and i[len(CHECK_PREFIX):] in ("t16", "tables")]
     if not picked and not checked:
-        raise ReviewError("고칠 곳을 하나 이상 고르십시오(도구가 고칠 수 있는 곳만 고를 수 있습니다).")
+        raise ReviewError("수정할 곳을 하나 이상 선택하십시오(도구가 수정할 수 있는 곳만 선택할 수 있습니다).")
     src = plan_hwpx(pdir, pid)
     lays = [(m, ly) for m, ly in layouts(pdir) if ly.get("items")]
     only = only_keys(picked + [{"tool_item": k} for k in checked], lays, open_doc(src, pdir))

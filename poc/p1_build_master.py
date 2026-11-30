@@ -41,7 +41,7 @@ def build(project_dir: Path, catalog_xlsx: str, say=print) -> Project:
     equipment = []
     for key, it in merged.items():
         if key in removed:
-            say(f"[제외] {it['name']}: 배치 화면에서 삭제한 설비입니다(overrides.json 의 removed)")
+            say(f"[제외] {it['name']}: 배치 화면에서 삭제한 설비입니다(overrides.json의 removed)")
             continue
         x = extra.get(key, {})
         group, sub = classify(it["name"], catalog)

@@ -565,7 +565,7 @@ def set_legend(pdir: Path, data: dict) -> Project:
     by_id = {e.id: e for e in prj.equipment}
     numbering = data.get("numbering", prj.numbering)
     if not isinstance(numbering, list) or any(x not in by_id for x in numbering) or len(set(numbering)) != len(numbering):
-        raise MasterError("번호 순서가 올바르지 않습니다(마스터에 없는 설비나 겹친 설비가 있습니다).")
+        raise MasterError("번호 순서가 올바르지 않습니다(기준정보에 없는 설비나 겹친 설비가 있습니다).")
     flags = data.get("in_legend") or {}
     if not isinstance(flags, dict) or any(k not in by_id or not isinstance(v, bool) for k, v in flags.items()):
         raise MasterError("범례 포함 값이 올바르지 않습니다.")
@@ -576,7 +576,7 @@ def set_legend(pdir: Path, data: dict) -> Project:
     placed = {it["eq"] for _, lay in layouts(pdir) for it in lay.get("items", [])}
     busy = [by_id[k].name for k, v in flags.items() if not v and k in placed]
     if busy:
-        raise MasterError("도면에 배치된 설비는 범례에서 뺄 수 없습니다(먼저 도면에서 지우십시오): " + ", ".join(busy))
+        raise MasterError("도면에 배치된 설비는 범례에서 제외할 수 없습니다(먼저 도면에서 삭제하십시오): " + ", ".join(busy))
     for k, v in flags.items():
         by_id[k].in_legend = None if v == default_in_legend(by_id[k]) else v
     prj.numbering, prj.legend = list(numbering), style
@@ -652,7 +652,7 @@ def catalog_file() -> Path:
 def _overrides(pdir: Path) -> dict:
     ov_path = pdir / "overrides.json"
     if not ov_path.exists():
-        raise MasterError("이 고객사에는 overrides.json 이 없어 견적서를 등록할 수 없습니다.")
+        raise MasterError("이 고객사에는 overrides.json이 없어 견적서를 등록할 수 없습니다.")
     return json.loads(ov_path.read_text(encoding="utf-8"))
 
 
@@ -700,7 +700,7 @@ def add_quote(pdir: Path, filename: str, body: bytes, replace: bool = False) -> 
     from equipment import quote_sheets
     name = Path(filename.replace("\\", "/")).name
     if Path(name).suffix.lower() not in QUOTE_EXT or not body:
-        raise MasterError("견적서는 엑셀 파일(.xlsx) 또는 PDF 만 올릴 수 있습니다.")
+        raise MasterError("견적서는 엑셀 파일(.xlsx) 또는 PDF만 업로드할 수 있습니다.")
     ov = _overrides(pdir)
     target = pdir / name
     if target.exists() and not replace:
@@ -713,7 +713,7 @@ def add_quote(pdir: Path, filename: str, body: bytes, replace: bool = False) -> 
         except Exception:
             sheets = []
         if not sheets:
-            hint = " 스캔한 그림 PDF 는 읽지 못합니다. 엑셀 견적서를 PDF 로 저장한 파일이나 엑셀 파일을 올려 주십시오."                 if Path(name).suffix.lower() == ".pdf" else ""
+            hint = " 스캔한 그림 PDF는 읽지 못합니다. 엑셀 견적서를 PDF로 저장한 파일이나 엑셀 파일을 업로드하십시오."                 if Path(name).suffix.lower() == ".pdf" else ""
             raise MasterError(f"견적서 양식('모델명(품명)'·'단가' 머리글)을 찾지 못했습니다: {name}.{hint}")
         quotes = ov.setdefault("quotes", [])
         q = next((q for q in quotes if q["file"] == name), None)
@@ -749,7 +749,7 @@ def remove_quote(pdir: Path, file: str) -> None:
     ov = _overrides(pdir)
     _quote(ov, file)
     ov["quotes"] = [q for q in ov["quotes"] if q["file"] != file]
-    _save_quotes(pdir, ov, "견적서 빼기")
+    _save_quotes(pdir, ov, "견적서 제외")
 
 
 def _won(n: int) -> str:

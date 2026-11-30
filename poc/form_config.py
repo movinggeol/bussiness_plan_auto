@@ -129,7 +129,7 @@ def load_form(project_dir: str | Path | None) -> dict:
     if base:
         bp = FORMS_DIR / f"{base}.json"
         if not bp.exists():
-            raise FormError(f"양식 설정 '{base}'이(가) 없습니다. 고를 수 있는 것: {preset_names()}")
+            raise FormError(f"양식 설정 '{base}'이(가) 없습니다. 선택할 수 있는 것: {preset_names()}")
         form = _merge(form, json.loads(bp.read_text(encoding="utf-8")))
     return _merge(form, own)
 
@@ -141,7 +141,7 @@ def preset_form(name: str) -> dict:
         return form
     bp = FORMS_DIR / f"{name}.json"
     if not bp.exists():
-        raise FormError(f"양식 설정 '{name}'이(가) 없습니다. 고를 수 있는 것: {preset_names()}")
+        raise FormError(f"양식 설정 '{name}'이(가) 없습니다. 선택할 수 있는 것: {preset_names()}")
     return _merge(form, json.loads(bp.read_text(encoding="utf-8")))
 
 

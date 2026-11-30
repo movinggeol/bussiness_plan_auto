@@ -737,7 +737,7 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
                 setv(r, no_col, "√", name, "미도입")
                 setv(r, amt_col, "", name, "추정금액(백만원)")
             elif deletable is not None and k not in deletable:
-                notes.append(f"[확인 필요] 1.6 표의 '{name}' 행은 마스터에 없지만 이 도구가 넣은 행인지 알 수 없어 지우지 않았습니다")
+                notes.append(f"[확인 필요] 1.6 표의 '{name}' 행은 기준정보에 없지만 이 도구가 넣은 행인지 알 수 없어 삭제하지 않았습니다")
                 loose[name] = cell_number(t.cell(r, amt_col).text)
             else:
                 delete_row(t, r)

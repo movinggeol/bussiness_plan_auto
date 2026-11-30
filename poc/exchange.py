@@ -68,14 +68,14 @@ def import_processes(project_dir: str | Path, data: dict) -> dict:
     from master_edit import save_master
     from workspace import update_company
     if not isinstance(data, dict) or data.get("format") != PROCESSES_FORMAT:
-        raise ExchangeError(f"공정 목록 파일의 format 이 '{PROCESSES_FORMAT}'이 아닙니다")
+        raise ExchangeError(f"공정 목록 파일의 format이 '{PROCESSES_FORMAT}'이 아닙니다")
     procs = data.get("processes")
     if not isinstance(procs, list) or not all(isinstance(p, str) and p.strip() for p in procs):
-        raise ExchangeError("공정 목록 파일의 processes 는 공정 이름(글자) 목록이어야 합니다")
+        raise ExchangeError("공정 목록 파일의 processes는 공정 이름(글자) 목록이어야 합니다")
     procs = [p.strip() for p in procs]
     renamed = {str(a).strip(): str(b).strip() for a, b in (data.get("renamed") or {}).items() if str(a).strip() != str(b).strip()}
     if any(b not in procs for b in renamed.values()):
-        raise ExchangeError("renamed 의 새 이름은 processes 에 있어야 합니다")
+        raise ExchangeError("renamed의 새 이름은 processes에 있어야 합니다")
     pdir = Path(project_dir)
     prj = Project.load(pdir / "project.json")
     if renamed:

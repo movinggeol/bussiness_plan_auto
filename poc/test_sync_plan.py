@@ -131,7 +131,7 @@ class TestSyncPlan(unittest.TestCase):
         sync_16(HwpxDoc(str(self.src)), prj, keep, notes, deletable=set())
         self.assertFalse(any(c.field == "행 삭제" for c in keep))
         self.assertTrue(any(c.field == "행 삭제" for c in free))
-        self.assertTrue(any("'콩 자동 투입기' 행은" in n and "지우지 않았습니다" in n for n in notes))
+        self.assertTrue(any("'콩 자동 투입기' 행은" in n and "삭제하지 않았습니다" in n for n in notes))
         allowed: list[Change] = []
         sync_16(HwpxDoc(str(self.src)), prj, allowed, [], deletable={"콩자동투입기"})
         self.assertEqual([c.field == "행 삭제" for c in allowed], [c.field == "행 삭제" for c in free])

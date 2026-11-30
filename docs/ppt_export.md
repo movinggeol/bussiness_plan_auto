@@ -1,7 +1,7 @@
 # 도면 PPT 내보내기
 
 작성: 2026-11-20. 대상 코드: `poc/pptx_writer.py`(PPTX 작성), `poc/diagram_ppt.py`(도면 → 도형), `layout_server.export_ppt`,
-화면의 "PPT 내보내기" 단추. 테스트: `poc/test_ppt.py`, `test_ui`의 `ppt_export`.
+화면의 "PPT 다운로드" 단추. 테스트: `poc/test_ppt.py`, `test_ui`의 `ppt_export`.
 
 ## 1. 목적
 
@@ -28,14 +28,14 @@
 
 ## 4. 사용
 
-- 화면: 설치 위치도 또는 HW 구성도 작업판 위 도구 줄의 "PPT 내보내기". 모든 도면, 범례, HW 구성도가 든 `out/도면.pptx`를 내려받는다.
+- 화면: 설치 위치도 또는 HW 구성도 작업판 위 도구 줄의 "PPT 다운로드". 모든 도면, 범례, HW 구성도가 든 `out/도면.pptx`를 내려받는다.
 - 명령줄은 아직 없다(필요하면 `diagram_ppt.export_pptx(고객사 폴더, 결과 경로)`).
 - `도면.pptx`가 PowerPoint 에서 열려 있으면 저장하지 못했다고 알린다.
 
 ## 5. 한계
 
 - 도면 자체(올린 그림)는 그림 한 장이다. 도면 안의 선과 글자는 고칠 수 없다.
-- PowerPoint 에서 고친 내용은 "PPT 올리기"로 다시 가져온다(2026-11-26, [ppt_roundtrip.md](ppt_roundtrip.md)). 다시 읽을 도형에는 대체 텍스트에 표시가 붙는다.
+- PowerPoint 에서 고친 내용은 "PPT 업로드"로 다시 가져온다(2026-11-26, [ppt_roundtrip.md](ppt_roundtrip.md)). 다시 읽을 도형에는 대체 텍스트에 표시가 붙는다.
 - 글자 크기는 문서 그림의 글꼴 크기를 같은 비율로 옮긴 것이라, PowerPoint 줄 간격 때문에 여러 줄 글자가 조금 길어질 수 있다.
 
 ## 6. 확인

@@ -189,7 +189,7 @@ def summary(result: dict) -> dict:
         best = result["forms"][result["best"]]
         base = result["best"]
         advice = (f"이 문서에는 '{best['name']}' 설정이 더 맞습니다(점수 {best['score']}, 지금 {cur['score']}). "
-                  + (f'고객사 폴더의 form.json 에 {{"base": "{base}"}}를 넣으십시오.' if base else "form.json 의 base 를 지우십시오."))
+                  + (f'고객사 폴더의 form.json에 {{"base": "{base}"}}를 넣으십시오.' if base else "form.json의 base를 삭제하십시오."))
     details = [f"{label[t['key']]}: {t['detail']}" + (f" (제목: {t['heading']})" if t["heading"] else "") for t in tabs]
     return {"text": text, "advice": advice, "details": details}
 

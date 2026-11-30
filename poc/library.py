@@ -294,18 +294,18 @@ def read_library(rel: str, root: Path | None = None) -> bytes:
         name = rel[len(ICON_DIR_PREFIX) + 1:]
         p = folder / name if folder is not None and "/" not in name and "\\" not in name else None
         if p is None or p.suffix.lower() not in IMAGE_EXT or not p.is_file():
-            raise LibraryError(f"라이브러리 사진이 아닙니다: {rel}")
+            raise LibraryError(f"라이브러리 이미지가 아닙니다: {rel}")
         return p.read_bytes()
     if rel.startswith(ICON_PREFIX + "/"):
         deck = icon_deck(base)
         icon = next((ic for ic in deck_icons(deck) if ic["path"] == rel), None) if deck is not None else None
         if icon is None:
-            raise LibraryError(f"라이브러리 사진이 아닙니다: {rel}")
+            raise LibraryError(f"라이브러리 이미지가 아닙니다: {rel}")
         return _deck_picture(deck, icon)
     root = base.resolve()
     p = (root / rel).resolve()
     if root not in p.parents or p.suffix.lower() not in IMAGE_EXT or not p.is_file():
-        raise LibraryError(f"라이브러리 사진이 아닙니다: {rel}")
+        raise LibraryError(f"라이브러리 이미지가 아닙니다: {rel}")
     return p.read_bytes()
 
 
@@ -402,7 +402,7 @@ def _image_ext(filename: str, body: bytes) -> str:
     from PIL import Image
     ext = Path(filename or "").suffix.lower()
     if ext not in IMAGE_EXT:
-        raise LibraryError("PNG·JPG 그림만 더할 수 있습니다.")
+        raise LibraryError("PNG·JPG 이미지만 추가할 수 있습니다.")
     try:
         with Image.open(io.BytesIO(body)) as im:
             im.verify()

@@ -223,7 +223,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
         return new_hex if k == "new" else old_hex
 
     geo = layout_hw(prj, col, 1.0, load_offsets(prj.base_dir, col.get("columns") or "group"))
-    s = deck.slide(geo["w"], geo["h"], "2.1 HW 구성도")
+    s = deck.slide(geo["w"], geo["h"], "HW 구성도")
     lw = 4
     for b in geo["boxes"]:
         if b["kind"] == "frame":
@@ -464,7 +464,7 @@ def export_pptx(project_dir: str | Path, out_path: str | Path, color: str | None
         tagged(key)
         s = add_layout_slide(deck, prj, lay, pdir, f"설치 위치도 {meta['name']}", color)
         remember(s, key, {"items": [[it.get("eq"), it.get("kind")] for it in lay.get("items", [])]})
-        names.append(f"2.3 설치 위치도: {meta['name']}")
+        names.append(f"설치 위치도: {meta['name']}")
     deck.tag_prefix = ""
     if legend_items(prj) and (keys is None or any(k.startswith("layout:") for k in keys)):
         add_legend_slide(deck, prj, color)
@@ -481,12 +481,12 @@ def export_pptx(project_dir: str | Path, out_path: str | Path, color: str | None
             s = add_collect_slide(deck, prj, col, lay, pdir, meta["id"], f"데이터 집계 포인트 {meta['name']}",
                                   groups_elsewhere(prj, col, lay, others), color)
             remember(s, key, {"offsets": collect_offsets(pdir, meta["id"])})
-            names.append(f"2.7.1 데이터 집계 포인트: {meta['name']}")
+            names.append(f"데이터 집계 포인트: {meta['name']}")
         if col.get("groups") and want("hw"):
             tagged("hw")
             s = add_hw_slide(deck, prj, col, color)
             remember(s, "hw", {"offsets": hw_offsets(pdir)})
-            names.append("2.1 HW 구성도")
+            names.append("HW 구성도")
         deck.tag_prefix = ""
     if not deck.slides:
         raise ValueError("내보낼 도면이 없습니다. 도면을 올리거나 설비를 등록하십시오.")

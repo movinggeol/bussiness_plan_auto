@@ -81,7 +81,7 @@ def _before_pdf(doc_path: Path, out: Path, pdf_convert, say) -> Path:
     if near.exists() and near.stat().st_mtime >= doc_path.stat().st_mtime:
         return near
     target = out.with_name(out.stem + "_수정전.pdf")
-    say("수정 전 문서를 한글로 PDF 로 만드는 중(수정 전후 그림, 1~2분)")
+    say("수정 전 문서를 한글로 PDF로 만드는 중(수정 전후 그림, 1~2분)")
     if pdf_convert is not None:
         pdf_convert(doc_path, target)
     else:
@@ -245,7 +245,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     pdir, out = Path(project_dir), Path(out_path)
     master = pdir / "project.json"
     if not master.exists():
-        raise ValueError(f"설비 마스터가 없습니다: {master}")
+        raise ValueError(f"설비 기준정보가 없습니다: {master}")
     prj = Project.load(master)
     if existing_color:
         prj.existing_color = existing_color          # 이번 실행에만 쓴다(마스터 파일은 바꾸지 않는다)
@@ -306,7 +306,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     drawn_lays = [(meta, lay) for meta, lay in lays if drawn(pdir, lay)]
     if drawn_lays:
         for msg in check_layout(prj, [lay for _, lay in lays]):
-            notes.append(f"[확인 필요] 배치와 마스터 수량이 다릅니다: {msg}")
+            notes.append(f"[확인 필요] 배치와 기준정보 수량이 다릅니다: {msg}")
     picked = [(k, meta, lay) for k, (meta, lay) in enumerate(drawn_lays) if f"layout:{meta['id']}" in sel]
     if picked:
         say("설치 위치도를 다시 그리는 중")
@@ -358,7 +358,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     extra = []
     if pdf or change_table:
         from hwp_auto import hwp_convert
-        say("한글로 PDF 를 만드는 중(1~2분 걸릴 수 있습니다)")
+        say("한글로 PDF를 만드는 중(1~2분 걸릴 수 있습니다)")
         target = out.with_suffix(".pdf")
         try:
             if pdf_convert is not None:
@@ -370,7 +370,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
         except Exception as e:
             if pdf_required:
                 raise
-            notes.append(f"[확인 필요] PDF 를 만들지 못했습니다(한글 자동화 확인 필요): {type(e).__name__}: {e}")
+            notes.append(f"[확인 필요] PDF를 만들지 못했습니다(한글 자동화 확인 필요): {type(e).__name__}: {e}")
     if change_table and draft:
         notes.append("양식 초안은 고치기 전 판이 없어 수정전후 대비표를 만들지 않았습니다")
     elif change_table and changes:

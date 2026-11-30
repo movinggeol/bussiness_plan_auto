@@ -372,7 +372,7 @@ class TestDraft2027(unittest.TestCase):
             self.assertNotIn(norm("무선 바코드 스캐너"), names22)
             self.assertNotIn(norm("무선 바코드 스캐너"), names16)
             self.assertIn(norm("태블릿 PC"), names22)
-            self.assertFalse([n for n in r["notes"] if "마스터에 없지만" in n], r["notes"])
+            self.assertFalse([n for n in r["notes"] if "기준정보에 없지만" in n], r["notes"])
 
     def test_picture_slot_is_made_in_empty_section(self):
         """자율형공장 양식의 "□ 주요 장비 설치 위치" 절에는 그림 대신 "<그림>" 글자가 있다. 그 자리에 설치 위치도 자리와 범례 자리를 만든다.

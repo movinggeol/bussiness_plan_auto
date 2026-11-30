@@ -28,14 +28,14 @@ class VersionError(ValueError):
 
 
 def figure_label(pdir, key: str) -> str:
-    """화면·알림에 보이는 그림 이름."""
+    """화면·알림에 보이는 그림 이름. 장 번호는 붙이지 않는다(양식마다 다르다, docs/ui_guide.md)."""
     from workspace import find_drawing
     kind, _, did = key.partition(":")
     if kind == "hw":
-        return "2.1 HW 구성도"
+        return "HW 구성도"
     meta = find_drawing(Path(pdir), did)
     name = meta["name"] if meta else did
-    return f"2.3 설치 위치도: {name}" if kind == "layout" else f"2.7.1 데이터 집계 포인트: {name}"
+    return f"설치 위치도: {name}" if kind == "layout" else f"데이터 집계 포인트: {name}"
 
 
 def _check_key(pdir, key: str) -> tuple[str, str]:

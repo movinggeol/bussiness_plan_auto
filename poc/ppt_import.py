@@ -88,7 +88,7 @@ def read_pptx(path) -> list[dict]:
     """슬라이드 목록 [{"index", "shapes"}](슬라이드 순서)."""
     path = Path(path)
     if path.stat().st_size > MAX_PPTX:
-        raise ImportError_("PPT 파일이 너무 큽니다(60MB 까지)")
+        raise ImportError_("PPT 파일이 너무 큽니다(60MB까지)")
     try:
         z = zipfile.ZipFile(path)
     except zipfile.BadZipFile as e:
@@ -169,12 +169,12 @@ def compare(pdir, path) -> dict:
     slides = read_pptx(path)
     eid, figs = _match(slides)
     if eid is None:
-        raise ImportError_("이 PPT 에서 도구가 내보낸 표시를 찾지 못했습니다. 이 기능 전에 내보낸 PPT 이거나 다른 파일입니다. "
-                           "'PPT 내보내기'로 다시 내보낸 파일을 고쳐 올리십시오.")
+        raise ImportError_("이 PPT에서 도구가 내보낸 표시를 찾지 못했습니다. 이 기능 전에 내보낸 PPT이거나 다른 파일입니다. "
+                           "'PPT 다운로드'로 다시 받은 파일을 수정해 업로드하십시오.")
     rec = load_export_record(pdir, eid)
     if rec is None:
-        raise ImportError_("이 PPT 를 내보낸 기록을 찾지 못했습니다(다른 고객사의 PPT 이거나 오래되어 지운 기록입니다). "
-                           "'PPT 내보내기'로 다시 내보낸 파일을 고쳐 올리십시오.")
+        raise ImportError_("이 PPT를 내보낸 기록을 찾지 못했습니다(다른 고객사의 PPT이거나 오래되어 삭제한 기록입니다). "
+                           "'PPT 다운로드'로 다시 받은 파일을 수정해 업로드하십시오.")
     out = []
     for key, srec in rec["slides"].items():
         fig = figs.get(key, {"tags": {}, "new": []})
@@ -257,11 +257,11 @@ def _compare_layout(pdir: Path, key: str, srec: dict, fig: dict) -> tuple[list[d
             it = items[i]
             if sh is None:
                 if part in ("dot", "pt") or (part == "card" and style == "photo"):
-                    changes.append({"id": f"{key}|{tag}|del", "kind": "delete", "label": ilabel(i), "before": "놓음",
-                                    "after": "배치 빼기(놓지 않은 수량으로)", "op": {"t": "del_item", "i": i}})
+                    changes.append({"id": f"{key}|{tag}|del", "kind": "delete", "label": ilabel(i), "before": "배치됨",
+                                    "after": "배치 삭제(미배치 수량으로)", "op": {"t": "del_item", "i": i}})
                 else:
-                    notes.append(f"{ilabel(i)}: PPT 에서 {'카드' if part == 'card' else '지시선'}을 지웠지만 반영하지 않습니다"
-                                 "(카드·지시선은 화면의 '카드 빼기'로 고칩니다)")
+                    notes.append(f"{ilabel(i)}: PPT에서 {'카드' if part == 'card' else '지시선'}을 삭제했지만 반영하지 않습니다"
+                                 "(카드·지시선은 화면의 '이미지 숨김'으로 수정합니다)")
                 continue
             if part == "lead":
                 pts = sh.get("pts") or []
@@ -295,7 +295,7 @@ def _compare_layout(pdir: Path, key: str, srec: dict, fig: dict) -> tuple[list[d
             el = els[j]
             what = {"text": "제목", "key": "색 설명 상자", "list": "설치 장비 목록"}.get(el.get("type"), "요소")
             if sh is None:
-                changes.append({"id": f"{key}|{tag}|del", "kind": "delete", "label": what, "before": "있음", "after": "빼기",
+                changes.append({"id": f"{key}|{tag}|del", "kind": "delete", "label": what, "before": "있음", "after": "삭제",
                                 "op": {"t": "del_el", "j": j}})
                 continue
             dx, dy = _displacement(sh, ex["box"])
@@ -324,7 +324,7 @@ def _compare_offsets(pdir: Path, key: str, srec: dict, fig: dict) -> tuple[list[
             continue
         sh = fig["tags"].get(tag)
         if sh is None:
-            notes.append(f"{_box_label(tag)}: PPT 에서 지웠지만 반영하지 않습니다(구성은 데이터 수집 구성 창에서 고칩니다)")
+            notes.append(f"{_box_label(tag)}: PPT에서 삭제했지만 반영하지 않습니다(구성은 HW 구성도 수정 창에서 수정합니다)")
             continue
         dx, dy = _displacement(sh, ex["box"])
         disp[tag[4:]] = (dx / k, dy / k)
@@ -371,7 +371,7 @@ def _box_label(tag: str) -> str:
     if not name and base.startswith("group:"):
         sub = base.split("/", 1)[-1]
         name = {"collector": "집계 장치", "plc": "PLC", "unit": "묶음"}.get(sub.split(":")[0], "대상 설비" if "target" in sub else "입력 장치")
-    part_name = {"name": " 명칭", "pic": " 사진", "text": " 데이터 항목"}.get(part, "")
+    part_name = {"name": " 명칭", "pic": " 이미지", "text": " 데이터 항목"}.get(part, "")
     return f"{name or '상자'}{part_name} [{base}]"
 
 
@@ -511,13 +511,13 @@ def claude_proposals(pptx, fig: dict, model: str | None = None, popen=None, prog
         raise ImportError_(f"Claude Code 실행이 실패했습니다({model}). {_cli_error(err)} {err}".strip())
     if out.get("is_error") or out.get("subtype") != "success":
         msg = str(out.get("result") or out.get("subtype") or "")[:300]
-        raise ImportError_(f"Claude Code 가 답하지 못했습니다({model}). {_cli_error(msg)} {msg}".strip())
+        raise ImportError_(f"Claude Code가 답하지 못했습니다({model}). {_cli_error(msg)} {msg}".strip())
     result = out.get("structured_output")
     if result is None:
         try:
             result = json.loads(out.get("result") or "")
         except ValueError:
-            raise ImportError_("Claude Code 의 답을 읽지 못했습니다(JSON 형식 아님).") from None
+            raise ImportError_("Claude Code의 답을 읽지 못했습니다(JSON 형식 아님).") from None
     return clean_proposals(fig, (result or {}).get("proposals") or [])
 
 

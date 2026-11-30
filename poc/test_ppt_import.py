@@ -110,7 +110,7 @@ class TestRoundTrip(unittest.TestCase):
 
     def test_export_tags_and_record(self):
         from diagram_ppt import load_export_record
-        self.assertIn("2.7.1 데이터 집계 포인트: 도면 1", self.out["slides"])           # 집계 포인트 슬라이드(새로 내보낸다)
+        self.assertIn("데이터 집계 포인트: 도면 1", self.out["slides"])           # 집계 포인트 슬라이드(새로 내보낸다)
         rec = load_export_record(self.dir, self.out["export_id"])
         self.assertEqual(set(rec["slides"]), {"layout:d1", "collect:d1", "hw"})
         self.assertIn("it0:card", rec["slides"]["layout:d1"]["tags"])
@@ -220,21 +220,21 @@ class TestRoundTrip(unittest.TestCase):
         from diagram_ppt import export_pptx, load_export_record
         from layout_server import App
         hw = export_pptx(self.dir, self.dir / "out" / "hw.pptx", keys=["hw"])
-        self.assertEqual(hw["slides"], ["2.1 HW 구성도"])
+        self.assertEqual(hw["slides"], ["HW 구성도"])
         self.assertEqual(set(load_export_record(self.dir, hw["export_id"])["slides"]), {"hw"})
         lay = export_pptx(self.dir, self.dir / "out" / "lay.pptx", keys=["layout:d1"])
-        self.assertEqual(lay["slides"], ["2.3 설치 위치도: 도면 1", "범례"])
+        self.assertEqual(lay["slides"], ["설치 위치도: 도면 1", "범례"])
         app = App(self.dir)
         r = app.export_ppt("collect:d1")
-        self.assertEqual((r["ok"], r["slides"]), (True, ["2.7.1 데이터 집계 포인트: 도면 1"]))
+        self.assertEqual((r["ok"], r["slides"]), (True, ["데이터 집계 포인트: 도면 1"]))
         self.assertTrue(r["file"].endswith(".pptx") and "도면_1" in r["file"])
         whole = self.pptx.read_bytes()                                                # 이전의 전체 PPT 를 올려도 지금 그림만
         got = app.pptx_read("전체.pptx", whole, "hw")
         self.assertEqual(([f["key"] for f in got["figures"]], got["skipped"]),
-                         (["hw"], ["2.3 설치 위치도: 도면 1", "2.7.1 데이터 집계 포인트: 도면 1"]))
+                         (["hw"], ["설치 위치도: 도면 1", "데이터 집계 포인트: 도면 1"]))
         only_hw = app.pptx_read("hw.pptx", (self.dir / "out" / "hw.pptx").read_bytes(), "layout:d1")
         self.assertFalse(only_hw["ok"])
-        self.assertIn("2.1 HW 구성도", only_hw["errors"][0])
+        self.assertIn("HW 구성도", only_hw["errors"][0])
 
     def test_server_read_apply_and_versions(self):
         from layout_server import App
@@ -324,7 +324,7 @@ class TestVersions(unittest.TestCase):
 
 
 class TestClaude(unittest.TestCase):
-    FIG = {"key": "layout:d1", "label": "2.3 설치 위치도: 도면 1", "slide": 1,
+    FIG = {"key": "layout:d1", "label": "설치 위치도: 도면 1", "slide": 1,
            "new_shapes": [{"type": "도형", "name": "TextBox", "text": "세척실 이전 예정", "box": [100, 50, 300, 82]},
                           {"type": "선", "name": "Arrow", "text": "", "box": [10, 10, 90, 12]}]}
 

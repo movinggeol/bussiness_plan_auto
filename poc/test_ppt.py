@@ -96,7 +96,7 @@ class TestDiagramPpt(unittest.TestCase):
         out = self.dir / "out" / "도면.pptx"
         r = export_pptx(self.dir, out)
         # 2.7.1 데이터 집계 포인트 슬라이드는 2026-11-26 부터 함께 내보낸다(docs/ppt_roundtrip.md)
-        self.assertEqual(r["slides"], ["2.3 설치 위치도: 도면 1", "범례", "2.7.1 데이터 집계 포인트: 도면 1", "2.1 HW 구성도"])
+        self.assertEqual(r["slides"], ["설치 위치도: 도면 1", "범례", "데이터 집계 포인트: 도면 1", "HW 구성도"])
         names = [c.get("name") for c in slide_xml(out, 1).iter(f"{P}cNvPr")]
         for want in ("도면", "제목", "색 설명 상자", "설치 장비 목록", "카드 틀", "지시선", "위치점"):
             self.assertTrue(any(n.startswith(want) for n in names), want)

@@ -301,7 +301,7 @@ def validate(col: dict, prj: Project) -> list[str]:
             errs.append(f"{tag}: 식별자가 겹칩니다({g['id']})")
         seen.add(g["id"])
         if g["collector"] not in hw:
-            errs.append(f"{tag}: 집계 장치는 설비 마스터의 H/W 설비여야 합니다({g['collector'] or '비어 있음'})")
+            errs.append(f"{tag}: 집계 장치는 설비 기준정보의 H/W 설비여야 합니다({g['collector'] or '비어 있음'})")
         if g["kind"] not in KINDS:
             errs.append(f"{tag}: 구분은 new 또는 existing 이어야 합니다")
         if g["link"] not in LINKS:
@@ -465,7 +465,7 @@ def check_collection(prj: Project, col: dict) -> list[str]:
     out = []
     for g in groups:
         if resolve(prj, g["collector"]) is None:
-            out.append(f"수집 그룹 {g['id']}: 집계 장치({g['collector']})가 설비 마스터에 없습니다")
+            out.append(f"수집 그룹 {g['id']}: 집계 장치({g['collector']})가 설비 기준정보에 없습니다")
         if g["process"] and g["process"] not in prj.processes:
             out.append(f"수집 그룹 {g['id']}: 공정 '{g['process']}'이(가) 공정 목록에 없습니다")
     # 집계 장치 대수: 그룹 하나가 장치 1대다. 마스터의 신규·기존 수량과 맞아야 한다.
@@ -576,7 +576,7 @@ def _standard_findings(doc: HwpxDoc, prj: Project, col: dict, key: str) -> list[
     if head is None:
         return [f"[2.8] OPC-UA 표준연계 그룹이 있는데 '{key}' 절이 없습니다"] if opc else []
     if not opc:
-        return [f"[2.8] OPC-UA 표준연계 그룹이 없는데 '{para_text(head).strip()}' 절이 있습니다(가점을 신청하지 않으면 절을 뺍니다)"]
+        return [f"[2.8] OPC-UA 표준연계 그룹이 없는데 '{para_text(head).strip()}' 절이 있습니다(가점을 신청하지 않으면 절을 삭제합니다)"]
     body, inside = [], False
     head_re = re.compile(r"^\s*\d+(\.\d+)+\.?\s")
     for _, p in doc.iter_paragraphs():
@@ -1141,5 +1141,5 @@ def missing_parts(prj: Project, col: dict) -> list[str]:
         hid = hidden_in_process_figure(col, prj)
         if hid:
             names = ", ".join(display_name(prj, g["collector"]) for g in hid[:3]) + (" 등" if len(hid) > 3 else "")
-            out.append(f"공정별 그림에 나오지 않는 그룹 {len(hid)}개({names}): 그룹의 공정을 정하거나 공정 공간을 더하십시오")
+            out.append(f"공정별 그림에 나오지 않는 그룹 {len(hid)}개({names}): 그룹의 공정을 정하거나 공정 공간을 추가하십시오")
     return out

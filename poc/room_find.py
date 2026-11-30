@@ -109,15 +109,15 @@ def call_rooms(image_path: str | Path, names: list[str], model: str | None = Non
         raise RoomError(f"Claude Code 실행이 실패했습니다({model}). {_cli_error(err)} {err}".strip())
     if out.get("is_error") or out.get("subtype") != "success":
         msg = str(out.get("result") or out.get("subtype") or "")[:300]
-        raise RoomError(f"Claude Code 가 답하지 못했습니다({model}). {_cli_error(msg)} {msg}".strip())
+        raise RoomError(f"Claude Code가 답하지 못했습니다({model}). {_cli_error(msg)} {msg}".strip())
     result = out.get("structured_output")
     if result is None:
         try:
             result = json.loads(out.get("result") or "")
         except ValueError:
-            raise RoomError("Claude Code 의 답을 읽지 못했습니다(JSON 형식 아님).") from None
+            raise RoomError("Claude Code의 답을 읽지 못했습니다(JSON 형식 아님).") from None
     if not isinstance(result, dict) or not isinstance(result.get("rooms"), list):
-        raise RoomError("Claude Code 의 답에 장소 목록이 없습니다.")
+        raise RoomError("Claude Code의 답에 장소 목록이 없습니다.")
     return clean_rooms(result["rooms"], (W, H), k)
 
 
