@@ -425,6 +425,7 @@
   #colZoneBox #colZoneTo { flex:1 1 100%; min-width:0; }
   #colZoneBox #colZoneNote { flex:1 1 100%; }
   #colZoneStyle { margin:var(--sp-2) 0 var(--sp-3); }                /* 고른 원의 모양: 색·투명도·외곽선 */
+  #colZones li > #colZoneStyle { flex:1 1 100%; margin:var(--sp-2) 0 0; padding-top:var(--sp-3); border-top:1px dashed var(--line2); }   /* 고른 포인트 행 안에 펼친다(2026-12-01) */
   #colZoneStyle > span { display:flex; align-items:center; gap:var(--sp-3); min-width:0; }
   #colZoneStyle input[type=color] { width:44px; height:var(--h-xs); padding:0 2px; flex:none; }
   #colZoneStyle input[type=range] { flex:1 1 auto; min-width:0; }
@@ -8567,6 +8568,10 @@ let cStyleShown = null;
 function drawColZones() {                          // 왼쪽 목록: 원마다 든 설비, 연결, 크기 자동, 삭제
   const ul = $("colZones");
   if (!ul || colMode !== "collect" || !HW || !S.layout) return;
+  // 모양 칸(색·투명도·외곽선)은 고른 포인트 행 아래에 펼친다(2026-12-01 사용자 요청: 목록 맨 아래가 아니라 그 행 안에서 접고 편다).
+  // 목록을 지우기 전에 제자리(목록 뒤)로 빼 두어 함께 지워지지 않게 한다
+  const st = $("colZoneStyle");
+  ul.after(st);
   ul.innerHTML = "";
   const ups = readColForm().upper, zones = cZonesNow();
   if (!zones.length) {
@@ -8616,6 +8621,7 @@ function drawColZones() {                          // 왼쪽 목록: 원마다 �
       cApply(cZonesNow().filter((q) => q.id !== z.id), (items) => { for (const it of items) if (it.area === ZM + z.id) delete it.area; }, name + " 삭제했습니다");
     });
     li.append(del);
+    if (cZone === z.id) li.append(st);
     ul.append(li);
   }
   const toSel = $("colZoneTo"), keep = toSel.options.length ? toSel.value : null;   // 새 원의 연결(처음은 마지막 상위 시스템)

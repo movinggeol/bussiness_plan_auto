@@ -2418,6 +2418,8 @@ async function main() {
     await until(`HW.zones.find((z) => z.id === '${zid}').to === ''`, "연결 빼기", 20000);
     // 원 모양(2026-11-27 사용자 요청): 외곽선 점선, 투명도, 색. 빨간색은 받지 않는다
     await until("!document.getElementById('colZoneStyle').hidden", "원 모양 칸");
+    // 모양 칸은 고른 포인트 행 안에 펼친다(2026-12-01 사용자 요청: 목록 맨 아래가 아니라 그 행 아래)
+    if (!(await evaluate("document.getElementById('colZoneStyle').parentElement.matches('#colZones li.on')"))) throw new Error("모양 칸이 고른 포인트 행 안에 없습니다");
     // 작은 화면에서도 원을 고르면 모양 칸이 보이게 왼쪽 칸을 그 자리까지 내린다(2026-11-30: 1366x768 에서 창 아래로 밀려 보이지 않았다)
     await send("Emulation.setDeviceMetricsOverride", { width: 1366, height: 600, deviceScaleFactor: 1, mobile: false });
     try {
