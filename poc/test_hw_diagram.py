@@ -365,6 +365,46 @@ class TestOfficeAt(unittest.TestCase):
         self.assertNotIn("office_at", c)
 
 
+    def test_wire_touches_photo_of_placed_device(self):
+        """틀에 붙인 연결 기기는 TCP-IP 선이 상자 테두리가 아니라 사진에 닿는다(2026-12-01 사용자 요청). 사진을 옮기면 선도 따라가고,
+        사진이 없는 기기는 지금처럼 상자에 닿는다."""
+        prj = _project()
+        col = normalize({**self._col(**{"PC - 생산량": {"host": "g1", "place": "below"}}), "pictures": {"PC - 생산량": "pc.png"}})
+        for offs in ({}, {"office:1#pic": {"dx": 40, "dy": 30}}):
+            geo = layout_hw(prj, col, offsets=offs, mode="group")
+            pic = _box(geo, "office:1")["parts"]["pic"]
+            ends = [ln["pts"][-1] for ln in geo["lines"] if ln.get("dot")]
+            self.assertIn(((pic[0] + pic[2]) / 2, pic[1]), ends, offs)
+        geo0 = layout_hw(prj, self._col(**{"PC - 생산량": {"host": "g1", "place": "below"}}), mode="group")
+        b0 = _box(geo0, "office:1")
+        self.assertIn((b0["x"] + b0["w"] / 2, b0["y"]), [ln["pts"][-1] for ln in geo0["lines"] if ln.get("dot")])
+
+    def test_office_note(self):
+        """연결 기기 메모(2026-12-01 사용자 요청): 기기 오른쪽 노란 메모와 가는 점선. 기기를 옮기면 함께 옮겨지고, 기기를 빼면 메모도 빠진다."""
+        from collection import CollectionError, apply_edit
+        prj = _project()
+        col = apply_edit(self._col(**{"PC - 생산량": {"host": "g1", "place": "below"}}), prj,
+                         {"op": "add_office_note", "index": 1, "lines": ["작업자 입력", "교대마다"]})
+        self.assertEqual(col["office_notes"], [{"office": "PC - 생산량", "lines": ["작업자 입력", "교대마다"]}])
+        geo = layout_hw(prj, col, mode="group")
+        dev, nt = _box(geo, "office:1"), _box(geo, "onote:0")
+        self.assertEqual((nt["kind"], nt["style"]), ("unote", "memo"))
+        self.assertGreater(nt["x"], dev["x"] + dev["w"])                                  # 오른쪽 옆
+        self.assertAlmostEqual(nt["y"] + nt["h"] / 2, dev["y"] + dev["h"] / 2, delta=1)
+        self.assertTrue(any(ln["pts"][0] == (nt["x"], nt["y"] + nt["h"] / 2) and ln["pts"][-1] == (dev["x"] + dev["w"], dev["y"] + dev["h"] / 2)
+                            for ln in geo["lines"]))                                      # 점선으로 잇는다
+        moved = layout_hw(prj, col, offsets={"office:1": {"dx": 100, "dy": 50}}, mode="group")
+        self.assertEqual((_box(moved, "onote:0")["x"] - nt["x"], _box(moved, "onote:0")["y"] - nt["y"]), (100, 50))
+        self.assertEqual(apply_edit(col, prj, {"op": "set_office_note", "note": 0, "lines": ["메모"]})["office_notes"][0]["lines"], ["메모"])
+        self.assertNotIn("office_notes", apply_edit(col, prj, {"op": "remove_office_note", "note": 0}))
+        self.assertNotIn("office_notes", apply_edit(col, prj, {"op": "remove_office", "index": 1}))   # 기기를 빼면 메모도
+        with self.assertRaises(CollectionError):
+            apply_edit(col, prj, {"op": "add_office_note", "index": 1, "lines": []})
+        from diagram_ppt import add_hw_slide
+        from pptx_writer import Deck
+        self.assertIsNotNone(add_hw_slide(Deck(), prj, col))                            # PPT 내보내기도 메모를 다룬다
+
+
 class TestPulipV5Form(unittest.TestCase):
     """Figma (주)풀잎라인_v5.0 2.1 HW 구성도(21쪽)처럼 그리기(2026-11-30 사용자 요청): 공정명 띠 없이 틀만, 넓은 칸의 태블릿은 가로 배치
     (왼쪽 작업자·가운데 사진과 이름·오른쪽 데이터), AI Server 옆 'GPU 서버' 상자와 노란 메모."""

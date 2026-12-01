@@ -2172,7 +2172,14 @@ async function main() {
       await until("hwInDialog() && !hwCtx", "창 안 작업판", 20000);
       // 붙인 기기의 도구줄: '연결 설정' 하나(2026-12-01 사용자 요청: '붙일 곳: 그룹 N' 이름을 바꾸고, 팝업과 겹치는 '틀 아래로'를 뺐다)
       const tb = await evaluate(`hwMiniButtons("office:" + readColForm().office.indexOf(${JSON.stringify(ref)})).map((b) => b[0])`);
-      if (!tb.includes("연결 설정") || tb.some((t) => t.startsWith("붙일 곳") || t === "틀 아래로" || t === "틀 안으로")) throw new Error("연결 기기 도구줄: " + JSON.stringify(tb));
+      if (!tb.includes("연결 설정") || !tb.includes("메모 추가") || tb.some((t) => t.startsWith("붙일 곳") || t === "틀 아래로" || t === "틀 안으로")) throw new Error("연결 기기 도구줄: " + JSON.stringify(tb));
+      // 연결 기기 메모(2026-12-01 사용자 요청): 추가하면 그림에 노란 메모(onote:0), 메모를 누르면 글 수정·제외
+      await evaluate(`hwRun({ op: "add_office_note", index: readColForm().office.indexOf(${JSON.stringify(ref)}), lines: ["메모 시험"] }, ""); 0`);
+      await until("HW.boxes.some((b) => b.id === 'onote:0') && (S.collection.office_notes || []).length === 1", "연결 기기 메모", 20000);
+      const nb = await evaluate("hwMiniButtons('onote:0').map((b) => b[0])");
+      if (!nb.includes("글 수정") || !nb.includes("제외")) throw new Error("메모 도구줄: " + JSON.stringify(nb));
+      await evaluate(`hwRun({ op: "remove_office_note", note: 0 }, ""); 0`);
+      await until("!S.collection.office_notes && !HW.boxes.some((b) => b.id === 'onote:0')", "메모 제외", 20000);
       const c2 = await evaluate(`(() => { const r = document.querySelector('#colOfficeChips .tag').getBoundingClientRect(); return [r.x + 60, r.y + r.height / 2]; })()`);
       await mouse("mousePressed", c2[0], c2[1]); await mouse("mouseReleased", c2[0], c2[1], { buttons: 0 });
       await until("document.querySelectorAll('.hwPop .opt').length > 1", "붙일 곳 고르기 2");

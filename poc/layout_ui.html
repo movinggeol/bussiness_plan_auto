@@ -1763,7 +1763,7 @@
 "use strict";
 // 설치 위치도 배치 화면. 설계와 동작 규칙은 docs/layout_tool.md 에 적는다.
 const NS = "http://www.w3.org/2000/svg";
-const API_VERSION = 43;   // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
+const API_VERSION = 44;   // 서버(layout_server.py 의 API_VERSION)와 같아야 한다. 다르면 서버를 다시 실행하라고 알린다
 const BASE = 46;           // 표시 크기의 기본값(layout.py 의 CARD). 도면 위 요소의 크기는 모두 (표시 크기 / BASE) 배율로 그린다
 const DOT_R = 13;          // 번호 점의 반지름(BASE 기준). layout.py 의 DOT_R 과 같다
 const ZOOM_MIN = 0.5, ZOOM_MAX = 8, ZOOM_STEP = 1.25;
@@ -6170,7 +6170,7 @@ $("colDlg").addEventListener("close", () => {
 // 있으면 먼저 저장하게 한다. 창을 처음 열면 위치 다듬기(작업판과 같은 깨끗한 그림)
 let colTab = "move";
 function colDirty() {                                // 창의 구성이 저장한 구성과 다른가(위치 다듬기 전에 저장하게 한다)
-  const keys = ["upper", "upper_link", "office", "office_link", "groups", "lines", "per_row", "process_per_row", "process_spaces", "process_band", "office_at", "upper_notes", "office_side", "zones"];
+  const keys = ["upper", "upper_link", "office", "office_link", "groups", "lines", "per_row", "process_per_row", "process_spaces", "process_band", "office_at", "upper_notes", "office_side", "zones", "office_notes"];
   const a = readColForm(), b = S.collection;
   const pick = (x) => JSON.stringify(keys.map((k) => x[k] ?? null).concat([x.columns === "process" ? "process" : "group"]));
   return pick(a) !== pick(b);
@@ -8798,6 +8798,13 @@ function hwMiniButtons(id) {
     const i = +om[1], ref = readColForm().office[i];
     // 단추 하나로 연결 팝업을 연다(2026-12-01 사용자 요청: '붙일 곳: 그룹 2' 대신 설정 이름으로, 팝업의 '배치할 자리'와 겹치는 '틀 아래로' 단추는 뺐다)
     if (ref != null) btn.push(["연결 설정", "붙일 곳·자리·선 붙는 쪽을 정합니다", (r) => officePlacePick(i, ref, r)]);
+    // 메모(2026-12-01 사용자 요청: 틀 아래에 둔 기기에 메모). 기기 오른쪽에 노란 메모로 두고 끌어 옮긴다
+    if (ref != null) btn.push(["메모 추가", "노란 메모(오른쪽에 배치)", async (r) => {
+      const v = await hwPickLines(r, "메모(한 줄에 하나)", []);
+      if (v && v.length) hwRun({ op: "add_office_note", index: i, lines: v }, "메모를 추가했습니다");
+    }]);
+    // 이미지만 골라 상자 안에서 옮긴다(2026-12-01 사용자 요청. 사진을 한 번 더 눌러도 되지만 알기 어려웠다). 선은 이미지에 닿는다
+    if (!hwCtx && HW && HW.boxes.some((b) => b.id === id + "#pic")) btn.push(["이미지 선택", "이미지만 골라 끌어 옮깁니다", () => { hwSel = [id + "#pic"]; drawHw(); }]);
   }
   if (/\/target:\d+$/.test(id) || /\/input:\d+$/.test(id) || /^office:\d+$/.test(id)) btn.push(["제외", "그림에서 제외합니다", () => hwRemove(id), true]);
   else if (/^manual:/.test(id)) {
@@ -8849,6 +8856,16 @@ function hwMiniButtons(id) {
       btn.push([nt.side === "right" ? "왼쪽으로" : "오른쪽으로", "상위 시스템의 다른 쪽에 둡니다",
         () => hwRun({ op: "set_upper_note", note: k, side: nt.side === "right" ? "left" : "right" }, "자리를 바꿨습니다")]);
       btn.push(["제외", "그림에서 제외합니다", () => hwRun({ op: "remove_upper_note", note: k }, "제외했습니다"), true]);
+    }
+  }
+  else if (/^onote:\d+$/.test(id)) {                // 연결 기기 메모(2026-12-01)
+    const k = +id.split(":")[1], nt = ((hwCtx ? colEdit : S.collection).office_notes || [])[k];
+    if (nt) {
+      btn.push(["글 수정", "적은 글자를 수정합니다", async (r) => {
+        const v = await hwPickLines(r, "메모", nt.lines);
+        if (v && v.length) hwRun({ op: "set_office_note", note: k, lines: v }, "글을 수정했습니다");
+      }]);
+      btn.push(["제외", "그림에서 제외합니다", () => hwRun({ op: "remove_office_note", note: k }, "제외했습니다"), true]);
     }
   }
   else if (/^pframe:/.test(id)) {

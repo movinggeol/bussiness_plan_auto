@@ -206,6 +206,12 @@ def normalize(col: dict) -> dict:
                           "side": "right" if _text(x.get("side")) == "right" else "left"})
     if notes:
         out["upper_notes"] = notes
+    # 연결 기기 메모(2026-12-01 사용자 요청: 틀 아래에 둔 태블릿 PC 같은 기기에 메모를 붙인다). 없는 연결 기기의 것은 버린다
+    onotes = [{"office": _text(x["office"]), "lines": _lines(x.get("lines"))[:NOTE_LINES_MAX]}
+              for x in col.get("office_notes") or []
+              if isinstance(x, dict) and _text(x.get("office")) in out["office"] and _lines(x.get("lines"))]
+    if onotes:
+        out["office_notes"] = onotes
     zones = _zones(col.get("zones"))               # 구역과 그 안의 요소(2026-11-30, 구성 탭)
     if zones:
         out["zones"] = zones
@@ -971,7 +977,7 @@ EDIT_OPS = ("add_upper", "move_upper", "remove_upper", "add_group", "remove_grou
             "add_space", "remove_space", "move_space", "attach_input", "set_input_under", "set_host", "set_place",
             "set_office_at", "set_office_place", "set_process", "add_upper_note", "set_upper_note", "remove_upper_note",
             "set_office_side", "merge_groups", "unmerge_line", "add_zone", "remove_zone", "set_zone_host", "add_zone_item",
-            "set_zone_item", "remove_zone_item", "move_zone_item")
+            "set_zone_item", "remove_zone_item", "move_zone_item", "add_office_note", "set_office_note", "remove_office_note")
 
 
 def _new_group_id(col: dict) -> str:
@@ -1388,6 +1394,23 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             os_.pop(ref, None)
         if not os_:
             col.pop("office_side")
+    elif name in ("add_office_note", "set_office_note", "remove_office_note"):   # 연결 기기 메모(2026-12-01 사용자 요청)
+        notes = col.setdefault("office_notes", [])
+        if name == "add_office_note":
+            lines = _lines(op.get("lines"))
+            if not lines:
+                raise CollectionError("적을 글자가 없습니다")
+            notes.append({"office": col["office"][idx("index", col["office"])], "lines": lines[:NOTE_LINES_MAX]})
+        else:
+            k = idx("note", notes)
+            if name == "remove_office_note":
+                notes.pop(k)
+            else:
+                if not _lines(op.get("lines")):
+                    raise CollectionError("적을 글자가 없습니다")
+                notes[k]["lines"] = _lines(op.get("lines"))[:NOTE_LINES_MAX]
+        if not notes:
+            col.pop("office_notes")
     elif name == "set_office_place":                 # 붙인 연결 기기를 틀 안 / 틀 아래(below)
         ref = col["office"][idx("index", col["office"])]
         x = (col.get("office_at") or {}).get(ref)
@@ -1408,6 +1431,10 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             col["office_at"] = oat
         else:
             del col["office_at"]
+    if "office_notes" in col:                        # 뺀 연결 기기의 메모도 뗀다(2026-12-01)
+        col["office_notes"] = [x for x in col["office_notes"] if x["office"] in col["office"]]
+        if not col["office_notes"]:
+            del col["office_notes"]
     if "office_side" in col:                         # 뺀 연결 기기의 선 붙는 쪽도 뗀다
         oside = _office_side(col["office_side"], col["office"])
         if oside:

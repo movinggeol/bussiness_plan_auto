@@ -1067,6 +1067,17 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             e = _any(prj, b["ref"])
             b["name_rows"] = len(name_lines((e.name if e else b["ref"]) + count_mark(n, b.get("color")), b["w"]))
 
+    # 연결 기기 메모(2026-12-01 사용자 요청: 틀 아래에 둔 태블릿 PC 같은 기기에 메모를 붙인다). 그 기기 상자 오른쪽 같은 높이에 노란 메모를 두고
+    # 가는 점선으로 잇는다. 기기를 옮기면 함께 옮겨지고(frame 을 기기로), 메모만 따로 더 옮길 수 있다. 식별자 onote:<순번>
+    obox = {b["id"]: b for b in boxes if re.fullmatch(r"office:\d+", b["id"])}
+    for i, nt in enumerate(col.get("office_notes") or []):
+        anc = obox.get(f"office:{office.index(nt['office'])}") if nt.get("office") in office else None
+        if not anc:
+            continue
+        nw = max(probe.textlength(t, font=f_n2) for t in nt["lines"]) + 56
+        nh = 32 * len(nt["lines"]) + 28
+        add(id=f"onote:{i}", kind="unote", x=anc["x"] + anc["w"] + 40, y=anc["y"] + anc["h"] / 2 - nh / 2, w=nw, h=nh,
+            lines=nt["lines"], style="memo", anchor=anc["id"], frame=anc["id"], name=nt["lines"][0])
     # 위치 조정: 틀을 옮기면 그 틀의 상자(frame)가 함께 옮겨진다. 상자 안의 사진·명칭·설명은 개별 요소로, 상자를 따라가고
     # 저마다 더 옮길 수 있다(식별자 "<상자>#pic|name|text", 2026-11-24 사용자 요청)
     offsets = offsets or {}
@@ -1138,7 +1149,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         if not sz:
             return
         inner = [b for b in boxes if b is not fb and fb["id"] in (b.get("frame"), parent_of.get(b.get("frame")))
-                 and b["kind"] not in ("phead", "slot") and not b.get("outside")]
+                 and b["kind"] not in ("phead", "slot", "unote") and not b.get("outside")]   # 기기 메모는 틀 밖에 둘 수 있다
         pad = 0 if fb["kind"] == "zone" else 14
         fb["w"] = max(fb["w"] + sz["dx"], max((b["x"] + b["w"] + pad - fb["x"] for b in inner), default=60))
         fb["h"] = max(fb["h"] + sz["dy"], max((b["y"] + b["h"] + pad + 10 - fb["y"] for b in inner), default=60))
@@ -1204,13 +1215,19 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     labels: list[dict] = []
     get = {b["id"]: b for b in boxes}
 
+    def pic_of(b):              # 선이 사진에 닿는 상자(틀에 붙인 연결 기기·사람 입력 그룹)의 사진 자리. 없으면 None
+        if not re.fullmatch(r"office:\d+|manual:[^/#]+", b["id"]) or not b.get("ref") or _pic(prj, col, b["ref"]) is None:
+            return None                         # 사진이 없으면 사진 자리가 비므로 지금처럼 상자에 닿는다
+        return (b.get("parts") or {}).get("pic")
+
     def bc(b, side):            # 상자 위·아래 가운데
         return (b["x"] + b["w"] / 2, b["y"] if side == "top" else b["y"] + b["h"])
 
     for b in boxes:                                    # 상위 시스템 옆 상자·메모: 가까운 옆면끼리 점선(메모는 가는 회색)
-        if b["kind"] != "unote" or b.get("upper") not in get:
+        anc = b.get("upper") or b.get("anchor")          # 상위 시스템 메모, 또는 연결 기기 메모(2026-12-01)
+        if b["kind"] != "unote" or anc not in get:
             continue
-        u = get[b["upper"]]
+        u = get[anc]
         ny, uy = b["y"] + b["h"] / 2, u["y"] + u["h"] / 2
         a, c_ = ((b["x"] + b["w"], ny), (u["x"], uy)) if b["x"] + b["w"] / 2 < u["x"] + u["w"] / 2 else ((b["x"], ny), (u["x"] + u["w"], uy))
         mx = (a[0] + c_[0]) / 2
@@ -1316,6 +1333,10 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             continue
         tops = [bc(b, "top") for b in rin]
         ty = min(t[1] for t in tops) - 50 * s + woff(f"wire:tcp:{r}", "y")
+        # 틀에 붙인 연결 기기·사람 입력 그룹은 선이 상자 테두리가 아니라 사진에 닿는다(2026-12-01 사용자 요청: 상자를 늘이면 선이
+        # 빈 테두리에서 끝났다. 사진을 상자 안에서 옮기면 선도 따라간다). 선 높이(ty)는 상자 위 기준 그대로
+        pics = {b["id"]: pic_of(b) for b in rin}
+        tops = [((pics[b["id"]][0] + pics[b["id"]][2]) / 2, t[1]) if pics[b["id"]] else t for b, t in zip(rin, tops)]
         left = [lx] if loose_in and r == last else []
         # 대상 설비에 붙인 입력 장치 아래 줄로 내려간 입력 장치(lowered)는 위의 붙인 장치를 가로지르지 않게 왼쪽 옆으로 내려가 잇는다(2026-11-30)
         side = {b["id"]: b["x"] - 8 for b in rin if b.get("lowered")}
@@ -1328,6 +1349,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 x0_, y0_, x1_, y1_ = b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]
                 pic = (b.get("parts") or {}).get("pic")
                 cy_ = (pic[1] + pic[3]) / 2 if pic else (y0_ + y1_) / 2
+                ex0, ex1, ey1 = (pic[0], pic[2], pic[3]) if pics.get(b["id"]) else (x0_, x1_, y1_)   # 선이 닿는 곳(사진 또는 상자)
                 # 꺾인 마디도 옮긴다(2026-11-30 사용자 요청: 줄의 TCP-IP 선은 옮겨지는데 기기 쪽 마디는 옮길 수 없었다). wire:<상자>:v 세로 마디(좌우),
                 # wire:<상자>:h 가로 마디(위아래)
                 hk = f"wire:{b['id']}"
@@ -1337,8 +1359,8 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 g_ = min([30.0] + [max(2.0, gp / 2) for gp in gaps])
                 ax = (x1_ + g_ if sd == "right" else x0_ - g_) + woff(hk + ":v", "x")
                 by = y1_ + 30 + woff(hk + ":h", "y")
-                wire[b["id"]] = ([(ax, ty), (ax, cy_), (x1_ if sd == "right" else x0_, cy_)] if sd != "bottom"
-                                 else [(ax, ty), (ax, by), ((x0_ + x1_) / 2, by), ((x0_ + x1_) / 2, y1_)])
+                wire[b["id"]] = ([(ax, ty), (ax, cy_), (ex1 if sd == "right" else ex0, cy_)] if sd != "bottom"
+                                 else [(ax, ty), (ax, by), ((ex0 + ex1) / 2, by), ((ex0 + ex1) / 2, ey1)])
                 vy = [p[1] for p in wire[b["id"]][:2]]
                 vhandle(hk + ":v", ax, min(vy), max(vy), "기기 선: 좌우로 끌어 옮깁니다")
                 if sd == "bottom":
@@ -1355,6 +1377,9 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             else:
                 # 줄의 TCP-IP 선을 기기 아래로 옮겼으면 기기 아래 가운데에 잇는다(2026-11-30: 위 가운데로 가며 기기를 아래에서 위로 뚫었다)
                 end = (t[0], b["y"] + b["h"]) if ty >= b["y"] + b["h"] else t
+                pc = pics[b["id"]]
+                if pc:                                  # 사진에 닿는다(위에서 오면 사진 위, 아래에서 오면 사진 아래)
+                    end = (t[0], pc[3]) if ty >= b["y"] + b["h"] else (t[0], pc[1])
                 lines_out.append({"pts": _orth((t[0], ty), end), "color": NET, "dash": True, "dot": (t[0], ty)})
         tcp_ys.append(ty)
     if loose_in and tcp_ys:
