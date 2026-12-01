@@ -4297,7 +4297,9 @@ async function placeRooms(mapping, msgEl) {
   delete S.layout.card;
   if (r.fit) S.layout.fit = r.fit; else delete S.layout.fit;
   syncViewControls();
-  selected = { type: "item", items: touched.concat(S.layout.items.map((_, i) => i).slice(start)) };
+  // 놓은 것을 함께 선택해 두지 않는다(2026-12-01 사용자 요청: 자동 배치 직후 카드 하나를 끌면 놓인 것이 모두 함께 옮겨졌다.
+  // 여러 개 선택은 사용자가 끌어서 범위를 정할 때만)
+  selected = null;
   changed();
   const said = (moves.length ? moves.length + "개를 다시 배치하고 " : "") + r.placements.length + "개를 새로 배치했습니다.";
   setStatus(said + " 실행 취소로 되돌릴 수 있습니다");
@@ -4318,7 +4320,7 @@ async function placeSaved(eqId) {
     else if (isCard()) { it.cx = p.x; it.cy = p.y - Math.round(1.6 * cardSize()); }
     S.layout.items.push(it);
   }
-  selected = { type: "item", items: S.layout.items.map((_, i) => i).slice(-ps.length) };
+  selected = null;                                   // 놓은 것을 함께 선택해 두지 않는다(placeRooms 와 같다, 2026-12-01)
   changed();
   return " · 도면에 " + ps.length + "개를 배치했습니다(실행 취소로 되돌림)";
 }

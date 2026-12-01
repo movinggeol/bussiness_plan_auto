@@ -647,6 +647,8 @@ async function main() {
     await until(`S.layout.items.length === ${want}`, "자동 배치");
     const out = await evaluate("S.layout.items.filter((it) => !(it.x > 10 && it.x < 360 && it.y > 150 && it.y < 480)).length");
     if (out) throw new Error("방 밖에 놓인 표시 " + out + "개");
+    // 놓은 것을 함께 선택해 두지 않는다(2026-12-01 사용자 요청: 자동 배치 직후 카드 하나를 끌면 모두 함께 옮겨졌다)
+    if ((await evaluate("selItems().length")) !== 0) throw new Error("자동 배치 뒤에 설비가 선택되어 있습니다: " + await evaluate("selItems().length"));
     // 이미 다 놓였어도 "자동 배치"는 방 밖으로 옮긴 표시를 다시 방 안에 놓는다(2026-11-26 사용자 요청, 개수는 그대로)
     await evaluate("for (const it of S.layout.items) { it.x = 700; it.y = 60; } changed(); 0");
     if (!(await evaluate("document.getElementById('roomDlg').open"))) {
