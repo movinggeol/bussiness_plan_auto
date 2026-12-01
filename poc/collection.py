@@ -416,15 +416,15 @@ def set_picture(project_dir: str | Path, name: str, filename: str, body: bytes) 
 
     name = _text(name)
     if not name or len(name) > TEXT_MAX:
-        raise CollectionError("그림을 붙일 설비 명칭이 없습니다.")
+        raise CollectionError("이미지를 붙일 설비 명칭이 없습니다.")
     ext = Path(filename).suffix.lower()
     if ext not in IMAGE_EXT:
-        raise CollectionError("그림은 PNG, JPG 파일만 올릴 수 있습니다.")
+        raise CollectionError("이미지는 PNG, JPG 파일만 업로드할 수 있습니다.")
     try:
         with Image.open(io.BytesIO(body)) as im:
             im.verify()
     except Exception:
-        raise CollectionError("그림 파일을 읽지 못했습니다.") from None
+        raise CollectionError("이미지 파일을 읽지 못했습니다.") from None
     pdir = Path(project_dir)
     col = load_collection(pdir)
     folder = pdir / IMAGE_DIR
@@ -1104,7 +1104,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         ref_id = order[to] if to < len(order) else order[-1]
         ln = line_of.get(g["id"])
         if ln is not line_of.get(ref_id):
-            raise CollectionError("라인 묶음이 다른 열과는 순서를 바꿀 수 없습니다. 라인 묶음은 '데이터 수집 구성'에서 고칩니다")
+            raise CollectionError("라인 묶음이 다른 열과는 순서를 바꿀 수 없습니다. 라인 묶음은 묶음 틀의 '묶음 풀기'로 먼저 푸십시오")
         seq = ln["groups"] if ln is not None else col["groups"]
         key = (lambda x: x) if ln is not None else (lambda x: x["id"])
         ids = [key(x) for x in seq]
@@ -1194,7 +1194,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         procs = list(prj.processes)                  # from·to: 공정 이름, "" 는 공정 없는 공간. 공정 목록에 없는 공정은 없는 것으로 본다
         src, dst = _text(op.get("from")), _text(op.get("to"))
         if dst and dst not in procs:
-            raise CollectionError("공정 목록에 없는 공정입니다. 'HW 구성도'의 '공정'에서 먼저 넣으십시오")
+            raise CollectionError("공정 목록에 없는 공정입니다. '수정' 창의 '공정 목록'에서 먼저 추가하십시오")
         spaces = space_list(col, prj)
         hit = [g for g in col["groups"] if (g["process"] if g["process"] in procs else "") == src]
         if not hit and src not in spaces:
@@ -1348,7 +1348,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
                     items.pop(k)
                 elif name == "set_zone_item":
                     if items[k]["t"] == "eq" or not _lines(op.get("lines")):
-                        raise CollectionError("고칠 글자가 없습니다")
+                        raise CollectionError("수정할 글자가 없습니다")
                     items[k]["lines"] = _lines(op["lines"])[:ZONE_LINES_MAX]
                 else:
                     to = max(0, min(len(items) - 1, int(op.get("to", k))))

@@ -1197,7 +1197,7 @@
       <span class="grp edit"><button id="hwUndo" title="실행 취소 (Ctrl+Z)" disabled>↶ 실행 취소</button><button id="hwRedo" title="다시 실행 (Ctrl+Y)" disabled>↷ 다시 실행</button></span>
       <span id="hwModes" class="tabs"><button id="hwModeBuild" title="자리에 설비를 배치해 구성을 바꿉니다">구성</button><button id="hwModeMove" title="상자 위치만 옮깁니다">위치 다듬기</button></span>
       <button id="procBtn" title="HW 구성도의 공정 열을 정합니다">공정</button>
-      <button id="colBtn" title="수집 그룹·라인·입력 장치를 정합니다">수정</button>   <!-- 이름 "수정"(2026-11-26 사용자 요청: "데이터 수집 구성"은 창 이름이라 단추에 맞지 않는다) -->
+      <button id="colBtn" title="수집 그룹과 그림 구성을 수정합니다">수정</button>   <!-- 이름 "수정"(2026-11-26 사용자 요청: "데이터 수집 구성"은 창 이름이라 단추에 맞지 않는다) -->
       <span class="mnu"><button class="mbtn" title="상자를 자동 자리로 되돌립니다" aria-haspopup="true" aria-expanded="false">자동 정렬 ▾</button><div class="mpop" hidden>
         <button id="hwAutoSel" title="선택한 상자를 자동 자리로">선택한 상자만</button><button id="hwAutoAll" title="모든 상자를 자동 자리로">모든 상자</button></div></span>
       <span class="mnu files"><button class="mbtn" title="그림 보기·버전, PPT 주고받기" aria-haspopup="true" aria-expanded="false">그림·PPT ▾</button><div class="mpop" hidden>
@@ -1719,7 +1719,7 @@
         <label for="cgCycle">수집 주기</label><input id="cgCycle" maxlength="60" placeholder="예: 1분">
         <label for="cgData">데이터 항목</label><textarea id="cgData" placeholder="한 줄에 하나씩"></textarea>
       </div>
-      <div class="foot"><span id="cgMsg"></span><button id="cgApply" class="primary">그룹 반영</button><button id="cgCancel">취소</button></div>
+      <div class="foot"><span id="cgMsg"></span><button id="cgApply" class="primary">그룹 적용</button><button id="cgCancel">취소</button></div>
     </div>
   </div>
 </dialog>
@@ -2175,7 +2175,7 @@ function drawCompactList() {
     nmc.append(nrow);
     const last = row.insertCell();
     if (hw) {
-      row.title = "끌어서 그림의 점선 자리에 놓습니다";
+      row.title = "두 번 누르면 설비 정보를 엽니다";
       row.draggable = true;                          // 행 전체를 끈다(구분은 신규가 있으면 신규)
       row.addEventListener("dragstart", (ev) => { if (!ev.target.closest(".chip")) ev.dataTransfer.setData("text/plain", JSON.stringify({ eq: e.id, kind: kind0 })); });
       row.addEventListener("click", (ev) => { if (!ev.target.closest(".chip")) hwArmToggle({ eq: e.id, kind: kind0 }); });
@@ -2185,7 +2185,7 @@ function drawCompactList() {
       chips.className = "chips";
       for (const [kind, label] of [["new", "신규"], ["existing", "기존"]]) {
         const chip = document.createElement("div");
-        chip.className = "chip" + ((kind === "new" ? e.qty_new : e.qty_existing) > 0 ? "" : " zero"); chip.textContent = label; chip.title = label + "으로 배치합니다";
+        chip.className = "chip" + ((kind === "new" ? e.qty_new : e.qty_existing) > 0 ? "" : " zero"); chip.textContent = label; chip.title = label + " 수량";
         chip.dataset.eq = e.id; chip.dataset.kind = kind; chip.draggable = true; chip.style.borderColor = colorOf(kind);
         markChip(chip);
         chip.addEventListener("dragstart", (ev) => ev.dataTransfer.setData("text/plain", JSON.stringify({ eq: e.id, kind })));
@@ -6013,7 +6013,7 @@ function applyColMode() {
   const collect = colMode === "collect";
   // 창 이름은 여는 작업판마다 따로 붙인다(2026-11-27 사용자 요청: 둘 다 '수정'이지만 같은 창이 아니다)
   $("colTitle").textContent = collect ? "데이터 집계 포인트 수정" : "HW 구성도 수정";
-  $("colIntro").textContent = collect ? "집계 포인트를 이을 상위 시스템과 선 표기를 정합니다. 집계 포인트와 위치는 오른쪽 도면에서 수정하면 바로 저장됩니다(Ctrl+Z로 되돌림)."
+  $("colIntro").textContent = collect ? "집계 포인트를 이을 상위 시스템과 선 표기를 정합니다. 집계 포인트와 위치는 오른쪽 도면에서 수정하면 바로 저장됩니다(Ctrl+Z로 실행 취소)."
     : "집계 장치 1대와 그 장치가 모으는 설비·데이터를 \"수집 그룹\"으로 정합니다. HW 구성도는 이 값으로 그려집니다.";
   // 데이터 집계 포인트 모양(2026-11-26 사용자 요청: 집계 원 만드는 방식이 너무 복잡하다): 수집 그룹·사무실 기기 칸 대신 집계 원 목록을 둔다.
   // 오른쪽 도면(작업판 그림을 창 안으로 옮겨 온 것)에서 설비를 눌러 고른 뒤 "포인트 만들기"로 만든다(cApply, collect_diagram.zone_areas). 수집 그룹은 2.1 쪽에서 고친다
@@ -6083,7 +6083,7 @@ $("colUndo").addEventListener("click", () => {
   if (!colUndo.length) return;
   hwClosePop(); hwCloseMini();
   setColForm(colUndo.pop());
-  $("colMsg").textContent = "되돌렸습니다. \"저장\"을 눌러야 반영됩니다.";
+  $("colMsg").textContent = "실행 취소했습니다. \"저장\"을 눌러야 저장됩니다.";
 });
 const COL_PICK = ["collector", "plc", "target", "input", "office", "upper", "frame", "phead", "link", "unote"];   // 누를 수 있는 상자
 function colDrawEdit(geo) {
@@ -6208,7 +6208,7 @@ function setColTab(t, sync, stale) {                 // stale: 저장하지 못�
   $("colPrevBox").hidden = here || collect;
   $("colUndo").hidden = here || collect;
   $("colAutoSel").hidden = $("colAutoAll").hidden = !here;
-  $("colPrevNote").textContent = here ? (collect ? "수정하면 바로 저장됩니다(Ctrl+Z로 되돌림)" : move ? "끌면 바로 저장됩니다"
+  $("colPrevNote").textContent = here ? (collect ? "수정하면 바로 저장됩니다(Ctrl+Z로 실행 취소)" : move ? "끌면 바로 저장됩니다"
     : "틀을 눌러 크기·묶기를 수정합니다. Shift로 여러 틀 선택(바로 저장)") : "저장 전 내용입니다. 누르면 저장하고 그림에서 수정합니다";
   if (here) { $("colMoveBox").append($("hwStage")); $("hwStage").hidden = false; hwSel = []; drawHw(); }
   else colStageHome();
@@ -6238,7 +6238,7 @@ async function colSyncSaved() {                      // 고친 구성을 저장�
 }
 // 사업계획서의 수집 표에서 그룹 초안을 가져온다(collection.import_from_doc). 창의 편집 내용만 바꾸고, 저장은 "저장"으로 한다.
 $("colImport").addEventListener("click", async () => {
-  if (!$("colForm").hidden) { $("colMsg").textContent = "수정 중인 그룹을 먼저 \"그룹 반영\" 또는 \"취소\"하십시오."; return; }
+  if (!$("colForm").hidden) { $("colMsg").textContent = "수정 중인 그룹을 먼저 \"그룹 적용\" 또는 \"취소\"하십시오."; return; }
   const pid = $("colImportDoc").value;
   if (!pid) { $("colMsg").textContent = "등록한 사업계획서가 없습니다."; return; }
   const r = await api("/api/collection/import?doc=" + encodeURIComponent(pid), undefined, true);
@@ -6379,7 +6379,7 @@ function previewSoon() {
       return;
     }
     $("colPrevNote").textContent = (!dr ? "저장 전 내용으로 그립니다"
-      : mark && mark.length ? "파란 테두리: 그룹 반영 시 바뀌는 곳 " + mark.length + "곳" : "이 그룹을 수정해도 그림은 같습니다")
+      : mark && mark.length ? "파란 테두리: 그룹 적용 시 바뀌는 곳 " + mark.length + "곳" : "이 그룹을 수정해도 그림은 같습니다")
       + (nc > 1 ? " · 원을 눌러 집계 장치를 선택합니다(" + nc + "대)" : "");
   }, dr0() ? 350 : 600);
 }
@@ -6394,7 +6394,7 @@ $("colSave").addEventListener("click", async () => {
 });
 // 창의 구성을 저장한다(창은 닫지 않는다). 저장 버튼과 위치 다듬기 탭의 "저장하고 위치 다듬기"가 쓴다
 async function colSaveNow() {
-  if (!$("colForm").hidden) { $("colMsg").textContent = "수정 중인 그룹을 먼저 \"그룹 반영\" 또는 \"취소\"하십시오."; return false; }
+  if (!$("colForm").hidden) { $("colMsg").textContent = "수정 중인 그룹을 먼저 \"그룹 적용\" 또는 \"취소\"하십시오."; return false; }
   const form = readColForm();
   if (form.lines.some((ln) => !ln.name)) { $("colMsg").textContent = "라인 이름을 적으십시오."; return false; }
   colEdit = form;
@@ -6645,7 +6645,7 @@ function fileDrop(zone, accept, onFile, onBad, when = () => true) {
     ev.preventDefault(); ev.stopPropagation(); off();
     const f = ev.dataTransfer.files[0];
     if (!f) return;
-    if (!fileOk(f, accept)) { onBad(accept.split(",").join(", ") + " 파일만 올릴 수 있습니다."); return; }
+    if (!fileOk(f, accept)) { onBad(accept.split(",").join(", ") + " 파일만 업로드할 수 있습니다."); return; }
     onFile(f);
   });
 }
@@ -6968,7 +6968,7 @@ function applyBoard() {
   const hint = document.querySelector("#listBox > .hint");
   if (hint) {
     hint.dataset.base ??= hint.textContent;
-    hint.textContent = hw ? "HW 구성도는 보기만 합니다. 구성과 위치는 '수정'을 눌러 미리 보기의 '구성'·'위치' 탭에서 수정합니다."
+    hint.textContent = hw ? "HW 구성도는 보기만 합니다. 구성과 위치는 '수정'을 눌러 창의 그림에서 수정합니다."
       : board === "collect" ? "'모두 집계'·'미집계'는 그 설비가 집계 포인트에 들었는지입니다. 미집계 설비는 상위 시스템에 이어지지 않습니다." : hint.dataset.base;   // 보기 전용 안내는 아래 '선택 항목'에 있다
   }
   if (board !== "collect") cSel = null;
@@ -7700,7 +7700,7 @@ async function hwEndDrag() {
       await load(false);
       await loadHw();
       colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection)));
-      $("colMsg").textContent = r.message + "(Ctrl+Z로 되돌림)";
+      $("colMsg").textContent = r.message + "(Ctrl+Z로 실행 취소)";
       return;
     }
     if (!r.ok && !r.offline) $("colMsg").textContent = errorText(r);
@@ -7716,7 +7716,7 @@ $("hwAutoSel").addEventListener("click", () => {
   for (const id of hwSel) delete o[id];
   saveHw(o);
 });
-$("hwAutoAll").addEventListener("click", () => { if (confirm("모든 상자를 자동 정렬 자리로 되돌릴까요?")) saveHw({}); });
+$("hwAutoAll").addEventListener("click", () => { if (confirm("모든 상자를 자동 정렬 자리로 되돌리시겠습니까?")) saveHw({}); });
 // 상위 시스템 창: HW 구성도에서 상위 시스템 상자를 두 번 누르면 연다. 명칭은 데이터 수집 구성의 상위 시스템(upper)을, 사진은
 // 기준정보 설비면 그 설비 그림을, 아니면 데이터 수집 구성의 그림(pictures)을 바꾼다. 상자 자리(hw_layout 의 upper:<순번>)는 그대로다.
 let upEdit = null, upFile = null;
@@ -7762,7 +7762,7 @@ $("upClear").addEventListener("click", async () => {
   const name = upStd ? stdDraft.chain[upStd.i].name : upCol ? upCol.list[upCol.i] : (S.collection.upper[upEdit] || "");
   if (!name) return;
   const id = masterRef(name);
-  if (id && !confirm("기준정보 설비 '" + name + "'의 이미지를 삭제합니다. 설치 위치도·범례 등 다른 그림에서도 사라집니다. 삭제할까요?")) return;
+  if (id && !confirm("기준정보 설비 '" + name + "'의 이미지를 삭제합니다. 설치 위치도·범례 등 다른 그림에서도 사라집니다. 삭제하시겠습니까?")) return;
   const r = id ? await postJson("/api/equipment/" + encodeURIComponent(id) + "/image_clear", {}) : await postJson("/api/collection/picture/delete", { name });
   if (!r.ok) { $("upMsg").textContent = r.offline ? OFFLINE : errorText(r); return; }
   upFile = null; $("upFile").value = "";
@@ -8178,7 +8178,7 @@ function hwArmSet(a) {
 }
 function hwArmToggle(a) {
   // HW 구성도 작업판에서 설비를 눌러 자리에 놓던 방식(구성 모드)은 '수정' 창 미리 보기로 옮겼다(2026-11-27)
-  if (hwMode !== "build") { notice("구성은 도구 줄의 '수정'을 눌러 미리 보기에서 수정합니다. 작업판에서는 상자 위치를 다듬습니다."); return; }
+  if (hwMode !== "build") { notice("구성과 위치는 도구 줄의 '수정'을 눌러 수정합니다. 작업판은 보기 전용입니다."); return; }
   hwArmSet(hwArm && hwArm.eq === a.eq && hwArm.kind === a.kind ? null : a);
 }
 function hwDrawSlot(sv, b) {
@@ -8220,7 +8220,7 @@ async function hwRun(op, msg) {
   await load(false);
   await loadHw();
   setStatus(msg || "구성을 수정했습니다");
-  if (dlg) { colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection))); $("colMsg").textContent = (msg || "구성을 수정했습니다") + "(Ctrl+Z로 되돌림)"; }
+  if (dlg) { colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection))); $("colMsg").textContent = (msg || "구성을 수정했습니다") + "(Ctrl+Z로 실행 취소)"; }
   return true;
 }
 // 설비(ref, kind)를 자리에 놓는다
@@ -8451,9 +8451,9 @@ function hwRemove(id) {                            // 고른 상자를 그림에
   if (/\/input:\d+$/.test(id)) return hwRun({ op: "remove_group_input", id: gid, index: +m[0] }, "입력 장치를 제외했습니다");
   if (/^office:\d+$/.test(id)) return hwRun({ op: "remove_office", index: +m[0] }, "연결 기기를 제외했습니다");
   if (/^upper:\d+$/.test(id)) return hwRun({ op: "remove_upper", index: +m[0] }, "상위 시스템을 제외했습니다");
-  if (/^manual:/.test(id)) return hwRun({ op: "remove_group", id: id.slice(7) }, "입력 장치를 제외했습니다");
+  if (/^manual:/.test(id)) return hwRun({ op: "remove_group", id: id.slice(7) }, "입력 장치를 삭제했습니다");
   if (/\/plc$/.test(id)) return hwRun({ op: "set_plc", id: gid, on: false }, "PLC를 제외했습니다");
-  if (gid && hwGroup(gid) && confirm(hwEqName(hwGroup(gid).collector) + " 열을 그림에서 삭제할까요? 실행 취소로 되돌릴 수 있습니다."))
+  if (gid && hwGroup(gid) && confirm(hwEqName(hwGroup(gid).collector) + " 열을 그림에서 삭제하시겠습니까? 실행 취소할 수 있습니다."))
     return hwRun({ op: "remove_group", id: gid }, "열을 삭제했습니다");
 }
 // ---- 집계 원(2026-11-26 사용자 요청: 설비를 눌러 고른 원 + 연결할 상위 시스템 + 크기 조절, 신규·기존과 유선·무선은 고르지 않는다.
@@ -8805,7 +8805,7 @@ function hwMiniButtons(id) {
       if (v && v.length) hwRun({ op: "add_office_note", index: i, lines: v }, "메모를 추가했습니다");
     }]);
     // 이미지만 골라 상자 안에서 옮긴다(2026-12-01 사용자 요청. 사진을 한 번 더 눌러도 되지만 알기 어려웠다). 선은 이미지에 닿는다
-    if (!hwCtx && HW && HW.boxes.some((b) => b.id === id + "#pic")) btn.push(["이미지 선택", "이미지만 골라 끌어 옮깁니다", () => { hwSel = [id + "#pic"]; drawHw(); }]);
+    if (!hwCtx && HW && HW.boxes.some((b) => b.id === id + "#pic")) btn.push(["이미지 선택", "이미지만 선택해 끌어 옮깁니다", () => { hwSel = [id + "#pic"]; drawHw(); }]);
   }
   if (/\/target:\d+$/.test(id) || /\/input:\d+$/.test(id) || /^office:\d+$/.test(id)) btn.push(["제외", "그림에서 제외합니다", () => hwRemove(id), true]);
   else if (/^manual:/.test(id)) {
@@ -8882,7 +8882,7 @@ function hwMiniButtons(id) {
       btn.push(["집계 장치 추가", "이 공정에 수집 그룹을 추가합니다", (r) => hwSlotClick("slot:newcol:" + cur, r, { accept: "eq", process: cur })]);
       btn.push(["입력 장치 추가", "이 공정에 입력 장치를 추가합니다", (r) => hwSlotClick("slot:input:" + cur, r, { accept: "eq", process: cur })]);
     }
-    if (cur) btn.push(["공간 삭제", "이 공정 공간을 그림에서 삭제합니다", () => hwRun({ op: "remove_space", name: cur }, "'" + cur + "' 공간을 삭제했습니다"), true]);
+    if (cur) btn.push(["공간 제외", "이 공정 공간을 그림에서 제외합니다", () => hwRun({ op: "remove_space", name: cur }, "'" + cur + "' 공간을 제외했습니다"), true]);
   }
   else if (g && !g.manual) {
     btn.push(["데이터 항목", "수집하는 데이터 항목을 수정합니다", (r) => hwEditData(id, r)]);
@@ -8951,7 +8951,7 @@ function hwPickText(rect, title, options, value, placeholder) {      // 자주 �
     inp.addEventListener("keydown", (e) => { if (e.key === "Enter") ok(); });
   });
 }
-function hwPickList(rect, title, items, custom, sub = "설비 목록에서 끌어 놓아도 됩니다.") {   // 목록에서 고르기. custom 이 있으면 직접 입력 칸
+function hwPickList(rect, title, items, custom, sub = "") {   // 목록에서 고르기. custom 이 있으면 직접 입력 칸
   return hwPop(rect, (box, close) => {
     box.innerHTML = "<h4>" + hwEsc(title) + "</h4>" + (sub ? "<p class=\"sub\">" + hwEsc(sub) + "</p>" : "") + "<ul>" + items.map((it, i) => "<li data-i=\"" + i + "\">"
       + (it.img ? "<img src=\"" + it.img + "\" alt=\"\">" : "") + "<span>" + hwEsc(it.label) + "</span>" + (it.note ? "<small>" + hwEsc(it.note) + "</small>" : "") + "</li>").join("") + "</ul>"

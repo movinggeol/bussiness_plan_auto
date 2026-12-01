@@ -251,7 +251,7 @@ class App:
         from collection import apply_edit, check_input
         draft, op = data.get("collection"), data.get("op")
         if not isinstance(draft, dict) or not isinstance(op, dict):
-            return {"ok": False, "errors": ["고칠 구성과 작업이 필요합니다."]}
+            return {"ok": False, "errors": ["수정할 구성과 작업이 필요합니다."]}
         cur = load_collection(self.dir)
         draft = {k: v for k, v in draft.items() if not k.startswith("_")}
         for key in ("pictures", "headings", "renamed"):     # 창이 보내지 않는 값은 파일의 값(확인에 쓰고 돌려줄 때는 뺀다)
@@ -479,7 +479,7 @@ class App:
                 ops.append({"op": "set_office_at", "index": int(om.group(1)), "host": host})
             elif mm:
                 ops.append({"op": "set_host", "id": mm.group(1), "host": host})
-            msg = "놓은 그룹에 붙였습니다"
+            msg = "끌어 놓은 그룹에 붙였습니다"
         elif own is not None and (mm or om or (gm and gm.group(3))):   # 제 틀: 안 / 아래
             within, bottom = vis["x"] <= cx <= vis["x"] + vis["w"], vis["y"] + vis["h"]
             inside = (hit is not None and hit["id"] in (own["id"], vis["id"])) or (hit is None and within and cy > bottom
@@ -580,7 +580,7 @@ class App:
         """2.1 HW 구성도 그림(hw.png)을 업체 폴더에 만든다."""
         col = self.collection()
         if not col["groups"]:
-            return {"ok": False, "errors": ["수집 그룹이 없습니다. '데이터 수집 구성'에서 먼저 정하십시오."]}
+            return {"ok": False, "errors": ["수집 그룹이 없습니다. '수정' 창에서 먼저 정하십시오."]}
         out = self.dir / "hw.png"
         render_hw(self.project(), col).save(out)
         return {"ok": True, "file": str(out)}

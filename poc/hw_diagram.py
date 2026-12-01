@@ -301,7 +301,7 @@ def _locations(groups: list[dict]) -> list[str]:
 
 # 사진·명칭·설명을 개별 요소로 두는 상자. 상위 시스템(upper, 망 장비 device)은 두 번 누르면 이름·사진 창을 열므로 넣지 않는다
 PART_KINDS = ("collector", "target", "input", "office", "plc", "zdev")
-PART_LABELS = {"pic": "사진", "name": "명칭", "text": "설명"}
+PART_LABELS = {"pic": "이미지", "name": "명칭", "text": "설명"}
 NAME_LH = 34                  # 대상 설비·입력 장치 이름을 여러 줄로 적을 때의 줄 간격
 NAME_PAD = 12                 # 이름과 상자 테두리 사이(양쪽 합)
 NAME_ROWS_MAX = 3             # 대상 설비 상자는 높이가 고정이라 이름 줄 수만큼 사진 칸을 줄인다(이 줄 수까지)
