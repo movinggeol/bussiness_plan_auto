@@ -2450,6 +2450,10 @@ async function main() {
     const typeHex = (v) => evaluate(`(() => { const t = ${hexBox}; t.value = ${JSON.stringify(v)}; t.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
     await typeHex("#03c75a");
     await until(`HW.zones.find((z) => z.id === '${zid}').color === '#03C75A' && !unsaved && ${hexBox}.value === '#03C75A'`, "HEX 칸으로 색", 20000);
+    // 색 창에서 끄는 동안(input)에는 칸이 저장된 색으로 되돌아가지 않는다(2026-12-01: 닫을 때 옛 색이 저장됐다). 저장은 change 때
+    const dragging = await evaluate(`(() => { const c = document.getElementById('colZoneColor'); c.value = "#4472c4";
+      c.dispatchEvent(new Event("input", { bubbles: true })); const r = [c.value, ${hexBox}.value]; c.value = "#03c75a"; return r; })()`);
+    if (JSON.stringify(dragging) !== '["#4472c4","#4472C4"]') throw new Error("색 창에서 끄는 중 칸: " + JSON.stringify(dragging));
     await typeHex("03C7");
     if ((await evaluate(`${hexBox}.value + document.getElementById('colZoneColor').value`)) !== "#03C75A#03c75a") throw new Error("틀린 HEX 값을 받았습니다");
     await setv("colZoneColor", "#ff0000");

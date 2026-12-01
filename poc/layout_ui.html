@@ -8656,6 +8656,9 @@ function cSetStyle(patch, msg) {                   // 고른 원의 모양을 �
   for (const [k, v] of Object.entries(patch)) { if (v == null) delete z[k]; else z[k] = v; }
   cApply(zones, null, cZoneName(cZone) + msg);
 }
+// 색 창에서 끄는 동안의 input 은 창으로 올려 보내지 않는다(2026-12-01: 창의 input 이 drawColZones 로 칸을 저장된 색으로 되돌려
+// 색 창을 닫을 때 change 가 옛 색을 읽었다. 투명도 칸과 같다). HEX 칸은 같은 칸의 input 을 받아 따라간다
+$("colZoneColor").addEventListener("input", (e) => e.stopPropagation());
 $("colZoneColor").addEventListener("change", (e) => {
   e.stopPropagation();
   const v = $("colZoneColor").value.toUpperCase();
