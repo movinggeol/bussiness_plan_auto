@@ -33,12 +33,13 @@ P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성,
    - `RegisterModule`을 호출한 자동화 세션에만 적용되며 평소 한글 사용에는 영향이 없다.
 3. **Python 패키지**: `lxml`, `Pillow`, `PyMuPDF`, `openpyxl`, `anthropic`(설비 부분 찾기, 2026-11-20 설치) (현재 PC에 설치되어 있음).
    PPT 내보내기는 추가 설치 없이 동작한다. PPT 올리기의 "Claude로 읽기"는 슬라이드 그림을 PowerPoint로 만든다(없으면 도형 목록만 보낸다).
-5. **Claude Code 로그인**: "설비 부분 찾기"에만 쓴다. 기본은 이 PC에 로그인된 Claude Code(VS Code 확장)를 `claude -p`로 불러
+5. **Claude Code 로그인**: 설비 찾기, 도면 읽기, PPT "Claude로 읽기"에만 쓴다. 기본은 이 PC에 로그인된 각자의 Claude Code(VS Code 확장 또는 단독 설치)를 `claude -p`로 불러
    구독으로 처리하므로 추가 비용이 없다(구독 사용 한도를 쓴다). 설정을 바꾸려면 저장소 맨 위 `.env`(또는 환경변수)에
    `ANTHROPIC_MODEL`(없으면 `claude-sonnet-5-5`), `CLAUDE_CLI`(실행 파일 경로, 보통 비워 둔다)를 넣고 서버(`bpa.py layout`)를 다시 실행한다.
    API 키로 보내려면 `REVIEW_BACKEND=api`와 `ANTHROPIC_API_KEY`를 넣는다(크레딧 차감). `.env`는 이 PC에만 두고 다른 곳에 올리거나
    보내지 않는다. 시스템 환경변수에는 `ANTHROPIC_API_KEY`를 등록하지 않는다(Claude Code 자체가 API로 과금될 수 있다).
-   자세한 내용은 [docs/plan_review.md](docs/plan_review.md) 6장.
+   로그인이 없거나 7일 안에 끝나면 그 기능을 누를 때 화면의 "Claude 로그인" 창이 설치 명령과 로그인(`claude auth login`)을 안내한다
+   ([docs/local_exe.md](docs/local_exe.md) 5.4절). 자세한 내용은 [docs/plan_review.md](docs/plan_review.md) 6장.
 4. **Node 22 이상과 Chrome 또는 Edge**: 배치 화면의 브라우저 점검(`test_ui`)에만 쓴다. 없으면 그 점검만 건너뛴다.
 
 ## 사용 방법

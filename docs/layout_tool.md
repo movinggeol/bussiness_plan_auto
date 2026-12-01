@@ -847,6 +847,8 @@ backup/
 | | `/api/workspace`, `/api/select`, `/api/companies…`, `/api/drawings…`, `/api/plans…` | | 업체·도면·사업계획서 관리. [workspace.md](workspace.md) 6장 |
 | GET | `/api/alive` | | 화면이 열려 있다는 알림(화면이 1분마다 보낸다). 모든 요청이 마지막 요청 시각(`Studio.last_seen`)을 적는다 |
 | POST | `/api/shutdown` | | 프로그램 끝내기. 실행 중인 작업이 있으면 `{"ok": false, "busy": [...], "errors": [...]}`, 없으면 `{"ok": true}`를 답한 뒤 서버를 멈춘다(`Studio.shutdown_check`, 고객사가 없어도 받는다). 실행 파일로 띄운 서버(`BPA_IDLE_EXIT_MIN`)는 요청이 그 분만큼 없고 작업도 없으면 스스로 멈춘다(`start_idle_exit`) |
+| GET | `/api/claude` | | Claude 로그인 상태 `{backend, installed, logged_in(모르면 null), method, ends, days_left, warn_days, install_cmd}`(`plan_review.auth_status`, `claude auth status`). 화면이 Claude 기능을 실행하기 전에 묻는다(`claudeReady`, [local_exe.md](local_exe.md) 5.4절) |
+| POST | `/api/claude/login` | | `claude auth login --claudeai`를 새 창으로 띄운다(브라우저에서 자기 계정 승인, `plan_review.start_login`). 띄운 창이 열려 있으면 다시 띄우지 않는다(`running: true`) |
 
 설비 값: `name, group, subgroup, model, unit_price, maker, spec, qty_new, qty_existing`. 올리는 파일은 500MB 이하다(`MAX_UPLOAD`. 사업계획서는 50MB 안팎이 많지만 그림이 많은 `.hwp`는 200MB를 넘는다). 한도는 `/api/state`의 `max_upload`로 화면에 알리고, 화면은 보내기 전에 크기를 확인해 "파일이 너무 큽니다(…MB). 500MB 이하만 올릴 수 있습니다."를 보인다. 서버는 한도를 넘는 요청의 본문을 읽지 않고 413을 돌려주므로, 화면이 확인하지 않으면 끊긴 연결로만 보인다.
 
@@ -1166,3 +1168,4 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | 2026-11-30 | 사용자 요청: 머리줄에 "프로그램 끝내기"(`/api/shutdown`, 실행 중인 작업이 있으면 거부), 화면 알림(`/api/alive`, 1분마다), 실행 파일로 띄운 서버의 30분 자동 끝내기. API_VERSION 41. 시험 `test_local_exe.TestShutdown`, 브라우저 점검 `program_exit`([local_exe.md](local_exe.md) 5.3절) |
 | 2026-11-30 | 사용자 요청: 범례 창의 빈 곳을 줄임(모양을 왼쪽 목록 아래로, 미리 보기와 문서의 범례를 나란히, 4.13) |
 | 2026-11-30 | 사용자 요청: 화면을 얇게(단추·글자·간격 규격, 머리줄과 요약 줄 합침, 목록·표·창 여백, 설비 표 줄 높이, 반영 창 단계 요약 한 줄)하고 용어·창 양식을 통일함([ui_guide.md](ui_guide.md)). 화면 문구와 서버·명령줄 안내, 그림 이름(PPT·버전의 장 번호 삭제)을 바꿈. 도면 단계 탭에 반영 창 단계 표시의 모양이 번지던 것 수정. 서버를 다시 실행해야 안내 문구가 바뀜 |
+| 2026-12-01 | 사용자 요청(동료는 VS Code·터미널을 쓰지 않는다): Claude 기능(찾기 실행, 도면 읽기, PPT "Claude로 읽기")을 누르면 로그인 상태를 묻고, 없거나 7일 안에 끝나면 "Claude 로그인" 창(설치 명령 복사, 로그인, 그대로 실행). `/api/claude`, `/api/claude/login`. API_VERSION 43. 시험 `test_review.TestClaudeLogin`, 브라우저 점검 `claude_login`([local_exe.md](local_exe.md) 5.4절) |

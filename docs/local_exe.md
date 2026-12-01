@@ -68,7 +68,7 @@ Python 설치나 명령 입력 없이, NAS 배포 폴더의 실행기 하나를 
 | Python과 패키지 | 각자 설치 | 필요 없다(배포 폴더에 들어 있다) |
 | 한글 2024(32비트) | 필요 | 필요. 없으면 `.hwp` 변환과 PDF 만들기만 되지 않고 나머지는 된다 |
 | 한글 보안 승인 모듈 | 손으로 DLL 복사와 레지스트리 등록 | 실행기가 처음 실행할 때 확인하고, 없으면 묻고 등록한다(`%LOCALAPPDATA%\HwpAutomation`, `HKCU\Software\HNC\HwpAutomation\Modules`, 관리자 권한 불필요). DLL을 배포 폴더에 넣어도 되는지는 배포처(한컴 공식 보관소)의 사용 조건을 확인한다 |
-| Claude Code | VS Code 확장 로그인 | 같다. 설비 찾기·장소 찾기에만 쓴다. 없거나 로그인하지 않았으면 그 두 기능만 안내 문구를 보이고 나머지는 된다. `find_cli`가 PATH, VS Code 확장, `~/.local/bin/claude.exe` 순으로 찾는다 |
+| Claude Code | VS Code 확장 로그인 | 각자 자기 Claude 계정으로 로그인한다(5.4절). 설비 찾기·장소 찾기·PPT 읽기에만 쓴다. 없거나 로그인하지 않았으면 그 기능을 누를 때 "Claude 로그인" 창이 설치 명령과 로그인을 안내하고 나머지는 된다. `find_cli`가 PATH, VS Code 확장, `~/.local/bin/claude.exe`(단독 설치 위치) 순으로 찾는다 |
 | NAS 연결 | 라이브러리 사진(`\\RoemKY\기획팀\2. 라이브러리\...`) | 같다. 사내망 밖이면 라이브러리만 쓸 수 없다 |
 | Node·Chrome | 화면 점검 시험에만 | 필요 없다(시험은 개발 PC에서만 한다) |
 
@@ -109,6 +109,28 @@ Python 설치나 명령 입력 없이, NAS 배포 폴더의 실행기 하나를 
   `BPA_IDLE_EXIT_MIN=30`을 주고, 서버(`start_idle_exit`)는 30초마다 보아 요청이 30분 넘게 없고 실행 중인 작업도 없으면 끝난다. 작업이 실행 중이면
   끝날 때까지 기다린다. PC 가 잠들었다 깨면(감시 간격이 크게 벌어지면) 그때부터 다시 센다(열어 둔 화면이 다시 알릴 틈을 준다).
   명령 창에서 `python bpa.py layout`으로 띄운 서버는 이 환경변수가 없으므로 스스로 끝나지 않는다.
+
+### 5.4 Claude 로그인(2026-12-01 사용자 요청: 동료는 VS Code·터미널을 쓰지 않는다)
+
+계정: 각 PC 에 로그인된 그 사람의 Claude 계정(회사 팀 좌석 또는 개인 구독)으로 처리한다. 배포물에는 로그인 정보가 없다
+(코드는 `git archive HEAD poc`, 설정 파일은 PC 마다 새로 만든다). 한 사람의 계정·토큰을 여러 PC 에 나눠 쓰지 않는다.
+`ANTHROPIC_API_KEY`는 CLI 에 넘기지 않는다(`cli_env`, 넘어가면 API 로 과금된다).
+
+로그인 기간: Claude Code 로그인은 정해진 때에 끝나고, 써도 늘어나지 않는다(공식 문서 authentication, 2026-12-01 확인).
+끝나는 때는 `claude auth status`의 `loginExpiresAt`으로 알 수 있다. 전체 기간의 일수는 문서에 없어 확인하지 못했다
+(이 PC 는 2026-12-01 에 "12-11~12-14 에 끝남"으로 나왔다). 그래서 주기적으로 다시 로그인해야 하고, 화면에서 하게 했다.
+
+동작
+- 화면: 찾기 실행(설비 찾기), 도면 읽기(장소 찾기, 설치 위치 창), PPT 올리기의 "Claude로 읽기"를 누르면 먼저 `GET /api/claude`로 묻는다(`claudeReady`).
+  로그인되어 있고 끝나는 때가 7일(`LOGIN_WARN_DAYS`)보다 멀면 창 없이 실행한다. 아니면 "Claude 로그인" 창을 띄운다.
+  - Claude Code 가 없으면: 공식 설치 명령 `irm https://claude.ai/install.ps1 | iex`와 "명령 복사"를 보인다(PowerShell 에 붙여 넣는다, 관리자 권한 불필요,
+    `%USERPROFILE%\.local\bin\claude.exe`에 설치된다). 설치는 사람이 한다(프로그램이 다른 프로그램을 설치하지 않는다).
+  - 로그인이 없으면: "로그인"(`POST /api/claude/login`)을 누르면 `claude auth login --claudeai`가 새 창으로 뜨고 브라우저에서 자기 계정을 승인한다.
+    승인 코드를 붙여 넣어야 하는 경우를 위해 창을 보인다. 화면은 3초마다 상태를 물어 로그인을 마치면 창을 닫고 누른 기능을 이어서 실행한다.
+  - 곧 끝나면: 끝나는 날과 남은 날을 보이고 "로그인"과 "그대로 실행"을 준다.
+- 상태를 확인하지 못하면(이전 판 CLI 에 `auth status`가 없거나 시간 초과) 막지 않고 실행해, 실패하면 그 오류를 보인다.
+  실행 중 로그인 오류가 나면 "Claude 로그인이 없거나 끝났습니다. 다시 누르면 나오는 'Claude 로그인' 창에서 로그인하십시오"로 알린다.
+- `REVIEW_BACKEND=api`(API 키)이면 묻지 않는다.
 
 ## 6. 실행기(`설비편집.exe`)
 
@@ -230,6 +252,7 @@ python build/build_dist.py --publish    위와 같이 만든 뒤 NAS 배포 폴�
 | `layout_server` | `POST /api/shutdown`(5.3절, 실행 중인 작업이 있으면 거부), `GET /api/alive`, 자동 종료(`start_idle_exit`, `idle_due`), API_VERSION 41 | 완료 |
 | `layout_server` | "준비 상태"(한글 COM, 보안 모듈, Claude Code, NAS 라이브러리) 응답. 준비 상태는 서버 안의 `/health`와 같은 함수로 만든다. `run.json`은 실행기가 적는다 | 하지 않음 |
 | `layout_ui.html` | 머리줄 "프로그램 끝내기", 끝냄 안내(`#ended`), 1분마다 알림 | 완료 |
+| `plan_review`, `layout_server`, `layout_ui.html` | Claude 로그인(5.4절): `auth_status`, `start_login`, `GET /api/claude`, `POST /api/claude/login`, "Claude 로그인" 창(`claudeReady`), API_VERSION 43. 시험 `test_review.TestClaudeLogin`, 브라우저 점검 `claude_login` | 완료 |
 | `layout_ui.html` | "준비 상태" 창. 5.1 가안이면 "고객사 내보내기·가져오기" | 하지 않음 |
 | `bpa.py layout` | `BPA_IDLE_EXIT_MIN`이 있으면 자동 종료를 켠다. 실행기(`launcher.cs`)가 30을 준다 | 완료 |
 | `poc/build/` | `build_dist.py`(HEAD 기준 빌드, 부품 압축, NAS 올리기), `launcher.cs`(세 실행 방식, 판 확인·받기·되돌리기, 실행기 바꾸기) | 완료 |
@@ -268,6 +291,7 @@ poc 만 받기와 `poc.old` 남기기, 실행기 바꾸기와 `.old` 지우기, 
 | 2026-11-26 | 1차 구현: `poc/build/launcher.cs`, `poc/build/build_dist.py`, `BPA_ENV_FILE`·`BPA_WORKSPACE`·`BPA_LOG_FILE`, 시험 `test_local_exe`. Python은 내려받지 않고 설치본을 복사하는 방식으로 바꿈. NAS 경로는 개발 PC와 같게 둠 |
 | 2026-11-30 | 2차 구현(사용자 결정: 본인은 저장소 코드를 바로 실행, 다른 사람은 NAS 에서 새 판 받기, 배포 폴더 `...\ㅎ.자동화 프로그램 파일\모델`): 실행 방식 셋(개발 PC·시험용·배포), 판 확인과 바뀐 부품만 받기, 실행기 바꾸기, `--publish`(새 파일만 만듦), HEAD 기준 빌드(`--worktree`), 압축은 `--zip`일 때만. 부록 A·B |
 | 2026-11-30 | 3차 구현(사용자 요청): 프로그램 끝내기(머리줄 단추, `/api/shutdown`, 실행 중인 작업이 있으면 거부), 화면 알림(`/api/alive`), 실행 파일로 띄운 서버의 30분 자동 종료(`BPA_IDLE_EXIT_MIN`, 실행기가 줌). 5.3절, 8장 |
+| 2026-12-01 | 4차 구현(사용자 요청: 동료는 VS Code·터미널을 쓰지 않는다): Claude 기능을 누를 때 로그인 상태를 묻고, 없거나 7일 안에 끝나면 "Claude 로그인" 창(설치 명령, `claude auth login`). 각자 자기 계정을 쓴다. 5.4절, 부록 A |
 
 ## 부록 A. 처음 쓰는 사람 안내(NAS `읽어 주십시오.txt`와 같은 내용)
 
@@ -277,7 +301,9 @@ poc 만 받기와 `poc.old` 남기기, 실행기 바꾸기와 `.old` 지우기, 
    Windows 가 "PC 보호" 창을 보이면 "추가 정보" > "실행"을 누른다.
 4. 브라우저에 화면이 열린다. 다음부터는 실행할 때 새 판이 있으면 바꿀지 묻는다.
 
-필요한 것: 한글 2024(문서 변환·PDF), Claude Code 로그인(설비 찾기·장소 찾기). 없어도 나머지 기능은 된다.
+필요한 것: 한글 2024(문서 변환·PDF), 자기 Claude 계정(설비 찾기·장소 찾기·PPT 읽기). 없어도 나머지 기능은 된다.
+Claude 기능을 처음 누르면 "Claude 로그인" 창이 나온다. Claude Code가 없으면 창에 나온 설치 명령을 복사해 PowerShell 에 붙여 넣어 설치하고,
+"로그인"을 눌러 브라우저에서 자기 계정을 승인한다. 로그인은 정해진 때에 끝나므로, 끝나기 7일 전부터 같은 창이 다시 로그인하라고 알린다.
 설정 파일: `%APPDATA%\설비편집\settings.env`(작업 폴더 등).
 
 ## 부록 B. 개발 PC 설정(저장소 코드를 바로 실행)

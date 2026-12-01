@@ -202,8 +202,8 @@ def find_cli() -> str:
     for p in [*reversed(ext), Path.home() / ".local" / "bin" / "claude.exe"]:
         if p.is_file():
             return str(p)
-    raise ReviewError("Claude Code 실행 파일을 찾지 못했습니다. VS Code에 Claude Code 확장을 설치하거나 "
-                      ".env에 CLAUDE_CLI=<claude.exe 경로>를 넣으십시오.")
+    raise ReviewError("이 PC에 Claude Code가 없습니다. PowerShell에서 " + INSTALL_CMD + " 로 설치한 뒤 다시 하십시오"
+                      "(설치 위치가 다르면 .env에 CLAUDE_CLI=<claude.exe 경로>를 넣습니다).")
 
 
 def cli_env() -> dict:
@@ -217,6 +217,61 @@ def cli_env() -> dict:
         if k in CLI_DROP_ENV or k.startswith(("CLAUDE_CODE_", "CLAUDECODE")):
             env.pop(k)
     return env
+
+
+# ---------- Claude 로그인(2026-12-01 사용자 요청: 실행 파일을 쓰는 동료는 VS Code·터미널을 쓰지 않는다) ----------
+# 각자 PC에 로그인된 자기 Claude 계정으로 처리한다(docs/local_exe.md). 로그인은 정해진 때에 끝나고 써도 늘어나지 않으므로,
+# 화면이 Claude 기능을 실행하기 전에 auth_status 를 묻고, 없거나 LOGIN_WARN_DAYS 안에 끝나면 로그인 창을 띄운다.
+LOGIN_WARN_DAYS = 7
+INSTALL_CMD = "irm https://claude.ai/install.ps1 | iex"   # 공식 설치 명령(PowerShell, 관리자 권한 불필요). docs/local_exe.md 부록 A
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+_login = {"proc": None}
+
+
+def auth_status(now: datetime | None = None) -> dict:
+    """이 PC의 Claude Code 로그인 상태(claude auth status, 1초 안팎).
+    logged_in: True·False, 확인하지 못하면 None(화면은 실행해 보고 그 오류를 보인다). ends: 로그인이 끝나는 때(ISO, 모르면 None)."""
+    out = {"ok": True, "backend": backend(), "installed": True, "logged_in": None, "method": "", "ends": None, "days_left": None,
+           "warn_days": LOGIN_WARN_DAYS, "install_cmd": INSTALL_CMD}
+    if out["backend"] != "cli":                                   # API 키 방식은 로그인을 쓰지 않는다
+        return out
+    try:
+        cli = find_cli()
+    except ReviewError:
+        return {**out, "installed": False, "logged_in": False}
+    try:
+        p = subprocess.run([cli, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env=cli_env(), timeout=30, creationflags=_NO_WINDOW)
+        info = json.loads(p.stdout or "{}")
+    except (OSError, subprocess.TimeoutExpired, ValueError):       # 이전 판 CLI 등. 막지 않는다
+        return out
+    if not isinstance(info, dict) or "loggedIn" not in info:
+        return out
+    out.update(logged_in=bool(info["loggedIn"]), method=str(info.get("authMethod") or ""), ends=info.get("loginExpiresAt"))
+    if out["ends"]:
+        try:
+            end = datetime.fromisoformat(str(out["ends"]).replace("Z", "+00:00"))
+            out["days_left"] = round((end - (now or datetime.now(end.tzinfo))).total_seconds() / 86400, 1)
+        except ValueError:
+            out["ends"] = None
+    return out
+
+
+def start_login() -> dict:
+    """claude auth login 을 새 창으로 띄운다(브라우저에서 자기 계정을 승인한다. 승인 코드를 붙여 넣어야 하는 경우를 위해 창을 보인다).
+    이미 띄운 로그인이 끝나지 않았으면 다시 띄우지 않는다. 끝났는지는 화면이 auth_status 로 확인한다."""
+    if backend() != "cli":
+        return {"ok": False, "errors": ["API 키 방식으로 설정되어 있어 로그인이 필요 없습니다."]}
+    p = _login["proc"]
+    if p is not None and p.poll() is None:
+        return {"ok": True, "running": True}
+    try:
+        cli = find_cli()
+        _login["proc"] = subprocess.Popen([cli, "auth", "login", "--claudeai"], env=cli_env(), creationflags=_NEW_CONSOLE)
+    except (ReviewError, OSError) as e:
+        return {"ok": False, "errors": [str(e)]}
+    return {"ok": True, "running": False}
 
 
 def split_pdf(pdf: Path, folder: Path) -> list[tuple[str, int, int]]:
@@ -249,7 +304,7 @@ def _cli_prompt(parts: list[tuple[str, int, int]], summary: dict) -> str:
 def _cli_error(text: str) -> str:
     t = (text or "").lower()
     if "login" in t or "log in" in t or "authenticat" in t:
-        return ("Claude Code에 로그인되어 있지 않습니다. VS Code의 Claude Code에서 로그인한 뒤 다시 하십시오"
+        return ("Claude 로그인이 없거나 끝났습니다. 다시 누르면 나오는 'Claude 로그인' 창에서 로그인하십시오"
                 "(서버는 .env 의 CLAUDE_CODE_OAUTH_TOKEN 을 확인하십시오).")
     if "limit" in t:
         return "구독 사용 한도에 걸렸습니다. 한도가 풀린 뒤 다시 하십시오."

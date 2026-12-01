@@ -222,8 +222,8 @@ CLI 방식(`plan_review.call_claude_cli`):
 
 | 상황 | 안내 |
 |---|---|
-| CLI 실행 파일 없음 | "Claude Code 실행 파일을 찾지 못했습니다. VS Code 에 Claude Code 확장을 설치하거나 .env 에 CLAUDE_CLI=<claude.exe 경로> 를 넣으십시오." |
-| CLI 로그인 안 됨, 구독 한도 | CLI 의 오류 글과 함께 "로그인한 뒤 다시", "한도가 풀린 뒤 다시"를 알린다 |
+| CLI 실행 파일 없음 | "이 PC에 Claude Code가 없습니다. PowerShell에서 irm https://claude.ai/install.ps1 \| iex 로 설치한 뒤 다시 하십시오(설치 위치가 다르면 .env에 CLAUDE_CLI=<claude.exe 경로>를 넣습니다)." 화면은 실행 전에 "Claude 로그인" 창으로 먼저 알린다([local_exe.md](local_exe.md) 5.4절) |
+| CLI 로그인 안 됨, 구독 한도 | CLI 의 오류 글과 함께 "'Claude 로그인' 창에서 로그인", "한도가 풀린 뒤 다시"를 알린다. 화면은 실행 전에 로그인 상태를 묻고(`GET /api/claude`), 없거나 7일 안에 끝나면 "Claude 로그인" 창을 띄운다([local_exe.md](local_exe.md) 5.4절) |
 | CLI 가 40분 안에 끝나지 않음 | 다시 하라고 알린다 |
 | API 자격 증명 없음(`api` 방식) | "Claude API 키가 없습니다. 저장소 맨 위 .env 나 환경변수에 ANTHROPIC_API_KEY 를 넣은 뒤 서버(bpa.py layout)를 다시 실행하십시오." |
 | 인증 실패, 권한, 한도, 연결 | 오류 종류와 할 일(API 키 확인, 잠시 뒤 다시, 인터넷 연결) |

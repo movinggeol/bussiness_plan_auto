@@ -3239,6 +3239,52 @@ async function main() {
     }
   });
 
+  // Claude 로그인(2026-12-01, docs/local_exe.md 부록 A): Claude 기능을 누르면 로그인 상태를 묻고, 없거나 곧 끝나면 로그인 창을 띄운다.
+  // 실제 claude 를 부르지 않게 /api/claude 와 /api/claude/login 은 가로채 답한다(서버 쪽은 test_review.TestClaudeLogin 이 본다)
+  await check("claude_login", async () => {
+    await evaluate(`(() => { window.__fetch = window.fetch; window.__logins = 0;
+      const base = { ok: true, backend: "cli", installed: true, method: "claude.ai", warn_days: 7, install_cmd: "irm https://claude.ai/install.ps1 | iex" };
+      window.__st = (o) => { window.__status = { ...base, ...o }; };
+      window.__st({ logged_in: true, ends: "2027-01-01T00:00:00Z", days_left: 30 });
+      window.fetch = (u, o) => { u = String(u);
+        if (u.includes("/api/claude/login")) { window.__logins++; return Promise.resolve(new Response(JSON.stringify({ ok: true, running: false }))); }
+        if (u.includes("/api/claude")) return Promise.resolve(new Response(JSON.stringify(window.__status)));
+        return window.__fetch(u, o); };
+      return 0; })()`);
+    const dlg = "document.getElementById('claudeDlg')";
+    try {
+      // 로그인되어 있고 넉넉하면 창 없이 실행한다
+      if (!(await evaluate("claudeReady()")) || await evaluate(dlg + ".open")) throw new Error("로그인되어 있는데 막았습니다");
+      // 로그인이 없으면 창을 띄우고, 닫으면 실행하지 않는다
+      await evaluate(`window.__st({ logged_in: false, ends: null, days_left: null }); window.__go = "대기"; claudeReady().then((g) => { window.__go = g; }); 0`);
+      await until(dlg + ".open", "로그인 창");
+      let r = await evaluate(`[document.getElementById('clText').textContent, document.getElementById('clRun').hidden, document.getElementById('clInstall').hidden]`);
+      if (!r[0].includes("로그인되어 있지 않습니다") || !r[1] || !r[2]) throw new Error("로그인 없음 표시: " + JSON.stringify(r));
+      await evaluate("document.getElementById('clClose').click(); 0");
+      await until("window.__go === false", "닫으면 실행하지 않음");
+      // 설치되어 있지 않으면 설치 명령을 보인다
+      await evaluate(`window.__st({ installed: false, logged_in: false, ends: null, days_left: null }); claudeReady(); 0`);
+      await until(dlg + ".open && !document.getElementById('clInstall').hidden", "설치 안내");
+      r = await evaluate("document.getElementById('clCmd').textContent");
+      if (!r.includes("install.ps1")) throw new Error("설치 명령: " + r);
+      await shot("_claude_install");
+      await evaluate("document.getElementById('clClose').click(); 0");
+      // 곧 끝나면 남은 날을 보이고, 다시 로그인을 마치면 창이 닫히고 이어서 실행한다
+      await evaluate(`window.__st({ logged_in: true, ends: "2026-12-04T03:00:00Z", days_left: 3.2 }); window.__go = "대기"; claudeReady().then((g) => { window.__go = g; }); 0`);
+      await until(dlg + ".open", "곧 끝남 창");
+      r = await evaluate(`[document.getElementById('clText').textContent, document.getElementById('clRun').hidden]`);
+      if (!r[0].includes("3일 남음") || r[1]) throw new Error("곧 끝남 표시: " + JSON.stringify(r));
+      await shot("_claude_login");
+      await evaluate("document.getElementById('clLogin').click(); 0");
+      await until("window.__logins === 1 && document.getElementById('clMsg').textContent.includes('로그인을 마치십시오')", "로그인 창 띄움");
+      await evaluate(`window.__st({ logged_in: true, ends: "2027-01-01T00:00:00Z", days_left: 30 }); 0`);
+      await until("window.__go === true && !" + dlg + ".open", "로그인 뒤 이어서 실행", 8000);
+      return r[0];
+    } finally {      // 뒤 점검이 화면을 쓰므로 되돌린다
+      await evaluate(`window.fetch = window.__fetch; if (${dlg}.open) clClosed(false); 0`);
+    }
+  });
+
 }
 
 let code = 0;

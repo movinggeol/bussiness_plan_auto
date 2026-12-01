@@ -544,5 +544,103 @@ class TestReviewCli(unittest.TestCase):
                 plan_review.find_cli()
 
 
+class TestClaudeLogin(unittest.TestCase):
+    """화면의 Claude 로그인 확인(auth_status)과 로그인 창 띄우기(start_login). 실제 claude 는 부르지 않는다.
+    실행 파일을 쓰는 동료는 VS Code·터미널을 쓰지 않으므로 화면에서 로그인한다(2026-12-01 사용자 요청)."""
+
+    def setUp(self):
+        import os
+        import sys
+        from unittest import mock
+        import plan_review
+        pt = mock.patch.dict(os.environ, {"REVIEW_BACKEND": "cli", "CLAUDE_CLI": sys.executable,
+                                          "ANTHROPIC_API_KEY": "sk-ant-시험값"})
+        pt.start()
+        self.addCleanup(pt.stop)
+        self.pr, self.mock = plan_review, mock
+        plan_review._login["proc"] = None
+        self.addCleanup(lambda: plan_review._login.update(proc=None))
+
+    def status(self, stdout="", code=0, error=None):
+        from datetime import datetime, timezone
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append((cmd, kw))
+            if error:
+                raise error
+            return SimpleNamespace(returncode=code, stdout=stdout, stderr="")
+        with self.mock.patch.object(self.pr.subprocess, "run", run):
+            r = self.pr.auth_status(now=datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc))
+        return r, calls
+
+    def test_logged_in_with_days_left_and_no_api_key(self):
+        import sys
+        r, calls = self.status(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "loginExpiresAt": "2026-12-11T12:00:00.000Z"}))
+        self.assertEqual((r["installed"], r["logged_in"], r["method"], r["days_left"]), (True, True, "claude.ai", 10.5))
+        self.assertEqual(calls[0][0], [sys.executable, "auth", "status"])
+        self.assertNotIn("ANTHROPIC_API_KEY", calls[0][1]["env"])        # API 키가 넘어가면 구독 대신 키의 상태를 본다
+        self.assertEqual(r["warn_days"], self.pr.LOGIN_WARN_DAYS)
+
+    def test_not_logged_in(self):
+        r, _ = self.status(json.dumps({"loggedIn": False, "authMethod": "none"}), code=1)
+        self.assertEqual((r["logged_in"], r["ends"], r["days_left"]), (False, None, None))
+
+    def test_not_installed_shows_install_command(self):
+        with self.mock.patch.object(self.pr, "find_cli", side_effect=self.pr.ReviewError("없음")):
+            r, calls = self.status()
+        self.assertEqual((r["installed"], r["logged_in"], calls), (False, False, []))
+        self.assertIn("install.ps1", r["install_cmd"])
+
+    def test_unknown_answer_does_not_block(self):
+        # 이전 판 CLI(auth status 없음)나 시간 초과는 막지 않는다(None). 화면은 실행해 보고 그 오류를 보인다
+        import subprocess
+        for kw in ({"stdout": "error: unknown command 'auth'", "code": 1}, {"error": subprocess.TimeoutExpired("claude", 30)},
+                   {"stdout": "[]"}):
+            with self.subTest(kw):
+                self.assertIsNone(self.status(**kw)[0]["logged_in"])
+
+    def test_api_backend_skips_check(self):
+        import os
+        with self.mock.patch.dict(os.environ, {"REVIEW_BACKEND": "api"}):
+            r, calls = self.status()
+            self.assertEqual((r["backend"], r["logged_in"], calls), ("api", None, []))
+            self.assertFalse(self.pr.start_login()["ok"])
+
+    def test_start_login_opens_window_once(self):
+        import sys
+        started = []
+
+        class Proc:
+            def __init__(self, cmd, **kw):
+                started.append((cmd, kw))
+                self.done = None
+
+            def poll(self):
+                return self.done
+        with self.mock.patch.object(self.pr.subprocess, "Popen", Proc):
+            self.assertEqual(self.pr.start_login(), {"ok": True, "running": False})
+            self.assertEqual(self.pr.start_login(), {"ok": True, "running": True})       # 띄운 창이 아직 열려 있다
+            self.pr._login["proc"].done = 0
+            self.assertEqual(self.pr.start_login(), {"ok": True, "running": False})      # 끝난 뒤에는 다시 띄운다
+        self.assertEqual(len(started), 2)
+        cmd, kw = started[0]
+        self.assertEqual(cmd, [sys.executable, "auth", "login", "--claudeai"])
+        self.assertNotIn("ANTHROPIC_API_KEY", kw["env"])
+        self.assertEqual(kw["creationflags"], self.pr._NEW_CONSOLE)
+
+    def test_messages_do_not_assume_vs_code(self):
+        from unittest import mock
+        self.assertNotIn("VS Code", self.pr._cli_error("Not logged in · Please run /login"))
+        self.assertIn("Claude 로그인", self.pr._cli_error("Login expired"))
+        import os
+        with mock.patch.dict(os.environ, {"CLAUDE_CLI": ""}), mock.patch("shutil.which", return_value=None), \
+                mock.patch.object(self.pr.Path, "home", return_value=Path(tempfile.mkdtemp())):
+            with self.assertRaises(self.pr.ReviewError) as cm:
+                self.pr.find_cli()
+        self.assertIn(self.pr.INSTALL_CMD, str(cm.exception))
+        self.assertNotIn("VS Code", str(cm.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
