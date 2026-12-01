@@ -8798,16 +8798,10 @@ function hwMiniButtons(id) {
     }]);
   }
   const om = /^office:(\d+)$/.exec(id);
-  if (om && (hwCtx || hwInDialog())) {               // 연결 기기: 붙일 곳, 틀 안 / 틀 아래(2026-11-30 사용자 요청)
-    const i = +om[1], ref = readColForm().office[i], at = (colEdit.office_at || {})[ref];
-    if (ref != null) {
-      btn.push(["붙일 곳" + (officeWhere(ref) ? ":" + officeWhere(ref).slice(2) : ": 없음"), "이 기기를 붙일 그룹·공정을 선택합니다", (r) => officePlacePick(i, ref, r)]);
-      if (at) {
-        const below = at.place === "below";
-        btn.push([below ? "틀 안으로" : "틀 아래로", below ? "틀 안에 둡니다" : "틀 바로 아래에 둡니다(틀은 감싸지 않습니다)",
-          () => hwRun({ op: "set_office_place", index: i, place: below ? "in" : "below" }, below ? "틀 안에 두었습니다" : "틀 아래에 두었습니다")]);
-      }
-    }
+  if (om && (hwCtx || hwInDialog())) {               // 연결 기기: 연결 설정(붙일 곳, 배치할 자리, 선 붙는 쪽. 2026-11-30 사용자 요청)
+    const i = +om[1], ref = readColForm().office[i];
+    // 단추 하나로 연결 팝업을 연다(2026-12-01 사용자 요청: '붙일 곳: 그룹 2' 대신 설정 이름으로, 팝업의 '배치할 자리'와 겹치는 '틀 아래로' 단추는 뺐다)
+    if (ref != null) btn.push(["연결 설정", "붙일 곳·자리·선 붙는 쪽을 정합니다", (r) => officePlacePick(i, ref, r)]);
   }
   if (/\/target:\d+$/.test(id) || /\/input:\d+$/.test(id) || /^office:\d+$/.test(id)) btn.push(["제외", "그림에서 제외합니다", () => hwRemove(id), true]);
   else if (/^manual:/.test(id)) {

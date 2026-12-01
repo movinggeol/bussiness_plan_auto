@@ -2167,6 +2167,11 @@ async function main() {
       // 다시 열어 떼기(뒤 점검이 오른쪽 열의 연결 기기를 그대로 쓰게 되돌린다)
       await evaluate("openCollection(); 0");
       await until("document.getElementById('colDlg').open && document.querySelectorAll('#colOfficeChips .tag').length > 0", "다시 연 수정 창");
+      // 저장하고 다시 연 창(작업판이 창 안에 있을 때) 붙인 기기의 도구줄을 본다(창 칸만 고친 직후는 저장 전 미리 보기라 도구줄이 다르다).
+      await until("hwInDialog() && !hwCtx", "창 안 작업판", 20000);
+      // 붙인 기기의 도구줄: '연결 설정' 하나(2026-12-01 사용자 요청: '붙일 곳: 그룹 N' 이름을 바꾸고, 팝업과 겹치는 '틀 아래로'를 뺐다)
+      const tb = await evaluate(`hwMiniButtons("office:" + readColForm().office.indexOf(${JSON.stringify(ref)})).map((b) => b[0])`);
+      if (!tb.includes("연결 설정") || tb.some((t) => t.startsWith("붙일 곳") || t === "틀 아래로" || t === "틀 안으로")) throw new Error("연결 기기 도구줄: " + JSON.stringify(tb));
       const c2 = await evaluate(`(() => { const r = document.querySelector('#colOfficeChips .tag').getBoundingClientRect(); return [r.x + 60, r.y + r.height / 2]; })()`);
       await mouse("mousePressed", c2[0], c2[1]); await mouse("mouseReleased", c2[0], c2[1], { buttons: 0 });
       await until("document.querySelectorAll('.hwPop .opt').length > 1", "붙일 곳 고르기 2");
