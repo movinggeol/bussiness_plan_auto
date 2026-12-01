@@ -2088,7 +2088,7 @@ async function main() {
     }
     // 4) 구성 탭: 같은 그림에서 틀을 누르면 크기 점 셋, 모서리 점을 끌면 크기(바로 저장), '크기 원래대로'
     await evaluate("document.getElementById('colTabBuild').click(); 0");
-    await until("hwZone() && hwInDialog() && !document.getElementById('colZoneAdd').hidden", "구성 탭(구역 편집)", 20000);
+    await until("hwZone() && hwInDialog() && !document.getElementById('colZoneAdd')", "구성 탭(구역 편집)", 20000);
     const fid = "frame:" + gid;
     await tapHw(fid, 0.5, 0.004);
     await until(`JSON.stringify(hwSel) === '["${fid}"]' && document.querySelectorAll('#hwSvg .zr').length === 3`, "틀 고르기와 크기 점");
@@ -2114,9 +2114,10 @@ async function main() {
       await mini("묶음 풀기");
       await until("!(S.collection.lines || []).some((ln) => ln.box) && !HW.boxes.some((b) => b.id.startsWith('lframe:'))", "묶음 풀기", 20000);
     }
-    // 6) 구역 추가(고른 틀이 없으면 그림 아래), 구역을 눌러 글 상자 넣기, 구역 빼기
+    // 6) '구역 추가' 단추는 없다(2026-12-01 사용자 지시). 전에 만든 구역(서버 조작으로 만든다)은 눌러 글 상자를 넣고 삭제한다
     await evaluate("hwSel = []; drawHw(); 0");
-    await evaluate("document.getElementById('colZoneAdd').click(); 0");
+    if (await evaluate("!!document.getElementById('colZoneAdd')")) throw new Error("'구역 추가' 단추가 남아 있습니다");
+    await evaluate(`hwRun({ op: "add_zone", host: "", fig: HW.mode || "group" }, ""); 0`);
     await until("(S.collection.zones || []).length === 1 && HW.boxes.some((b) => b.kind === 'zone')", "구역 추가", 20000);
     const zid = await evaluate("HW.boxes.find((b) => b.kind === 'zone').id");
     await tapHw(zid, 0.5, 0.5);

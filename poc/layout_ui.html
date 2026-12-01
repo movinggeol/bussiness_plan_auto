@@ -1667,7 +1667,7 @@
       </div>
     </section>
   </div>
-  <aside class="colRight"><h3>미리 보기 <span id="colTabs" class="tabs"><button id="colTabBuild" title="틀 크기·묶기를 수정합니다">구성</button><button id="colTabMove" class="on" title="상자를 끌어 위치를 다듬습니다">위치</button></span> <small id="colPrevNote">저장 전 내용으로 그립니다</small><span class="acts"><button id="colZoneAdd" title="빈 구역을 추가합니다" hidden>구역 추가</button><button id="colPicBtn" title="기준정보에 없는 설비의 이미지">설비 이미지</button><button id="colUndo" title="미리 보기의 수정을 되돌립니다" disabled>↶ 실행 취소</button><button id="colAutoSel" title="선택한 상자를 자동 자리로" hidden>선택 상자 자동 자리</button><button id="colAutoAll" title="모든 상자를 자동 자리로" hidden>모든 상자 자동 자리</button></span></h3>
+  <aside class="colRight"><h3>미리 보기 <span id="colTabs" class="tabs"><button id="colTabBuild" title="틀 크기·묶기를 수정합니다">구성</button><button id="colTabMove" class="on" title="상자를 끌어 위치를 다듬습니다">위치</button></span> <small id="colPrevNote">저장 전 내용으로 그립니다</small><span class="acts"><button id="colPicBtn" title="기준정보에 없는 설비의 이미지">설비 이미지</button><button id="colUndo" title="미리 보기의 수정을 되돌립니다" disabled>↶ 실행 취소</button><button id="colAutoSel" title="선택한 상자를 자동 자리로" hidden>선택 상자 자동 자리</button><button id="colAutoAll" title="모든 상자를 자동 자리로" hidden>모든 상자 자동 자리</button></span></h3>
   <div id="colMoveBox" hidden></div><div id="colPrevBox"><div id="colPrevInner"><img id="colPrev" alt="HW 구성도 미리 보기"><svg id="colPrevMark" xmlns="http://www.w3.org/2000/svg"></svg></div></div></aside>
   </div>
   <div class="foot"><span id="colMsg"></span><button id="hwBtn" title="수정 중인 그림을 새 창에 엽니다">새 창으로 띄우기</button><button id="colSave" class="primary">저장</button><button id="colClose">닫기</button></div>
@@ -6210,18 +6210,14 @@ function setColTab(t, sync, stale) {                 // stale: 저장하지 못�
   $("colAutoSel").hidden = $("colAutoAll").hidden = !here;
   $("colPrevNote").textContent = here ? (collect ? "수정하면 바로 저장됩니다(Ctrl+Z로 되돌림)" : move ? "끌면 바로 저장됩니다"
     : "틀을 눌러 크기·묶기를 수정합니다. Shift로 여러 틀 선택(바로 저장)") : "저장 전 내용입니다. 누르면 저장하고 그림에서 수정합니다";
-  $("colZoneAdd").hidden = !here || move || collect;
   if (here) { $("colMoveBox").append($("hwStage")); $("hwStage").hidden = false; hwSel = []; drawHw(); }
   else colStageHome();
   if (collect) drawColZones();
   else if (!here) { applyColZoom(); previewSoon(); }
 }
 $("colTabBuild").addEventListener("click", () => setColTab("build", true));
-// 구역 추가(구성 탭): 틀 하나를 골라 두었으면 그 틀 안에, 아니면 그림 아래에(2026-11-30 사용자 결정)
-$("colZoneAdd").addEventListener("click", () => {
-  const b = hwSel.length === 1 && HW && HW.boxes.find((x) => x.id === hwSel[0] && x.kind === "frame" && /^l?frame:/.test(x.id) && !/#\d+$/.test(x.id));
-  hwRun({ op: "add_zone", host: b ? b.id : "", fig: HW.mode || "group" }, b ? "선택한 틀 안에 구역을 추가했습니다. 구역을 눌러 요소를 넣습니다" : "그림 아래에 구역을 추가했습니다. 구역을 눌러 요소를 넣습니다");
-});
+// '구역 추가'는 뺐다(2026-12-01 사용자 지시: 빈 구역을 만들어도 쓸모가 없었다). 틀 아래에 둔 기기는 그 상자의 크기 점·사진 끌기·메모로 다듬는다.
+// 전에 만든 구역은 그대로 그리고 구역을 눌러 고치거나 삭제한다
 $("colTabMove").addEventListener("click", () => setColTab("move", true));
 // 위치 탭의 저장 전 미리 보기를 누르면 저장하고 작업판 그림으로(자동 동기화)
 $("colPrevBox").addEventListener("pointerdown", () => { if (colMode !== "collect" && !colMoveShown && colDirty()) setColTab(colTab, true); });
