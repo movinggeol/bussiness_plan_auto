@@ -1183,6 +1183,15 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             x0, y0 = min(q[0] for q in rs), min(q[1] for q in rs)
             fb.update(x=x0, y=y0, w=max(q[2] for q in rs) - x0, h=max(q[3] for q in rs) - y0)
             resize(fb)
+    # 공정명 띠와 본문 틀은 하나다(2026-12-01 사용자 요청: 띠만 따로 끌려 틀에서 떨어졌다). 띠는 제 위치 조정을 쓰지 않고, 틀을 옮기거나
+    # 크기를 바꾼 뒤 틀 바로 위 가운데(틀 너비의 86%)에 다시 둔다
+    fr_of = {b["id"]: b for b in boxes if b["kind"] == "frame"}
+    for hb in boxes:
+        f_ = fr_of.get(hb.get("frame")) if hb["kind"] == "phead" else None
+        if f_:
+            hb["w"] = f_["w"] * 0.86
+            hb.update(x=f_["x"] + (f_["w"] - hb["w"]) / 2, y=f_["y"] - BAND_H)
+    known -= {b["id"] for b in boxes if b["kind"] == "phead"}   # 띠의 옛 위치 조정은 쓰지 않는 값(저장 때 지운다)
     known |= {"size:" + b["id"] for b in boxes if b["kind"] in ("frame", "zone")}   # 구역 크기도 쓰는 위치 조정이다
     unused = [k for k in offsets if k not in known]
     if synced:                                         # 위치 탭 자리로 옮긴 상자에 맞춰 빈 자리를 다시 둔다(겹치지 않게)

@@ -405,6 +405,21 @@ class TestOfficeAt(unittest.TestCase):
         self.assertIsNotNone(add_hw_slide(Deck(), prj, col))                            # PPT 내보내기도 메모를 다룬다
 
 
+class TestProcessBand(unittest.TestCase):
+    def test_band_stays_on_its_frame(self):
+        """공정명 띠와 본문 틀은 하나다(2026-12-01 사용자 요청: 띠만 따로 끌려 틀에서 떨어졌다). 띠의 위치 조정은 쓰지 않고, 틀을 옮기거나
+        늘이면 띠가 틀 바로 위 가운데(틀 너비의 86%)를 따라간다."""
+        from hw_diagram import BAND_H
+        prj = _project()
+        offs = {"pframe:침지/head": {"dx": 60, "dy": -40}, "pframe:침지": {"dx": 30, "dy": 20}, "size:pframe:침지": {"dx": 120, "dy": 0}}
+        geo = layout_hw(prj, TestOfficeAt()._col(), offsets=offs, mode="process")
+        fr, hd = _box(geo, "pframe:침지"), _box(geo, "pframe:침지/head")
+        self.assertAlmostEqual(hd["w"], fr["w"] * 0.86, delta=0.5)
+        self.assertAlmostEqual(hd["x"] + hd["w"] / 2, fr["x"] + fr["w"] / 2, delta=0.5)
+        self.assertAlmostEqual(hd["y"] + BAND_H, fr["y"], delta=0.5)
+        self.assertIn("pframe:침지/head", geo["unused"])                             # 옛 띠 위치 조정은 저장 때 지운다
+
+
 class TestPulipV5Form(unittest.TestCase):
     """Figma (주)풀잎라인_v5.0 2.1 HW 구성도(21쪽)처럼 그리기(2026-11-30 사용자 요청): 공정명 띠 없이 틀만, 넓은 칸의 태블릿은 가로 배치
     (왼쪽 작업자·가운데 사진과 이름·오른쪽 데이터), AI Server 옆 'GPU 서버' 상자와 노란 메모."""

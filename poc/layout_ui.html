@@ -7404,6 +7404,7 @@ function hwPointerDown(ev) {
     return;
   }
   let id = ev.target.getAttribute && ev.target.getAttribute("data-hw");
+  if (id && /^pframe:[^/]+\/head$/.test(id)) id = id.replace(/\/head$/, "");   // 공정명 띠는 그 공간 틀과 하나(2026-12-01 사용자 요청: 띠만 따로 끌렸다)
   if (hwZone()) { hwZoneDown(ev, id); return; }            // 구성 탭: 구역(틀)을 고르고 옮기고 크기를 바꾼다
   cSel = null;
   if (cEditing() && !(id && /^link:/.test(id))) {      // 수정 창: 원을 누르면 그 원을 고르고(끌면 옮긴다), 빈 곳을 누르면 고르기를 푼다
