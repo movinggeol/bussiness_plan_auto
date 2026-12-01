@@ -86,15 +86,26 @@ def _element(s: Slide, prj: Project, el: dict, x: float, y: float, new_hex: str,
 
 def add_layout_slide(deck: Deck, prj: Project, layout: dict, pdir: Path, title: str, color: str | None = None) -> Slide:
     """설치 위치도 한 장. 좌표 단위는 도면 픽셀이고 그림 영역(canvas_bounds) 전체를 슬라이드에 맞춘다."""
-    from layout import (CARD, DOT_R, canvas_bounds, card_at, card_size, elements_of, leader_of, point_of, route_of, shows_card,
-                        style_of)
-    new_hex, old_hex = project_colors(prj, color)
+    from layout import canvas_bounds, style_of
     drawing = Path(pdir) / layout["drawing"]
     with Image.open(drawing) as im:
         size = im.size
     bx0, by0, bx1, by1 = canvas_bounds(prj, layout, size, color)
     s = deck.slide(bx1 - bx0, by1 - by0, title)
     s.info = {"bx0": bx0, "by0": by0, "style": style_of(layout)}
+    s.picture(drawing, -bx0, -by0, size[0], size[1], fit=False, name="도면")
+    _layout_shapes(s, prj, layout, size[0], bx0, by0, color)
+    return s
+
+
+def _layout_shapes(s: Slide, prj: Project, layout: dict, width: int, bx0: float, by0: float, color: str | None = None,
+                   tagged: bool = True) -> None:
+    """설치 위치도의 꾸밈 요소(제목, 색 설명, 설치 장비 목록)와 설비 표시(번호, 지시선, 위치점, 카드)를 도형 하나하나로 그린다.
+    좌표는 도면 픽셀에서 (bx0, by0)을 뺀 값이다. tagged 가 거짓이면 다시 읽을 표시를 붙이지 않는다(데이터 집계 포인트 슬라이드:
+    설비 위치는 설치 위치도 슬라이드에서 고친다). 2026-12-01 사용자 요청으로 집계 포인트 슬라이드도 통 그림 대신 이 도형들을 쓴다."""
+    from layout import CARD, DOT_R, card_at, card_size, elements_of, leader_of, point_of, route_of, shows_card, style_of
+    new_hex, old_hex = project_colors(prj, color)
+    tg = (lambda t: t) if tagged else (lambda t: None)    # noqa: E731
 
     def X(v):
         return v - bx0
@@ -102,12 +113,11 @@ def add_layout_slide(deck: Deck, prj: Project, layout: dict, pdir: Path, title: 
     def Y(v):
         return v - by0
 
-    s.picture(drawing, X(0), Y(0), size[0], size[1], fit=False, name="도면")
-    card = card_size(layout, size[0])
+    card = card_size(layout, width)
     u = card / CARD
     style = style_of(layout)
-    for j, el in enumerate(elements_of(layout, size[0])):
-        _element(s, prj, el, X(el["x"]), Y(el["y"]), new_hex, old_hex, style, tag=f"el{j}")
+    for j, el in enumerate(elements_of(layout, width)):
+        _element(s, prj, el, X(el["x"]), Y(el["y"]), new_hex, old_hex, style, tag=tg(f"el{j}"))
     by_id = {e.id: e for e in legend_items(prj)}
     number = {eid: i for i, eid in enumerate(by_id, start=1)}
     items = [(i, it, by_id[it["eq"]], new_hex if it["kind"] == "new" else old_hex)
@@ -119,14 +129,14 @@ def add_layout_slide(deck: Deck, prj: Project, layout: dict, pdir: Path, title: 
             x, y = point_of(it)
             r = DOT_R * u
             s.ellipse(X(x) - r, Y(y) - r, 2 * r, 2 * r, fill=col, line="#FFFFFF", line_w=1.5 * u, text=str(n),
-                      size=r * 1.15, bold=True, color=_ink_on(col), name=label, tag=f"it{i}:dot")
+                      size=r * 1.15, bold=True, color=_ink_on(col), name=label, tag=tg(f"it{i}:dot"))
             continue
         if style != "card":                           # 번호+사진(photo)은 지시선·위치점이 없다
             continue
         pts = [(X(px), Y(py)) for px, py in route_of(it)]
-        s.polyline(pts, col, width=2 * u, dash=leader_of(layout) == "dash", name=f"지시선 {label}", tag=f"it{i}:lead")
+        s.polyline(pts, col, width=2 * u, dash=leader_of(layout) == "dash", name=f"지시선 {label}", tag=tg(f"it{i}:lead"))
         ax, ay = pts[-1]
-        s.rect(ax - 6 * u, ay - 6 * u, 12 * u, 12 * u, fill=col, line="#FFFFFF", line_w=u, name=f"위치점 {label}", tag=f"it{i}:pt")
+        s.rect(ax - 6 * u, ay - 6 * u, 12 * u, 12 * u, fill=col, line="#FFFFFF", line_w=u, name=f"위치점 {label}", tag=tg(f"it{i}:pt"))
     for i, it, e, col in items:                         # 카드는 선 위에 둔다
         if not shows_card(layout, it):
             continue
@@ -141,8 +151,7 @@ def add_layout_slide(deck: Deck, prj: Project, layout: dict, pdir: Path, title: 
         r = 9 * u
         s.ellipse(x0 - 2 * u, y0 - 2 * u, 2 * r, 2 * r, fill=col, line="#FFFFFF", line_w=u, text=str(n), size=r * 1.15,
                   bold=True, color=_ink_on(col), name=f"번호 {n}")
-        s.end_group(f"카드 {n} {e.name}", tag=f"it{i}:card")
-    return s
+        s.end_group(f"카드 {n} {e.name}", tag=tg(f"it{i}:card"))
 
 
 # ---------- 범례 ----------
@@ -374,28 +383,38 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
 def add_collect_slide(deck: Deck, prj: Project, col: dict, layout: dict, pdir: Path, did: str, title: str, skip=(),
                       color: str | None = None) -> Slide:
     """2.7.1 데이터 집계 포인트(collect_diagram.draw_collect 와 같은 배치, 2026-11-26 사용자 요청으로 추가). 좌표 단위는 너비 2400 의
-    그림 픽셀이다. 바탕은 설비 표시까지 그린 설치 위치도 그림 한 장이고(설비 위치는 설치 위치도 슬라이드에서 고친다), 그 위에
-    집계 영역(반투명 타원), 상위 시스템 묶음, 도면에 없는 그룹 상자, 연결선, 통신 표기를 도형으로 둔다.
+    그림 픽셀이다. 바탕은 도면 그림 한 장이고, 그 위에 집계 영역(반투명 타원), 설치 위치도의 꾸밈 요소와 설비 표시(번호, 지시선,
+    카드, 2026-12-01 사용자 요청: 통 그림 대신 요소마다 도형, 설비 위치는 설치 위치도 슬라이드에서 고친다), 상위 시스템 묶음,
+    도면에 없는 그룹 상자, 연결선, 통신 표기를 도형으로 둔다.
     집계 영역·상위 시스템·그룹 상자에는 다시 읽을 표시(box:<collect_layout.json 식별자>)를 붙인다."""
-    import math
-
     from collect_diagram import area_style, layout_collect, load_offsets, load_zones
-    from hw_diagram import INK, UPPER_PIC_W, W, _tint, link_fill, link_pill, part_boxes
-    from layout import render_layout
+    from hw_diagram import INK, UPPER_PIC_W, _tint, link_fill, link_pill, part_boxes
 
     new_hex, old_hex = project_colors(prj, color)
     geo = layout_collect(prj, col, layout, pdir, load_offsets(pdir, did), color, skip, load_zones(pdir, did))
     s = deck.slide(geo["w"], geo["h"], title)
-    band, ox = geo["band"], geo.get("ox", 0)
-    bx0, _, bx1, _ = geo["bounds"]
-    sc = max(1, math.ceil(W / max(1, bx1 - bx0)))
-    base = render_layout(prj, geo["view"], pdir, scale=sc, color=color)
-    base = base.resize((W, geo.get("base_h", geo["h"] - band)), Image.LANCZOS)
-    s.picture(base, ox, band, base.width, base.height, fit=False, name="도면")
+    band, ox, f = geo["band"], geo.get("ox", 0), geo["f"]
+    bx0, by0 = geo["bounds"][0], geo["bounds"][1]
+    drawing = Path(pdir) / geo["view"]["drawing"]
+    with Image.open(drawing) as im:
+        size = im.size
+
+    def in_drawing(draw) -> None:
+        """도면 좌표로 그린다: 슬라이드의 단위 비율과 원점을 잠시 바꿔 도면 좌표(bx0, by0 기준) -> 그림 좌표(ox + (x - bx0) x f)가 되게 한다.
+        선 굵기·글자 크기도 같은 배율로 줄어 설치 위치도 그림(render_layout 을 너비 W 로 줄인 것)과 같은 크기가 된다."""
+        k0, ox0, oy0 = s.k, s.ox, s.oy
+        s.k, s.ox, s.oy = k0 * f, ox0 + ox * k0, oy0 + band * k0
+        try:
+            draw()
+        finally:
+            s.k, s.ox, s.oy = k0, ox0, oy0
+
+    in_drawing(lambda: s.picture(drawing, -bx0, -by0, size[0], size[1], fit=False, name="도면"))
     for a in geo["areas"]:
         c, alpha, kind = area_style(a, new_hex, old_hex)            # 집계 원에 정한 색·투명도·외곽선(2026-11-27)
         s.ellipse(a["cx"] - a["rx"], a["cy"] - a["ry"], 2 * a["rx"], 2 * a["ry"], fill=_tint(c, 0.6), alpha=alpha,
                   line=None if kind == "none" else c, line_w=3, dash=kind == "dash", name=f"집계 영역 {a['label']}", tag=f"box:{a['key']}")
+    in_drawing(lambda: _layout_shapes(s, prj, geo["view"], size[0], bx0, by0, color, tagged=False))   # 영역 위, 선·상자 아래
     for ln in geo["lines"]:
         s.polyline(ln["pts"], ln["color"], width=4, dash=ln["dash"], arrow=ln.get("arrow"), name="연결선")   # 집계 선의 화살촉(그림과 같다)
         if ln.get("dot"):

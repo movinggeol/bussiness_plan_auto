@@ -214,6 +214,28 @@ class TestRoundTrip(unittest.TestCase):
             compare(self.dir, self.pptx)
         self.assertIn("내보낸 기록", str(cm.exception))
 
+    def test_collect_slide_draws_items_as_shapes(self):
+        """2.7.1 데이터 집계 포인트 슬라이드는 설치 위치도를 통 그림 한 장으로 넣지 않고 도면 그림 위에 꾸밈 요소·설비 표시를 도형마다
+        그린다(2026-12-01 사용자 요청). 그 도형에는 다시 읽을 표시가 없고(_), 그대로 올리면 새 도형으로 보지 않는다."""
+        import re as _re
+        from diagram_ppt import export_pptx
+        from ppt_import import compare, read_pptx
+        r = export_pptx(self.dir, self.dir / "out" / "c.pptx", keys=["collect:d1"])
+        self.assertEqual(len(r["slides"]), 1)
+        self.assertTrue(r["slides"][0].endswith("데이터 집계 포인트: 도면 1"), r["slides"])
+        shapes = read_pptx(self.dir / "out" / "c.pptx")[0]["shapes"]
+        names = [_re.sub(r"\s+\d+$", "", sh["name"]) for sh in shapes]
+        self.assertEqual(names.count("도면"), 1)                                    # 바탕은 도면 그림 한 장뿐
+        self.assertTrue(any(n.startswith("카드 ") for n in names))                  # 카드 묶음
+        self.assertTrue(any(n.startswith("지시선 ") or n.startswith("위치점 ") or ("(" in n and ")" in n) for n in names))
+        self.assertTrue(any(n == "설치 장비 목록" or n == "색 설명 상자" for n in names))
+        drawing = next(sh for sh in shapes if _re.sub(r"\s+\d+$", "", sh["name"]) == "도면")
+        cards = [sh for sh in shapes if sh["name"].startswith("카드 ")]
+        self.assertTrue(all(c["box"][0] < c["box"][2] and c["box"][1] < c["box"][3] for c in cards))
+        self.assertLess(drawing["box"][2] - drawing["box"][0], 12192000)            # 도면이 슬라이드 안에 맞게 줄었다
+        got = compare(self.dir, self.dir / "out" / "c.pptx")
+        self.assertEqual([(f["key"], f["changes"], f["new_shapes"]) for f in got["figures"]], [("collect:d1", [], [])])
+
     def test_per_figure_export_and_upload(self):
         """PPT 다운로드·업로드는 그림마다 따로 한다(2026-11-27 사용자 요청). 내보내기는 그 그림 한 장(설치 위치도는 범례 한 장을 붙인다),
         올리기는 지금 그림만 반영 대상이고 함께 들어 있는 다른 그림은 알린다. 지금 그림이 없는 PPT 는 받지 않는다."""
