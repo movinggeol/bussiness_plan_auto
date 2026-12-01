@@ -116,14 +116,14 @@ def load_zones(pdir, drawing_id: str | None) -> list[dict] | None:
 def check_zones(zones) -> list[dict]:
     """집계 원 목록을 검사해 깨끗한 값으로 돌려준다. 틀리면 ValueError(화면에 보일 문장)."""
     if not isinstance(zones, list) or len(zones) > ZONES_MAX:
-        raise ValueError(f"집계 원 목록이 올바르지 않습니다(최대 {ZONES_MAX}개).")
+        raise ValueError(f"집계 포인트 목록이 올바르지 않습니다(최대 {ZONES_MAX}개).")
     out, seen = [], set()
     for z in zones:
         if not isinstance(z, dict) or not isinstance(z.get("id"), str) or not ZONE_ID.match(z["id"]) or z["id"] in seen:
-            raise ValueError("집계 원의 식별자가 올바르지 않습니다.")
+            raise ValueError("집계 포인트의 식별자가 올바르지 않습니다.")
         to = z.get("to", "")
         if not isinstance(to, str) or len(to) > 60:
-            raise ValueError("집계 원의 연결 대상이 올바르지 않습니다.")
+            raise ValueError("집계 포인트의 연결 대상이 올바르지 않습니다.")
         seen.add(z["id"])
         c = {"id": z["id"], "to": to}
         for k in ("rx", "ry"):
@@ -131,23 +131,23 @@ def check_zones(zones) -> list[dict]:
             if v is None:
                 continue
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not ZONE_R[0] <= v <= ZONE_R[1]:
-                raise ValueError("집계 원의 크기가 올바르지 않습니다.")
+                raise ValueError("집계 포인트의 크기가 올바르지 않습니다.")
             c[k] = round(v)
         if z.get("color") is not None:
             from equipment import is_red
             if not isinstance(z["color"], str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", z["color"]):
-                raise ValueError("집계 원의 색이 올바르지 않습니다.")
+                raise ValueError("집계 포인트의 색이 올바르지 않습니다.")
             if is_red(z["color"]):
-                raise ValueError("집계 원에 빨간색은 쓰지 않습니다. 다른 색을 선택하십시오.")
+                raise ValueError("집계 포인트에 빨간색은 쓰지 않습니다. 다른 색을 선택하십시오.")
             c["color"] = z["color"].upper()
         if z.get("alpha") is not None:
             v = z["alpha"]
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.05 <= v <= 1:
-                raise ValueError("집계 원의 투명도가 올바르지 않습니다.")
+                raise ValueError("집계 포인트의 투명도가 올바르지 않습니다.")
             c["alpha"] = round(v, 2)
         if z.get("line") is not None:
             if z["line"] not in ZONE_LINES:
-                raise ValueError("집계 원의 외곽선이 올바르지 않습니다.")
+                raise ValueError("집계 포인트의 외곽선이 올바르지 않습니다.")
             c["line"] = z["line"]
         out.append(c)
     return out
@@ -354,7 +354,7 @@ def zone_areas(prj: Project, layout: dict, zones: list[dict], card: float) -> li
                       "kind": "new" if any(items[i].get("kind") == "new" for i in idx) else "existing",
                       "size": (z.get("rx"), z.get("ry")),
                       "style": {k: z[k] for k in ("color", "alpha", "line") if k in z},
-                      "label": f"집계 원 {n}: " + ", ".join(eqs) + (f" → {z['to']}" if z.get("to") else "")})
+                      "label": f"집계 포인트 {n}: " + ", ".join(eqs) + (f" → {z['to']}" if z.get("to") else "")})
     return areas
 
 

@@ -1183,8 +1183,8 @@
       <span id="boardName"></span>
       <!-- 도면 작업판 하나에 두 단계(2026-11-30 사용자 결정: 설치 위치도와 데이터 집계 포인트를 하나로. 먼저 설치 위치, 다음에 집계 포인트).
            고른 단계의 것만 고친다(편집 필터). 보기 필터: ① 에서 집계 원을 흐리게 겹쳐 보기, ② 에서 설비 표시를 끄고 집계 원만 보기 -->
-      <span id="drTabs" class="tabs steps"><button id="tabLayout" class="on" title="도면에 설비를 배치합니다">① 설치 위치</button><button id="tabCollect" title="집계 원과 연결을 봅니다(변경은 '수정')">② 집계 포인트</button></span>
-      <span id="viewOpts"><label class="vopt" id="viewZonesRow" title="집계 원을 흐리게 겹쳐 봅니다(보기 전용)"><input type="checkbox" id="viewZones"> 집계 보기</label></span>
+      <span id="drTabs" class="tabs steps"><button id="tabLayout" class="on" title="도면에 설비를 배치합니다">① 설치 위치</button><button id="tabCollect" title="집계 포인트와 연결을 봅니다(변경은 '수정')">② 집계 포인트</button></span>
+      <span id="viewOpts"><label class="vopt" id="viewZonesRow" title="집계 포인트를 흐리게 겹쳐 봅니다(보기 전용)"><input type="checkbox" id="viewZones"> 집계 보기</label></span>
       <!-- 도구 줄(2026-11-26 사용자 요청: 단추가 흩어져 처음 쓰는 사람이 불편하다. 모을 것은 모으고, 묶음 단추를 누르면 세부 단추가 뜨게).
            한 줄: 이름, 탭(또는 구성·위치 다듬기), 편집(실행 취소·다시 실행), 그 작업판의 도구, 오른쪽 끝 "그림·PPT ▾"(새 창으로 띄우기, 버전, PPT 다운로드·업로드).
            설치 위치도의 표시 방식·지시선·크기는 "표시 ▾" 안에, HW 구성도의 자동 정렬은 "자동 정렬 ▾" 안에 둔다. 장소로 놓기는 설비 표 아래(수량을 넣은 다음 단계)로 옮겼다 -->
@@ -1631,16 +1631,16 @@
       <div hidden><div class="ticks" id="colOffice"></div><input id="colOfficeFree" maxlength="300"></div>
     </section>
     <div id="colZoneBox" hidden>
-      <h3>집계 원</h3>
-      <p class="hint">도면에서 설비를 눌러 선택하고 상위 시스템을 정한 뒤 '원 만들기'를 누릅니다. 원을 선택한 상태에서 설비를 누르면 추가하거나 제외합니다. 테두리 점을 끌면 크기가 바뀌고, 수정하면 바로 저장됩니다.</p>
+      <h3>집계 포인트</h3>
+      <p class="hint">도면에서 설비를 눌러 선택하고 상위 시스템을 정한 뒤 '포인트 만들기'를 누릅니다. 포인트를 선택한 상태에서 설비를 누르면 추가하거나 제외합니다. 테두리 점을 끌면 크기가 바뀌고, 수정하면 바로 저장됩니다.</p>
       <ul id="colZones" class="msg rows"></ul>
-      <div id="colZoneStyle" class="cgrid" hidden title="선택한 원의 모양">
+      <div id="colZoneStyle" class="cgrid" hidden title="선택한 포인트의 모양">
         <label for="colZoneColor">색</label><span><input type="color" id="colZoneColor"> <button id="colZoneColorAuto" title="신규·기존 색으로 되돌립니다">자동</button></span>
         <label for="colZoneAlpha">투명도</label><span><input type="range" id="colZoneAlpha" min="5" max="100" step="5"> <small id="colZoneAlphaV"></small></span>
         <label for="colZoneLine">외곽선</label><select id="colZoneLine"><option value="solid">실선</option><option value="dash">점선</option><option value="none">없음</option></select>
         <span></span><span><button id="colZoneReset" title="색·투명도·외곽선·크기·위치를 처음대로">기본으로</button></span>
       </div>
-      <div class="row"><select id="colZoneTo" title="새 원을 이을 상위 시스템"></select><button id="colZoneMake" disabled>원 만들기</button><button id="colZoneClear" disabled>선택 해제</button><span id="colZoneNote" class="msgtxt"></span></div>
+      <div class="row"><select id="colZoneTo" title="새 포인트를 이을 상위 시스템"></select><button id="colZoneMake" disabled>포인트 만들기</button><button id="colZoneClear" disabled>선택 해제</button><span id="colZoneNote" class="msgtxt"></span></div>
     </div>
     <section class="csec" id="colSecCols">
       <div class="csh"><h3>열 구성</h3></div>
@@ -2162,7 +2162,7 @@ function drawCompactList() {
     else {
       const idx = S.layout.items.map((it, i) => (it.eq === e.id ? i : -1)).filter((i) => i >= 0);
       const out = HW && HW.item_group ? idx.filter((i) => !HW.item_group[i]).length : 0;
-      use.textContent = idx.length ? (out ? "원 밖 " + out + "대" : "모두 원 안") : "도면에 없음";
+      use.textContent = idx.length ? (out ? "미집계 " + out + "대" : "모두 집계") : "도면에 없음";
       use.classList.toggle("none", !idx.length || out > 0);
     }
     nm.append(b, use);
@@ -6006,10 +6006,10 @@ function applyColMode() {
   const collect = colMode === "collect";
   // 창 이름은 여는 작업판마다 따로 붙인다(2026-11-27 사용자 요청: 둘 다 '수정'이지만 같은 창이 아니다)
   $("colTitle").textContent = collect ? "데이터 집계 포인트 수정" : "HW 구성도 수정";
-  $("colIntro").textContent = collect ? "원을 이을 상위 시스템과 선 표기를 정합니다. 집계 원과 위치는 오른쪽 도면에서 수정하면 바로 저장됩니다(Ctrl+Z로 되돌림)."
+  $("colIntro").textContent = collect ? "집계 포인트를 이을 상위 시스템과 선 표기를 정합니다. 집계 포인트와 위치는 오른쪽 도면에서 수정하면 바로 저장됩니다(Ctrl+Z로 되돌림)."
     : "집계 장치 1대와 그 장치가 모으는 설비·데이터를 \"수집 그룹\"으로 정합니다. HW 구성도는 이 값으로 그려집니다.";
   // 데이터 집계 포인트 모양(2026-11-26 사용자 요청: 집계 원 만드는 방식이 너무 복잡하다): 수집 그룹·사무실 기기 칸 대신 집계 원 목록을 둔다.
-  // 오른쪽 도면(작업판 그림을 창 안으로 옮겨 온 것)에서 설비를 눌러 고른 뒤 "원 만들기"로 만든다(cApply, collect_diagram.zone_areas). 수집 그룹은 2.1 쪽에서 고친다
+  // 오른쪽 도면(작업판 그림을 창 안으로 옮겨 온 것)에서 설비를 눌러 고른 뒤 "포인트 만들기"로 만든다(cApply, collect_diagram.zone_areas). 수집 그룹은 2.1 쪽에서 고친다
   $("colZoneBox").hidden = !collect;
   for (const id of ["colSecOffice", "colSecCols"]) $(id).hidden = collect;   // 연결 기기·열 구성 묶음은 2.1 에만 쓴다(2026-11-27 묶음 배치)
   for (const id of ["colGroupsHead", "colGroups", "colGroupRow"]) $(id).hidden = collect;
@@ -6966,7 +6966,7 @@ function applyBoard() {
   if (hint) {
     hint.dataset.base ??= hint.textContent;
     hint.textContent = hw ? "HW 구성도는 보기만 합니다. 구성과 위치는 '수정'을 눌러 미리 보기의 '구성'·'위치' 탭에서 수정합니다."
-      : board === "collect" ? "'원 안'·'원 밖'은 그 설비가 집계 원에 들었는지입니다. 원 밖 설비는 상위 시스템에 이어지지 않습니다." : hint.dataset.base;   // 보기 전용 안내는 아래 '선택 항목'에 있다
+      : board === "collect" ? "'모두 집계'·'미집계'는 그 설비가 집계 포인트에 들었는지입니다. 미집계 설비는 상위 시스템에 이어지지 않습니다." : hint.dataset.base;   // 보기 전용 안내는 아래 '선택 항목'에 있다
   }
   if (board !== "collect") cSel = null;
   if (S && (sb || wasSb)) drawList();
@@ -7199,7 +7199,7 @@ function hwDrawSelection() {
   const picked = HW ? HW.boxes.filter((b) => hwSel.includes(b.id)) : [];
   const where = board === "hw" ? "HW 구성도" : "데이터 집계 포인트";
   info.textContent = picked.length ? picked.map((b) => b.label).join(", ") + " 선택"
-    : hwReadOnly() ? "보기 전용입니다. " + (board === "collect" ? "집계 원과 위치" : "구성과 위치") + "는 도구 줄의 '수정'에서 수정합니다."
+    : hwReadOnly() ? "보기 전용입니다. " + (board === "collect" ? "집계 포인트와 위치" : "구성과 위치") + "는 도구 줄의 '수정'에서 수정합니다."
     : board === "collect" ? "원·설비·상위 시스템을 끌어 옮깁니다. 선 위의 통신 표기는 눌러서 수정합니다."
     : hwBuild(board) ? (hwArm ? "배치할 점선 자리를 누르십시오. Esc로 그만둡니다."
       : "설비 목록의 신규·기존 표를 끌어 점선 자리에 놓습니다. 상자를 누르면 수정 단추가 나옵니다.")
@@ -8455,7 +8455,7 @@ function hwRemove(id) {                            // 고른 상자를 그림에
 // ---- 집계 원(2026-11-26 사용자 요청: 설비를 눌러 고른 원 + 연결할 상위 시스템 + 크기 조절, 신규·기존과 유선·무선은 고르지 않는다.
 // 같은 날: 작업판에서 바로 고치지 말고 '수정'을 눌러 고친다. 2026-11-27: 구성·위치 탭을 나누지 않고 한 화면에서. 설계: docs/collect_point_plan.md 8장)
 // '데이터 집계 포인트 수정' 창은 작업판 그림을 창 안으로 옮겨 와서(hwInDialog) 그 위에서 고친다. 위치를 옮기는 것과 같이 고치면 바로 저장되고
-// Ctrl+Z 로 되돌린다. 설비를 누르면 고르고(다시 누르면 푼다) 왼쪽의 "원 만들기"로 원을 만든다. 원을 누르면 고르고, 그때 설비를 누르면
+// Ctrl+Z 로 되돌린다. 설비를 누르면 고르고(다시 누르면 푼다) 왼쪽의 "포인트 만들기"로 원을 만든다. 원을 누르면 고르고, 그때 설비를 누르면
 // 그 원에 넣거나 뺀다. 고른 원의 테두리 점을 끌어 크기를 바꾼다. 원·설비·상위 시스템은 끌어 옮긴다.
 // 원 목록은 collect_layout.json 의 zones(HW.zones), 든 설비는 배치의 items[].area = "@<원 id>". 원을 만든 적이 없는 도면은 처음 고칠 때
 // 서버가 수집 그룹에서 그린 자동 영역(HW.auto_zones)을 원 목록으로 옮긴다(그림이 그대로 이어진다).
@@ -8477,7 +8477,8 @@ function cZoneOfBox(id) {
   const z = (HW.auto_zones || []).find((x) => x.key === id);
   return z ? z.id : null;
 }
-function cZoneName(zid) { return "원 " + (cZonesNow().findIndex((z) => z.id === zid) + 1); }
+function cZoneName(zid) { return "포인트 " + (cZonesNow().findIndex((z) => z.id === zid) + 1); }   // 화면 이름(2026-12-01 사용자 요청: '원' 대신 '포인트')
+function cZoneObj(zid) { const n = cZoneName(zid); return n + ("2459".includes(n.slice(-1)) ? "를" : "을"); }   // 목적격 조사(숫자 읽기: 이·사·오·구는 "를")
 // 원 목록과 배치를 함께 바꿔 바로 저장한다. mutate(items)가 든 설비를 고친다. 설비가 하나도 없는 원은 지운다. 실행 취소는 둘을 함께 되돌린다
 async function cApply(zones, mutate, msg, dropOffset) {   // dropOffset: 함께 지울 위치 조정(원의 손잡이 id, '기본으로')
   if (!HW) return false;
@@ -8525,7 +8526,7 @@ async function cMakeZone() {
   const id = "z" + n;
   zones.push({ id, to });
   cPick = []; cZone = id;
-  if (!(await cApply(zones, (items) => { for (const i of pick) items[i].area = ZM + id; }, "집계 원을 만들었습니다(" + pick.length + "대)"))) cZone = null;
+  if (!(await cApply(zones, (items) => { for (const i of pick) items[i].area = ZM + id; }, "집계 포인트를 만들었습니다(" + pick.length + "대)"))) cZone = null;
 }
 // 고른 원이 집계되는 선을 함께 강조한다(2026-11-30 사용자 요청: 원과 든 설비만 강조되어 어느 선으로 모이는지 알기 어려웠다).
 // 선 자리는 서버가 준다(collect_diagram.geometry_for_screen 의 zone_paths: 원에서 상위 시스템까지)
@@ -8545,7 +8546,7 @@ function cResizeHandles(sv) {                      // 고른 원의 테두리 �
   for (const [k, [x, y]] of Object.entries(pts)) {
     const r = el("rect", { x: x - s / 2, y: y - s / 2, width: s, height: s, class: "rs " + k, "data-rs": k }, sv);
     const t = document.createElementNS(NS, "title");
-    t.textContent = "끌어서 원 크기를 바꿉니다";
+    t.textContent = "끌어서 포인트 크기를 바꿉니다";
     r.append(t);
   }
 }
@@ -8565,7 +8566,7 @@ function drawColZones() {                          // 왼쪽 목록: 원마다 �
   if (!zones.length) {
     const li = document.createElement("li");
     li.className = "empty";
-    li.textContent = "집계 원이 없습니다. 도면에서 설비를 눌러 선택한 뒤 '원 만들기'를 누릅니다.";
+    li.textContent = "집계 포인트가 없습니다. 도면에서 설비를 눌러 선택한 뒤 '포인트 만들기'를 누릅니다.";
     ul.append(li);
   }
   for (const z of zones) {
@@ -8575,7 +8576,7 @@ function drawColZones() {                          // 왼쪽 목록: 원마다 �
     for (const i of cMembers(z.id)) { const it = S.layout.items[i]; if (it) names[it.eq] = (names[it.eq] || 0) + 1; }
     const t = document.createElement("span");
     t.textContent = cZoneName(z.id) + " · " + Object.entries(names).map(([eq, n]) => eqName(eq) + (n > 1 ? " x" + n : "")).join(", ");
-    t.title = "누르면 이 원을 선택합니다";
+    t.title = "누르면 이 포인트를 선택합니다";
     t.style.cursor = "pointer";
     t.addEventListener("click", () => { cZone = cZone === z.id ? null : z.id; cPick = []; drawHw(); drawColZones(); });
     const sel = document.createElement("select");
@@ -8588,7 +8589,7 @@ function drawColZones() {                          // 왼쪽 목록: 원마다 �
       e.stopPropagation();
       const all = cZonesNow(), x = all.find((q) => q.id === z.id);
       x.to = sel.value;
-      cApply(all, null, sel.value ? cZoneName(z.id) + "을 " + sel.value + "에 연결했습니다" : cZoneName(z.id) + "의 연결을 해제했습니다");
+      cApply(all, null, sel.value ? cZoneObj(z.id) + " " + sel.value + "에 연결했습니다" : cZoneName(z.id) + "의 연결을 해제했습니다");
     });
     li.append(t, sel);
     if (z.rx || z.ry) {
@@ -8602,11 +8603,11 @@ function drawColZones() {                          // 왼쪽 목록: 원마다 �
       li.append(b);
     }
     const del = document.createElement("button");
-    del.textContent = "삭제"; del.title = "이 원을 삭제합니다"; del.className = "danger";
+    del.textContent = "삭제"; del.title = "이 포인트를 삭제합니다"; del.className = "danger";
     del.addEventListener("click", () => {
-      const name = cZoneName(z.id);
+      const name = cZoneObj(z.id);
       if (cZone === z.id) cZone = null;
-      cApply(cZonesNow().filter((q) => q.id !== z.id), (items) => { for (const it of items) if (it.area === ZM + z.id) delete it.area; }, name + "을 삭제했습니다");
+      cApply(cZonesNow().filter((q) => q.id !== z.id), (items) => { for (const it of items) if (it.area === ZM + z.id) delete it.area; }, name + " 삭제했습니다");
     });
     li.append(del);
     ul.append(li);
@@ -8631,10 +8632,10 @@ function drawColZones() {                          // 왼쪽 목록: 원마다 �
     $("colZoneReset").disabled = !(cur.color || cur.alpha != null || cur.line || cur.rx || cur.ry || (off && (off.dx || off.dy)));
   }
   $("colZoneMake").disabled = !cPick.length;
-  $("colZoneMake").textContent = cPick.length ? "원 만들기(" + cPick.length + "대)" : "원 만들기";
+  $("colZoneMake").textContent = cPick.length ? "포인트 만들기(" + cPick.length + "대)" : "포인트 만들기";
   $("colZoneClear").disabled = !cPick.length && !cZone;
   $("colZoneNote").textContent = cZone ? cZoneName(cZone) + " 선택: 설비를 누르면 추가하거나 제외합니다. 테두리의 점을 끌어 크기를 바꿉니다."
-    : cPick.length ? "더 누르거나 '원 만들기'를 누릅니다." : "도면에서 설비를 눌러 선택합니다. 원과 설비는 끌어 옮깁니다.";
+    : cPick.length ? "더 누르거나 '포인트 만들기'를 누릅니다." : "도면에서 설비를 눌러 선택합니다. 포인트와 설비는 끌어 옮깁니다.";
 }
 $("colZoneMake").addEventListener("click", cMakeZone);
 $("colZoneClear").addEventListener("click", () => { cPick = []; cZone = null; drawHw(); drawColZones(); });
@@ -8661,7 +8662,7 @@ $("colZoneReset").addEventListener("click", () => {
   const zones = cZonesNow(), z = zones.find((x) => x.id === cZone);
   if (!z) return;
   for (const k of ["color", "alpha", "line", "rx", "ry"]) delete z[k];
-  cApply(zones, null, cZoneName(cZone) + "을 기본 모양으로 되돌렸습니다", "area:" + ZM + cZone);
+  cApply(zones, null, cZoneObj(cZone) + " 기본 모양으로 되돌렸습니다", "area:" + ZM + cZone);
 });
 $("colZoneColorAuto").addEventListener("click", () => cSetStyle({ color: null }, "의 색을 신규·기존 색으로 되돌렸습니다"));
 $("colZoneAlpha").addEventListener("input", (e) => { e.stopPropagation(); $("colZoneAlphaV").textContent = (100 - +$("colZoneAlpha").value) + "% 투명"; });

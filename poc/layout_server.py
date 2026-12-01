@@ -311,7 +311,7 @@ class App:
         if draft is None:
             return lay, ZONES_FILE
         if not isinstance(draft, dict) or not isinstance(draft.get("items"), dict):
-            raise CollectionError("집계 원 값이 올바르지 않습니다.")
+            raise CollectionError("집계 포인트 값이 올바르지 않습니다.")
         try:
             zones = check_zones(draft.get("zones"))
         except ValueError as e:
@@ -663,7 +663,7 @@ class App:
         원에 든 설비는 설치 위치도 배치 items[].area("@<id>")이므로 화면이 배치를 먼저 저장한다. 작업판 값을 돌려준다."""
         from collect_diagram import save_zones
         if not isinstance(data, dict) or "zones" not in data:
-            return {"ok": False, "errors": ["집계 원 목록이 없습니다."]}
+            return {"ok": False, "errors": ["집계 포인트 목록이 없습니다."]}
         prj, col, lay, did, skip = self._collect_args()
         if lay is None:
             return {"ok": False, "errors": ["도면 그림이 없습니다."]}
