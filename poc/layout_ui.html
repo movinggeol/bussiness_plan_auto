@@ -428,6 +428,8 @@
   #colZoneStyle > span { display:flex; align-items:center; gap:var(--sp-3); min-width:0; }
   #colZoneStyle input[type=color] { width:44px; height:var(--h-xs); padding:0 2px; flex:none; }
   #colZoneStyle input[type=range] { flex:1 1 auto; min-width:0; }
+  input[type=text].hexIn { width:92px; height:var(--h-xs); padding:0 var(--sp-3); flex:none; font:var(--fs-md) Consolas,monospace; text-transform:uppercase; }   /* 색 칸 옆 HEX 칸(공용, 설비 색상 창의 코드 칸과 같은 규격. .cgrid input 의 폭 100% 보다 앞선다) */
+  input[type=text].hexIn:disabled { background:var(--panel2); color:var(--sub); }
   #colZoneStyle small { flex:none; color:var(--sub); white-space:nowrap; }
   #hwSvg .hb.lk { cursor:pointer; }                                                                       /* 누르면 고치는 통신 표기 */
   #hwSvg .hb.lk:hover { stroke:#2e75b6; stroke-dasharray:none; stroke-width:3; }
@@ -836,6 +838,8 @@
   .lgform .lgBadgeRow { display:flex; gap:var(--sp-3); align-items:center; }
   .lgform .lgBadgeRow select { flex:1 1 auto; width:auto; min-width:0; }
   .lgform input[type=color] { width:56px; height:26px; padding:0; border:1px solid var(--line); flex:none; }
+  .lgform > span { display:flex; gap:var(--sp-3); align-items:center; min-width:0; }
+  .lgform .hexIn { height:26px; }
   .lgpic { margin:0; border:1px solid var(--line2); border-radius:var(--r-sm); padding:var(--sp-3); }
   .lgpic figcaption { font-size:var(--fs-sm); color:var(--sub); margin-bottom:var(--sp-2); display:flex; gap:var(--sp-3); align-items:center; flex-wrap:wrap; min-height:var(--h-sm); }
   .lgpic figcaption select, .lgpic figcaption button { height:var(--h-sm); font-size:var(--fs-md); }
@@ -8670,6 +8674,33 @@ $("colZoneColorAuto").addEventListener("click", () => cSetStyle({ color: null },
 $("colZoneAlpha").addEventListener("input", (e) => { e.stopPropagation(); $("colZoneAlphaV").textContent = (100 - +$("colZoneAlpha").value) + "% 투명"; });
 $("colZoneAlpha").addEventListener("change", (e) => { e.stopPropagation(); cSetStyle({ alpha: +$("colZoneAlpha").value / 100 }, "의 투명도를 바꿨습니다"); });
 $("colZoneLine").addEventListener("change", (e) => { e.stopPropagation(); cSetStyle({ line: $("colZoneLine").value === "solid" ? null : $("colZoneLine").value }, "의 외곽선을 바꿨습니다"); });
+// 색 칸 옆의 HEX 칸(2026-12-01 사용자 요청: 브라우저 색 창의 R·G·B 칸 대신 #03C75A 처럼 적는다).
+// 색 칸의 값이 바뀌면(코드로 넣어도) HEX 칸이 따라가고, HEX 칸에 맞는 값을 적으면 색 칸을 바꿔 input·change 를 보낸다.
+function hexInput(id) {
+  const c = $(id), t = document.createElement("input");
+  t.type = "text"; t.className = "hexIn"; t.maxLength = 7; t.spellcheck = false;
+  t.placeholder = "#RRGGBB"; t.title = "HEX 색(예: #03C75A)"; t.setAttribute("aria-label", (c.labels[0] || {}).textContent || "색");
+  c.after(t);
+  const val = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  const dis = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "disabled");
+  const show = () => { t.value = val.get.call(c).toUpperCase(); };
+  Object.defineProperty(c, "value", { configurable: true, get() { return val.get.call(c); }, set(v) { val.set.call(c, v); show(); } });
+  Object.defineProperty(c, "disabled", { configurable: true, get() { return dis.get.call(c); }, set(v) { dis.set.call(c, v); t.disabled = !!v; } });
+  c.addEventListener("input", show);
+  for (const ev of ["input", "change"]) t.addEventListener(ev, (e) => e.stopPropagation());   // 적는 중에는 미리 보기를 다시 그리지 않는다
+  t.addEventListener("change", () => {
+    let v = t.value.trim().toUpperCase().replace(/^#?/, "#");
+    if (/^#[0-9A-F]{3}$/.test(v)) v = "#" + [...v.slice(1)].map((h) => h + h).join("");   // #0C5 → #00CC55
+    if (!HEX_RE.test(v) || v.toLowerCase() === val.get.call(c)) { show(); return; }   // 틀린 값은 원래대로
+    val.set.call(c, v.toLowerCase()); show();
+    // input 은 색 칸에만(집계 포인트 수정 창은 창의 input 을 받으면 칸을 저장된 색으로 다시 채운다), change 는 올려 보낸다
+    c.dispatchEvent(new Event("input"));
+    c.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  t.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); t.blur(); } });
+  show();
+}
+for (const id of ["colZoneColor", "lgHeader", "lgBadgeColor"]) hexInput(id);
 // 원 옮기기·크기의 조건(2026-11-27 사용자 요청: 원에 든 설비 점이 모두 원 안에 있을 때만): 원 안의 점인지(그림 좌표)
 function cInside(pts, cx, cy, rx, ry) { return pts.every(([x, y]) => ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1.0001); }
 function cZonePts(zid) { return cMembers(zid).filter((i) => S.layout.items[i]).map((i) => cpt(S.layout.items[i].x, S.layout.items[i].y)); }

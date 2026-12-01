@@ -2440,9 +2440,21 @@ async function main() {
     await until(`HW.zones.find((z) => z.id === '${zid}').alpha === 0.3 && !unsaved`, "투명도", 20000);
     await setv("colZoneColor", "#2e8b57");
     await until(`HW.zones.find((z) => z.id === '${zid}').color === '#2E8B57' && !unsaved`, "색", 20000);
+    // 색 칸 옆 HEX 칸(2026-12-01 사용자 요청): 색 칸을 따라가고, #03C75A 처럼 적으면 그 색으로 저장한다. 틀린 값은 원래대로
+    const hexBox = "document.querySelector('#colZoneColor + .hexIn')";
+    if ((await evaluate(`${hexBox}.value`)) !== "#2E8B57") throw new Error("HEX 칸: " + (await evaluate(`${hexBox}.value`)));
+    // HEX 칸은 색 칸과 같은 줄에 '자동' 단추까지 들어간다(2026-12-01: .cgrid input 의 폭 100% 에 늘어나 단추가 밀렸다)
+    const rowFits = await evaluate(`(() => { const t = ${hexBox}, b = document.getElementById('colZoneColorAuto'), s = t.parentElement.getBoundingClientRect();
+      return t.getBoundingClientRect().width < 120 && b.getBoundingClientRect().right <= s.right + 1 && Math.abs(b.getBoundingClientRect().top - t.getBoundingClientRect().top) < 8; })()`);
+    if (!rowFits) throw new Error("HEX 칸이 늘어나 '자동' 단추가 밀렸습니다");
+    const typeHex = (v) => evaluate(`(() => { const t = ${hexBox}; t.value = ${JSON.stringify(v)}; t.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    await typeHex("#03c75a");
+    await until(`HW.zones.find((z) => z.id === '${zid}').color === '#03C75A' && !unsaved && ${hexBox}.value === '#03C75A'`, "HEX 칸으로 색", 20000);
+    await typeHex("03C7");
+    if ((await evaluate(`${hexBox}.value + document.getElementById('colZoneColor').value`)) !== "#03C75A#03c75a") throw new Error("틀린 HEX 값을 받았습니다");
     await setv("colZoneColor", "#ff0000");
     await sleep(300);
-    if (!(await evaluate(`document.getElementById('colMsg').textContent.includes('빨간색') && HW.zones.find((z) => z.id === '${zid}').color === '#2E8B57'`))) throw new Error("빨간색을 받았습니다");
+    if (!(await evaluate(`document.getElementById('colMsg').textContent.includes('빨간색') && HW.zones.find((z) => z.id === '${zid}').color === '#03C75A' && ${hexBox}.value === '#03C75A'`))) throw new Error("빨간색을 받았습니다");
     await shot("_zonestyle");
     // 원 안쪽을 끌어 옮긴다. 든 설비 점이 원 밖으로 나가는 데서 멈춘다(2026-11-27 사용자 요청)
     const aid = "area:@" + zid;
@@ -2461,9 +2473,9 @@ async function main() {
     await until("!document.getElementById('colDlg').open && !hwInDialog()", "수정 창 닫기");
     // 실행 취소 한 번이면 '기본으로' 전(옮긴 거리 포함)으로 돌아간다
     await evaluate("hwUndo()");
-    await until(`(HW.boxes.find((q) => q.id === '${aid}').offset || {}).dx > 0 && HW.zones.find((q) => q.id === '${zid}').color === '#2E8B57'`, "기본으로 되돌리기", 20000);
-    // 나머지: 옮기기, 색, 투명도, 외곽선, 연결, 크기, 넣기, 빼기, 선 높이, 원 만들기 열 번이면 자동 영역(원 목록 없음)으로 돌아간다
-    for (let n = 0; n < 10; n++) { await evaluate("hwUndo()"); await sleep(150); }
+    await until(`(HW.boxes.find((q) => q.id === '${aid}').offset || {}).dx > 0 && HW.zones.find((q) => q.id === '${zid}').color === '#03C75A'`, "기본으로 되돌리기", 20000);
+    // 나머지: 옮기기, 색 두 번(색 칸, HEX 칸), 투명도, 외곽선, 연결, 크기, 넣기, 빼기, 선 높이, 원 만들기 열한 번이면 자동 영역(원 목록 없음)으로 돌아간다
+    for (let n = 0; n < 11; n++) { await evaluate("hwUndo()"); await sleep(150); }
     await until("HW.zones === null && S.layout.items[0].area === undefined && S.layout.items[1].area === undefined && !unsaved", "실행 취소", 20000);
     // 통신 표기: 기본 작업판에서는 눌러도 창이 뜨지 않고(보기 전용, 2026-11-27), '수정' 창의 위치 탭에서 누르면 고르는 창이 뜬다
     if (await evaluate("!!document.querySelector('#hwSvg rect[data-hw=\"link:upper\"]')")) {
@@ -2556,11 +2568,16 @@ async function main() {
     if (JSON.stringify(await evaluate("lgEdit.order.slice(0, 2)")) !== JSON.stringify([first[1], first[0]])) throw new Error("순서 바꾸기");
     await evaluate("document.getElementById('lgCols').value = '2'; document.getElementById('lgCols').dispatchEvent(new Event('input')); 0");
     if (fixtures) await until("document.getElementById('lgDoc').naturalWidth > 0 && !document.getElementById('lgTake').disabled", "문서 범례 보기");
+    // 색 칸 옆 HEX 칸(2026-12-01): 머리줄 색을 #03C75A 처럼 적는다. 번호 원 색이 신규·기존 색이면 HEX 칸도 쓸 수 없다
+    const hx = await evaluate(`(() => { const t = document.querySelector('#lgHeader + .hexIn'), b = document.querySelector('#lgBadgeColor + .hexIn');
+      t.value = "#03c75a"; t.dispatchEvent(new Event("change", { bubbles: true }));
+      return [lgEdit.legend.header, t.value, document.getElementById('lgBadge').value === 'kind' ? b.disabled : true]; })()`);
+    if (JSON.stringify(hx) !== '["#03C75A","#03C75A",true]') throw new Error("범례 HEX 칸: " + JSON.stringify(hx));
     await shot("_legend");
     await evaluate("document.getElementById('lgSave').click(); 0");
     await until("!document.getElementById('legendDlg').open", "범례 저장");
     const st = await (await fetch(new URL("/api/state", url))).json();
-    if (st.equipment[0].id !== first[1] || st.equipment[0].number !== 1 || st.legend_style.columns !== 2) throw new Error("저장된 범례: " + JSON.stringify([st.equipment[0], st.legend_style]));
+    if (st.equipment[0].id !== first[1] || st.equipment[0].number !== 1 || st.legend_style.columns !== 2 || st.legend_style.header !== "#03C75A") throw new Error("저장된 범례: " + JSON.stringify([st.equipment[0], st.legend_style]));
     if (await evaluate(`document.querySelector('#eqList .eq').dataset.eq`) !== first[1]) throw new Error("목록 순서가 번호를 따르지 않습니다");
     // 도면에 배치된 설비를 범례에서 빼면 거부한다
     const placed = await evaluate("S.layout.items[0].eq");
