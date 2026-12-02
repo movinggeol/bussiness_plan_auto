@@ -602,21 +602,36 @@ def _gateway_text(e: Equipment) -> str:
     return norm(e.model + e.spec).upper()
 
 
-def gateway_findings(prj: Project, col: dict) -> list[str]:
-    """게이트웨이 규칙(기획팀 작성법): OPC-UA 가점이 있으면 cMT-G02X, 없으면 cMT-SVR-200."""
-    out = []
+def _standard_groups(prj: Project, col: dict) -> list[dict]:
+    """표준연계 대상 수집 그룹: 사용자가 고친 표준연계(std)가 있으면 그 설비를 대상으로 둔 그룹, 없으면 standard 가 OPC-UA 인 그룹."""
     opc = [g for g in col["groups"] if g["standard"] == "OPC-UA"]
-    if opc:
-        for cid in dict.fromkeys(g["collector"] for g in opc):
+    std = col.get("std")
+    if std is None:
+        return opc
+    want = {e.id for e in (resolve(prj, t) for t in std.get("targets") or []) if e is not None}
+    hit = [g for g in col["groups"] if not g.get("manual")
+           and want & {e.id for e in (resolve(prj, t) for t in g["targets"]) if e is not None}]
+    return hit or opc
+
+
+def gateway_findings(prj: Project, col: dict) -> list[str]:
+    """게이트웨이 규칙(기획팀 작성법): OPC-UA 표준연계(가점)를 하면 cMT-G02X, 하지 않으면 cMT-SVR-200.
+    표준연계를 하는지는 2.8 그림과 같이 판단한다(standard_diagram.has_standard: 사용자가 고친 std, 없으면 OPC-UA 그룹).
+    2026-12-02 알림 점검: std 로 표준연계를 정한 고객사(samples/pulip)에 'OPC-UA 표준연계 그룹이 없는데 …'가 잘못 떴다."""
+    from standard_diagram import has_standard
+    out = []
+    if has_standard(col):
+        for cid in dict.fromkeys(g["collector"] for g in _standard_groups(prj, col)):
             e = resolve(prj, cid)
             if e is not None and norm(GATEWAY_OPC).upper() not in _gateway_text(e):
-                out.append(f"OPC-UA 표준연계 그룹의 집계 장치 '{e.name}' 규격에 게이트웨이 {GATEWAY_OPC} 가 없습니다")
+                out.append(f"OPC-UA 표준연계를 하는데 집계 장치 '{e.name}' 규격의 게이트웨이가 {GATEWAY_OPC}가 아닙니다. "
+                           f"기준정보 규격을 {GATEWAY_OPC}로 바꾸십시오(표준연계를 하지 않으면 {GATEWAY_BASIC})")
     else:
         for cid in dict.fromkeys(g["collector"] for g in col["groups"]):
             e = resolve(prj, cid)
             if e is not None and norm(GATEWAY_OPC).upper() in _gateway_text(e):
-                out.append(f"OPC-UA 표준연계 그룹이 없는데 '{e.name}' 규격의 게이트웨이가 {GATEWAY_OPC} 입니다"
-                           f"(가점이 없으면 {GATEWAY_BASIC})")
+                out.append(f"'{e.name}' 규격의 게이트웨이가 {GATEWAY_OPC}(OPC-UA 표준연계용)인데 표준연계가 없습니다. "
+                           f"표준연계를 하지 않으면 규격을 {GATEWAY_BASIC}으로 바꾸고, 하면 '표준연계'에서 대상 설비를 정하십시오")
     return out
 
 
@@ -624,12 +639,13 @@ _KIND_LABEL = {"new": "신규", "existing": "기존"}
 _KIND_AS = {"new": "신규로", "existing": "기존으로"}
 
 
-def collector_count_findings(prj: Project, groups: list[dict]) -> list[str]:
+def collector_count_findings(prj: Project, col: dict) -> list[str]:
     """집계 장치 대수: 그룹 하나가 장치 1대다. (장치, 신규·기존)별 그룹 수가 설비 표의 신규·기존 수량과 맞아야 한다.
     넘친 쪽은 구분(신규·기존)을 앞세워 알리고, 다른 구분에 남는 장치가 있으면 구분을 바꾸라고 함께 알린다(그 남는 장치는 따로 알리지 않는다).
     2026-11-30 사용자 지적: 신규 2대·기존 1대인데 세 그룹을 모두 신규로 정하자 '수집 그룹 3개 / 마스터 2대'로만 알려,
     장치 3대를 쓴 것이 잘못인 것처럼 읽혔다. 실제 잘못은 신규로 정한 그룹이 신규 수량보다 많은 것이다."""
     out = []
+    groups = col["groups"]
     for cid in dict.fromkeys(g["collector"] for g in groups):
         e = resolve(prj, cid)
         if e is None:
@@ -648,15 +664,30 @@ def collector_count_findings(prj: Project, groups: list[dict]) -> list[str]:
                 msg += (f" {e.name}({_KIND_LABEL[other]}) {spare}대가 남으니 그룹 {min(over, spare)}개의 집계 장치 구분을"
                         f" {_KIND_AS[other]} 바꾸십시오")
                 if over > spare:
-                    msg += f"(나머지 {over - spare}개는 설비 표의 {label} 수량을 늘리거나 그룹을 빼십시오)"
+                    msg += f"(나머지 {over - spare}개는 설비 표의 {label} 수량을 늘리거나 그룹을 삭제하십시오)"
                 told.add(other)
             else:
-                msg += f" 설비 표의 {label} 수량을 {used[kind]}대로 늘리거나 그룹 {over}개를 빼십시오"
+                msg += f" 설비 표의 {label} 수량을 {used[kind]}대로 늘리거나 그룹 {over}개를 삭제하십시오"
             out.append(msg)
+        # 남는 장치: 그 설비가 HW 구성도에 상자 하나로만 나오면 그 상자에 전체 수량("태블릿 PC 4")을 적으므로 알리지 않는다
+        # (작성법: 같은 기계 여러 대는 수량 표기, hw_diagram.qty_mark). 2026-12-02 알림 점검: 사람 입력 그룹의 태블릿 PC 4대처럼
+        # 한 상자로 다 보이는 설비에도 '3대가 어느 수집 그룹에도 들어 있지 않습니다'가 떴다. 상자가 둘 이상이면 상자마다 1대다
+        if _box_count(prj, col, e.id) == 1:
+            continue
         for kind in have:
             if have[kind] > used[kind] and kind not in told:
-                out.append(f"{e.name}({_KIND_LABEL[kind]}) {have[kind] - used[kind]}대가 어느 수집 그룹에도 들어 있지 않습니다")
+                label = _KIND_LABEL[kind]
+                out.append(f"{e.name}({label}) {have[kind] - used[kind]}대가 어느 수집 그룹에도 들어 있지 않습니다. "
+                           f"수집 그룹을 추가하거나 설비 표의 {label} 수량을 줄이십시오")
     return out
+
+
+def _box_count(prj: Project, col: dict, eid: str) -> int:
+    """기준정보 설비 eid 가 HW 구성도에 상자로 나오는 수(집계 장치, 대상 설비, 입력 장치, 연결 기기. hw_diagram.qty_mark 가 세는 상자)."""
+    refs = list(col.get("office") or [])
+    for g in col["groups"]:
+        refs += [g["collector"]] + g["targets"] + [x["ref"] for x in g.get("inputs", [])]
+    return sum(1 for r in refs if (e := resolve(prj, r)) is not None and e.id == eid)
 
 
 def check_collection(prj: Project, col: dict) -> list[str]:
@@ -665,20 +696,30 @@ def check_collection(prj: Project, col: dict) -> list[str]:
     if not groups:
         return removed_ref_findings(prj, col)
     out = []
-    for g in groups:
-        if resolve(prj, g["collector"]) is None:
-            out.append(f"수집 그룹 {g['id']}: 집계 장치({g['collector']})가 설비 기준정보에 없습니다")
+    gone = removed_names(getattr(prj, "base_dir", None))
+    # 그룹은 화면의 번호("그룹 N", 수집 그룹 목록 순서)로 가리킨다(2026-12-02 알림 점검: 내부 식별자 g2 는 화면에 없다)
+    for n, g in enumerate(groups, start=1):
+        if resolve(prj, g["collector"]) is None and g["collector"] not in gone:   # 삭제한 설비는 removed_ref_findings 가 이름으로 알린다
+            out.append(f"그룹 {n}: 집계 장치 '{g['collector']}'이(가) 기준정보에 없습니다. "
+                       "HW 구성도 '수정'에서 집계 장치를 바꾸거나 그룹을 삭제하십시오")
         if g["process"] and g["process"] not in prj.processes:
-            out.append(f"수집 그룹 {g['id']}: 공정 '{g['process']}'이(가) 공정 목록에 없습니다")
-    out += collector_count_findings(prj, groups)
-    # 2.2 의 신규 도입 장비는 2.1 HW 구성도에 나와야 한다(작성법: 2.2 와 2.1 일치)
-    used = mentioned_ids(prj, col)
+            out.append(f"그룹 {n}: 공정 '{g['process']}'이(가) 고객사 공정 목록에 없습니다. HW 구성도 '수정'에서 그룹의 공정을 바꾸십시오")
+    out += collector_count_findings(prj, col)
+    # 2.2 의 신규 도입 장비는 2.1 HW 구성도에 나와야 한다(작성법: 2.2 와 2.1 일치). 상위 시스템과 구역의 기기로 그린 설비도 그림에 나온다
+    # (2026-12-02 알림 점검: 그 설비도 '나오지 않습니다'로 잘못 알렸다)
+    used = mentioned_ids(prj, col) | _drawn_extra_ids(prj, col)
     for e in prj.hw_items:
         if e.new_total and e.id not in used:
-            out.append(f"'{e.name}'이(가) 수집 구성(집계 장치, 대상 설비, 연결 기기)에 없어 HW 구성도에 나오지 않습니다")
+            out.append(f"신규 설비 '{e.name}'이(가) HW 구성도에 없습니다. HW 구성도 '수정'에서 집계 장치·대상 설비·연결 기기 등으로 추가하십시오")
     out += gateway_findings(prj, col)
     out += removed_ref_findings(prj, col)
     return out
+
+
+def _drawn_extra_ids(prj: Project, col: dict) -> set[str]:
+    """mentioned_ids 밖에서 HW 구성도에 그리는 기준정보 설비: 상위 시스템, 구역의 기기 요소."""
+    refs = list(col.get("upper") or []) + [it["ref"] for z in col.get("zones") or [] for it in z["items"] if it.get("t") == "eq"]
+    return {e.id for e in (resolve(prj, r) for r in refs) if e is not None}
 
 
 def removed_ref_findings(prj: Project, col: dict) -> list[str]:
@@ -695,7 +736,7 @@ def removed_ref_findings(prj: Project, col: dict) -> list[str]:
     out = []
     for ref, where in places:
         if ref in gone and resolve(prj, ref) is None:
-            out.append(f"[수집 구성] 삭제한 설비 '{gone[ref]}'이(가) 수집 구성({where})에 남아 있습니다. HW 구성도 '수정'에서 빼거나 바꾸십시오")
+            out.append(f"삭제한 설비 '{gone[ref]}'이(가) 수집 구성({where})에 남아 있습니다. HW 구성도 '수정'에서 제외하거나 다른 설비로 바꾸십시오")
     return list(dict.fromkeys(out))
 
 
@@ -763,6 +804,9 @@ def _goal_table_findings(doc: HwpxDoc, prj: Project, col: dict, key: str) -> lis
         return []
     grid = _filled_grid(t)
     out = []
+    # 공정을 정하지 않은 자동 수집 그룹이 있으면 그 그룹이 어느 공정인지 몰라 '자동인데 없다'고 할 수 없다(2026-12-02 알림 점검:
+    # 그룹별 그림이라 공정을 비워 둔 samples/pulip 에 '침지: 자동인데 자동 수집 그룹이 없습니다'가 떴다)
+    unknown = any(not g["process"] and not g["manual"] for g in col["groups"])
     for r, row in enumerate(grid):
         value = next((c.strip() for c in row[1:] if c.strip()), "")
         if value not in COLLECT_VALUES:
@@ -775,19 +819,24 @@ def _goal_table_findings(doc: HwpxDoc, prj: Project, col: dict, key: str) -> lis
         name = proc_text.replace("\n", " ").strip()
         if value == "수동" and auto:
             out.append(f"[1.4] {name}: 데이터 수집이 '수동'인데 이 공정에 자동 수집 그룹이 있습니다({group_label(prj, auto[0])})")
-        elif value == "자동" and not auto:
+        elif value == "자동" and not auto and not unknown:
             out.append(f"[1.4] {name}: 데이터 수집이 '자동'인데 이 공정({', '.join(matched)})에 자동 수집 그룹이 없습니다")
     return out
 
 
 def _standard_findings(doc: HwpxDoc, prj: Project, col: dict, key: str) -> list[str]:
-    """2.8 표준연계: OPC-UA 그룹이 있을 때만 절을 두고(작성법), 본문에 대상 설비가 나와야 한다."""
+    """2.8 표준연계: 표준연계를 할 때만 절을 두고(작성법), 본문에 대상 설비가 나와야 한다.
+    표준연계를 하는지와 대상 설비는 2.8 그림과 같이 정한다(standard_diagram.has_standard: '표준연계 수정'의 std, 없으면 OPC-UA 그룹).
+    2026-12-02 알림 점검: std 로 정한 고객사에 'OPC-UA 표준연계 그룹이 없는데 … 절이 있습니다(… 삭제합니다)'가 잘못 떴다."""
+    from standard_diagram import has_standard
+    on = has_standard(col)
     opc = [g for g in col["groups"] if g["standard"] == "OPC-UA"]
     _, head = doc.find_paragraph(key)
     if head is None:
-        return [f"[2.8] OPC-UA 표준연계 그룹이 있는데 '{key}' 절이 없습니다"] if opc else []
-    if not opc:
-        return [f"[2.8] OPC-UA 표준연계 그룹이 없는데 '{para_text(head).strip()}' 절이 있습니다(가점을 신청하지 않으면 절을 삭제합니다)"]
+        return [f"[2.8] OPC-UA 표준연계를 하는데 '{key}' 절이 없습니다"] if on else []
+    if not on:
+        return [f"[2.8] OPC-UA 표준연계를 하지 않는데 '{para_text(head).strip()}' 절이 있습니다. 가점을 신청하지 않으면 절을 삭제하고, "
+                "신청하면 '표준연계'에서 대상 설비를 정하십시오"]
     body, inside = [], False
     head_re = re.compile(r"^\s*\d+(\.\d+)+\.?\s")
     for _, p in doc.iter_paragraphs():
@@ -800,10 +849,11 @@ def _standard_findings(doc: HwpxDoc, prj: Project, col: dict, key: str) -> list[
             body.append(norm(para_text(p)))
     text = "".join(body)
     out = []
-    for g in opc:
-        for t in g["targets"]:
-            if norm(display_name(prj, t)) not in text:
-                out.append(f"[2.8] 표준연계 본문에 OPC-UA 대상 설비 '{display_name(prj, t)}'이(가) 나오지 않습니다")
+    std = col.get("std")
+    targets = list(std.get("targets") or []) if std is not None else [t for g in opc for t in g["targets"]]
+    missing = [n for n in dict.fromkeys(display_name(prj, t) for t in targets) if norm(n) not in text]
+    if missing:         # 한 줄로 모은다(2026-12-02 알림 점검: 설비마다 한 줄이라 같은 설비가 두 번 나오기도 했다)
+        out.append("[2.8] 표준연계 본문에 대상 설비가 나오지 않습니다: " + ", ".join(missing))
     return out
 
 
@@ -813,7 +863,7 @@ def check_collection_doc(doc: HwpxDoc, prj: Project, col: dict) -> list[str]:
         return []
     h = headings(col, doc)
     return (_plan_table_findings(doc, prj, col, h["plan_table"]) + _goal_table_findings(doc, prj, col, h["goal_table"])
-            + _standard_findings(doc, prj, col, h["standard"]) + _renamed_findings(doc, col))
+            + _standard_findings(doc, prj, col, h["standard"]) + _renamed_findings(doc, prj, col))
 
 
 # ---------- 표기 통일 ----------
@@ -825,15 +875,23 @@ def diagram_names(prj: Project, col: dict) -> set[str]:
     return {norm(display_name(prj, r)) for r in refs}
 
 
+def _renamed_pairs(prj: Project, col: dict) -> list[tuple[str, str]]:
+    """쓸 표기 통일 기록 [(이전 표기, 통일한 표기)]. 이전 표기가 지금 기준정보 설비의 이름이면 낡은 기록이라 뺀다.
+    2026-12-02 알림 점검: samples/pulip 에 '침지기 -> 침지조' 기록이 남은 채 '침지기'를 새 설비로 넣자, 기준정보 이름인 '침지기'를
+    2.2·4.3 표에서 '침지조'로 통일하라고 잘못 알렸다(CLAUDE.md: 표의 명칭은 기준정보 표기로 통일한다)."""
+    return [(old, new) for old, new in (col.get("renamed") or {}).items() if resolve(prj, old) is None]
+
+
 def renamed_notes(prj: Project, col: dict) -> list[str]:
-    """2.1 HW 구성도를 다시 그렸을 때 변경 내역에 남길 표기 통일 알림."""
+    """2.1 HW 구성도를 다시 그렸을 때 변경 내역에 남길 표기 통일 알림. 통일한 표기가 그림에 없으면 그 기록은 쓰지 않은 것이다
+    (화면에서 고칠 수 없는 기록이라 '확인 필요'로 올리지 않는다, 2026-12-02 알림 점검)."""
     names = diagram_names(prj, col)
     out = []
-    for old, new in (col.get("renamed") or {}).items():
+    for old, new in _renamed_pairs(prj, col):
         if norm(new) in names:
             out.append(f"[표기 통일] 2.1 HW 구성도: 이전 표기 '{old}'을(를) '{new}'(으)로 그렸습니다")
         else:
-            out.append(f"[확인 필요] 표기 통일 '{old}' -> '{new}': 수집 구성에 '{new}'이(가) 없습니다")
+            out.append(f"[표기 통일] '{old}' → '{new}' 기록은 HW 구성도에 '{new}'이(가) 없어 쓰지 않았습니다")
     return out
 
 
@@ -857,11 +915,12 @@ def has_label(text: str, label: str) -> bool:
     return False
 
 
-def _renamed_findings(doc: HwpxDoc, col: dict) -> list[str]:
-    """본문·표에 이전 표기가 남아 있는 곳(다른 담당 영역일 수 있으므로 고치지 않고 알린다). 그림 속 글자는 읽지 못한다."""
+def _renamed_findings(doc: HwpxDoc, prj: Project, col: dict) -> list[str]:
+    """본문·표에 이전 표기가 남아 있는 곳(다른 담당 영역일 수 있으므로 고치지 않고 알린다). 그림 속 글자는 읽지 못한다.
+    이전 표기가 지금 기준정보 설비 이름인 낡은 기록은 쓰지 않는다(_renamed_pairs)."""
     from checker import _heading_of
 
-    pairs = list((col.get("renamed") or {}).items())
+    pairs = _renamed_pairs(prj, col)
     if not pairs:
         return []
     heads = _heading_of(doc)
@@ -1448,12 +1507,15 @@ def missing_parts(prj: Project, col: dict) -> list[str]:
     """빠진 것 확인(2026-11-25): 2.1 HW 구성도를 마치기 전에 채울 것. 수집 그룹이 없으면 그것 하나만 알린다."""
     auto = [g for g in col["groups"] if not g.get("manual")]
     if not auto:
-        return ["집계 장치가 없습니다. HW 구성도의 '+ 집계 장치' 자리에 설비를 놓으십시오."]
+        return ["집계 장치가 없습니다. HW 구성도 '수정'에서 '그룹 추가'로 수집 그룹을 추가하십시오"]
     out = []
+    # 그룹은 화면의 번호("그룹 N", 수집 그룹 목록 순서)로 가리킨다. 전에는 그림의 열 순서("2열")라 라인 묶음으로 순서가 바뀌면
+    # 화면의 그룹 번호와 달랐다(2026-12-02 알림 점검)
+    no = {g["id"]: i for i, g in enumerate(col["groups"], start=1)}
     order = _column_order(col) if col.get("columns") != "process" else [g["id"] for g in auto]
-    for n, gid in enumerate(order, start=1):
+    for gid in order:
         g = next(x for x in auto if x["id"] == gid)
-        tag = f"{n}열({display_name(prj, g['collector'])})"
+        tag = f"그룹 {no[gid]}({display_name(prj, g['collector'])})"
         if not g["targets"]:
             out.append(f"{tag}에 대상 설비가 없습니다")
         if not g["data"]:
@@ -1461,12 +1523,13 @@ def missing_parts(prj: Project, col: dict) -> list[str]:
         if g["plc"] and not g["port"]:
             out.append(f"{tag}의 PLC 통신 방식이 없습니다")
     if not col["office"] and not any(g.get("manual") or g.get("inputs") for g in col["groups"]):
-        out.append("입력 장치와 연결 기기가 없습니다")
+        out.append("입력 장치(태블릿 PC 등)와 연결 기기(관제 모니터 등)가 하나도 없습니다")
     if not col["upper_link"]:
-        out.append("집계 선 표기가 없습니다")
+        out.append("집계 선 표기(예: OPC-UA)가 없습니다")
     if col.get("columns") == "process":            # 사업계획서에 공정별 그림을 넣을 때: 공간이 없는 그룹은 그림에 나오지 않는다(2026-11-30)
         hid = hidden_in_process_figure(col, prj)
-        if hid:
-            names = ", ".join(display_name(prj, g["collector"]) for g in hid[:3]) + (" 등" if len(hid) > 3 else "")
-            out.append(f"공정별 그림에 나오지 않는 그룹 {len(hid)}개({names}): 그룹의 공정을 정하거나 공정 공간을 추가하십시오")
+        if hid:     # 공정 공간은 그룹이 쓰는 공정으로 자동으로 정한다(2026-12-01). 공정이 없거나 공정 목록에 없는 그룹만 남는다
+            names = ", ".join(f"그룹 {no[g['id']]}(" + (f"공정 '{g['process']}'이(가) 목록에 없음" if g.get("process") else "공정 없음") + ")"
+                              for g in hid)
+            out.append(f"공정별 그림에 나오지 않는 그룹이 있습니다: {names}. HW 구성도 '수정'에서 그룹의 공정을 정하십시오")
     return out

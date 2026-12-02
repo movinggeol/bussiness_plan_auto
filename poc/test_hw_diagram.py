@@ -608,7 +608,7 @@ class TestProcessColumns(unittest.TestCase):
         self.assertEqual({b["id"]: b.get("process") for b in scr["boxes"] if b["kind"] == "frame"}, {"pframe:침지": "침지"})
         self.assertEqual(scr["hidden"], ["g4"])
         from collection import missing_parts                                     # 빠진 것 확인에도 알린다
-        self.assertTrue(any(m.startswith("공정별 그림에 나오지 않는 그룹 1개") for m in missing_parts(_project(), col)))
+        self.assertTrue(any(m.startswith("공정별 그림에 나오지 않는 그룹이 있습니다: ") for m in missing_parts(_project(), col)))
         grp = geometry_for_screen(_project(), col, mode="group")                # 같은 자료의 그룹별 그림에는 모두 나온다
         self.assertEqual(grp["mode"], "group")
         self.assertTrue(any(b["id"] == "manual:g4" for b in grp["boxes"]))
@@ -1130,7 +1130,7 @@ class TestBuildSlots(unittest.TestCase):
             self.assertEqual(load_offsets(pdir), {"office:0": {"dx": 5, "dy": 5}})      # 남은 기기의 위치 조정이 따라온다
             self.assertFalse(app.edit_collection({"op": "add_group", "ref": "없는 장치"})["ok"])
             app.edit_collection({"op": "set_data", "id": "g2", "lines": []})
-            self.assertIn("빠진 것: 2열(데이터 수집장치)에 데이터 항목이 없습니다", app.state()["checks"])
+            self.assertIn("빠진 것: 그룹 2(데이터 수집장치)에 데이터 항목이 없습니다", app.state()["checks"])
             with Image.open(io.BytesIO(app.hw_png(True))) as im:
                 self.assertEqual(im.format, "PNG")
 

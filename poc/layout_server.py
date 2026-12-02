@@ -132,7 +132,7 @@ class App:
         lay["elements"] = elements_of(lay, size["w"] if size else None)
         lay["margin"] = dict(zip(("top", "right", "bottom", "left"), margins(lay)))
         checks = check_layout(prj, [ly for _, ly in all_lays]) if size else \
-            ["도면이 없습니다. 왼쪽 '도면'에서 도면을 추가하십시오." if meta is None else "도면 그림이 없습니다. 도면 그림을 올려 주십시오."]
+            ["도면이 없습니다. 왼쪽 '도면'에서 도면을 추가하십시오." if meta is None else "도면 그림이 없습니다. 도면 그림을 업로드하십시오."]
         # 그림 영역(도면과 여백, 그 밖에 놓인 것까지). 화면이 같은 규칙으로 계산한 값과 같아야 한다.
         bounds = {"layout": canvas_bounds(prj, lay, (size["w"], size["h"]))} if size else None
         checks += ["데이터 수집 구성: " + m for m in check_collection(prj, col)]
@@ -814,7 +814,7 @@ class App:
         from room_find import RoomError, set_spot
         drawing = self.drawing_file()
         if drawing is None or not drawing.exists():
-            return {"ok": False, "errors": ["도면 그림이 없습니다. 도면 그림을 올려 주십시오."]}
+            return {"ok": False, "errors": ["도면 그림이 없습니다. 도면 그림을 업로드하십시오."]}
         loc = str(data.get("location") or "")
         if loc not in self.project().columns:
             return {"ok": False, "errors": [f"없는 설치 위치입니다: {loc}"]}
@@ -829,7 +829,7 @@ class App:
         """지금 도면 그림을 Claude 로 읽는다(사용자가 "도면 읽기"를 눌렀을 때만, 따로 실행하고 화면은 상태를 묻는다)."""
         drawing = self.drawing_file()
         if drawing is None or not drawing.exists():
-            return {"ok": False, "errors": ["도면 그림이 없습니다. 도면 그림을 올려 주십시오."]}
+            return {"ok": False, "errors": ["도면 그림이 없습니다. 도면 그림을 업로드하십시오."]}
         names = self.project().columns
         with self._rooms_lock:
             if self._rooms["state"] == "running":

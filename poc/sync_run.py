@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from draft import DRAFT_KEY, is_blank_form, prepare_form
@@ -14,10 +15,11 @@ from sync_plan import LABELS
 
 
 def _without_layout_section(notes: list[str], keys: tuple[str, ...] = ("설치 위치도",)) -> list[str]:
-    """방금 다시 그린 그림의 절을 '그림을 고쳐야 하는 절' 알림에서 뺀다. keys: 뺄 절 제목에 든 글자."""
+    """방금 다시 그린 그림의 절을 '그림을 확인할 절' 알림(text_sync.PICTURE_NOTE)에서 뺀다. keys: 뺄 절 제목에 든 글자."""
+    from text_sync import PICTURE_NOTE
     out = []
     for n in notes:
-        if "그림을 고쳐야 하는 절" in n:
+        if n.startswith(PICTURE_NOTE + ": "):
             head, _, body = n.partition(": ")
             secs = [s for s in body.split("; ") if not any(k in s for k in keys)]
             if not secs:
@@ -306,7 +308,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     drawn_lays = [(meta, lay) for meta, lay in lays if drawn(pdir, lay)]
     if drawn_lays:
         for msg in check_layout(prj, [lay for _, lay in lays]):
-            notes.append(f"[확인 필요] 배치와 기준정보 수량이 다릅니다: {msg}")
+            notes.append(f"[확인 필요] 설치 위치도 배치 수량: {msg}")
     picked = [(k, meta, lay) for k, (meta, lay) in enumerate(drawn_lays) if f"layout:{meta['id']}" in sel]
     if picked:
         say("설치 위치도를 다시 그리는 중")
@@ -401,5 +403,18 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     report = out.with_name(out.stem + "_변경내역.txt")
     report.write_text("\n".join(lines) + "\n", encoding="utf-8")
     files["report"] = report
-    return {"changes": [str(c) for c in changes], "notes": notes, "lines": lines, "files": files, "applied": applied,
-            "budget": budget}
+    return {"changes": [str(c) for c in changes], "notes": [_plain_note(n) for n in notes], "lines": lines, "files": files,
+            "applied": applied, "budget": budget}
+
+
+_PIC_DETAIL = re.compile(r"^(?:image\d+ BinData/\S+ \d+x\d+|찾은 방법: .+)$")
+
+
+def _plain_note(note: str) -> str:
+    """화면에 보이는 알림에서 그림 자리의 세부(문서 안 그림 이름·파일·크기, 찾은 방법)를 뺀다. 변경 내역 파일에는 그대로 남긴다.
+    2026-12-02 알림 점검: '범례 그림을 다시 그렸습니다(image47 BinData/image47.png 750x646, 찾은 방법: 원본 이름)'는 사람이 읽을 정보가 아니다."""
+    m = re.fullmatch(r"(.*그림을 (?:다시 )?그렸습니다)\((.*)\)", note)
+    if not m:
+        return note
+    keep = [p for p in m.group(2).split(", ") if not _PIC_DETAIL.match(p)]
+    return m.group(1) + (f"({', '.join(keep)})" if keep else "")

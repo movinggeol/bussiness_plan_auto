@@ -57,7 +57,8 @@ class TestLayoutQuantities(unittest.TestCase):
         self.assertEqual(check_layout(_project(), lay), [])
         lay["items"].append({"eq": "mon", "kind": "new", "x": 900, "y": 900})      # 어디에 놓든 1대로 센다
         lay["items"].append({"eq": "col", "kind": "new", "x": 30, "y": 30})
-        self.assertEqual(check_layout(_project(), lay), ["데이터 수집장치 신규: 배치 3대 / 기준정보 2대", "관제 모니터 신규: 배치 2대 / 기준정보 1대"])
+        self.assertEqual(check_layout(_project(), lay), ["데이터 수집장치(신규): 설비 표는 2대인데 설치 위치도에는 3대입니다. 1대를 삭제하십시오",
+                                                       "관제 모니터(신규): 설비 표는 1대인데 설치 위치도에는 2대입니다. 1대를 삭제하십시오"])
         self.assertEqual(counts([lay, {"items": [{"eq": "col", "kind": "existing", "x": 0, "y": 0}]}])["col"], {"new": 3, "existing": 2})
 
     def test_validate_rejects_unknown_equipment_and_bad_zone(self):
@@ -391,10 +392,9 @@ class TestElementsAndMargin(unittest.TestCase):
 
 class TestNotes(unittest.TestCase):
     def test_layout_section_removed_from_picture_note(self):
-        notes = ["[확인 필요] 설비 구성이 바뀌었습니다. 그림을 고쳐야 하는 절: 2.1 HW 구성도; 2.3 주요 장비 설치 위치도; 2.8 표준연계",
-                 "다른 알림"]
-        self.assertEqual(_without_layout_section(notes),
-                         ["[확인 필요] 설비 구성이 바뀌었습니다. 그림을 고쳐야 하는 절: 2.1 HW 구성도; 2.8 표준연계", "다른 알림"])
+        from text_sync import PICTURE_NOTE
+        notes = [PICTURE_NOTE + ": 2.1 HW 구성도; 2.3 주요 장비 설치 위치도; 2.8 표준연계", "다른 알림"]
+        self.assertEqual(_without_layout_section(notes), [PICTURE_NOTE + ": 2.1 HW 구성도; 2.8 표준연계", "다른 알림"])
 
 
 if __name__ == "__main__":

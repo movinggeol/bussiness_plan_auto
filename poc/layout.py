@@ -357,8 +357,11 @@ def check_layout(prj: Project, layout: dict | list[dict]) -> list[str]:
     for e in legend_items(prj):                      # 범례에 넣는 설비만 도면에 놓는다
         have = got.get(e.id, {"new": 0, "existing": 0})
         for kind, label, want in (("new", "신규", e.new_total), ("existing", "기존", e.existing_total)):
-            if have.get(kind, 0) != want:
-                out.append(f"{e.name} {label}: 배치 {have.get(kind, 0)}대 / 기준정보 {want}대")
+            n = have.get(kind, 0)
+            if n != want:
+                # 기준(설비 표)을 앞에 두고 할 일을 붙인다(2026-12-02 알림 점검: '배치 0대 / 기준정보 1대'는 무엇을 하라는지 읽기 어려웠다)
+                fix = f"{want - n}대를 더 배치하십시오" if n < want else f"{n - want}대를 삭제하십시오"
+                out.append(f"{e.name}({label}): 설비 표는 {want}대인데 설치 위치도에는 {n}대입니다. {fix}")
     return out
 
 

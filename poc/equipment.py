@@ -197,7 +197,7 @@ def project_colors(prj: "Project", new: str | None = None, existing: str | None 
 
 def zero_price_notes(prj: "Project") -> list[str]:
     """신규 수량이 있는데 단가가 0원인 설비를 알린다(표의 금액이 0원으로 들어간다). 기존 수량만 있는 설비는 금액에 넣지 않으므로 뺀다."""
-    return [f"'{e.name}' 단가가 0원입니다(신규 {e.new_total}). 사업계획서 표의 금액이 0원으로 들어갑니다"
+    return [f"'{e.name}' 단가가 0원입니다(신규 {e.new_total}대). 이대로 반영하면 사업계획서 표의 금액이 0원으로 들어갑니다"
             for e in prj.equipment if e.new_total and not e.unit_price]
 
 
@@ -579,19 +579,19 @@ def quote_fixes(project_dir: str | Path, prj: "Project") -> list[str]:
             it = found.pop(norm(quote_label_key(e.name, e.model, e.spec, norm(e.name) in dups)), None)
         if it is None:
             if e.new_total:
-                out.append(f"'{e.name}'이(가) 견적서에 없습니다. 견적서에 행을 넣어야 합니다"
-                           f"(신규 {e.new_total}개, 단가 {e.unit_price:,}원)")
+                out.append(f"'{e.name}'이(가) 견적서에 없습니다. 견적서에 행을 추가해야 합니다"
+                           f"(신규 {e.new_total}대, 단가 {e.unit_price:,}원)")
             continue
         where = f"{it['source']} {it['row']}행 '{row_name(it)}'"
         if norm(it["name"]) != norm(e.name):
             out.append(f"{where}: 명칭 -> '{e.name}'")
         if it["qty"] != e.new_total:
-            tail = ". 신규 수량이 없으므로 행을 빼야 합니다" if not e.new_total else ""
+            tail = ". 신규 수량이 없으므로 행을 삭제해야 합니다" if not e.new_total else ""
             out.append(f"{where}: 수량 {it['qty']} -> {e.new_total}{tail}")
         if e.new_total and it["unit_price"] != e.unit_price:
             out.append(f"{where}: 단가 {it['unit_price']:,}원 -> {e.unit_price:,}원")
     for it in found.values():
-        out.append(f"{it['source']} {it['row']}행 '{row_name(it)}': 기준정보에 없는 설비입니다(삭제한 설비). 견적서에서 행을 빼야 합니다")
+        out.append(f"{it['source']} {it['row']}행 '{row_name(it)}': 기준정보에 없는 설비입니다(삭제한 설비). 견적서에서 행을 삭제해야 합니다")
     return out
 
 

@@ -1024,7 +1024,7 @@ def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str],
             _set_tc(total_cell.tc, v)
         if done:
             notes.append(f"[확인 필요] 총사업비를 유지하려고 4.1 {name} 행을 고쳤습니다({', '.join(done)}, 천원). "
-                         f"4.2 S/W 개발비 표와 SW개발비 산출내역서(엑셀)를 합계 {v}천원에 맞춰야 합니다(양재혁 님). "
+                         f"4.2 S/W 개발비 표와 SW개발비 산출내역서(엑셀)를 합계 {v}천원에 맞춰야 합니다(S/W 담당). "
                          f"4.2 할인과 기타(할인)비용은 고치지 않았습니다")
             _notify_old_amount(doc, t, old_sw, "S/W 개발비", notes)
     elif delta:
@@ -1038,16 +1038,18 @@ def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str],
         notes.append("[확인 필요] 4.1 총사업비가 비어 있어 H/W 구입비가 총사업비의 절반을 넘는지 확인하지 못했습니다. "
                      "S/W 개발비가 들어간 뒤 다시 반영하면 확인합니다")
     elif prj.hw_total / 1000 > total_k / 2:
-        notes.append(f"[규칙] H/W 구입비 {want}천원이 총사업비 {new_total}의 절반을 넘습니다")
+        # '[규칙]' 머리말은 화면에서 '그 밖의 알림'으로 묶여 눈에 띄지 않았다(2026-12-02 알림 점검). 작성 규칙 위반이므로 확인 필요로 올린다
+        notes.append(f"[확인 필요] 4.1 H/W 구입비 {want}천원이 총사업비 {total_k:,.0f}천원의 절반을 넘습니다"
+                     "(작성 규칙: H/W 구입비는 총사업비의 절반 이하)")
     if not first_fill and norm(old_total) != norm(new_total):
-        notes.append(f"[확인 필요] 총사업비가 {old_total} -> {new_total} 로 바뀌었습니다. 정부지원금·민간부담 배분은 "
-                     f"양재혁 님 영역이므로 확인이 필요합니다")
+        notes.append(f"[확인 필요] 4.1 총사업비가 바뀌었습니다({old_total} → {new_total}). 정부지원금·민간부담 배분은 "
+                     "작성 담당과 확인하십시오")
         _notify_old_amount(doc, t, old_total, "총사업비", notes)
     elif not first_fill:                        # 합계는 같아도 칸(현금·현물·정부지원금)이 바뀌었으면 알린다
-        moved_tot = [f"{col_name[c]} {old_totals[c]} -> {t.cell(tot_row, c).text.strip()}" for c in parts
+        moved_tot = [f"{col_name[c]} {old_totals[c]} → {t.cell(tot_row, c).text.strip()}" for c in parts
                      if norm(old_totals[c]) != norm(t.cell(tot_row, c).text.strip())]
         if moved_tot:
-            notes.append(f"[확인 필요] 총사업비의 {', '.join(moved_tot)} 로 바뀌었습니다. 배분은 양재혁 님 영역이므로 확인이 필요합니다")
+            notes.append(f"[확인 필요] 4.1 총사업비의 재원이 바뀌었습니다({', '.join(moved_tot)}). 배분은 작성 담당과 확인하십시오")
     # 총사업비 칸에 계산식이 없는 문서(2027 공고 양식의 4.1 에는 계산식이 없다)는 H/W·N/W 를 고쳐도 총사업비가 다시 계산되지 않는다.
     # 비목 행((A)~(G))의 합과 총사업비가 다르면 알린다. 총사업비 칸은 다른 담당자 영역이라 고치지 않는다(2026-11-25 2027 양식 시험:
     # 할인 행도 없는 문서에서 H/W 가 줄었는데 총사업비가 그대로 남고 "할인 행을 찾지 못했다"는 알림만 나왔다)
@@ -1092,11 +1094,14 @@ def _notify_old_amount(doc: HwpxDoc, t41: Table, old: str, label: str, notes: li
         return
     in_41 = set(t41.tbl.iter(HP + "p"))
     heads = _heading_of(doc)
+    hits: dict[str, list[str]] = {}               # 절마다 한 줄로 모은다(2026-12-02 알림 점검: 같은 절의 금액 칸마다 한 줄씩 나왔다)
     for _, p in doc.iter_paragraphs():
         if p not in in_41 and old_num in para_text(p):
-            where = heads.get(p) or "문서 앞부분"
-            notes.append(f"[확인 필요] 이전 {label} '{old_num}'이 남아 있습니다: {where} / "
-                         f"{para_text(p).strip()[:40]!r}")
+            hits.setdefault(heads.get(p) or "문서 앞부분", []).append(para_text(p).strip()[:40])
+    for where, texts in hits.items():
+        more = f" 외 {len(texts) - 1}곳" if len(texts) > 1 else ""
+        notes.append(f"[확인 필요] 이전 {label} '{old_num}'이 남아 있습니다(다른 담당 영역이라 고치지 않았습니다): {where} / "
+                     f"{texts[0]!r}{more}")
 
 
 def _merge_example_rows(changes: list[Change]) -> None:

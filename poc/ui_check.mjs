@@ -435,20 +435,21 @@ async function main() {
     await until("!document.getElementById('stdDlg').open", "창 닫기");
     if (prevBoard !== "hw") await evaluate(`setBoard(${JSON.stringify(prevBoard)}); 0`);
   });
-  // 확인 필요 항목을 누르면 고칠 곳으로 간다(2026-11-27 사용자 요청): 문구에서 대상을 읽고(배치 수, 단가 0원, 빠진 것 N열, 수집 구성, 도면),
+  // 확인 필요 항목을 누르면 고칠 곳으로 간다(2026-11-27 사용자 요청): 문구에서 대상을 읽고(배치 수, 단가 0원, 빠진 것·수집 구성의 그룹 N, 도면),
   // 배치 수가 모자라면 그 설비를 놓을 준비를, 단가는 설비 정보 창을, 빠진 것은 수정 창의 그 그룹 입력 칸을 연다
   await check("check_goto", async () => {
     const r = await evaluate(`(() => { const e = S.equipment.find((x) => x.in_legend), n = e.name;
       const t = (m) => JSON.stringify(checkTarget(m));
-      return { id: e.id, a: t(n + " 신규: 배치 0대 / 기준정보 9대"), b: t("기준정보: '" + n + "' 단가가 0원입니다(신규 1). …"),
-        c: t("데이터 수집 구성: 수집 그룹 g1: 집계 장치(x)가 설비 마스터에 없습니다"), d: t("도면이 없습니다. 왼쪽 '도면'에서 도면을 추가하십시오."),
+      return { id: e.id, a: t(n + "(신규): 설비 표는 9대인데 설치 위치도에는 0대입니다. 9대를 더 배치하십시오"), b: t("기준정보: '" + n + "' 단가가 0원입니다(신규 1대). …"),
+        c: t("데이터 수집 구성: 그룹 1: 집계 장치 'x'이(가) 기준정보에 없습니다. …"), g1: S.collection.groups.length ? S.collection.groups[0].id : null,
+        d: t("도면이 없습니다. 왼쪽 '도면'에서 도면을 추가하십시오."),
         e: t("아무 문구"), f: t("빠진 것: 집계 선 표기가 없습니다") }; })()`);
     if (r.a !== JSON.stringify({ go: "place", eq: r.id, kind: "new" }) || r.b !== JSON.stringify({ go: "equipment", eq: r.id })
-      || r.c !== JSON.stringify({ go: "collection", gid: "g1" }) || r.d !== JSON.stringify({ go: "drawAdd" }) || r.e !== "null"
+      || r.c !== JSON.stringify({ go: "collection", gid: r.g1 }) || r.d !== JSON.stringify({ go: "drawAdd" }) || r.e !== "null"
       || r.f !== JSON.stringify({ go: "collection", gid: null })) throw new Error("대상 읽기: " + JSON.stringify(r));
     // 목록 항목을 누르면 간다: 모자란 배치는 놓을 준비, 단가 0원은 설비 정보 창
     const e0 = await evaluate("S.equipment.find((x) => x.in_legend && remaining(x.id, 'new') + 1 > 0).id");
-    await evaluate(`showChecks([S.equipment.find((x) => x.id === "${e0}").name + " 신규: 배치 0대 / 기준정보 99대", "기준정보: '" + S.equipment.find((x) => x.id === "${e0}").name + "' 단가가 0원입니다"]); 0`);
+    await evaluate(`showChecks([S.equipment.find((x) => x.id === "${e0}").name + "(신규): 설비 표는 99대인데 설치 위치도에는 0대입니다. 99대를 더 배치하십시오", "기준정보: '" + S.equipment.find((x) => x.id === "${e0}").name + "' 단가가 0원입니다"]); 0`);
     if ((await evaluate("document.querySelectorAll('#checks li.go').length")) !== 2) throw new Error("누를 수 있는 항목 수");
     await evaluate(`(() => { S.equipment.find((x) => x.id === "${e0}").qty_new += 99; document.querySelector('#checks li.go').click(); return 0; })()`);
     const placing0 = await evaluate("JSON.stringify(placing)");

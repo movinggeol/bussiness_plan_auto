@@ -206,7 +206,7 @@ class TestDraft(unittest.TestCase):
         row = next(c.row for c in t.cells() if c.col == 0 and norm(c.text).startswith("H/W구입비"))
         want = f"{prj.hw_total // 1000:,}"
         self.assertEqual((t.cell(row, 3).text, t.cell(row, 4).text), (want, want))
-        self.assertFalse([n for n in notes if "할인" in n or "[규칙]" in n or "총사업비가" in n and "바뀌었" in n])
+        self.assertFalse([n for n in notes if "할인" in n or "절반을 넘습니다" in n or "총사업비가" in n and "바뀌었" in n])
         self.assertTrue(any("확인하지 못했습니다" in n for n in notes))
 
     def test_plain_char_pr_drops_italic_and_color(self):

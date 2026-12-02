@@ -17,6 +17,8 @@ from hwpx_doc import HP, HwpxDoc, norm, para_text, replace_in_paragraph
 OWNED_TABLE_KEYS = ("t16", "t22", "t43", "t44", "t41")   # 설비 담당 표(양식 설정 form_config 의 이름)
 # 설비 구성이 바뀌면 고쳐야 하는 그림이 있는 절. 뒤의 셋은 다른 담당(양재혁 님) 절로 알리기만 한다
 # (2.5 AI 통합시스템 구성도·기존 시스템과의 통합 계획에 수집장치·Edge PC·PLC, 2.9 기능구성도에 "설비 데이터" 모듈이 나온다).
+# 설비 구성이 바뀌었을 때 그림을 확인할 절 알림의 머리(sync_run._without_layout_section 이 이 글자로 찾는다)
+PICTURE_NOTE = "[확인 필요] 설비 구성이 바뀌었습니다. 이번에 다시 그리지 않은 아래 절의 그림에 설비가 있으면 함께 고치십시오"
 PICTURE_SECTIONS = ("HW 구성도", "주요 장비 설치 위치도", "데이터 집계 포인트", "표준연계",
                     "AI 통합시스템 구성도", "기존 시스템과의 통합 계획", "솔루션 기능 구성도")
 QTY_UNITS = r"(?:대|개|set|SET|EA|ea|식)"
@@ -194,4 +196,4 @@ def sync_text(doc: HwpxDoc, prj: Project, delta: dict, changes: list, notes: lis
             if p is not None:
                 secs.append(para_text(p).strip())
         if secs:
-            notes.append("[확인 필요] 설비 구성이 바뀌었습니다. 그림을 고쳐야 하는 절: " + "; ".join(secs))
+            notes.append(PICTURE_NOTE + ": " + "; ".join(secs))

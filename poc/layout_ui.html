@@ -3066,18 +3066,14 @@ function showChecks(list, isError) {
 function checkTarget(text) {
   const eq = (n) => S.equipment.find((e) => e.name === n) || S.equipment.find((e) => e.name.replace(/\s+/g, "") === n.replace(/\s+/g, ""));
   let m;
-  if ((m = /^(.+) (신규|기존): 배치 \d+대 \/ 기준정보 \d+대$/.exec(text)) && eq(m[1])) return { go: "place", eq: eq(m[1]).id, kind: m[2] === "신규" ? "new" : "existing" };
+  if ((m = /^(.+)\((신규|기존)\): 설비 표는 \d+대인데 설치 위치도에는 \d+대입니다/.exec(text)) && eq(m[1])) return { go: "place", eq: eq(m[1]).id, kind: m[2] === "신규" ? "new" : "existing" };
   if ((m = /^기준정보: '(.+)' 단가가 0원/.exec(text)) && eq(m[1])) return { go: "equipment", eq: eq(m[1]).id };
-  if ((m = /^빠진 것: (\d+)열\(/.exec(text))) {      // 열 순서는 collection._column_order 와 같다(라인 묶음의 그룹 순서, 그다음 나머지)
-    const col = S.collection, auto = col.groups.filter((g) => !g.manual).map((g) => g.id), order = [];
-    if (col.columns !== "process") for (const ln of col.lines || []) for (const gid of ln.groups) if (auto.includes(gid) && !order.includes(gid)) order.push(gid);
-    for (const gid of auto) if (!order.includes(gid)) order.push(gid);
-    return { go: "collection", gid: order[+m[1] - 1] || null };
-  }
   if (/^빠진 것: 집계 장치가 없습니다/.test(text)) return { go: "hw" };
   if (text.startsWith("빠진 것: ") || text.startsWith("데이터 수집 구성: ")) {
-    m = /수집 그룹 (\S+):/.exec(text);
-    return { go: "collection", gid: m ? m[1] : null };
+    // 그룹은 화면 번호("그룹 N", 수집 그룹 목록 순서)로 적는다(collection.check_collection·missing_parts, 2026-12-02)
+    m = /^(?:빠진 것|데이터 수집 구성): 그룹 (\d+)[(:]/.exec(text);
+    const g = m ? S.collection.groups[+m[1] - 1] : null;
+    return { go: "collection", gid: g ? g.id : null };
   }
   if (/^도면이 없습니다/.test(text)) return { go: "drawAdd" };
   if (/^도면 그림이 없습니다/.test(text)) return { go: "drawImage" };
@@ -9803,7 +9799,7 @@ load(true);
   // 화면 개편(2026-11-25): 검증 결과를 종류별로 모으고 건수를 보인다. 종류는 서버가 붙이는 머리말로 나눈다(layout_server.state 의 checks)
   const CATS = [["err", "오류"], ["place", "배치 수량"], ["col", "데이터 수집 구성"], ["miss", "빠진 것"], ["master", "기준정보"], ["draw", "도면"], ["etc", "그 밖"]];
   function catOf(text) {
-    if (/: 배치 \d+대 \/ 기준정보 \d+대$/.test(text)) return "place";
+    if (/\((신규|기존)\): 설비 표는 \d+대인데 설치 위치도에는 \d+대입니다/.test(text)) return "place";
     if (text.startsWith("데이터 수집 구성: ")) return "col";
     if (text.startsWith("빠진 것: ")) return "miss";
     if (text.startsWith("기준정보: ")) return "master";

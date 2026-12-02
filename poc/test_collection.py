@@ -14,7 +14,7 @@ from pathlib import Path
 from PIL import Image
 
 from collection import (CollectionError, check_collection, check_collection_doc, check_input, free_names, group_label,
-                        load_collection, normalize, save_collection, save_input, set_picture, validate)
+                        load_collection, missing_parts, normalize, save_collection, save_input, set_picture, validate)
 from diagrams import HW_TAG, picture_of, render_hw, render_hw_fit
 from equipment import Equipment, Project, is_red
 from layout import drop_collect_view, load_layout, validate_layout
@@ -121,10 +121,22 @@ class TestCheckCollection(unittest.TestCase):
     def test_collector_count_must_match_master(self):
         prj, col = _project(), _collection()
         col["groups"] = [g for g in col["groups"] if g["id"] != "g3"]
-        self.assertIn("데이터 수집장치(신규) 1대가 어느 수집 그룹에도 들어 있지 않습니다", check_collection(prj, col))
+        self.assertIn("데이터 수집장치(신규) 1대가 어느 수집 그룹에도 들어 있지 않습니다. 수집 그룹을 추가하거나 설비 표의 신규 수량을 줄이십시오",
+                      check_collection(prj, col))
         col["groups"].append(dict(col["groups"][0], id="g9"))
         self.assertIn("데이터 수집장치(기존): 설비 표에는 1대뿐인데 수집 그룹 2개를 기존으로 정했습니다. "
                       "데이터 수집장치(신규) 1대가 남으니 그룹 1개의 집계 장치 구분을 신규로 바꾸십시오", check_collection(prj, col))
+
+    def test_single_box_with_quantity_is_not_short(self):
+        """HW 구성도에 상자 하나로만 나오는 설비는 그 상자에 전체 수량("태블릿 PC 4")을 적으므로 남는 대수를 알리지 않는다(작성법: 같은 기계
+        여러 대는 수량 표기). 2026-12-02 알림 점검: 사람 입력 그룹의 태블릿 PC 4대에 '3대가 어느 수집 그룹에도 들어 있지 않습니다'가 떴다."""
+        prj = Project("테스트", "사업", ["침지", "포장"], [*(_project().equipment[:2]),
+                      Equipment("tab", "태블릿 PC", qty_new={"침지": 4}), _project().equipment[3]])
+        col = _collection()
+        self.assertFalse([m for m in check_collection(prj, col) if "태블릿 PC" in m], check_collection(prj, col))
+        col["groups"][3]["inputs"] = [{"ref": "tab"}]            # 상자가 둘이면 수량 표기가 없어 그룹 수(1)로 센다
+        self.assertIn("태블릿 PC(신규) 3대가 어느 수집 그룹에도 들어 있지 않습니다. 수집 그룹을 추가하거나 설비 표의 신규 수량을 줄이십시오",
+                      check_collection(prj, col))
 
     def test_collector_kind_overuse_names_the_kind(self):
         """신규 2대·기존 1대인데 세 그룹을 모두 신규로 정한 경우(2026-11-30 사용자 지적): '수집 그룹 3개 / 마스터 2대'로만 알려
@@ -139,29 +151,72 @@ class TestCheckCollection(unittest.TestCase):
         prj = Project("테스트", "사업", ["침지", "포장"], [
             Equipment("col", "데이터 수집장치", spec=G02X_SPEC, qty_new={"침지": 2}), *_project().equipment[1:]])
         self.assertIn("데이터 수집장치(신규): 설비 표에는 2대뿐인데 수집 그룹 3개를 신규로 정했습니다. "
-                      "설비 표의 신규 수량을 3대로 늘리거나 그룹 1개를 빼십시오", check_collection(prj, col))
+                      "설비 표의 신규 수량을 3대로 늘리거나 그룹 1개를 삭제하십시오", check_collection(prj, col))
         # 남는 장치가 넘친 수보다 적으면 남는 만큼만 구분을 바꾸고 나머지는 수량·그룹으로
         prj = Project("테스트", "사업", ["침지", "포장"], [
             Equipment("col", "데이터 수집장치", spec=G02X_SPEC, qty_new={"침지": 1}, qty_existing={"침지": 1}),
             *_project().equipment[1:]])
         self.assertIn("데이터 수집장치(신규): 설비 표에는 1대뿐인데 수집 그룹 3개를 신규로 정했습니다. "
                       "데이터 수집장치(기존) 1대가 남으니 그룹 1개의 집계 장치 구분을 기존으로 바꾸십시오"
-                      "(나머지 1개는 설비 표의 신규 수량을 늘리거나 그룹을 빼십시오)", check_collection(prj, col))
+                      "(나머지 1개는 설비 표의 신규 수량을 늘리거나 그룹을 삭제하십시오)", check_collection(prj, col))
 
     def test_new_equipment_missing_from_collection_is_reported(self):
         prj, col = _project(), _collection()
         col["office"] = []
-        self.assertIn("'관제 모니터'이(가) 수집 구성(집계 장치, 대상 설비, 연결 기기)에 없어 HW 구성도에 나오지 않습니다",
-                      check_collection(prj, col))
+        want = "신규 설비 '관제 모니터'이(가) HW 구성도에 없습니다. HW 구성도 '수정'에서 집계 장치·대상 설비·연결 기기 등으로 추가하십시오"
+        self.assertIn(want, check_collection(prj, col))
+        # 상위 시스템이나 구역의 기기로 그린 설비는 HW 구성도에 나온다(2026-12-02 알림 점검: 이것도 없다고 잘못 알렸다)
+        self.assertNotIn(want, check_collection(prj, dict(col, upper=["관제 모니터", "MES"])))
+        self.assertNotIn(want, check_collection(prj, dict(col, zones=[{"id": "z1", "items": [{"t": "eq", "ref": "mon"}]}])))
 
     def test_gateway_rule(self):
         col = _collection()
         msgs = check_collection(_project(spec="- 게이트웨이 : cMT-SVR-200"), col)
-        self.assertIn("OPC-UA 표준연계 그룹의 집계 장치 '데이터 수집장치' 규격에 게이트웨이 cMT-G02X 가 없습니다", msgs)
+        self.assertIn("OPC-UA 표준연계를 하는데 집계 장치 '데이터 수집장치' 규격의 게이트웨이가 cMT-G02X가 아닙니다. "
+                      "기준정보 규격을 cMT-G02X로 바꾸십시오(표준연계를 하지 않으면 cMT-SVR-200)", msgs)
         for g in col["groups"]:
             g["standard"] = ""
+        no_std = "'데이터 수집장치' 규격의 게이트웨이가 cMT-G02X(OPC-UA 표준연계용)인데 표준연계가 없습니다. " \
+                 "표준연계를 하지 않으면 규격을 cMT-SVR-200으로 바꾸고, 하면 '표준연계'에서 대상 설비를 정하십시오"
+        self.assertIn(no_std, check_collection(_project(), col))
+
+    def test_gateway_rule_follows_user_standard(self):
+        """표준연계를 '표준연계 수정' 창(std)으로 정했으면 OPC-UA 그룹이 없어도 표준연계를 하는 것이다(2.8 그림과 같은 판단).
+        2026-12-02 알림 점검: samples/pulip(std 대상 콩 자동 투입기, 그룹의 표준연계는 비움)에 'OPC-UA 표준연계 그룹이 없는데 …
+        cMT-G02X' 가 잘못 떴다."""
+        col = _collection()
+        for g in col["groups"]:
+            g["standard"] = ""
+        col["std"] = {"chain": [], "targets": ["feeder"]}          # 콩 자동 투입기는 g2(데이터 수집장치) 의 대상
         msgs = check_collection(_project(), col)
-        self.assertTrue(any("OPC-UA 표준연계 그룹이 없는데 '데이터 수집장치' 규격의 게이트웨이가 cMT-G02X" in m for m in msgs))
+        self.assertFalse([m for m in msgs if "게이트웨이" in m], msgs)
+        msgs = check_collection(_project(spec="- 게이트웨이 : cMT-SVR-200"), col)
+        self.assertTrue(any(m.startswith("OPC-UA 표준연계를 하는데 집계 장치 '데이터 수집장치'") for m in msgs), msgs)
+        col["std"] = {"chain": [], "targets": []}                 # 표준연계 수정 창에서 모두 비웠으면 표준연계를 하지 않는다
+        self.assertTrue(any("인데 표준연계가 없습니다" in m for m in check_collection(_project(), col)))
+
+    def test_group_findings_use_screen_numbers(self):
+        """그룹은 화면의 번호(수집 그룹 목록 순서 + 1)로 가리킨다. 내부 식별자(g3)와 그림의 열 순서는 쓰지 않는다(2026-12-02 알림 점검)."""
+        prj, col = _project(), _collection()
+        col["groups"][2]["process"] = "출하"
+        self.assertIn("그룹 3: 공정 '출하'이(가) 고객사 공정 목록에 없습니다. HW 구성도 '수정'에서 그룹의 공정을 바꾸십시오",
+                      check_collection(prj, col))
+        col = normalize(dict(_collection(), lines=[{"name": "라인1", "groups": ["g3", "g1"]}]))   # 그림의 열 순서는 g3, g1, g2
+        col["groups"][2]["data"] = []
+        self.assertIn("그룹 3(데이터 수집장치)에 데이터 항목이 없습니다", missing_parts(prj, col))
+
+    def test_deleted_collector_is_reported_once_by_name(self):
+        """삭제한 설비가 집계 장치로 남았으면 이름으로 한 번만 알린다. 식별자로 '기준정보에 없습니다'를 함께 알리지 않는다(2026-12-02 알림 점검)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "overrides.json").write_text(json.dumps(
+                {"removed_detail": [{"equipment": {"id": "col", "name": "데이터 수집장치"}}]}, ensure_ascii=False), encoding="utf-8")
+            prj = _project()
+            prj.equipment = [e for e in prj.equipment if e.id != "col"]
+            prj.base_dir = Path(tmp)
+            msgs = check_collection(prj, _collection())
+        self.assertFalse([m for m in msgs if "기준정보에 없습니다" in m], msgs)
+        self.assertIn("삭제한 설비 '데이터 수집장치'이(가) 수집 구성(집계 장치)에 남아 있습니다. "
+                      "HW 구성도 '수정'에서 제외하거나 다른 설비로 바꾸십시오", msgs)
 
     def test_empty_collection_is_not_checked(self):
         self.assertEqual(check_collection(_project(), normalize({})), [])
@@ -294,7 +349,18 @@ class TestDocument(unittest.TestCase):
         msgs = check_collection_doc(self.doc, self.prj, col)
         self.assertIn("[2.7.3] 수집 그룹 '침지 · 침지기 ← 데이터 수집장치(기존)'에 해당하는 행(설비 '침지기', 디바이스 '데이터 수집장치')이 없습니다", msgs)
         self.assertIn("[2.7.3] 표에 있는 '콩 자동 투입기'이(가) 수집 구성에 없습니다", msgs)
-        self.assertTrue(any(m.startswith("[2.8] OPC-UA 표준연계 그룹이 없는데") for m in msgs))
+        self.assertTrue(any(m.startswith("[2.8] OPC-UA 표준연계를 하지 않는데") for m in msgs))
+
+    def test_user_standard_counts_for_2_8(self):
+        """'표준연계 수정'(std)으로 정한 표준연계도 2.8 절을 두는 경우다(2026-12-02 알림 점검: 그룹의 표준연계만 보아 절을 삭제하라고
+        잘못 알렸다). 본문 대조는 std 의 대상 설비로 한다."""
+        col = copy.deepcopy(self.col)
+        for g in col["groups"]:
+            g["standard"] = ""
+        col["std"] = {"chain": [], "targets": ["없는 설비 이름"]}
+        msgs = check_collection_doc(self.doc, self.prj, col)
+        self.assertFalse([m for m in msgs if "하지 않는데" in m], msgs)
+        self.assertIn("[2.8] 표준연계 본문에 대상 설비가 나오지 않습니다: 없는 설비 이름", msgs)
 
     def test_goal_table_collect_value(self):
         col = copy.deepcopy(self.col)
@@ -328,7 +394,7 @@ class TestDocument(unittest.TestCase):
                    "elements": [{"type": "system", "x": 300, "y": 20, "size": 12}]}
             (pdir / "layout.json").write_text(json.dumps(lay, ensure_ascii=False), encoding="utf-8")
             prj = Project.load(pdir / "project.json")
-            prj.find("콩 자동 투입기").qty_new = {"침지": 2}       # 설비 구성이 바뀌어 '그림을 고쳐야 하는 절' 알림이 생긴다
+            prj.find("콩 자동 투입기").qty_new = {"침지": 2}       # 설비 구성이 바뀌어 '그림을 확인할 절' 알림이 생긴다
             prj.save(pdir / "project.json")
             r = run_sync(pdir, PULIP / "plan_v5.hwpx", pdir / "out" / "결과.hwpx")
             notes = "\n".join(r["notes"])
@@ -349,7 +415,11 @@ class TestDocument(unittest.TestCase):
             self.assertIn("2.1 HW 구성도 | HW 구성도 | 그림: '이전 그림' -> '다시 그린 그림'", pics)
             self.assertIn("2.7.1 데이터 집계 포인트 | 데이터 집계 포인트 | 그림: '이전 그림' -> '다시 그린 그림'", pics)
             self.assertIn("2.8 표준연계 | 표준연계 | 그림: '이전 그림' -> '다시 그린 그림'", pics)   # OPC-UA 그룹이 있다(2026-11-25부터)
-            pic_note = next(n for n in r["notes"] if "그림을 고쳐야 하는 절" in n)
+            pic_note = next(n for n in r["notes"] if "그림에 설비가 있으면 함께 고치십시오" in n)
+            # 화면 알림에는 그림 자리 세부(문서 안 그림 이름·크기, 찾은 방법)를 넣지 않고 변경 내역 파일에만 남긴다(2026-12-02 알림 점검)
+            self.assertIn("HW 구성도 그림을 다시 그렸습니다", r["notes"])
+            self.assertFalse([n for n in r["notes"] if "BinData/" in n or "찾은 방법" in n], r["notes"])
+            self.assertTrue(any("HW 구성도 그림을 다시 그렸습니다(image" in x and "찾은 방법" in x for x in r["lines"]))
             self.assertNotIn("2.1 HW 구성도", pic_note)            # 방금 다시 그린 절은 빠진다
             self.assertNotIn("2.7.1 데이터 집계 포인트", pic_note)
             self.assertNotIn("2.8 표준연계", pic_note)
@@ -383,7 +453,25 @@ class TestDocument(unittest.TestCase):
         col["renamed"] = {"침지기": "침지조", "세척기": "자동 세척기"}
         self.assertEqual(renamed_notes(self.prj, col), [
             "[표기 통일] 2.1 HW 구성도: 이전 표기 '침지기'을(를) '침지조'(으)로 그렸습니다",
-            "[확인 필요] 표기 통일 '세척기' -> '자동 세척기': 수집 구성에 '자동 세척기'이(가) 없습니다"])
+            "[표기 통일] '세척기' → '자동 세척기' 기록은 HW 구성도에 '자동 세척기'이(가) 없어 쓰지 않았습니다"])
+
+    def test_stale_renamed_pair_is_ignored(self):
+        """표기 통일 기록의 이전 표기가 지금 기준정보 설비 이름이면 낡은 기록이라 알리지 않는다(2026-12-02 알림 점검: samples/pulip 에
+        '침지기 -> 침지조' 기록이 남은 채 '침지기'를 새 설비로 넣자 2.2·4.3 표의 '침지기'를 '침지조'로 통일하라고 잘못 알렸다)."""
+        from collection import renamed_notes
+        col = copy.deepcopy(self.col)
+        col["renamed"] = {"콩 자동 투입기": "콩 투입기"}     # '콩 자동 투입기'는 기준정보 설비 이름이고 v5 의 2.2·4.3 표에 나온다
+        self.assertEqual(renamed_notes(self.prj, col), [])
+        self.assertFalse([m for m in check_collection_doc(self.doc, self.prj, col) if m.startswith("이전 표기")])
+
+    def test_goal_table_skips_groups_without_process(self):
+        """공정을 정하지 않은 자동 수집 그룹이 있으면 1.4 의 '자동인데 자동 수집 그룹이 없다'를 판단하지 않는다(확실한 경우만 알린다).
+        2026-12-02 알림 점검: 공정을 비워 둔 samples/pulip 에 이 알림이 떴다."""
+        col = copy.deepcopy(self.col)
+        for g in col["groups"]:
+            g["process"] = ""
+        msgs = check_collection_doc(self.doc, self.prj, col)
+        self.assertFalse([m for m in msgs if m.startswith("[1.4]") and "'자동'인데" in m], msgs)
 
 
 class TestImportFromDoc(unittest.TestCase):
@@ -614,13 +702,13 @@ class TestApplyEdit(unittest.TestCase):
 
     def test_missing_parts(self):
         from collection import apply_edit, missing_parts
-        self.assertEqual(missing_parts(self.prj, self.col), ["2열(데이터 수집장치)의 PLC 통신 방식이 없습니다"])
+        self.assertEqual(missing_parts(self.prj, self.col), ["그룹 2(데이터 수집장치)의 PLC 통신 방식이 없습니다"])
         col = apply_edit(self.col, self.prj, {"op": "set_port", "id": "g2", "text": "RS485"})
         self.assertEqual(missing_parts(self.prj, col), [])
         col = apply_edit(col, self.prj, {"op": "add_group", "ref": "col"})
         col = apply_edit(col, self.prj, {"op": "set_plc", "id": "g5", "on": True})
         col = apply_edit(col, self.prj, {"op": "set_port", "id": "g5", "text": ""})
         got = missing_parts(self.prj, col)
-        self.assertEqual(got, ["4열(데이터 수집장치)에 대상 설비가 없습니다", "4열(데이터 수집장치)에 데이터 항목이 없습니다",
-                               "4열(데이터 수집장치)의 PLC 통신 방식이 없습니다"])
+        self.assertEqual(got, ["그룹 5(데이터 수집장치)에 대상 설비가 없습니다", "그룹 5(데이터 수집장치)에 데이터 항목이 없습니다",
+                               "그룹 5(데이터 수집장치)의 PLC 통신 방식이 없습니다"])
         self.assertTrue(missing_parts(self.prj, normalize({"groups": []}))[0].startswith("집계 장치가 없습니다"))

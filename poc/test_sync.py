@@ -619,6 +619,29 @@ class TestSyncPulip(unittest.TestCase):
         self.assertTrue(any("0보다 작아져야" in n for n in notes))
         self.assertTrue(any("총사업비가" in n for n in notes))
 
+    def test_old_amount_notes_grouped_by_section(self):
+        """4.1 밖에 남은 이전 금액은 절마다 한 줄로 알린다(2026-12-02 알림 점검: 4.2 의 금액 칸마다 같은 알림이 한 줄씩 나왔다)."""
+        from hwpx_doc import HwpxDoc
+        from sync import _notify_old_amount, find_table
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        notes = []
+        _notify_old_amount(d, find_table(d, "t41"), "254,610", "S/W 개발비", notes)
+        self.assertEqual(len(notes), 1, notes)
+        self.assertTrue(notes[0].startswith("[확인 필요] 이전 S/W 개발비 '254,610'이 남아 있습니다(다른 담당 영역이라 고치지 않았습니다): 4.2"))
+        self.assertTrue(notes[0].endswith(" 외 1곳"), notes[0])
+
+    def test_hw_over_half_of_total_is_a_check_item(self):
+        """H/W 구입비가 총사업비의 절반을 넘으면 '[확인 필요]'로 알린다. 전에는 '[규칙]' 머리말이라 화면의 '그 밖의 알림'에 묶였다
+        (2026-12-02 알림 점검)."""
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        e = next(e for e in prj.equipment if e.cost_type != "NW" and e.new_total)
+        e.unit_price += 400_000_000 // e.new_total + 1          # H/W 가 4억 원 넘게 는다(총사업비 절반을 넘는다)
+        _, notes, _, _ = self._run(prj)
+        over = [n for n in notes if "절반을 넘습니다" in n]
+        self.assertEqual(len(over), 1, notes)
+        self.assertTrue(over[0].startswith("[확인 필요] 4.1 H/W 구입비 "), over[0])
+        self.assertIn("천원의 절반을 넘습니다(작성 규칙: H/W 구입비는 총사업비의 절반 이하)", over[0])
+
 
 if __name__ == "__main__":
     unittest.main()
