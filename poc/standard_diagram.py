@@ -133,6 +133,24 @@ def default_std(prj: Project, col: dict) -> dict:
     return {"chain": chain, "targets": targets}
 
 
+def target_choices(prj: Project, col: dict) -> list[dict]:
+    """자동 구성 때 고를 설비 목록(2026-12-02 사용자 결정: 자동 구성이 모든 대상 설비를 넣어 일부만 쓰려면 하나씩 빼야 했다. 체크 목록으로 고른다).
+    수집 그룹(사람 입력 그룹 제외)의 대상 설비를 그룹 순서대로 한 번씩. on 은 처음에 고른 것(자동 구성의 설비, default_std).
+    [{"ref", "name", "groups": ["그룹 1", ...], "on"}]"""
+    auto = [g for g in col.get("groups", []) if not g.get("manual")]
+    on = set(default_std(prj, col)["targets"])
+    out: dict = {}
+    for i, g in enumerate(col.get("groups", []), 1):
+        if g not in auto:
+            continue
+        for t in g.get("targets", []):
+            it = out.setdefault(t, {"ref": t, "name": display_name(prj, t), "groups": [], "on": t in on})
+            it["groups"].append(f"그룹 {i}")
+    for t in (col.get("std") or {}).get("targets") or []:   # 표준연계 창에서 직접 더한 설비(그룹에 없는 것)도 고를 수 있게
+        out.setdefault(t, {"ref": t, "name": display_name(prj, t), "groups": [], "on": False})
+    return list(out.values())
+
+
 def chain_pic(prj: Project, col: dict, name: str):
     """시스템의 사진: 기준정보 설비면 그 그림, 올린 그림(pictures), HUB 는 도구의 아이콘, 게이트웨이는 표준연계 그룹(없으면 첫 그룹)의 집계 장치."""
     pic = _pic(prj, col, name)

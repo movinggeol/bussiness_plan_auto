@@ -80,7 +80,7 @@ function drawOverlay() {
 // 부른 loadHw 를 기다리지 않고 호출한 쪽(hwRun 등)이 곧바로 다시 불러, 고칠 때마다 /api/hw 와 /img/hw 가 두 번 나갔다)
 let hwLoading = null, apiPosts = 0;
 function loadHw() {
-  const q = hwFigQ(board);   // 그림 종류(그룹별·공정별)가 바뀌었으면 새로 받는다(2026-12-02 점검)
+  const q = hwFigQ(board) + (board === "hw" ? "|" + hwViewQ() : "");   // 그림 종류(그룹별·공정별)나 보기(수정2·기존 창)가 바뀌었으면 새로 받는다(2026-12-02 점검)
   if (hwLoading && hwLoading.S === S && hwLoading.board === board && hwLoading.q === q && hwLoading.posts === apiPosts) return hwLoading.p;
   const me = { S, board, q, posts: apiPosts };
   me.p = loadHwNow().finally(() => { if (hwLoading === me) hwLoading = null; });
@@ -93,7 +93,9 @@ async function loadHwNow() {
   // (2026-12-01 브라우저 점검: SB[b] 가 없어 'reading api' 오류가 잡히지 않은 채 남았다)
   if (!SB[b]) return;
   const q = hwFigQ(b);
-  const r = await api(SB[b].api + (q ? "?" + q : ""), undefined, true);
+  // '수정2' 창은 좌표 배치, 기존 '수정' 창은 위치 조정 그림을 받는다(33_hw_canvas.js, docs/hw_canvas_plan.md)
+  const vq = b === "hw" ? hwViewQ() : "", qs = [q, vq].filter(Boolean).join("&");
+  const r = b === "hw" && hwCanvasOn() ? await hwCanvasPost({ do: "open" }) : await api(SB[b].api + (qs ? "?" + qs : ""), undefined, true);
   if (board !== b) return;                           // 받는 사이 작업판을 바꿨다
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
   HW = r;

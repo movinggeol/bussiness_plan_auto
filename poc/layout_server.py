@@ -442,16 +442,21 @@ class App:
             return {"ok": False, "errors": [str(e)]}
 
     # ---- 2.1 HW 구성도 작업판: 자동 배치 + 상자 위치 조정(hw_layout.json)
-    def hw_geometry(self, slots: bool = False, fig: str | None = None) -> dict:
+    def hw_geometry(self, slots: bool = False, fig: str | None = None, legacy: bool = False) -> dict:
         """slots: 작업판 "구성" 모드(빈 자리도 준다, docs/diagram_editor_design.md).
         fig: group(그룹별 그림) | process(공정별 그림). 없으면 사업계획서에 넣는 그림(2026-11-30 두 그림 분리)."""
         from hw_diagram import active_pins, figure_mode, geometry_for_screen
         prj, col = self.project(), self.collection()
-        pins = None if slots else active_pins(self.dir, figure_mode(col, fig))
+        # legacy: 기존 '수정' 창. 수정2 배치를 쓰는 그림이어도 위치 조정(hw_layout.json) 그림을 준다(그 창에서 저장하면 기존 방식으로 돌아간다)
+        on = None if slots else active_pins(self.dir, figure_mode(col, fig))
+        pins = None if legacy else on
         if pins is not None:                            # 좌표 방식('수정2') 배치를 쓰는 그림(docs/hw_canvas_plan.md): 그 좌표의 상자 자리
             from hw_canvas import screen
             return {"ok": True, "has_groups": bool(col["groups"]), "slots": False, **screen(prj, col, figure_mode(col, fig), pins)}
-        return {"ok": True, "has_groups": bool(col["groups"]), "slots": slots, **geometry_for_screen(prj, col, slots, fig)}
+        out = {"ok": True, "has_groups": bool(col["groups"]), "slots": slots, **geometry_for_screen(prj, col, slots, fig)}
+        if legacy:                                      # 수정2 배치를 켠 그림인가(기존 창의 '저장'이 끌 그림을 알게, 다시 묻지 않게)
+            out["canvas_on"] = on is not None
+        return out
 
     def edit_collection(self, data: dict) -> dict:
         """작업판 "구성" 모드의 고치기 하나(collection.apply_edit)를 저장하고, 순번으로 가리키던 위치 조정을 새 순번으로 옮긴다.
@@ -504,6 +509,8 @@ class App:
                 hc.save_fig(self.dir, mode, fig)
                 if fig is None:
                     return {"ok": True, "canvas": None, "on": False, **self.hw_geometry(False, mode)}
+            elif do == "use" and not data.get("on") and hc.load_fig(self.dir, mode) is None:
+                return {"ok": True, "canvas": None, "on": False}     # 끌 배치가 없다(만들지 않는다)
             else:
                 fig, changed = hc.ensure(prj, col, mode)
                 if do == "move":
@@ -733,7 +740,8 @@ class App:
         from hw_diagram import SIZE_KINDS
         known = {b["id"] for b in geo_boxes} | {"size:" + b["id"] for b in geo_boxes if b["kind"] in SIZE_KINDS}   # 틀·구역·설비 상자 크기
         save_offsets(self.dir, {k: v for k, v in boxes.items() if k in known}, mode)
-        return self.hw_geometry(bool(data.get("slots")), mode)
+        # 기존 '수정' 창의 그림(legacy). 그 창의 '저장'을 누르면 화면이 수정2 배치를 끈다(do: use, on: false. 마지막으로 저장한 방식을 따른다)
+        return self.hw_geometry(bool(data.get("slots")), mode, legacy=True)
 
     def render_hw_file(self) -> dict:
         """2.1 HW 구성도 그림(hw.png)을 업체 폴더에 만든다."""
@@ -747,10 +755,10 @@ class App:
     # ---- 2.8 표준연계(2026-11-30 사용자 요청: 사용자가 고친다. standard_diagram.layout_std, docs/collection.md 6.1)
     def std_state(self) -> dict:
         """표준연계 창의 처음 값: 저장한 표준연계(std), 없으면 자동 구성(default_std). saved 는 저장한 값이 있는가."""
-        from standard_diagram import default_std
+        from standard_diagram import default_std, target_choices
         col = self.collection()
         return {"ok": True, "std": col.get("std") or default_std(self.project(), col), "saved": col.get("std") is not None,
-                "auto": default_std(self.project(), col)}
+                "auto": default_std(self.project(), col), "choices": target_choices(self.project(), col)}   # choices: 자동 구성의 체크 목록
 
     def std_png(self, std=None) -> bytes:
         """표준연계 그림(PNG). std 를 주면 저장하지 않은 값으로 그린다(창 미리 보기). 그릴 것이 없으면 빈 흰 그림."""
@@ -776,7 +784,7 @@ class App:
             return {"ok": False, "errors": [str(e)]}
         return {"ok": True}
 
-    def hw_png(self, slots: bool = False, fig: str | None = None, canvas: bool = False) -> bytes:
+    def hw_png(self, slots: bool = False, fig: str | None = None, canvas: bool = False, legacy: bool = False) -> bytes:
         """2.1 HW 구성도 미리 보기(PNG). slots: 구성 모드(빈 자리만큼 비운 그림). fig: 그릴 그림(없으면 사업계획서에 넣는 그림).
         canvas: '수정2' 창의 그림(그 그림의 좌표 방식 배치로 그린다. 아직 쓰는 중이 아니어도. 배치가 없으면 지금 그림을 굳힌 것)"""
         from hw_diagram import render
@@ -787,6 +795,12 @@ class App:
             prj, col = self.project(), self.collection()
             mode = figure_mode(col, fig)
             draw_hw(prj, col, hc.layout(prj, col, mode, hc.ensure(prj, col, mode)[0])).save(buf, "PNG")
+            return buf.getvalue()
+        if legacy:                                      # 기존 '수정' 창: 수정2 배치를 쓰는 그림이어도 위치 조정 그림
+            from hw_diagram import figure_mode, load_offsets
+            col = self.collection()
+            mode = figure_mode(col, fig)
+            render(self.project(), col, slots=slots, mode=mode, offsets=load_offsets(self.dir, mode)).save(buf, "PNG")
             return buf.getvalue()
         render(self.project(), self.collection(), slots=slots, mode=fig).save(buf, "PNG")
         return buf.getvalue()
@@ -2027,10 +2041,11 @@ def make_handler(studio: Studio):
                         self._send(200, png, "image/png")
                 elif path == "/api/hw":                   # HW 구성도 작업판의 상자 자리(?slots=1: 구성 모드의 빈 자리도)
                     q = parse_qs(url.query)
-                    self._json(app.hw_geometry(q.get("slots") == ["1"], (q.get("fig") or [None])[0]))
+                    self._json(app.hw_geometry(q.get("slots") == ["1"], (q.get("fig") or [None])[0], q.get("legacy") == ["1"]))
                 elif path == "/img/hw":                  # 2.1 HW 구성도 미리 보기(파일로 저장하지 않는다, ?slots=1: 구성 모드)
                     q = parse_qs(url.query)
-                    self._send(200, app.hw_png(q.get("slots") == ["1"], (q.get("fig") or [None])[0], q.get("canvas") == ["1"]), "image/png")
+                    self._send(200, app.hw_png(q.get("slots") == ["1"], (q.get("fig") or [None])[0], q.get("canvas") == ["1"], q.get("legacy") == ["1"]),
+                               "image/png")
                 elif path == "/api/std":                 # 2.8 표준연계 창의 처음 값(2026-11-30)
                     self._json(app.std_state())
                 elif path == "/img/std":                 # 2.8 표준연계 그림(저장한 값, 새 창으로 띄우기)

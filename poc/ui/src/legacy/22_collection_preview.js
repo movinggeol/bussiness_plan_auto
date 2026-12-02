@@ -100,6 +100,7 @@ function openCollection() {
   for (const p of readyPlans().slice().reverse()) docSel.add(new Option(p.version, p.id));
   $("colImport").disabled = !docSel.options.length;
   if (!$("colDlg").open) $("colDlg").showModal();
+  hwCanvasOpened();                                  // '수정2'(좌표 배치)면 제목과 전용 단추(33_hw_canvas.js)
   setColTab("move");                                 // 처음에는 위치 다듬기(작업판과 같은 깨끗한 그림). 데이터 집계 포인트는 탭 없이 이 화면
 }
 $("colBtn").addEventListener("click", openCollection);
@@ -275,6 +276,7 @@ function colSavedOffsets() {                         // 지금 그림의 최근 
   return s.offs[s.b === "hw" ? (HW && HW.mode) : "collect"] || null;
 }
 async function colRevertBoxes(ids) {                 // ids 가 비면 모든 상자
+  if (board === "hw" && hwCanvasOn()) return hwCanvasRevert(ids);
   const saved = colSavedOffsets() || {};
   let o;
   if (!ids.length) o = clone(saved);
@@ -353,15 +355,18 @@ async function colTakeSnap() {
   }
   if (b !== "hw") return;
   const cur = HW && HW.mode, src = $("hwImg").getAttribute("src");
-  if (cur) { snap.offs[cur] = hwOffsetsOf(HW); snap.size[cur] = { w: HW.w, h: HW.h }; }   // 지금 그림은 받은 값 그대로(곧바로 고쳐도 열었을 때 값이다)
+  // '수정2'는 좌표 배치를, 작업판이 수정2 배치로 그리는 중(fixed)이면 기존 창도 위치 조정 그림을 따로 받는다(아래 고리)
+  if (cur && !hwCanvas && !HW.fixed) { snap.offs[cur] = hwOffsetsOf(HW); snap.size[cur] = { w: HW.w, h: HW.h }; }   // 지금 그림은 받은 값 그대로(곧바로 고쳐도 열었을 때 값이다)
   for (const f of ["group", "process"]) {
     if (snap.offs[f]) continue;
-    const r = await api(SB.hw.api + "?fig=" + f, undefined, true);
+    const r = await hwGeoFor(f);                     // 기존 '수정'은 위치 조정 그림, '수정2'는 좌표 배치(33_hw_canvas.js)
     if (colOpenSnap !== snap) return;
     if (r.ok) { snap.offs[f] = hwOffsetsOf(r); snap.size[f] = { w: r.w, h: r.h }; }
+    if (r.ok && r.canvas) (snap.canvas = snap.canvas || {})[f] = r.canvas;
+    if (r.ok && r.canvas_on) (snap.on = snap.on || {})[f] = true;      // 기존 창: 수정2 배치를 켠 그림(저장하면 끈다, hwLegacySaved)
   }
   const im0 = $("hwImg");
-  if (cur && src && im0.complete && im0.naturalWidth) {   // 지금 그림은 보이는 그림을 그대로 받아 둔다(서버에 다시 그리게 하지 않는다)
+  if (cur && src && !hwCanvas && !HW.fixed && im0.complete && im0.naturalWidth) {   // 지금 그림은 보이는 그림을 그대로 받아 둔다(서버에 다시 그리게 하지 않는다)
     const c = document.createElement("canvas");
     c.width = im0.naturalWidth; c.height = im0.naturalHeight;
     c.getContext("2d").drawImage(im0, 0, 0);
@@ -371,7 +376,7 @@ async function colTakeSnap() {
   }
   for (const f of Object.keys(snap.offs)) {
     if (snap.img[f]) continue;
-    await colKeepShot(snap, f, SB.hw.img + "?fig=" + f + "&t=" + Date.now());
+    await colKeepShot(snap, f, hwImgFor(f));
     if (colOpenSnap !== snap) return;
   }
   $("colBeforeBtn").disabled = !Object.keys(snap.img).length;
@@ -382,8 +387,9 @@ async function colChangedSinceOpen() {
   if (colDirty()) return true;                       // 저장하지 않은 왼쪽 칸
   if (JSON.stringify(colPlain(S.collection)) !== JSON.stringify(s.col)) return true;
   if (s.b === "hw") {
+    if (s.canvas) return hwCanvasChanged(s);
     for (const f of Object.keys(s.offs)) {
-      const r = await api(SB.hw.api + "?fig=" + f, undefined, true);
+      const r = await hwGeoFor(f);
       if (r.ok && offKey(hwOffsetsOf(r)) !== offKey(s.offs[f])) return true;
     }
     return false;
@@ -398,7 +404,8 @@ async function colRestoreSnap() {                    // 열었을 때 값을 다
   const s = colOpenSnap;
   const r = await postJson("/api/collection", s.col);
   if (!r.ok) { $("colMsg").textContent = errorText(r); return false; }
-  if (s.b === "hw") for (const f of Object.keys(s.offs)) await postJson(SB.hw.save, { boxes: s.offs[f], figure: f });
+  if (s.b === "hw" && s.canvas) await hwCanvasRestore(s);
+  else if (s.b === "hw") for (const f of Object.keys(s.offs)) await postJson(SB.hw.save, { boxes: s.offs[f], figure: f });
   if (s.b === "collect" && s.offs.collect) {
     // 배치(원에 든 설비) → 집계 원 → 위치 조정 순서로 저장한다. 위치 조정은 그때 그림에 있는 상자만 남으므로(save_collect_layout)
     // 원을 되살리기 전에 저장하면 수정 중에 지운 원의 옮긴 자리를 잃었다(2026-12-02 점검)
@@ -584,6 +591,8 @@ for (const ev of ["input", "change"]) $("colDlg").addEventListener(ev, () => pre
 $("colForm").addEventListener("click", (e) => { if (e.target.closest(".chip, button:not(#cgApply):not(#cgCancel)")) previewSoon(); });   // 항목 단추(×, 추가)
 $("colSave").addEventListener("click", async () => {
   if (!(await colSaveNow())) return;
+  // 저장한 창의 방식으로 그린다: '수정2'면 좌표 배치를 켜고, 기존 '수정'이면 끈다(고친 그림과 지금 그림, 33_hw_canvas.js)
+  if (colOpenSnap && colOpenSnap.b === "hw") await (hwCanvas ? hwCanvasSaved(colOpenSnap) : hwLegacySaved(colOpenSnap));
   $("colDlg").close();
   if (sbOn()) loadHw();
   setStatus("데이터 수집 구성을 저장했습니다");

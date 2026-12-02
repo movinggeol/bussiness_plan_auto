@@ -231,7 +231,16 @@ function hwPopDrag(box, head) {
   head.addEventListener("pointercancel", end);
 }
 function hwClosePop(v) { if (!hwPopEl) return; const d = hwPopDone; hwPopEl.remove(); hwPopEl = null; hwPopDone = null; if (d) d(v === undefined ? null : v); }
-document.addEventListener("pointerdown", (e) => { if (hwPopEl && !hwPopEl.contains(e.target)) hwClosePop(); }, true);
+document.addEventListener("pointerdown", (e) => {
+  if (!hwPopEl || hwPopEl.contains(e.target)) return;
+  const keep = hwPopEl.classList.contains("shape");   // 메모 형태 창: 닫는 누름은 뒤의 그림으로 넘기지 않는다(2026-12-02 사용자 점검: 뒤 상자의 창이 열렸다)
+  hwClosePop();
+  if (!keep) return;
+  e.stopPropagation(); e.preventDefault();
+  const eat = (c) => { c.stopPropagation(); c.preventDefault(); };
+  document.addEventListener("click", eat, { capture: true, once: true });
+  setTimeout(() => document.removeEventListener("click", eat, true), 500);
+}, true);
 function hwPop(rect, build) {
   hwClosePop();
   return new Promise((resolve) => {

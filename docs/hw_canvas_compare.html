@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HW 구성도 수정과 수정2</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #1f2328; --sub: #57606a; --line: #d8dee4;
+    --accent: #2e75b6; --accent-soft: #e8f1fa; --old: #8c6d1f; --old-soft: #fbf3df; --new: #1f6f43; --new-soft: #e3f4ea;
+    --warn: #8a4b00; --warn-soft: #fff1dc; --code: #f0f2f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #15181c; --panel: #1d2127; --ink: #e6e9ed; --sub: #a3acb6; --line: #333a43;
+      --accent: #6aa7e0; --accent-soft: #1f3245; --old: #e0c06a; --old-soft: #3a3220; --new: #7fd3a3; --new-soft: #1d3a2b;
+      --warn: #f0b36b; --warn-soft: #3d2d17; --code: #262b32;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #15181c; --panel: #1d2127; --ink: #e6e9ed; --sub: #a3acb6; --line: #333a43;
+    --accent: #6aa7e0; --accent-soft: #1f3245; --old: #e0c06a; --old-soft: #3a3220; --new: #7fd3a3; --new-soft: #1d3a2b;
+    --warn: #f0b36b; --warn-soft: #3d2d17; --code: #262b32;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.65 "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 16px 64px; }
+  header h1 { margin: 0 0 6px; font-size: 26px; }
+  header p { margin: 0; color: var(--sub); }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 8px; }
+  nav a { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); text-decoration: none; font-size: 14px; background: var(--panel); }
+  nav a:hover { border-color: var(--accent); color: var(--accent); }
+  section { margin-top: 36px; }
+  h2 { font-size: 20px; margin: 0 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 20px 0 8px; }
+  p, li { max-width: 78ch; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .grid2 { grid-template-columns: 1fr; } }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 13px; font-weight: 600; }
+  .tag.old { background: var(--old-soft); color: var(--old); }
+  .tag.new { background: var(--new-soft); color: var(--new); }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  table { border-collapse: collapse; width: 100%; min-width: 680px; font-size: 14px; }
+  th, td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { background: var(--code); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .note { border-left: 4px solid var(--warn); background: var(--warn-soft); padding: 10px 14px; border-radius: 6px; }
+  .steps { counter-reset: s; list-style: none; padding: 0; }
+  .steps li { counter-increment: s; position: relative; padding-left: 34px; margin: 8px 0; }
+  .steps li::before { content: counter(s); position: absolute; left: 0; top: 1px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 13px; text-align: center; line-height: 24px; }
+  figure { margin: 0; }
+  figcaption { color: var(--sub); font-size: 13px; margin-top: 6px; }
+  svg { width: 100%; height: auto; display: block; }
+  .s-frame { fill: none; stroke: var(--sub); stroke-width: 2; }
+  .s-box { fill: var(--panel); stroke: var(--ink); stroke-width: 1.5; }
+  .s-moved { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+  .s-shift { fill: var(--old-soft); stroke: var(--old); stroke-width: 2; stroke-dasharray: 5 4; }
+  .s-ghost { fill: none; stroke: var(--sub); stroke-width: 1.2; stroke-dasharray: 4 4; }
+  .s-grow { fill: none; stroke: var(--old); stroke-width: 2; stroke-dasharray: 6 4; }
+  .s-axis { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .s-arrow { stroke: var(--accent); stroke-width: 2; fill: none; marker-end: url(#ah); }
+  .s-text { fill: var(--ink); font-size: 13px; }
+  .s-small { fill: var(--sub); font-size: 12px; }
+  footer { margin-top: 40px; color: var(--sub); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>HW 구성도 수정과 수정2</h1>
+    <p>2.1 HW 구성도를 고치는 두 방식의 차이와, 새로 생긴 '수정2'의 쓰는 법을 정리했습니다. 작성 2026-12-02.</p>
+  </header>
+  <nav>
+    <a href="#summary">한눈에 비교</a><a href="#why">바꾼 까닭</a><a href="#pic">그림으로 보는 차이</a><a href="#use">수정2 쓰는 법</a>
+    <a href="#rules">자리·소속 규칙</a><a href="#save">저장과 출력</a><a href="#both">두 방식 함께 쓰기</a><a href="#todo">아직 없는 것</a>
+  </nav>
+
+  <section id="summary">
+    <h2>한눈에 비교</h2>
+    <div class="grid2">
+      <div class="card"><span class="tag old">수정(기존)</span>
+        <p>도구가 정한 자동 자리에서 <b>옮긴 거리</b>만 저장합니다. 구성이 바뀌거나 상자 하나를 옮기면, 자동 자리가 다시 계산되어 손대지 않은 상자도 움직일 수 있습니다.</p></div>
+      <div class="card"><span class="tag new">수정2(새 방식)</span>
+        <p>상자마다 <b>자리와 크기(좌표)</b>를 저장합니다. 도구는 사람이 시킬 때만 상자를 옮기므로, 옮긴 상자 말고는 아무것도 움직이지 않습니다.</p></div>
+    </div>
+    <h3>항목별 차이</h3>
+    <div class="tablewrap"><table>
+      <thead><tr><th>항목</th><th>수정(기존)</th><th>수정2(새 방식)</th></tr></thead>
+      <tbody>
+        <tr><td>여는 단추</td><td>HW 구성도 작업판의 "수정"</td><td>바로 옆의 "수정2". 같은 창을 쓰고 제목이 "HW 구성도 수정2"로 바뀝니다</td></tr>
+        <tr><td>저장하는 값</td><td>자동 자리에서 옮긴 거리(<code>hw_layout.json</code>)</td><td>상자마다 자리·크기(<code>hw_canvas.json</code>). 기존 파일은 그대로 둡니다</td></tr>
+        <tr><td>처음 열 때</td><td>지금 그림</td><td>지금 그림을 보이는 모양 그대로 좌표로 옮겨 시작합니다(화소까지 같은 그림)</td></tr>
+        <tr><td>상자 하나를 옮기면</td><td>틀이 늘어나거나, 붙인 기기의 가운데 맞춤이 다시 걸려 다른 상자가 움직일 수 있음</td><td>그 상자만 움직입니다. 틀 안 상자는 틀을 옮길 때 함께 갑니다</td></tr>
+        <tr><td>틀 크기</td><td>안의 상자를 따라 자동으로 늘어남</td><td>사람이 정합니다. 틀 도구줄의 "내용에 맞춤"으로 한 번에 맞춥니다</td></tr>
+        <tr><td>끄는 중 자동 맞춤</td><td>네 겹(선을 곧게, 틀을 상위 시스템 가운데·다른 틀 위쪽, 기기를 가운데 세로선, 가까운 상자의 가장자리)</td><td>좌우 대칭 하나(든 틀의 가운데, 건너편 상자와 짝)</td></tr>
+        <tr><td>줄 맞춤</td><td>끄는 중 자동 맞춤에 맡김</td><td>"정렬 ▾"(왼쪽·가운데·오른쪽·위쪽·세로 가운데·아래쪽·가로 같은 간격)을 누를 때만</td></tr>
+        <tr><td>자동 배치</td><td>늘 적용(옮긴 거리는 그 위에 더함)</td><td>"정렬 ▾ › 선택 상자 자동 정렬 / 전체 자동 정렬"을 누를 때만</td></tr>
+        <tr><td>끌어 놓아 소속 바꾸기</td><td>다른 틀에 놓으면 바뀜. '틀 아래' 기기를 멀리 놓으면 붙일 곳이 풀림</td><td>다른 틀 <b>안</b>에 놓을 때만 바뀜. 빈 곳이나 멀리 놓으면 자리만 옮김</td></tr>
+        <tr><td>설비를 더하거나 뺄 때</td><td>자동 배치가 다시 계산되어 여러 상자가 움직일 수 있음</td><td>새 상자만 빈 자리에 놓이고(틀이 좁으면 한 번 늘림), 있던 상자는 그대로</td></tr>
+        <tr><td>연결 기기를 떼어 낼 때</td><td>첫 기기를 떼면 오른쪽 열 자리가 생겨 그림 전체가 다시 놓임</td><td>그 기기만 자리를 얻고 나머지는 그대로</td></tr>
+        <tr><td>실행 취소, 원복, 수정 전 비교</td><td>있음</td><td>있음(원복은 창을 열 때의 자리·크기로)</td></tr>
+        <tr><td>여러 상자 삭제</td><td colspan="2">두 방식 모두: 여러 상자를 고르고 Delete(또는 Backspace). 실행 취소 한 번으로 모두 되돌립니다. 수집 그룹은 물은 뒤 지웁니다</td></tr>
+        <tr><td>작업판·문서·PPT</td><td>위치 조정 그림</td><td>수정2에서 "저장"한 그림은 수정2 배치로 그립니다(작업판, 사업계획서 2.1, PPT 내보내기, 그림 버전)</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="why">
+    <h2>바꾼 까닭</h2>
+    <p>사용자 지적(2026-12-02): "HW 구성도는 너무 자유로운 것과 어느 정도의 규칙을 세워 둔 것이 섞여 예상대로 동작하지 않는다." 조사해 보니 기존 방식에는 다음 세 가지 문제가 있었습니다.</p>
+    <ol>
+      <li><b>기준 자리가 움직입니다.</b> 저장하는 것이 "옮긴 거리"뿐이라, 자동 자리가 바뀌면(기기 하나를 떼거나 설비를 더하면) 손대지 않은 상자까지 움직입니다.</li>
+      <li><b>같은 상자를 여러 규칙이 함께 정합니다.</b> 연결 기기 하나에 붙일 곳, 옮긴 거리, 가운데 맞춤, 크기, 이미지 조각, 틀 감싸기가 겹칩니다.</li>
+      <li><b>같은 일이 길마다 다릅니다.</b> 끌기는 놓을 때의 규칙을 거치지만 방향키·여러 개 옮기기는 거치지 않고, 끄는 동안의 미리 보기는 놓은 뒤와 다른 기준이었습니다.</li>
+    </ol>
+    <p>담꽃 V3.1처럼 공정 틀의 높이와 줄이 제각각인 그림은, 자동 배치가 줄과 칸을 정하는 기존 구조에서는 거의 모든 상자를 옮겨야 하고, 옮길수록 위 문제가 커졌습니다. 그래서 PPT·Figma처럼 놓은 자리를 그대로 지키는 방식을 새로 두었습니다. 기존 방식은 없애지 않고 그대로 씁니다.</p>
+  </section>
+
+  <section id="pic">
+    <h2>그림으로 보는 차이</h2>
+    <div class="grid2">
+      <figure class="card">
+        <svg viewBox="0 0 420 250" role="img" aria-label="기존 방식: 기기 하나를 옮기면 틀이 늘어나고 다른 기기가 가운데로 다시 맞춰짐">
+          <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor" style="color:var(--accent)"/></marker></defs>
+          <text x="14" y="22" class="s-text">수정(기존): 태블릿 PC를 아래로 옮기면</text>
+          <rect x="40" y="40" width="200" height="110" rx="10" class="s-frame"/>
+          <text x="52" y="60" class="s-small">그룹 1 틀</text>
+          <rect x="70" y="72" width="60" height="40" class="s-box"/><text x="76" y="97" class="s-small">설비</text>
+          <rect x="150" y="72" width="60" height="40" class="s-box"/><text x="156" y="97" class="s-small">설비</text>
+          <rect x="40" y="40" width="200" height="195" rx="10" class="s-grow"/>
+          <text x="250" y="222" class="s-small" style="fill:var(--old)">틀이 따라 늘어남</text>
+          <rect x="70" y="160" width="60" height="40" class="s-ghost"/>
+          <rect x="100" y="185" width="60" height="40" class="s-moved"/><text x="104" y="210" class="s-small">태블릿</text>
+          <rect x="170" y="160" width="60" height="40" class="s-shift"/><text x="174" y="185" class="s-small">PC</text>
+          <path d="M100 160 L118 182" class="s-arrow"/>
+          <text x="250" y="182" class="s-small" style="fill:var(--old)">같은 틀의 PC가</text>
+          <text x="250" y="198" class="s-small" style="fill:var(--old)">가운데로 다시 맞춰짐</text>
+        </svg>
+        <figcaption>옮긴 거리만 저장하므로, 자동 규칙(틀 늘리기, 가운데 맞춤)이 다시 걸리며 다른 상자가 함께 움직입니다.</figcaption>
+      </figure>
+      <figure class="card">
+        <svg viewBox="0 0 420 250" role="img" aria-label="수정2: 기기 하나를 옮기면 그 기기만 움직이고 틀은 그대로">
+          <text x="14" y="22" class="s-text">수정2: 태블릿 PC를 아래로 옮기면</text>
+          <rect x="40" y="40" width="200" height="110" rx="10" class="s-frame"/>
+          <text x="52" y="60" class="s-small">그룹 1 틀(그대로)</text>
+          <rect x="70" y="72" width="60" height="40" class="s-box"/><text x="76" y="97" class="s-small">설비</text>
+          <rect x="150" y="72" width="60" height="40" class="s-box"/><text x="156" y="97" class="s-small">설비</text>
+          <rect x="70" y="160" width="60" height="40" class="s-ghost"/>
+          <rect x="100" y="195" width="60" height="40" class="s-moved"/><text x="104" y="220" class="s-small">태블릿</text>
+          <rect x="170" y="160" width="60" height="40" class="s-box"/><text x="174" y="185" class="s-small">PC(그대로)</text>
+          <path d="M100 160 L118 192" class="s-arrow"/>
+          <line x1="140" y1="36" x2="140" y2="240" class="s-axis"/>
+          <text x="250" y="60" class="s-small" style="fill:var(--accent)">점선: 좌우 대칭 축</text>
+          <text x="250" y="76" class="s-small" style="fill:var(--accent)">(누른 채 멈추면 맞춤)</text>
+        </svg>
+        <figcaption>좌표를 저장하므로 옮긴 상자만 움직입니다. 틀을 늘리려면 틀 도구줄의 "내용에 맞춤"을 누릅니다.</figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section id="use">
+    <h2>수정2 쓰는 법</h2>
+    <ol class="steps">
+      <li>HW 구성도 작업판에서 "수정2"를 누릅니다. 처음 열면 지금 그림을 그대로 좌표로 옮겨 시작합니다. 왼쪽 칸(상위 시스템, 연결 기기, 수집 그룹)은 기존 "수정"과 같습니다.</li>
+      <li>상자를 끌어 놓으면 그 자리에 그대로 있습니다. 크기 점, 방향키(1, Shift와 함께 10), 이미지·명칭 조각 옮기기, 선 손잡이도 기존과 같이 씁니다.</li>
+      <li>누른 채 0.5초 멈추면 <b>좌우 대칭</b>에 맞춥니다: 든 틀의 가운데(틀 밖이면 맨 아래 상위 시스템 가운데), 또는 같은 틀의 다른 상자와 축을 사이에 둔 짝 자리(같은 높이). 맞춘 축은 파란 점선으로 보입니다.</li>
+      <li>여러 상자를 줄 맞추려면 고른 뒤 미리 보기 머리의 <b>"정렬 ▾"</b>에서 고릅니다(왼쪽, 가운데, 오른쪽, 위쪽, 세로 가운데, 아래쪽, 가로 같은 간격). 같은 메뉴에 "선택 상자 자동 정렬"과 "전체 자동 정렬"이 있습니다.</li>
+      <li>틀을 누르면 도구줄에 <b>"내용에 맞춤"</b>이 있습니다. 안의 상자를 감싸도록 틀 크기를 맞춥니다(안의 상자는 움직이지 않습니다).</li>
+      <li>"저장"을 누르면 이 그림은 수정2 배치로 그려집니다(작업판, 문서, PPT). 저장하지 않고 "닫기"하면 물은 뒤 창을 열 때로 되돌립니다.</li>
+    </ol>
+    <p class="note">Ctrl+Z·Y(실행 취소·다시 실행), "원복 선택"(창을 열 때의 자리·크기), "수정 전" 비교, 메모, 요소 잇기, 그룹·그룹 해제는 기존 "수정"과 같이 씁니다.</p>
+  </section>
+
+  <section id="rules">
+    <h2>자리·소속 규칙</h2>
+    <div class="tablewrap"><table>
+      <thead><tr><th>상황</th><th>수정2에서 일어나는 일</th></tr></thead>
+      <tbody>
+        <tr><td>상자를 빈 곳에 놓음</td><td>자리만 바뀝니다. 붙일 곳·공정 같은 소속은 그대로입니다</td></tr>
+        <tr><td>다른 틀 안에 놓음</td><td>소속이 바뀝니다. 그룹별 그림: 연결 기기·사람 입력 그룹의 붙일 곳. 공정별 그림: 그룹의 공정(그 그룹 상자가 함께 옮겨짐), 연결 기기의 공정</td></tr>
+        <tr><td>틀을 옮김</td><td>틀 안의 상자(안쪽 틀 포함)가 함께 갑니다. 틀과 안의 상자를 함께 골라도 한 번만 옮깁니다</td></tr>
+        <tr><td>설비를 더함(왼쪽 칸, 그룹 창 등)</td><td>새 상자는 든 틀 안의 빈 자리에 놓입니다. 틀이 좁으면 그때 한 번만 늘립니다</td></tr>
+        <tr><td>설비·기기를 뺌</td><td>그 상자의 좌표만 지웁니다. 다른 상자는 움직이지 않습니다</td></tr>
+        <tr><td>데이터 항목·메모 글을 고침</td><td>그 상자만 글에 맞춰 높이(메모는 너비도)가 바뀝니다</td></tr>
+        <tr><td>상위 시스템 이름을 바꿈</td><td>자리·크기가 새 이름으로 이어집니다</td></tr>
+        <tr><td>한 틀로 묶기</td><td>새 묶음 틀이 지금 자리의 그룹 틀들을 감쌉니다. 그룹 틀은 움직이지 않습니다</td></tr>
+      </tbody>
+    </table></div>
+  </section>
+
+  <section id="save">
+    <h2>저장과 출력</h2>
+    <ul>
+      <li>수정2 배치는 고객사 폴더의 <code>hw_canvas.json</code>에 그림(그룹별·공정별)마다 따로 저장됩니다. 기존 <code>hw_layout.json</code>은 건드리지 않습니다.</li>
+      <li>수정2에서 "저장"한 그림만 수정2 배치를 "사용 중"으로 켭니다. 켠 그림은 작업판 그림, 사업계획서 2.1 그림(그림 칸에 맞춰 여백만 자르고 다시 배치하지 않음), PPT 내보내기가 모두 같은 좌표를 씁니다.</li>
+      <li>그림 버전("지금 상태 저장", "되돌리기")에 <code>hw_canvas.json</code>도 함께 남습니다.</li>
+    </ul>
+  </section>
+
+  <section id="both">
+    <h2>두 방식 함께 쓰기</h2>
+    <ul>
+      <li>기존 "수정"을 열면 언제나 기존 방식 그림(위치 조정)을 보고 고칩니다. 그 창에서 "저장"하면 그 그림은 다시 기존 방식으로 그립니다. 수정2 배치는 지우지 않고 꺼 둡니다.</li>
+      <li>다시 "수정2"를 열면 꺼 둔 수정2 배치에서 이어서 고칩니다(그사이 더하거나 뺀 설비는 맞춰 둡니다).</li>
+      <li>즉, <b>마지막으로 "저장"한 창의 방식</b>으로 그림이 그려집니다.</li>
+      <li>왼쪽 칸이나 그룹 창에서 구성을 고치면 어느 창에서 고쳤든 수정2 배치도 함께 맞춰집니다.</li>
+    </ul>
+  </section>
+
+  <section id="todo">
+    <h2>아직 없는 것</h2>
+    <ul>
+      <li>PPT 올리기(고친 PPT 반영)는 아직 기존 방식의 위치 조정만 고칩니다. 수정2 배치를 쓰는 그림에는 반영되지 않습니다.</li>
+      <li>방안 문서의 "추가 ▾"(그룹 상자·공정 상자·자유 상자를 도면에서 바로 만들기), 상자를 고르면 그 상자의 설정(소속, 테두리, 선 붙는 쪽)을 도구줄·왼쪽 칸에 드러내기는 다음 단계입니다.</li>
+      <li>풀잎라인 v5.0·담꽃 V3.1의 2.1을 수정2만으로 처음부터 만들어 Figma 그림과 비교하는 확인은 아직 하지 않았습니다.</li>
+    </ul>
+    <p>설계와 결정 기록: <code>docs/hw_canvas_plan.md</code>. 서버 <code>poc/hw_canvas.py</code>, 화면 <code>poc/ui/src/legacy/33_hw_canvas.js</code>.</p>
+  </section>
+
+  <footer>HW 구성도 수정2 비교 설명 · 2026-12-02</footer>
+</main>
+</body>
+</html>

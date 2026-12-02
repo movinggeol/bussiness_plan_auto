@@ -174,6 +174,22 @@ class TestEditableStandard(unittest.TestCase):
             save_input(tmp, {**data, "std": None}, prj)
             self.assertNotIn("std", load_collection(tmp))
 
+    def test_target_choices_for_auto_checklist(self):
+        """자동 구성의 체크 목록(2026-12-02 사용자 결정 가안): 모든 수집 그룹의 대상 설비를 한 번씩, 그룹 이름과 함께. 처음 고른 것은 자동 구성의 설비
+        (표준연계 그룹의 것, 없으면 모두). 사람 입력 그룹은 넣지 않는다."""
+        prj = _project()
+        col = _collection(prj)
+        got = standard_diagram.target_choices(prj, col)
+        self.assertEqual([(c["ref"], c["groups"], c["on"]) for c in got],
+                         [("feeder", ["그룹 1"], True), ("tester", ["그룹 2"], False), ("침지조", ["그룹 2", "그룹 3"], False)])
+        self.assertEqual(got[0]["name"], "콩 자동 투입기")
+        none = standard_diagram.target_choices(prj, _collection(prj, opc=()))
+        self.assertTrue(all(c["on"] for c in none))                                # 표준연계 그룹이 없으면 모두 고른 채로
+        manual = normalize({**col, "groups": col["groups"] + [{"id": "g4", "collector": "tester", "kind": "new", "manual": True, "targets": []}]})
+        self.assertEqual(len(standard_diagram.target_choices(prj, manual)), 3)
+        mine = normalize({**col, "std": {"chain": [], "targets": ["직접 넣은 설비"]}})     # 창에서 직접 더한 설비도 고를 수 있다(체크하지 않은 채)
+        self.assertEqual([(c["ref"], c["groups"], c["on"]) for c in standard_diagram.target_choices(prj, mine)][-1], ("직접 넣은 설비", [], False))
+
 
 if __name__ == "__main__":
     unittest.main()

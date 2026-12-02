@@ -15,7 +15,8 @@
       <!-- "공정" 단추는 '수정' 창의 "공정 목록"으로 옮겼다(2026-12-01 사용자 요청) -->
       <!-- 2.8 표준연계는 HW 구성도 제목 옆 단추로 연다(2026-12-01 사용자 요청: 왼쪽 목록에 따로 두지 않는다) -->
       <button id="stdBtn" title="2.8 표준연계 그림을 수정합니다">표준연계</button>
-      <button id="colBtn" title="수집 그룹과 그림 구성을 수정합니다">수정</button>   <!-- 이름 "수정"(2026-11-26 사용자 요청: "데이터 수집 구성"은 창 이름이라 단추에 맞지 않는다) -->
+      <button id="colBtn" title="수집 그룹과 그림 구성을 수정합니다">수정</button>
+      <button id="colBtn2" title="상자를 놓은 자리에 두고 수정합니다">수정2</button>   <!-- 좌표 방식(2026-12-02 사용자 결정, docs/hw_canvas_plan.md) -->   <!-- 이름 "수정"(2026-11-26 사용자 요청: "데이터 수집 구성"은 창 이름이라 단추에 맞지 않는다) -->
       <span class="mnu files"><button class="mbtn" title="그림 보기·버전, PPT 주고받기" aria-haspopup="true" aria-expanded="false">그림·PPT ▾</button><div class="mpop" hidden>
         <div class="msec">그림</div><button id="hwRenderLay" title="설치 위치도를 새 창에 엽니다" hidden>새 창으로 띄우기 · 설치 위치도</button><button id="hwRender" title="그림을 만들어 새 창에 엽니다">새 창으로 띄우기</button><button class="verBtn" title="이 그림의 버전을 봅니다">버전</button>
         <div class="msec">PPT</div><button class="pptBtn" title="이 그림을 PPT로 받습니다">다운로드</button><button class="pptInBtn" title="수정한 PPT를 업로드합니다">업로드</button></div></span>

@@ -36,16 +36,18 @@ $("stdSave").addEventListener("click", async () => {
   drawStd();
   $("stdMsg").textContent = "저장했습니다.";
 });
+// 자동 구성: 넣을 설비를 체크 목록으로 골라 다시 구성한다(2026-12-02 사용자 결정 가안: 전에는 모든 대상 설비를 넣어 일부만 쓰려면 하나씩 빼야
+// 했고, 누르면 확인 뒤 저장된 표준연계를 바로 지웠다). 고른 값은 미리 보기에만 반영되고 '저장'해야 저장된다
 $("stdAuto").addEventListener("click", async () => {
-  if (!confirm("표준연계를 수집 그룹의 자동 구성으로 되돌리시겠습니까? 수정한 시스템과 설비 목록은 삭제됩니다.")) return;
-  const r = await postJson("/api/std", { std: null });
-  if (!r.ok) { $("stdMsg").textContent = r.offline ? OFFLINE : errorText(r); return; }
-  await load(false);
   const s = await api("/api/std", undefined, true);
-  if (s.ok) { stdDraft = clone(s.std); stdSaved = ""; stdBase = JSON.stringify(s.std); stdAutoVal = s.auto; }
+  if (!s.ok) { $("stdMsg").textContent = s.offline ? OFFLINE : errorText(s); return; }
+  const picked = await stdAutoPick($("stdAuto").getBoundingClientRect(), s.choices || []);
+  if (picked == null) return;
+  stdDraft = { chain: clone(s.auto.chain), targets: picked };
+  stdAutoVal = s.auto;
   $("stdState").textContent = "자동 구성(저장하면 이 값으로 고정합니다)";
   drawStd(); stdPreview(0);
-  $("stdMsg").textContent = "자동 구성으로 되돌렸습니다.";
+  $("stdMsg").textContent = "고른 설비 " + picked.length + "개로 다시 구성했습니다. 저장해야 반영됩니다.";
 });
 async function stdTryClose() {
   if (stdDraft && JSON.stringify(stdDraft) !== stdBase && !await ask("저장하지 않은 변경이 있습니다. 닫으시겠습니까?")) return;
@@ -125,6 +127,7 @@ fileDrop($("upDlg"), $("upFile").accept, (f) => pickFile($("upFile"), f, true), 
 async function hwStep(from, to) {
   if (!from.length) return;
   const o = from.pop();
+  if (o.__canvas !== undefined && !o.__col) { await hwCanvasStep(o, from, to); return; }   // '수정2' 배치(33_hw_canvas.js)
   if (o.__col || o.__items) {                        // 구성(__col, 그때의 위치 조정 __off)과 도면 배치(__items)를 함께 되돌린다
     const cur = { __b: o.__b };
     if (o.__col) {
@@ -133,7 +136,8 @@ async function hwStep(from, to) {
       delete col.pictures; delete col.headings; delete col.renamed;    // 그림·제목·표기 통일은 파일의 값을 그대로 둔다
       const r = await postJson("/api/collection", col);
       if (!r.ok) { from.push(o); setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
-      await postJson(SB[o.__b || "hw"].save, { boxes: o.__off });
+      if ("__canvas" in o) { cur.__canvas = HW && HW.canvas; await hwCanvasPost({ do: "set", canvas: o.__canvas }); }   // '수정2': 그때의 배치
+      else await postJson(SB[o.__b || "hw"].save, { boxes: o.__off });
     }
     if (o.__items) {
       cur.__items = clone(S.layout.items);
@@ -221,6 +225,8 @@ function hwKey(ev) {                               // HW 구성도 작업판의 
   if ((ev.ctrlKey || ev.metaKey) && ev.code === "KeyZ") { ev.preventDefault(); if (ev.shiftKey) hwRedo(); else hwUndo(); }
   else if ((ev.ctrlKey || ev.metaKey) && ev.code === "KeyY") { ev.preventDefault(); hwRedo(); }
   else if ((ev.ctrlKey || ev.metaKey) && ev.code === "KeyA") { ev.preventDefault(); hwSel = HW ? HW.boxes.filter((b) => b.kind !== "slot" && b.kind !== "wire" && b.kind !== "ilink").map((b) => b.id) : []; drawHw(); }
+  // 고른 상자를 한 번에 삭제(2026-12-02 사용자 점검: Delete 가 듣지 않았고 하나씩만 지웠다). 실행 취소 한 번으로 되돌린다(33_hw_canvas.js)
+  else if ((ev.key === "Delete" || ev.key === "Backspace") && board === "hw" && hwInDialog() && $("colDlg").open && hwSel.length && !hwDrag) { ev.preventDefault(); hwRemoveMany(hwSel); }
   else if (ev.key === "Escape") { hwArmSet(null); hwClosePop(); hwSel = []; cSel = null; cPick = []; cZone = null; drawHw(); if (cEditing()) drawColZones(); }
   // 방향키: 고른 상자를 1씩, Shift 와 함께 10씩 옮긴다(2026-11-30 사용자 요청: 세세한 위치는 누른 뒤 방향키로. 설치 위치도와 같다)
   else if (ARROWS[ev.key] && board === "hw" && !hwDrag && hwSel.length && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
@@ -254,7 +260,7 @@ async function hwNudgeFlush() {
 // ---- 구성 고치기 도우미('수정' 창 도구줄이 쓴다) ----
 // 서버(collection.apply_edit)가 고치고, 실행 취소는 고치기 전 구성과 위치 조정을 되돌린다. 작업판에서 빈 자리에 설비를 놓고 끌어 구성을
 // 바꾸던 옛 '구성' 모드(2026-11-25)는 2026-11-27 부터 늘 꺼져 있어 2026-12-02 전사 점검 4단계에서 지웠다
-function hwImgSrc(b) { return viewUrl(SB[b].img + (b === "collect" ? "?items=0&" : "?") + (hwFigQ(b) ? hwFigQ(b) + "&" : "") + "t=" + Date.now()); }
+function hwImgSrc(b) { return viewUrl(SB[b].img + (b === "collect" ? "?items=0&" : "?") + (hwFigQ(b) ? hwFigQ(b) + "&" : "") + (b === "hw" && hwViewQ() ? hwViewQ() + "&" : "") + "t=" + Date.now()); }
 function hwArmSet(a) {
   hwArm = a;
   if (S) for (const c of document.querySelectorAll("#eqList .chip")) markChip(c);
@@ -278,7 +284,7 @@ async function hwRun(op, msg) {
   const dlg = board === "hw" && hwInDialog() && $("colDlg").open;   // 위치 탭: 바로 저장(창에서 고친 것이 있으면 먼저 저장)
   if (dlg && colDirty() && !(await colSyncSaved())) return false;
   hwClosePop();
-  const before = { __col: clone(S.collection), __off: hwOffsets(), __b: board };
+  const before = { __col: clone(S.collection), __off: hwOffsets(), __b: board, ...(hwCanvasOn() && HW && HW.canvas ? { __canvas: HW.canvas } : {}) };
   const r = await postJson("/api/collection/edit", op);
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); if (!r.offline) notice(errorText(r)); return false; }
   hwUndoStack.push(before); hwRedoStack = [];
@@ -350,4 +356,22 @@ async function hwRemove(id) {                            // 고른 상자를 그
   if (/\/plc$/.test(id)) return hwRun({ op: "set_plc", id: gid, on: false }, "PLC를 제외했습니다");
   if (gid && hwGroup(gid) && await ask(hwEqName(hwGroup(gid).collector) + " 열을 그림에서 삭제하시겠습니까? 실행 취소할 수 있습니다."))
     return hwRun({ op: "remove_group", id: gid }, "열을 삭제했습니다");
+}
+// 표준연계 자동 구성의 설비 체크 목록(2026-12-02 사용자 결정 가안: 자동 구성이 모든 대상 설비를 넣어 일부만 쓰려면 하나씩 빼야 했다).
+// choices: 서버의 target_choices({ref, name, groups, on}). 고른 설비의 ref 목록(목록 순서), 취소하면 null
+async function stdAutoPick(rect, choices) {
+  return hwPop(rect, (box, close) => {
+    box.classList.add("wide");
+    box.innerHTML = "<h4>자동 구성에 넣을 설비</h4><p class=\"sub\">고른 설비로 표준연계를 다시 구성합니다. 저장해야 반영됩니다.</p><ul>"
+      + choices.map((c, i) => "<li><input type=\"checkbox\" id=\"stdPick" + i + "\"" + (c.on ? " checked" : "") + "><label for=\"stdPick" + i + "\">"
+        + hwEsc(c.name) + "</label><small>" + hwEsc(c.groups.join(", ")) + "</small></li>").join("")
+      + "</ul><div class=\"foot\"><button type=\"button\" data-k=\"all\">모두 선택</button><button type=\"button\" data-k=\"none\">모두 해제</button>"
+      + "<button type=\"button\" data-k=\"cancel\">취소</button><button type=\"button\" class=\"primary\" data-k=\"ok\">확인</button></div>";
+    const ticks = [...box.querySelectorAll("input[type=checkbox]")];
+    for (const li of box.querySelectorAll("li")) li.addEventListener("click", (e) => { if (e.target.tagName !== "INPUT" && e.target.tagName !== "LABEL") li.querySelector("input").click(); });
+    box.querySelector('[data-k="all"]').addEventListener("click", () => ticks.forEach((x) => { x.checked = true; }));
+    box.querySelector('[data-k="none"]').addEventListener("click", () => ticks.forEach((x) => { x.checked = false; }));
+    box.querySelector('[data-k="cancel"]').addEventListener("click", () => close(null));
+    box.querySelector('[data-k="ok"]').addEventListener("click", () => close(choices.filter((_, i) => ticks[i].checked).map((c) => c.ref)));
+  });
 }

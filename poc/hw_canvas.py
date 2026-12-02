@@ -189,8 +189,23 @@ def fill(prj: Project, col: dict, mode: str, fig: dict) -> dict:
                  and (b.get("frame") not in by_id or pinned(by_id[b["frame"]]) or by_id[b["frame"]]["kind"] in PIN_SKIP)]
         if not roots:
             break
+        auto = None
         for b in roots:
             x, y = b["x"] - sx, b["y"] - sy
+            kids = [s for s in geo["boxes"] if s.get("frame") == b["id"] and pinned(s) and s["kind"] not in PIN_SKIP]
+            if b["kind"] in ("frame", "zone") and kids:
+                # 좌표 있는 상자를 품는 새 틀(한 틀로 묶기의 묶음 틀 등): 자동 배치에서의 둘레 간격을 지켜 그 상자들을 감싼다
+                if auto is None:
+                    auto = {a_["id"]: a_ for a_ in layout(prj, col, mode, {"boxes": {}, "wires": {}})["boxes"]}
+                ab, ak = auto.get(b["id"]), [auto[s["id"]] for s in kids if s["id"] in auto]
+                if ab is not None and ak:
+                    gl, gt = min(k["x"] for k in ak) - ab["x"], min(k["y"] for k in ak) - ab["y"]
+                    gr = ab["x"] + ab["w"] - max(k["x"] + k["w"] for k in ak)
+                    gb = ab["y"] + ab["h"] - max(k["y"] + k["h"] for k in ak)
+                    x0, y0 = min(s["x"] for s in kids) - sx - gl, min(s["y"] for s in kids) - sy - gt
+                    x1, y1 = max(s["x"] + s["w"] for s in kids) - sx + gr, max(s["y"] + s["h"] for s in kids) - sy + gb
+                    spots[keys[b["id"]]] = {"x": round(x0, 3), "y": round(y0, 3), "w": round(x1 - x0, 3), "h": round(y1 - y0, 3)}
+                    continue
             sibs = [(s["x"] - sx, s["y"] - sy, s["x"] - sx + s["w"], s["y"] - sy + s["h"]) for s in geo["boxes"]
                     if s is not b and s.get("frame") == b.get("frame") and s["kind"] not in PIN_SKIP + ("unote", "legend") and pinned(s)
                     and not s.get("inner")]

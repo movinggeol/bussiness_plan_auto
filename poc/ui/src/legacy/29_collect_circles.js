@@ -345,6 +345,7 @@ function hwNoteInline(id, which, k, nt) {
   });
   ta.addEventListener("blur", () => finish(true));
 }
+let hwNoteShapeSeq = 0;                              // 메모 형태 창을 고른 뒤 다시 열지 정하는 차례(다른 편집을 열면 바뀐다)
 async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 메모, 순번 k) | note(도면에서 추가한 메모, id k)
   const fill = nt.fill || "", border = nt.border || "", edge = nt.edge || "", ink = nt.ink || "", size = String(nt.size || "");
   const round = nt.round === true ? "1" : "0";        // 모서리는 각지게(기본)·둥글게 둘(2026-12-02 사용자 지시)
@@ -385,10 +386,19 @@ async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 
     if ((nt.side === "right" ? "right" : "left") !== val) hwRun({ op: "set_upper_note", note: k, side: val }, "자리를 바꿨습니다");
     return;
   }
-  if ({ fill, border, edge, ink, size, round }[key] === val) return;
+  // 고르면 바로 반영하고 창은 그대로 둔다(2026-12-02 사용자 점검: 고를 때마다 닫혀 다시 열어야 했다). 바깥을 누르거나 Esc 로 닫는다
+  // 저장이 끝나기 전에 다른 편집(글 수정 등)을 열었으면 다시 열지 않는다(다시 열면 초점을 빼앗아 글 칸이 닫혔다, 2026-12-02 Edge 점검)
+  const mark = hwNoteShapeSeq = hwNoteShapeSeq + 1;
+  const again = () => {
+    if (hwNoteShapeSeq !== mark || hwPopEl || document.querySelector(".noteRich, .noteEdit") || !$("colDlg").open) return;
+    const n2 = which === "note" && (S.collection.notes || []).find((n) => n.id === k);
+    if (n2) hwNoteShape(which, k, n2, rect);
+  };
+  if ({ fill, border, edge, ink, size, round }[key] === val) { again(); return; }
   const ok = await hwRun(which === "note" ? { op: "set_note_shape", id: k, [key]: val } : { op: "set_note_shape", which, note: k, [key]: val }, "메모 형태를 바꿨습니다");
   // 사용자가 직접 고른 빨간색은 막지 않고 메모 바로 옆에 작게 알린다(2026-12-02 사용자 결정. 도구가 스스로 빨간색을 쓰지는 않는다)
   if (ok && /^#/.test(val) && isRed(val)) hwSideNote((which === "note" ? "note:" : which === "office" ? "onote:" : "unote:") + k, RED_NOTE);
+  if (ok) again();
 }
 function hwSideNote(id, text) {                      // 그림 상자 바로 옆의 작은 알림
   const node = $("hwSvg").querySelector('.hb[data-hw="' + id + '"]');
@@ -530,7 +540,7 @@ function noteRichRead(ed, nt) {                      // 편집 칸 → {lines, s
 function hwNoteRich(id, nt) {
   const node = $("hwSvg").querySelector('.hb[data-hw="' + id + '"]'), m = $("hwSvg").getScreenCTM();
   if (!node || !m) return;
-  hwCloseMini();
+  hwCloseMini(); hwClosePop(); hwNoteShapeSeq++;   // 메모 형태 창은 고른 뒤에도 열려 있으므로 글 수정을 열 때 닫고, 다시 열리지 않게 한다
   const host = document.querySelector("dialog[open]") || document.body, r = node.getBoundingClientRect();
   const ed = document.createElement("div"), bar = document.createElement("div");
   ed.className = "noteRich"; ed.contentEditable = "true"; ed.spellcheck = false; ed.innerHTML = noteRichHtml(nt);

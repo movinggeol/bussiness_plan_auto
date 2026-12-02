@@ -186,6 +186,22 @@ class TestStructureChanges(unittest.TestCase):
         self.assertGreater(figN2["boxes"]["note:n1"]["h"], figN["boxes"]["note:n1"]["h"])
         self.assertEqual((figN2["boxes"]["note:n1"]["x"], figN2["boxes"]["note:n1"]["y"]), (figN["boxes"]["note:n1"]["x"], figN["boxes"]["note:n1"]["y"]))
 
+    def test_merged_line_frame_encloses_pinned_group_frames(self):
+        """한 틀로 묶으면 새 묶음 틀이 좌표가 있는 그룹 틀(옮겨 둔 자리 그대로)을 감싼다. 그룹 틀은 움직이지 않는다."""
+        prj = _project()
+        col = normalize({**_collection(), "lines": []})
+        fig = move(prj, col, "group", freeze(prj, col, "group", {}), {"move": {"frame:g2": {"dx": 150, "dy": 220}}})
+        before = _spots(layout(prj, col, "group", fig))
+        merged = apply_edit(col, prj, {"op": "merge_groups", "ids": ["g1", "g2"]})
+        fig2 = after_edit(prj, col, merged, "group", fig)
+        geo = layout(prj, merged, "group", fig2)
+        after = _spots(geo)
+        lf = next(b for b in geo["boxes"] if b["id"].startswith("lframe:"))
+        for g in ("frame:g1", "frame:g2"):
+            self.assertEqual(after[g][:2], before[g][:2], g)
+            fb = _box(geo, g)
+            self.assertTrue(lf["x"] <= fb["x"] and fb["x"] + fb["w"] <= lf["x"] + lf["w"] and lf["y"] <= fb["y"] and fb["y"] + fb["h"] <= lf["y"] + lf["h"], g)
+
     def test_removed_and_renamed_elements(self):
         prj, col = _project(), _collection()
         fig = move(prj, col, "group", freeze(prj, col, "group", {}), {"move": {"upper:1": {"dx": 300, "dy": 0}}})
@@ -338,6 +354,22 @@ class TestServerApi(unittest.TestCase):
             bad = app.hw_canvas({"figure": "group", "do": "move", "move": {"office:0": {"dx": "x", "dy": 0}}})
             self.assertFalse(bad["ok"])
             self.assertFalse(app.hw_canvas({"figure": "group", "do": "모름"})["ok"])
+            # 기존 '수정' 창(legacy): 수정2 배치를 켠 그림이어도 위치 조정 그림을 보고, 그 창에서 저장하면 기존 방식으로 돌아간다(배치는 남는다)
+            app.hw_canvas({"figure": "group", "do": "use", "on": True})
+            self.assertTrue(app.hw_geometry(False, "group")["fixed"])
+            self.assertNotIn("fixed", app.hw_geometry(False, "group", legacy=True))
+            self.assertIs(app.hw_geometry(False, "group", legacy=True)["canvas_on"], True)   # 기존 창이 끌 그림을 안다
+            self.assertIs(app.hw_geometry(False, "process", legacy=True)["canvas_on"], False)
+            self.assertEqual(app.hw_png(False, "group", legacy=True), app.hw_png(False, "group", canvas=False, legacy=True))
+            self.assertNotEqual(app.hw_png(False, "group", legacy=True), app.hw_png(False, "group"))
+            app.save_hw_layout({"boxes": {"office:0": {"dx": -200, "dy": 120}}, "figure": "group"})   # 기존 창의 끌기: 배치는 그대로 켜져 있다
+            self.assertTrue(load_fig(tmp, "group")["on"])
+            app.hw_canvas({"figure": "group", "do": "use", "on": False})                              # 기존 창의 '저장'이 끈다
+            self.assertFalse(load_fig(tmp, "group")["on"])
+            self.assertNotIn("fixed", app.hw_geometry(False, "group"))
+            r = app.hw_canvas({"figure": "process", "do": "use", "on": False})                       # 배치가 없는 그림은 만들지 않는다
+            self.assertTrue(r["ok"] and r["canvas"] is None)
+            self.assertIsNone(load_fig(tmp, "process"))
             gone = app.hw_canvas({"figure": "group", "do": "set", "canvas": None})
             self.assertTrue(gone["ok"] and gone["canvas"] is None)
             self.assertIsNone(load_fig(tmp, "group"))

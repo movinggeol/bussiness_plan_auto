@@ -33,7 +33,7 @@ async function hwFrameSizeEnd(d) {
   o[k] = { dx: Math.round(c.dx + d.w - d.w0), dy: Math.round(c.dy + d.h - d.h0) };
   if (!(await saveHw(o))) return;
   const b = HW.boxes.find((x) => x.id === d.id);   // 안에 든 것보다 작게 줄였으면 서버가 맞춘 크기로 값을 고쳐 둔다(다시 늘릴 때 밀리지 않게)
-  if (b && (Math.abs(b.w - d.w) > 1 || Math.abs(b.h - d.h) > 1)) {
+  if (!hwCanvasOn() && b && (Math.abs(b.w - d.w) > 1 || Math.abs(b.h - d.h) > 1)) {   // '수정2'는 안에 든 것과 관계없이 정한 크기
     const o2 = hwOffsets();
     o2[k] = { dx: Math.round(o[k].dx + b.w - d.w), dy: Math.round(o[k].dy + b.h - d.h) };
     if (!o2[k].dx && !o2[k].dy) delete o2[k];
@@ -89,6 +89,7 @@ function hwZoneMini() {                            // 고른 틀의 도구줄: �
     const b = frames[0];
     // 묶음 틀은 그 빈 곳을 눌러 고른다('묶음 틀 선택' 단추는 같은 일이라 뺐다, 2026-12-01 사용자 지시)
     btn.push(...hwBackActs(b.id));
+    if (hwCanvasOn()) btn.push(["내용에 맞춤", "틀 크기를 안의 상자에 맞춥니다", () => hwCanvasFit(b.id)]);   // '수정2': 틀은 따라 늘지 않는다
     if (b.kind === "zone") btn.push(...hwZoneButtons(b.id));
     if (/^lframe:/.test(b.id)) {
       const name = b.id.slice(7).replace(/#\d+$/, "");
@@ -98,6 +99,7 @@ function hwZoneMini() {                            // 고른 틀의 도구줄: �
   if (btn.length && node) hwMiniBar(node, btn);
 }
 async function saveHw(offsets, undoable = true) {
+  if (board === "hw" && hwCanvasOn()) return hwCanvasSave(offsets, undoable);   // '수정2': 더 옮긴 양으로 좌표에 더한다(33_hw_canvas.js)
   const b = board;
   const before = hwOffsets();
   const r = await postJson(SB[b].save, { boxes: offsets, ...(b === "hw" && HW && HW.mode ? { figure: HW.mode } : {}) });   // 그 그림의 위치 조정
@@ -340,7 +342,8 @@ async function hwRouteSoon(d) {
   try {
     do {
       d.routeAgain = false;
-      const r = await postJson("/api/hw/route", { boxes: hwDragOffsets(d), figure: hwFig || undefined, ids: d.ids });   // 끄는 상자에 닿는 선만
+      const r = hwCanvasOn() ? await hwCanvasPost(hwCanvasRouteBody(d))
+        : await postJson("/api/hw/route", { boxes: hwDragOffsets(d), figure: hwFig || undefined, ids: d.ids });   // 끄는 상자에 닿는 선만
       if (hwDrag !== d) return;                    // 이미 놓았다
       if (!r.ok) continue;
       hwClearRoute();
@@ -363,19 +366,20 @@ function hwArmDwell(ev) {
   hwClearGuides();
   hwDwellTimer = setTimeout(hwSnapDrag, DWELL_MS);
 }
+function hwClearGuides() { const g = $("hwGuides"); if (g) g.remove(); }
 // 맞춤의 기준이 될 수 있는 상자(2026-12-02 사용자 지적·코드 정리: 선 표기(OPC-UA 등), 다른 상자의 그림·명칭 조각, 선 손잡이, 그리지 않는
 // 안쪽 틀처럼 뜻 없는 것에 맞춰졌다). 설비·기기·틀·구역·메모·범례처럼 그림에 보이는 요소만 기준이다
 const HW_SNAP_SKIP = new Set(["slot", "wire", "ilink", "part", "link"]);
 function hwSnapRef(b, ids) {
   return !HW_SNAP_SKIP.has(b.kind) && !b.inner && !ids.includes(b.id) && !hwCarried(b.id, ids);
 }
-function hwClearGuides() { const g = $("hwGuides"); if (g) g.remove(); }
 async function hwSnapDrag() {
   const d = hwDrag;
   if (!d || d.type !== "move" || !d.raw || !HW) return;
   const mv = HW.boxes.filter((b) => d.ids.includes(b.id));
   if (!mv.length) return;
   const thr = SNAP_PX / $("hwSvg").getScreenCTM().a;
+  if (board === "hw" && hwCanvasOn()) { hwCanvasSnap(d, mv, thr); return; }   // '수정2': 좌우 대칭 맞춤만(docs/hw_canvas_plan.md 4.6)
   // 선을 곧게(2026-11-30 사용자 요청: 누른 채 멈추면 지시선대로 맞추되 꺾인 선 없이 곧은 선이 되게). 멈춘 자리에서 끄는 상자에 닿은 선을
   // 곧게 하는 옮김을 서버가 구한다(hw_diagram.straight_snap, 화면 32픽셀 이내). 일반 맞춤보다 먼저 쓴다
   let lx = null, ly = null;
@@ -411,8 +415,8 @@ async function hwSnapDrag() {
   // 위에서 선이 내려오는 기기(연결 기기·입력 장치·사람 입력 그룹·구역): 가운데를 그림 가운데 세로선(맨 아래 상위 시스템 가운데)에 맞춘다
   // (2026-12-01 사용자 지적: 누른 채 멈추면 가장 가까운 아무 상자의 테두리에 맞춰져 매번 자리가 달랐다). 일반 맞춤보다 넓게(화면 48픽셀) 먼저.
   // 틀에 든(붙인) 기기는 그 틀의 가운데에, 이미지가 있으면 이미지 가운데로 맞춘다(2026-12-02 코드 정리: 그림이 그리는 가운데 맞춤과 같은 기준)
-    const host = mv[0].frame && HW.boxes.find((b) => b.id === mv[0].frame && /^(frame|pframe):/.test(b.id));
   if (!fx && mv.length === 1 && /^(office:\d+|manual:[^#/]+|zone:z\d+|group:[^/]+\/input:\d+)$/.test(mv[0].id)) {
+    const host = mv[0].frame && HW.boxes.find((b) => b.id === mv[0].frame && /^(frame|pframe):/.test(b.id));
     const ups = HW.boxes.filter((b) => /^upper:\d+$/.test(b.id));
     const up = host ? null : ups.length ? ups.reduce((a, b) => (b.y > a.y ? b : a)) : null;
     const ref = host || up, pic = HW.boxes.find((b) => b.id === mv[0].id + "#pic") || mv[0];
@@ -444,6 +448,7 @@ async function hwSnapDrag() {
 // '위치 원복'과 같은 뜻. 창에서 고친 것은 바로 저장되므로 창을 열 때 받아 둔 값이 최근 저장본이다, colSavedOffsets). 그때와 같으면 단추를 두지 않는다.
 // 위치는 상자 안 이미지·명칭·설명의 위치도 함께 돌린다. 창 밖 작업판에서는 전처럼 옮긴 것·늘인 것을 지운다
 function hwBackActs(id) {
+  if (board === "hw" && hwCanvasOn()) return hwCanvasBackActs(id);
   const b = HW && HW.boxes.find((x) => x.id === id);
   if (!b) return [];
   const saved = colSavedOffsets(), cur = hwOffsets();
@@ -517,6 +522,8 @@ async function hwEndDrag() {
   hwLastDown = null;                               // 끌어 옮긴 누름은 두 번 누르기의 첫 누름으로 세지 않는다(끈 직후 두 번 누르면 도구줄이 떴다 닫혔다)
   // 끌어 놓은 자리로 구성도 바꾼다(2026-11-30 사용자 요청): 다른 공정 공간에 놓으면 공정, 다른 그룹 틀에 놓으면 붙일 곳, 붙인 기기를 틀 안에
   // 놓으면 틀 안(틀이 늘어난다), 틀 아래에 놓으면 틀 아래. 서버가 판단하고(/api/hw/drop), 바꿀 것이 없으면 위치만 저장한다
+  // '수정2': 다른 틀 안에 놓을 때만 소속이 바뀐다(빈 곳·제 틀 밖은 자리만, 멀리 놓아도 붙일 곳을 떼지 않는다)
+  if (hwCanvasOn() && d.ids.length === 1 && /^(group:[^#]+|manual:[^#]+|office:\d+)$/.test(d.ids[0])) { await hwCanvasDrop(d); return; }
   if (board === "hw" && hwInDialog() && d.ids.length === 1 && /^(group:[^#]+|manual:[^#]+|office:\d+)$/.test(d.ids[0]) && hwDropMay(d)) {
     const before = { __col: clone(S.collection), __off: hwOffsets(), __b: board };
     const r = await postJson("/api/hw/drop", { id: d.ids[0], dx: Math.round(d.dx), dy: Math.round(d.dy), figure: hwFig || undefined });
