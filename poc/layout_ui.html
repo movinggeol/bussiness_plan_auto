@@ -484,6 +484,11 @@
   .hwPop { position:fixed; z-index:40; min-width:220px; max-width:360px; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg);
            box-shadow:var(--sh-2); padding:var(--sp-4); font-size:var(--fs-md); }
   .hwPop h4 { margin:0 0 var(--sp-4); font-size:var(--fs-md); }
+  /* 팝업 머리(2026-12-02 사용자 요청: 메모 형태 같은 팝업이 미리 보기를 가린다): 제목이 있는 팝업은 제목 줄을 창 머리글처럼 두고 끌어 옮긴다(hwPopDrag).
+     내용이 길어 팝업 안이 스크롤되어도 머리는 위에 남는다 */
+  .hwPop > h4.popHead { position:sticky; top:calc(-1 * var(--sp-4)); z-index:1; margin:calc(-1 * var(--sp-4)) calc(-1 * var(--sp-4)) var(--sp-4);
+                        padding:var(--sp-3) var(--sp-4); background:var(--panel2); border-bottom:1px solid var(--line2); border-radius:var(--r-lg) var(--r-lg) 0 0;
+                        cursor:move; user-select:none; touch-action:none; }
   /* 도구줄 묶음 메뉴(추가 ▾·되돌리기 ▾): 도구줄과 같은 어두운 바탕과 단추로 누른 단추 바로 아래에 펼친다(2026-12-02 사용자 지적: 흰 팝업이 도구줄과
      어울리지 않았다). 제목은 누른 단추가 대신하므로 두지 않는다 */
   .hwPop.menu { display:flex; flex-direction:column; gap:var(--sp-1); min-width:0; padding:var(--sp-1); background:var(--ink); border:0; border-radius:var(--r); }
@@ -9338,6 +9343,35 @@ function hwMiniBar(node, btn) {
 $("hwStage").addEventListener("scroll", () => { if (document.getElementById("hwMini")) hwShowMini(); });
 // 작은 고르기 창(하나만 연다). 바깥을 누르거나 Esc 를 누르면 닫는다
 let hwPopEl = null, hwPopDone = null;
+const hwPopAt = {};                                  // 옮긴 팝업의 자리(제목별). 같은 제목의 팝업은 다음에도 그 자리에 뜬다(화면을 새로 고치면 지운다)
+// 팝업 옮기기(2026-12-02 사용자 요청): 제목 줄을 끌면 팝업이 따라간다. 제목 줄이 화면 밖으로 나가지 않게 막는다(창 옮기기 dialogDrag 와 같다)
+function hwPopPlace(box, x, y, headH) {
+  const w = box.getBoundingClientRect().width;
+  box.style.left = Math.min(innerWidth - 60, Math.max(60 - w, x)) + "px";
+  box.style.top = Math.min(innerHeight - headH, Math.max(0, y)) + "px";
+}
+function hwPopDrag(box, head) {
+  const key = head.textContent;
+  head.classList.add("popHead");
+  head.title = "끌어서 옮깁니다";
+  let d = null;
+  head.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0) return;
+    const r = box.getBoundingClientRect();
+    d = { x: ev.clientX - r.left, y: ev.clientY - r.top };
+    head.setPointerCapture(ev.pointerId);
+    ev.preventDefault();                           // 끄는 동안 글자가 선택되지 않게 한다
+  });
+  head.addEventListener("pointermove", (ev) => { if (d) hwPopPlace(box, ev.clientX - d.x, ev.clientY - d.y, head.offsetHeight); });
+  const end = () => {
+    if (!d) return;
+    d = null;
+    const r = box.getBoundingClientRect();
+    hwPopAt[key] = { x: r.left, y: r.top };
+  };
+  head.addEventListener("pointerup", end);
+  head.addEventListener("pointercancel", end);
+}
 function hwClosePop(v) { if (!hwPopEl) return; const d = hwPopDone; hwPopEl.remove(); hwPopEl = null; hwPopDone = null; if (d) d(v === undefined ? null : v); }
 document.addEventListener("pointerdown", (e) => { if (hwPopEl && !hwPopEl.contains(e.target)) hwClosePop(); }, true);
 function hwPop(rect, build) {
@@ -9354,6 +9388,12 @@ function hwPop(rect, build) {
     if (top + w.height > innerHeight - 8) top = Math.max(8, rect.top - w.height - gap);
     box.style.left = Math.max(8, Math.min(innerWidth - w.width - 8, menu ? rect.left : rect.left + rect.width / 2 - w.width / 2)) + "px";
     box.style.top = top + "px";
+    const head = box.querySelector(":scope > h4");   // 제목이 있으면 머리로 두고 끌어 옮긴다. 옮긴 적이 있으면 그 자리에
+    if (head) {
+      hwPopDrag(box, head);
+      const at = hwPopAt[head.textContent];
+      if (at) hwPopPlace(box, at.x, at.y, head.offsetHeight);
+    }
     const f = box.querySelector("textarea, input");
     if (f) { f.focus(); if (f.select) f.select(); }
     box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); hwClosePop(); } });

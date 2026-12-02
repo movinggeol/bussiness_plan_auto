@@ -662,6 +662,27 @@ async function main() {
   });
   // 창 크기 조정(2026-12-02 사용자 요청): 오른쪽 아래 모서리를 끌면 왼쪽 위는 그대로이고 모서리가 마우스를 따라간다. 바꾼 크기는 이 브라우저에
   // 창마다 기억해 다시 열 때 쓰고, 머리글을 두 번 누르면 원래 크기로 돌아가며 기억도 지운다
+  // 팝업 옮기기(2026-12-02 사용자 요청: 메모 형태 같은 팝업이 미리 보기를 가린다): 제목 줄을 실제 마우스로 끌면 팝업이 끈 만큼 따라가고 닫히지 않는다.
+  // 같은 제목의 팝업은 다음에 열 때 옮긴 자리에 뜬다
+  await check("popup_drag_by_header", async () => {
+    const open = () => evaluate("hwPop({ left: 300, right: 340, top: 200, bottom: 220, width: 40, height: 20 }, (box) => { box.innerHTML = '<h4>팝업 시험</h4><p>내용</p>'; }); 0");
+    const at = () => evaluate("(() => { const p = document.querySelector('.hwPop'); if (!p) return null; const r = p.getBoundingClientRect(); return [r.left, r.top]; })()");
+    try {
+      await open();
+      await until("!!document.querySelector('.hwPop > h4.popHead')", "팝업 머리");
+      const r0 = await at();
+      const h = await center(".hwPop > h4");
+      await dragMouse(h, [h[0] + 120, h[1] + 70]);
+      const r1 = await at();
+      if (!r1 || Math.abs(r1[0] - r0[0] - 120) > 3 || Math.abs(r1[1] - r0[1] - 70) > 3) throw new Error("머리 끌기: " + JSON.stringify([r0, r1]));
+      await evaluate("hwClosePop(); 0");
+      await open();
+      const r2 = await at();
+      if (Math.abs(r2[0] - r1[0]) > 2 || Math.abs(r2[1] - r1[1]) > 2) throw new Error("다시 열 때 옮긴 자리: " + JSON.stringify([r1, r2]));
+    } finally {
+      await evaluate("hwClosePop(); delete hwPopAt['팝업 시험']; 0");
+    }
+  });
   await check("dialog_resize_remember", async () => {
     const rect = () => evaluate("(() => { const r = document.getElementById('locDlg').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()");
     await evaluate("localStorage.removeItem('bpa.dlgSize'); openLocDlg(); 0");
