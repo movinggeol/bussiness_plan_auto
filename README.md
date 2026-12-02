@@ -125,7 +125,7 @@ npm --prefix ui ci
 npm --prefix ui run proto
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_ui_build
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_hw_canvas test_ui_build
 ```
 
 ## 규칙
@@ -270,6 +270,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `ppt_import.py`, `ppt_prompt.md`, `ppt_auto.ps1`, `diagram_versions.py` | 고친 PPT 다시 읽기·비교·반영, Claude로 새 도형 읽기(슬라이드 그림은 PowerPoint로, 요청문은 `ppt_prompt.md`), 그림 버전 |
 | `hw_notes.py` | HW 구성도 메모: 옛 메모(상위 시스템 옆 상자·노란 메모, 연결 기기 메모)를 도면에서 추가하는 메모(`notes`, 지시선은 `inner_links`)로 한 번 자동 변환(바꾸기 전 사본, [docs/hw_notes.md](docs/hw_notes.md)) |
 | `hw_diagram.py` | 2.1 HW 구성도(라인 묶음 양식, 수집 그룹별·공정별 열) 자동 배치·위치 조정(`hw_layout.json`)·그리기 |
+| `hw_canvas.py` | HW 구성도 '수정2'의 좌표 방식 배치(`hw_canvas.json`): 지금 그림을 좌표로 굳히기, 옮긴 것 더하기, 구성을 고친 뒤 맞추기([docs/hw_canvas_plan.md](docs/hw_canvas_plan.md)) |
 | `standard_diagram.py` | 2.8 표준연계 그림(OPC-UA 표준연계 그룹의 설비 → 게이트웨이 → HUB → 상위 시스템, 양식 초안에만 넣는다). HUB 아이콘은 `assets/hub.png` |
 | `collect_diagram.py` | 데이터 집계 포인트(2.7.1, 전북 등 2.5): 집계 영역·상위 시스템·통신 방식의 자동 배치, 도면별 위치 조정(`collect_layout.json`), 그리기 |
 | `layout.py`, `layout_server.py` | 설치 위치도 배치 자료·그림(설치 위치도·데이터 집계 보기), 로컬 서버 |

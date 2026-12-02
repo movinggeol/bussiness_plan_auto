@@ -257,6 +257,7 @@ class App:
             moved = carry_offsets(self.project(), old, new, offsets, mode)   # 순번 옮기기, 다른 틀로 간 상자는 버린다(2026-11-30)
             if moved != offsets:
                 save_offsets(self.dir, moved, mode)
+        self._canvas_sync(old, new)
         return {"ok": True}
 
     def draft_edit(self, data: dict) -> dict:
@@ -419,8 +420,12 @@ class App:
     def hw_geometry(self, slots: bool = False, fig: str | None = None) -> dict:
         """slots: 작업판 "구성" 모드(빈 자리도 준다, docs/diagram_editor_design.md).
         fig: group(그룹별 그림) | process(공정별 그림). 없으면 사업계획서에 넣는 그림(2026-11-30 두 그림 분리)."""
-        from hw_diagram import geometry_for_screen
+        from hw_diagram import active_pins, figure_mode, geometry_for_screen
         prj, col = self.project(), self.collection()
+        pins = None if slots else active_pins(self.dir, figure_mode(col, fig))
+        if pins is not None:                            # 좌표 방식('수정2') 배치를 쓰는 그림(docs/hw_canvas_plan.md): 그 좌표의 상자 자리
+            from hw_canvas import screen
+            return {"ok": True, "has_groups": bool(col["groups"]), "slots": False, **screen(prj, col, figure_mode(col, fig), pins)}
         return {"ok": True, "has_groups": bool(col["groups"]), "slots": slots, **geometry_for_screen(prj, col, slots, fig)}
 
     def edit_collection(self, data: dict) -> dict:
@@ -442,7 +447,122 @@ class App:
                 moved = keep_frame_places(prj, old, self.collection(), offsets, moved, mode)
             if moved != offsets:
                 save_offsets(self.dir, moved, mode)
+        self._canvas_sync(old, new)
         return {"ok": True, "collection": self.collection()}
+
+    def _canvas_sync(self, old: dict, new: dict) -> None:
+        """구성을 고쳐 저장한 뒤 좌표 방식('수정2') 배치를 맞춘다: 새 요소의 첫 자리, 없어진 요소의 좌표, 글이 바뀐 상자의 크기
+        (hw_canvas.sync_after_edit). 좌표 배치가 없는 그림은 건드리지 않는다. 어느 창에서 구성을 고쳤든 같다."""
+        from hw_canvas import sync_after_edit
+        sync_after_edit(self.dir, self.project(), old, new)
+
+    def hw_canvas(self, data: dict) -> dict:
+        """'수정2'(좌표 방식 배치, 2026-12-02 사용자 결정, docs/hw_canvas_plan.md)의 일 하나를 하고 그 그림의 상자 자리를 돌려준다.
+        data: {"figure": group | process, "do": ...}
+        - open: 그 그림의 좌표 배치를 연다. 없으면 지금 그림(기존 방식)을 보이는 모양 그대로 굳혀 만든다(아직 쓰는 중은 아니다).
+        - move: 화면에서 옮긴 것을 더한다. {"move": {상자: {dx, dy}}, "size": {...}, "part": {"<상자>#<조각>": {...}}, "wire": {손잡이·표기: {...}}}
+        - set: 배치를 통째로 바꾼다(실행 취소, 원복, 닫을 때 되돌리기). {"canvas": 배치 또는 null(지운다)}
+        - use: 그 그림이 이 배치를 쓸지 정한다. {"on": true | false}. 켜면 작업판·문서·PPT 가 이 배치로 그린다.
+        - route: 끄는 동안 선의 예상 경로(파일은 바꾸지 않는다). move 와 같은 값에 "ids": 끄는 상자.
+        - drop: 상자 하나를 끌어 놓는다. {"id", "dx", "dy"}. 가운데가 다른 틀 안에 놓였으면 소속(공정, 붙일 곳)도 바꾼다(hw_canvas.drop_ops).
+        - auto: 자동 정렬. {"ids": [상자]}(없으면 그림 전체를 초안 배치로). fit: 내용에 맞춤. {"id": 틀}
+        돌려주는 값: {"ok", "canvas": 배치, "on", 상자 자리(hw_geometry 와 같은 모양)} 또는 {"ok": False, "errors"}."""
+        import hw_canvas as hc
+        from hw_diagram import figure_mode
+        prj, col = self.project(), self.collection()
+        mode = figure_mode(col, data.get("figure") if data.get("figure") in ("group", "process") else None)
+        do = data.get("do")
+        try:
+            if do == "set":
+                raw = data.get("canvas")
+                fig = None if raw is None else hc.fill(prj, col, mode, hc.clean_fig(raw))
+                hc.save_fig(self.dir, mode, fig)
+                if fig is None:
+                    return {"ok": True, "canvas": None, "on": False, **self.hw_geometry(False, mode)}
+            else:
+                fig, changed = hc.ensure(prj, col, mode)
+                if do == "move":
+                    fig, changed = hc.move(prj, col, mode, fig, data), True
+                elif do == "use":
+                    fig, changed = {**fig, "on": bool(data.get("on"))}, True
+                elif do == "route":
+                    return self._canvas_route(prj, col, mode, fig, data)
+                elif do == "auto":
+                    ids = [i for i in data.get("ids") or [] if isinstance(i, str)]
+                    fig, changed = hc.auto_place(prj, col, mode, fig, ids), True
+                elif do == "fit":
+                    fig, changed = hc.fit_frame(prj, col, mode, fig, str(data.get("id") or "")), True
+                elif do == "drop":
+                    return self._canvas_drop(prj, col, mode, fig, data)
+                elif do != "open":
+                    return {"ok": False, "errors": ["알 수 없는 요청입니다."]}
+                if changed:
+                    hc.save_fig(self.dir, mode, fig)
+        except hc.CanvasError as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": True, "has_groups": bool(col["groups"]), "slots": False, "canvas": fig, "on": fig["on"], **hc.screen(prj, col, mode, fig)}
+
+    def _canvas_drop(self, prj, col: dict, mode: str, fig: dict, data: dict) -> dict:
+        """좌표 방식에서 상자 하나를 끌어 놓기: 다른 틀 안에 놓았으면 소속을 바꾸고(구성 저장, 기존 위치 조정도 hw_drop 처럼 맞춘다), 놓은 자리로 옮긴다."""
+        import hw_canvas as hc
+        from collection import apply_edit, check_input
+        from hw_diagram import carry_offsets, load_offsets, save_offsets
+        bid = str(data.get("id") or "")
+        dx, dy = hc._delta(data, "끈 거리")
+        ops, together, msg = hc.drop_ops(mode, hc.layout(prj, col, mode, fig)["boxes"], bid, dx, dy)
+        if ops:
+            try:
+                new = col
+                for op in ops:
+                    new = apply_edit(new, prj, op)
+                save_input(self.dir, check_input(new, prj), prj)
+            except CollectionError as e:
+                return {"ok": False, "errors": [str(e)]}
+            new = self.collection()
+            for m in ("group", "process"):
+                offs = load_offsets(self.dir, m)
+                moved = carry_offsets(prj, col, new, offs, m)
+                if moved != offs:
+                    save_offsets(self.dir, moved, m)
+            fig = hc.after_edit(prj, col, new, mode, fig)
+            for m in ("group", "process"):                # 다른 그림의 좌표 배치도 맞춘다
+                other = hc.load_fig(self.dir, m) if m != mode else None
+                if other is not None:
+                    hc.save_fig(self.dir, m, hc.after_edit(prj, col, new, m, other))
+            col = new
+        geo_ids = {b["id"] for b in hc.layout(prj, col, mode, fig)["boxes"]}
+        fig = hc.move(prj, col, mode, fig, {"move": {i: {"dx": d[0], "dy": d[1]} for i, d in together.items() if i in geo_ids}})
+        hc.save_fig(self.dir, mode, fig)
+        return {"ok": True, "changed": bool(ops), "message": msg, "has_groups": bool(col["groups"]), "slots": False, "canvas": fig, "on": fig["on"],
+                **({"collection": col} if ops else {}), **hc.screen(prj, col, mode, fig)}
+
+    @staticmethod
+    def _canvas_route(prj, col, mode: str, fig: dict, data: dict) -> dict:
+        """좌표 방식에서 끄는 동안 선의 예상 경로: 옮긴 뒤의 선 가운데 지금과 다르고 끄는 상자(그 틀에 든 상자 포함)에 닿는 선(hw_route 와 같은 기준)."""
+        import hw_canvas as hc
+        base = hc.layout(prj, col, mode, fig)
+        geo = hc.layout(prj, col, mode, hc.move(prj, col, mode, fig, data))
+        dx, dy = (base["shift"][0] - geo["shift"][0], base["shift"][1] - geo["shift"][1])   # 지금 화면의 좌표로(그림 맞춤이 민 거리의 차이)
+        key = lambda ln, ox=0.0, oy=0.0: tuple((round(x + ox, 1), round(y + oy, 1)) for x, y in ln["pts"])   # noqa: E731
+        seen = {key(ln) for ln in base["lines"]}
+        ids = {i for i in data.get("ids") or [] if isinstance(i, str)}
+        pad = 20
+        rects = [(b["x"] - pad, b["y"] - pad, b["x"] + b["w"] + pad, b["y"] + b["h"] + pad) for b in geo["boxes"] + geo.get("handles", [])
+                 if b["id"] in ids or b.get("frame") in ids]
+        holders = {b.get("frame") for b in geo["boxes"]} & ids
+        inner = [(b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]) for b in geo["boxes"] if b["id"] in holders]
+
+        def touches(ln) -> bool:
+            pts = ln["pts"]
+            if any(all(r[0] <= x <= r[2] and r[1] <= y <= r[3] for x, y in pts) for r in inner):
+                return False
+            for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+                x0, x1, y0, y1 = min(ax, bx), max(ax, bx), min(ay, by), max(ay, by)
+                if any(x0 <= r[2] and x1 >= r[0] and y0 <= r[3] and y1 >= r[1] for r in rects):
+                    return True
+            return False
+        return {"ok": True, "lines": [{"pts": [list(p) for p in key(ln, dx, dy)], "dash": bool(ln.get("dash"))}
+                                      for ln in geo["lines"] if key(ln, dx, dy) not in seen and (not ids or touches(ln))]}
 
     def hw_drop(self, data: dict) -> dict:
         """위치 탭에서 상자 하나를 끌어 놓았을 때 구성도 바꾼다(2026-11-30 사용자 요청). id: 끈 상자, dx·dy: 끈 거리, figure: group | process.
@@ -530,6 +650,7 @@ class App:
                         moved[bid] = off
             if moved != offs:
                 save_offsets(self.dir, moved, m)
+        self._canvas_sync(col, new)
         return {"ok": True, "changed": True, "message": msg}
 
     def hw_route(self, data: dict) -> dict:
@@ -630,10 +751,18 @@ class App:
             return {"ok": False, "errors": [str(e)]}
         return {"ok": True}
 
-    def hw_png(self, slots: bool = False, fig: str | None = None) -> bytes:
-        """2.1 HW 구성도 미리 보기(PNG). slots: 구성 모드(빈 자리만큼 비운 그림). fig: 그릴 그림(없으면 사업계획서에 넣는 그림)"""
+    def hw_png(self, slots: bool = False, fig: str | None = None, canvas: bool = False) -> bytes:
+        """2.1 HW 구성도 미리 보기(PNG). slots: 구성 모드(빈 자리만큼 비운 그림). fig: 그릴 그림(없으면 사업계획서에 넣는 그림).
+        canvas: '수정2' 창의 그림(그 그림의 좌표 방식 배치로 그린다. 아직 쓰는 중이 아니어도. 배치가 없으면 지금 그림을 굳힌 것)"""
         from hw_diagram import render
         buf = io.BytesIO()
+        if canvas:
+            import hw_canvas as hc
+            from hw_diagram import draw_hw, figure_mode
+            prj, col = self.project(), self.collection()
+            mode = figure_mode(col, fig)
+            draw_hw(prj, col, hc.layout(prj, col, mode, hc.ensure(prj, col, mode)[0])).save(buf, "PNG")
+            return buf.getvalue()
         render(self.project(), self.collection(), slots=slots, mode=fig).save(buf, "PNG")
         return buf.getvalue()
 
@@ -1860,7 +1989,7 @@ def make_handler(studio: Studio):
                     self._json(app.hw_geometry(q.get("slots") == ["1"], (q.get("fig") or [None])[0]))
                 elif path == "/img/hw":                  # 2.1 HW 구성도 미리 보기(파일로 저장하지 않는다, ?slots=1: 구성 모드)
                     q = parse_qs(url.query)
-                    self._send(200, app.hw_png(q.get("slots") == ["1"], (q.get("fig") or [None])[0]), "image/png")
+                    self._send(200, app.hw_png(q.get("slots") == ["1"], (q.get("fig") or [None])[0], q.get("canvas") == ["1"]), "image/png")
                 elif path == "/api/std":                 # 2.8 표준연계 창의 처음 값(2026-11-30)
                     self._json(app.std_state())
                 elif path == "/img/std":                 # 2.8 표준연계 그림(저장한 값, 새 창으로 띄우기)
@@ -1959,6 +2088,8 @@ def make_handler(studio: Studio):
                     self._json(app.hw_route(data))
                 elif path == "/api/hw/layout":
                     self._json(app.save_hw_layout(data))
+                elif path == "/api/hw/canvas":           # '수정2': 좌표 방식 배치(2026-12-02, docs/hw_canvas_plan.md)
+                    self._json(app.hw_canvas(data))
                 elif path == "/api/std":                 # 2.8 표준연계 저장(2026-11-30)
                     self._json(app.save_std(data))
                 elif path == "/api/std/preview":         # 2.8 표준연계 창의 미리 보기(저장하지 않은 값)

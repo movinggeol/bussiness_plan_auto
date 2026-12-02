@@ -177,9 +177,10 @@ def render_hw_fit(prj: Project, col: dict, ratio: float | None, color: str | Non
     도면에서 둔 메모(notes 의 그 그림 pos)가 있어도 같다: 메모 자리는 작업판 배치의 좌표라 다른 배치에서는 메모만 제자리에 남았다(2026-12-02 점검).
     남는 칸은 흰색으로 채운다(layout.fit_into).
     """
-    from hw_diagram import figure_mode, load_offsets
+    from hw_diagram import active_pins, figure_mode, load_offsets
     mode = figure_mode(col)
     moved = bool(load_offsets(prj.base_dir, mode)) or any((n.get("pos") or {}).get(mode) for n in col.get("notes") or [])
+    moved = moved or active_pins(prj.base_dir, mode) is not None   # 좌표 방식('수정2') 배치를 쓰는 그림은 그 배치 그대로(render 가 좌표로 그린다)
     key = "process_per_row" if mode == "process" else "per_row"
     lw = None
     base0 = trim_white(render_hw(prj, col, color))

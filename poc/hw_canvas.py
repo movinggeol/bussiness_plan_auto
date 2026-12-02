@@ -1,0 +1,438 @@
+"""HW 구성도 '수정2': 좌표 방식 배치(2026-12-02 사용자 결정, docs/hw_canvas_plan.md).
+
+기존 '수정'은 자리를 "자동 배치 + 옮긴 거리"(hw_layout.json)로 두어, 구성이 바뀌거나 상자 하나를 옮기면 다른 상자까지 움직였다.
+'수정2'는 상자마다 좌표와 크기를 hw_canvas.json 에 저장하고, 도구는 사람이 시킬 때만 상자를 옮긴다. 기존 '수정'과 hw_layout.json 은 그대로 둔다.
+
+    {"group": {"on": true, "boxes": {"frame:g1": {"x": 120, "y": 620, "w": 640, "h": 900},
+                                      "office:tablet_pc": {"x": 1010, "y": 1650, "parts": {"pic": [0, -12]}}},
+               "wires": {"wire:obus:0": {"dx": 0, "dy": 14}, "wire:@office:tablet_pc:h": {"dx": 0, "dy": -8}}},
+     "process": {...}}
+
+- 그림(group | process)마다 따로 둔다. on: 그 그림이 이 배치를 쓰는 중인지(작업판·문서·PPT 가 따른다, hw_diagram.saved_layout).
+- boxes: 열쇠(요소의 뜻, hw_diagram.canvas_keys) → 왼쪽 위 좌표(그림 맞춤 전 좌표)와 크기. 자동 크기는 열 너비 같은 구성에 따라 달라지므로
+  크기도 늘 둔다. 글이 바뀐 상자(데이터 항목을 더한 집계 장치, 글을 고친 메모 등)만 구성을 고칠 때 그만큼 늘리거나 줄인다(after_edit).
+  parts: 이미지·명칭 조각을 상자 안의 기본 자리에서 옮긴 거리.
+- wires: 선 손잡이·통신 표기를 기본 자리에서 옮긴 거리. 상자에 딸린 손잡이는 "wire:@<열쇠>[:h|:v]"로 적는다.
+- 좌표가 없는 상자(새 요소)는 든 틀을 따라간 자동 자리에 그리고, fill 이 그 자리를 좌표로 굳힌다(형제와 겹치면 아래 빈 자리, 틀이 좁으면 한 번 늘린다).
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+import re
+from pathlib import Path
+
+from equipment import Project
+from hw_diagram import (BOX_SIZE_MIN, FRAME_MIN, HW_CANVAS_FILE, OFFSET_MODES, PIN_MIN, PIN_SKIP, SIZE_KINDS, canvas_keys, figure_mode,
+                        layout_hw, load_offsets)
+
+LIMIT = 40000.0                  # 좌표·거리 값의 한계(잘못된 값이 그림을 끝없이 넓히지 않게)
+PAD_X, PAD_BOTTOM, GAP = 14.0, 24.0, 16.0
+
+
+class CanvasError(ValueError):
+    pass
+
+
+def _file(pdir) -> dict:
+    p = Path(pdir) / HW_CANVAS_FILE
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _num(v, what: str) -> float:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or abs(v) > LIMIT:
+        raise CanvasError(f"{what} 값이 올바르지 않습니다")
+    return round(float(v), 3)
+
+
+def clean_fig(raw) -> dict:
+    """화면·파일에서 온 배치를 확인해 정리한다. 틀린 값이면 CanvasError."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("boxes"), dict):
+        raise CanvasError("배치 값이 올바르지 않습니다")
+    boxes = {}
+    for k, p in raw["boxes"].items():
+        if not isinstance(k, str) or not isinstance(p, dict):
+            raise CanvasError("배치 값이 올바르지 않습니다")
+        pin = {"x": _num(p.get("x"), "자리"), "y": _num(p.get("y"), "자리")}
+        if "w" in p or "h" in p:
+            pin["w"], pin["h"] = max(1.0, _num(p.get("w"), "크기")), max(1.0, _num(p.get("h"), "크기"))
+        parts = {}
+        for name, d in (p.get("parts") or {}).items() if isinstance(p.get("parts"), dict) else ():
+            if name in ("pic", "name", "text") and isinstance(d, (list, tuple)) and len(d) == 2:
+                parts[name] = [_num(d[0], "조각 자리"), _num(d[1], "조각 자리")]
+        if parts:
+            pin["parts"] = parts
+        boxes[k] = pin
+    wires = {}
+    for k, v in (raw.get("wires") or {}).items() if isinstance(raw.get("wires"), dict) else ():
+        if isinstance(k, str) and isinstance(v, dict):
+            d = {"dx": _num(v.get("dx", 0), "선 자리"), "dy": _num(v.get("dy", 0), "선 자리")}
+            if d["dx"] or d["dy"]:
+                wires[k] = d
+    return {"on": bool(raw.get("on")), "boxes": boxes, "wires": wires}
+
+
+def load_fig(pdir, mode: str) -> dict | None:
+    """그 그림의 좌표 배치(쓰는 중이 아니어도). 없거나 읽지 못하면 None."""
+    raw = _file(pdir).get(mode)
+    try:
+        return clean_fig(raw) if raw is not None else None
+    except CanvasError:
+        return None
+
+
+def save_fig(pdir, mode: str, fig: dict | None) -> None:
+    """그 그림의 좌표 배치를 저장한다(None 이면 지운다). 다른 그림의 것은 그대로 둔다."""
+    from equipment import atomic_write
+    data = {m: v for m, v in _file(pdir).items() if m in OFFSET_MODES}
+    if fig is None:
+        data.pop(mode, None)
+    else:
+        data[mode] = clean_fig(fig)
+    p = Path(pdir) / HW_CANVAS_FILE
+    if data:
+        atomic_write(p, json.dumps({m: data[m] for m in OFFSET_MODES if m in data}, ensure_ascii=False, indent=1))
+    elif p.exists():
+        p.unlink()
+
+
+def layout(prj: Project, col: dict, mode: str, fig: dict) -> dict:
+    """좌표 배치로 계산한 그림(hw_diagram.layout_hw 의 좌표 방식)."""
+    return layout_hw(prj, col, 1.0, None, False, figure_mode(col, mode), pins=fig)
+
+
+def screen(prj: Project, col: dict, mode: str, fig: dict) -> dict:
+    """화면에 줄 상자 자리(hw_diagram.geometry_for_screen 과 같은 모양). 상자의 offset 은 없고 선 손잡이·표기만 옮긴 거리를 가진다."""
+    from hw_diagram import geometry_for_screen
+    geo = layout(prj, col, mode, fig)
+    out = geometry_for_screen(prj, col, False, mode, geo.get("wires") or {}, geo=geo)
+    out["fixed"] = True                              # 좌표 방식 배치의 상자 자리라는 표시(화면이 옮긴 거리 대신 더 옮긴 양을 보낸다)
+    keys = canvas_keys(geo["boxes"])
+    for b in out["boxes"]:                            # ckey: 그 상자의 좌표 열쇠(화면이 고른 상자만 최근 저장본으로 돌릴 때 쓴다)
+        if b["id"] in keys:
+            b["ckey"] = keys[b["id"]]
+    return out
+
+
+def _wire_key(wid: str, keys: dict) -> str:
+    """선 손잡이 id(상자 id 기준) → 저장하는 열쇠. 상자에 딸린 손잡이("wire:<상자 id>[:h|:v]")는 상자의 열쇠로 바꾼다."""
+    m = re.fullmatch(r"wire:(.+?)(:[hv])?", wid)
+    if m and m.group(1) in keys:
+        return f"wire:@{keys[m.group(1)]}{m.group(2) or ''}"
+    return wid
+
+
+def _pin_of(b: dict, shift) -> dict:
+    return {"x": round(b["x"] - shift[0], 3), "y": round(b["y"] - shift[1], 3), "w": round(b["w"], 3), "h": round(b["h"], 3)}
+
+
+def freeze(prj: Project, col: dict, mode: str, offsets: dict | None = None) -> dict:
+    """지금 그림(기존 방식: 자동 배치 + 위치 조정)을 보이는 모양 그대로 좌표로 굳힌다(docs/hw_canvas_plan.md 4.9).
+    선 손잡이와 통신 표기는 굳힌 뒤의 자리가 지금과 같아지게 옮긴 거리를 맞춘다(기본 자리가 두 방식에서 다를 수 있다)."""
+    mode = figure_mode(col, mode)
+    offsets = load_offsets(prj.base_dir, mode) if offsets is None else offsets
+    old = layout_hw(prj, col, 1.0, offsets, False, mode)
+    keys = canvas_keys(old["boxes"])
+    boxes = {}
+    for b in old["boxes"]:
+        if b["kind"] in PIN_SKIP:
+            continue
+        pin = _pin_of(b, old.get("shift", [0.0, 0.0]))
+        parts = {k: [offsets[f"{b['id']}#{k}"]["dx"], offsets[f"{b['id']}#{k}"]["dy"]] for k in (b.get("parts") or {}) if f"{b['id']}#{k}" in offsets}
+        if parts:
+            pin["parts"] = parts
+        boxes[keys[b["id"]]] = pin
+    wires = {_wire_key(k, keys): {"dx": v["dx"], "dy": v["dy"]} for k, v in offsets.items() if k.startswith(("wire:", "link:"))}
+    fig = {"on": False, "boxes": boxes, "wires": wires}
+    new = layout(prj, col, mode, fig)
+
+    def spots(geo: dict) -> dict:                     # 손잡이·표기의 그림 맞춤 전 자리(손잡이는 움직이는 방향의 값만)
+        sx, sy = geo.get("shift", [0.0, 0.0])
+        out = {h["id"]: ((0.0, h["y"] - sy) if h["axis"] == "y" else (h["x"] - sx, 0.0)) for h in geo.get("handles", [])}
+        out.update({lb["id"]: (lb["x"] - sx, lb["y"] - sy) for lb in geo["labels"] if lb.get("id")})
+        return out
+    a, b_ = spots(old), spots(new)
+    for wid in a.keys() & b_.keys():
+        dx, dy = a[wid][0] - b_[wid][0], a[wid][1] - b_[wid][1]
+        if abs(dx) > 1e-6 or abs(dy) > 1e-6:
+            k = _wire_key(wid, keys)
+            w = wires.get(k) or {"dx": 0.0, "dy": 0.0}
+            wires[k] = {"dx": round(w["dx"] + dx, 3), "dy": round(w["dy"] + dy, 3)}
+    return clean_fig(fig)
+
+
+def _hit(a, b, tol: float = 2.0) -> bool:
+    return a[0] < b[2] - tol and b[0] < a[2] - tol and a[1] < b[3] - tol and b[1] < a[3] - tol
+
+
+def fill(prj: Project, col: dict, mode: str, fig: dict) -> dict:
+    """좌표 없는 상자(새 요소)의 첫 자리를 정해 저장하고, 없어진 요소의 좌표를 버린다(docs/hw_canvas_plan.md 4.7).
+    새 요소는 든 틀을 따라간 자동 자리에 두되, 좌표 있는 형제와 겹치면 그 아래 빈 자리로 내린다. 틀(좌표 있는 조상)이 새 요소를 담지 못하면
+    오른쪽·아래로 한 번 늘린다('틀 아래'에 둔 기기는 틀을 늘리지 않는다). 이미 좌표가 있는 요소는 움직이지 않는다."""
+    mode = figure_mode(col, mode)
+    fig = copy.deepcopy(fig)
+    spots = fig["boxes"]
+    for _ in range(8):                                # 새 틀 → 그 안의 요소 순서로(부모가 굳은 뒤 자식을 굳힌다)
+        geo = layout(prj, col, mode, fig)
+        sx, sy = geo.get("shift", [0.0, 0.0])
+        keys = canvas_keys(geo["boxes"])
+        by_id = {b["id"]: b for b in geo["boxes"]}
+        pinned = lambda b: keys[b["id"]] in spots      # noqa: E731
+        roots = [b for b in geo["boxes"] if b["kind"] not in PIN_SKIP and not pinned(b)
+                 and (b.get("frame") not in by_id or pinned(by_id[b["frame"]]) or by_id[b["frame"]]["kind"] in PIN_SKIP)]
+        if not roots:
+            break
+        for b in roots:
+            x, y = b["x"] - sx, b["y"] - sy
+            sibs = [(s["x"] - sx, s["y"] - sy, s["x"] - sx + s["w"], s["y"] - sy + s["h"]) for s in geo["boxes"]
+                    if s is not b and s.get("frame") == b.get("frame") and s["kind"] not in PIN_SKIP + ("unote", "legend") and pinned(s)
+                    and not s.get("inner")]
+            if b["kind"] != "unote":                  # 메모는 누른 자리에 둔다(겹쳐도 된다)
+                for _n in range(40):
+                    hit = [s for s in sibs if _hit((x, y, x + b["w"], y + b["h"]), s)]
+                    if not hit:
+                        break
+                    y = max(s[3] for s in hit) + GAP
+            spots[keys[b["id"]]] = {"x": round(x, 3), "y": round(y, 3), "w": round(b["w"], 3), "h": round(b["h"], 3)}
+            if b.get("outside") or b["kind"] == "unote":
+                continue
+            rect, f = (x, y, x + b["w"], y + b["h"]), by_id.get(b.get("frame"))
+            while f is not None:                       # 틀이 좁으면 한 번 늘린다(안쪽 틀 → 라인 틀)
+                fp = spots.get(keys[f["id"]])
+                if fp and "w" in fp:
+                    fp["w"] = round(max(fp["w"], rect[2] + PAD_X - fp["x"]), 3)
+                    fp["h"] = round(max(fp["h"], rect[3] + PAD_BOTTOM - fp["y"]), 3)
+                    rect = (fp["x"], fp["y"], fp["x"] + fp["w"], fp["y"] + fp["h"])
+                f = by_id.get(f.get("frame"))
+    live = set(canvas_keys(layout(prj, col, mode, fig)["boxes"]).values())
+    fig["boxes"] = {k: v for k, v in spots.items() if k in live}
+    fig["wires"] = {k: v for k, v in (fig.get("wires") or {}).items() if not k.startswith("wire:@") or re.sub(r":[hv]$", "", k[6:]) in live
+                    or k[6:] in live}
+    return clean_fig(fig)
+
+
+def after_edit(prj: Project, old: dict, new: dict, mode: str, fig: dict) -> dict:
+    """구성을 고친 뒤(old → new) 좌표 배치를 맞춘다. 같은 자리(상자 id)에서 열쇠만 바뀐 요소(이름을 바꾼 상위 시스템 등)는 좌표를 새 열쇠로 옮기고,
+    새 요소는 첫 자리를 정하고, 없어진 요소의 좌표는 버린다(fill)."""
+    mode = figure_mode(new, mode)
+    fig = copy.deepcopy(fig)
+    try:
+        was = canvas_keys(layout(prj, old, figure_mode(old, mode), fig)["boxes"])
+    except Exception:                                  # 옛 구성을 지금은 그릴 수 없으면(설비가 지워진 뒤 등) 옮길 것 없이 채우기만 한다
+        was = {}
+    now = canvas_keys(layout(prj, new, mode, fig)["boxes"])
+    live = set(now.values())
+    # 글이 바뀐 상자(데이터 항목을 더한 집계 장치·입력 장치, 글을 고친 메모·글 상자, 이름을 바꾼 상위 시스템)는 자동 크기가 달라진 만큼 크기를 고친다.
+    # 높이는 늘 고치고, 너비는 글 길이로 정해지는 상자만 고친다. 글이 그대로인 상자는 자동 크기가 달라져도(열 너비 등) 그대로 둔다
+    try:
+        a0 = {b["id"]: b for b in layout_hw(prj, old, 1.0, None, False, figure_mode(old, mode))["boxes"]} if was else {}
+    except Exception:
+        a0 = {}
+    a1 = {b["id"]: b for b in layout_hw(prj, new, 1.0, None, False, mode)["boxes"]}
+    sig = lambda b: (tuple(b.get("lines") or ()), b.get("name"), b.get("count"))   # noqa: E731
+    by_old_key = {k: a0[i] for i, k in was.items() if i in a0}
+    for bid, nk in now.items():
+        ob, nb = by_old_key.get(nk) or (a0.get(bid) if was.get(bid) not in live else None), a1.get(bid)
+        pin = fig["boxes"].get(nk) or fig["boxes"].get(was.get(bid, ""))
+        if ob is None or nb is None or pin is None or ob["kind"] != nb["kind"] or sig(ob) == sig(nb):
+            continue
+        pin["h"] = round(max(PIN_MIN[1], pin["h"] + nb["h"] - ob["h"]), 3)
+        if nb["kind"] in ("unote", "ztext", "zlist", "upper", "device"):
+            pin["w"] = round(max(PIN_MIN[0], pin["w"] + nb["w"] - ob["w"]), 3)
+    for bid, nk in now.items():
+        ok = was.get(bid)
+        if ok and ok != nk and nk not in fig["boxes"] and ok in fig["boxes"] and ok not in live:
+            fig["boxes"][nk] = fig["boxes"].pop(ok)
+            for suffix in ("", ":h", ":v"):
+                if f"wire:@{ok}{suffix}" in fig["wires"]:
+                    fig["wires"][f"wire:@{nk}{suffix}"] = fig["wires"].pop(f"wire:@{ok}{suffix}")
+    return fill(prj, new, mode, fig)
+
+
+def _delta(v, what: str) -> tuple[float, float]:
+    if not isinstance(v, dict):
+        raise CanvasError(f"{what} 값이 올바르지 않습니다")
+    return _num(v.get("dx", 0), what), _num(v.get("dy", 0), what)
+
+
+def move(prj: Project, col: dict, mode: str, fig: dict, data: dict) -> dict:
+    """화면에서 옮긴 것을 좌표에 더한다. data: {"move": {상자 id: {dx, dy}}, "size": {상자 id: {dx, dy}}, "part": {"<상자 id>#<조각>": {dx, dy}},
+    "wire": {손잡이·표기 id: {dx, dy}}}. 모두 지금 그림에서 더 옮긴 거리다(좌표가 아니다. 그림 맞춤이 민 거리와 관계없다).
+    틀을 옮기면 그 안의 상자(든 틀을 따라가는 상자)도 함께 옮긴다. 함께 고른 안쪽 상자는 제 거리만큼만 옮긴다(두 번 옮기지 않는다)."""
+    mode = figure_mode(col, mode)
+    fig = fill(prj, col, mode, fig)                   # 좌표 없는 상자가 남아 있지 않게
+    geo = layout(prj, col, mode, fig)
+    shift = geo.get("shift", [0.0, 0.0])
+    keys = canvas_keys(geo["boxes"])
+    by_id = {b["id"]: b for b in geo["boxes"]}
+    spots, wires = fig["boxes"], fig["wires"]
+    moves = {k: _delta(v, "옮긴 거리") for k, v in (data.get("move") or {}).items() if k in by_id}
+    for b in geo["boxes"]:
+        if b["kind"] in PIN_SKIP:
+            continue
+        d, fid, depth = moves.get(b["id"]), b.get("frame"), 0
+        while d is None and fid in by_id and depth < 6:   # 가장 가까운 옮긴 조상 틀
+            d, fid, depth = moves.get(fid), by_id[fid].get("frame"), depth + 1
+        if d and (d[0] or d[1]):
+            pin = spots.setdefault(keys[b["id"]], _pin_of(b, shift))
+            pin["x"], pin["y"] = round(pin["x"] + d[0], 3), round(pin["y"] + d[1], 3)
+    for bid, v in (data.get("size") or {}).items():
+        b = by_id.get(bid)
+        if b is None or b["kind"] not in SIZE_KINDS:
+            continue
+        dx, dy = _delta(v, "크기")
+        lo = (FRAME_MIN, FRAME_MIN) if b["kind"] in ("frame", "zone") else BOX_SIZE_MIN
+        pin = spots.setdefault(keys[bid], _pin_of(b, shift))
+        pin["w"], pin["h"] = round(max(lo[0], b["w"] + dx), 3), round(max(lo[1], b["h"] + dy), 3)
+    for pid, v in (data.get("part") or {}).items():
+        bid, _, name = pid.partition("#")
+        b = by_id.get(bid)
+        if b is None or name not in (b.get("parts") or {}):
+            continue
+        dx, dy = _delta(v, "조각 자리")
+        pin = spots.setdefault(keys[bid], _pin_of(b, shift))
+        cur = (pin.get("parts") or {}).get(name) or [0.0, 0.0]
+        pin.setdefault("parts", {})[name] = [round(cur[0] + dx, 3), round(cur[1] + dy, 3)]
+    known = {h["id"] for h in geo.get("handles", [])} | {lb["id"] for lb in geo["labels"] if lb.get("id")}
+    for wid, v in (data.get("wire") or {}).items():
+        if wid not in known:
+            continue
+        dx, dy = _delta(v, "선 자리")
+        k = _wire_key(wid, keys)
+        cur = wires.get(k) or {"dx": 0.0, "dy": 0.0}
+        wires[k] = {"dx": round(cur["dx"] + dx, 3), "dy": round(cur["dy"] + dy, 3)}
+    return clean_fig(fig)
+
+
+def auto_place(prj: Project, col: dict, mode: str, fig: dict, ids=None) -> dict:
+    """자동 정렬(docs/hw_canvas_plan.md 4.7, 사람이 누를 때만): ids 가 없으면 그림 전체를 초안 배치(자동 배치)로 다시 놓는다.
+    ids 를 주면 그 상자만이다: 틀·구역이면 안의 상자를 그 틀 안의 자동 자리로 다시 놓고 틀 크기를 자동 크기로, 그 밖의 상자는 든 틀 안의 자동 자리로.
+    고르지 않은 상자는 움직이지 않는다. 선 손잡이·표기는 전체일 때만 기본 자리로 돌린다."""
+    mode = figure_mode(col, mode)
+    if not ids:
+        return {**freeze(prj, col, mode, {}), "on": bool(fig.get("on"))}
+    fig = fill(prj, col, mode, fig)
+    geo = layout(prj, col, mode, fig)
+    keys = canvas_keys(geo["boxes"])
+    by_id = {b["id"]: b for b in geo["boxes"]}
+    frames = []
+    for bid in ids:
+        b = by_id.get(bid)
+        if b is None or b["kind"] in PIN_SKIP:
+            continue
+        if b["kind"] in ("frame", "zone"):
+            frames.append(bid)
+            pin = fig["boxes"][keys[bid]]
+            fig["boxes"][keys[bid]] = {"x": pin["x"], "y": pin["y"]}      # 자리는 그대로, 크기는 자동 크기로
+            for c in geo["boxes"]:                    # 안의 상자(안쪽 틀 안의 것까지)
+                fid, depth = c.get("frame"), 0
+                while fid in by_id and depth < 6:
+                    if fid == bid:
+                        fig["boxes"].pop(keys[c["id"]], None)
+                        break
+                    fid, depth = by_id[fid].get("frame"), depth + 1
+        else:
+            fig["boxes"].pop(keys[bid], None)
+    fig = fill(prj, col, mode, fig)
+    geo = layout(prj, col, mode, fig)
+    for b in geo["boxes"]:                            # 크기를 비워 둔 틀은 지금 크기(자동 크기)로 굳힌다
+        if b["id"] in frames:
+            pin = fig["boxes"][canvas_keys(geo["boxes"])[b["id"]]]
+            pin["w"], pin["h"] = round(b["w"], 3), round(b["h"], 3)
+    return clean_fig(fig)
+
+
+def fit_frame(prj: Project, col: dict, mode: str, fig: dict, bid: str) -> dict:
+    """내용에 맞춤: 틀·구역의 크기를 안에 든 상자('틀 아래'에 둔 기기와 메모는 빼고)에 맞춘다. 안의 상자는 움직이지 않는다.
+    왼쪽·위로 나간 상자가 있으면 틀의 왼쪽·위도 그만큼 넓힌다. 안에 든 것이 없으면 그대로 둔다."""
+    mode = figure_mode(col, mode)
+    fig = fill(prj, col, mode, fig)
+    geo = layout(prj, col, mode, fig)
+    sx, sy = geo.get("shift", [0.0, 0.0])
+    keys = canvas_keys(geo["boxes"])
+    by_id = {b["id"]: b for b in geo["boxes"]}
+    f = by_id.get(bid)
+    if f is None or f["kind"] not in ("frame", "zone"):
+        raise CanvasError("틀을 선택하십시오")
+
+    def inside(b: dict) -> bool:
+        fid, depth = b.get("frame"), 0
+        while fid in by_id and depth < 6:
+            if fid == bid:
+                return True
+            fid, depth = by_id[fid].get("frame"), depth + 1
+        return False
+    inner = [b for b in geo["boxes"] if inside(b) and b["kind"] not in PIN_SKIP + ("unote",) and not b.get("outside") and not b.get("inner")]
+    if not inner:
+        return fig
+    x0, y0 = min(b["x"] for b in inner) - sx - PAD_X, min(b["y"] for b in inner) - sy - PAD_X
+    x1, y1 = max(b["x"] + b["w"] for b in inner) - sx + PAD_X, max(b["y"] + b["h"] for b in inner) - sy + PAD_BOTTOM
+    pin = fig["boxes"][keys[bid]]
+    x0, y0 = min(x0, pin["x"]), min(y0, pin["y"])        # 위·왼쪽은 넓히기만(공정명 띠·제목 자리를 지킨다)
+    pin.update(x=round(x0, 3), y=round(y0, 3), w=round(max(FRAME_MIN, x1 - x0), 3), h=round(max(FRAME_MIN, y1 - y0), 3))
+    return clean_fig(fig)
+
+
+def drop_ops(mode: str, boxes: list[dict], bid: str, dx: float, dy: float) -> tuple[list[dict], dict, str]:
+    """상자를 끌어 놓았을 때 소속을 바꿀 구성 작업(docs/hw_canvas_plan.md 4.4, 7장 결정 2): 가운데가 **다른 틀 안**에 놓였을 때만 바꾼다.
+    공정별 그림에서 다른 공정 공간에 놓으면 그 그룹의 공정(연결 기기는 붙일 공정), 그룹별 그림에서 다른 그룹 틀에 놓으면 붙일 곳.
+    빈 곳이나 제 틀 밖에 놓으면 소속은 그대로다(자리만 옮긴다). 돌려주는 값: (작업 목록, 함께 옮길 상자 {id: (dx, dy)}, 알림 글)."""
+    box = next((b for b in boxes if b["id"] == bid), None)
+    if box is None:
+        return [], {}, ""
+    cx, cy = box["x"] + box["w"] / 2 + dx, box["y"] + box["h"] / 2 + dy
+    frames = [b for b in boxes if b["kind"] == "frame"]
+    hits = [f for f in frames if f["x"] <= cx <= f["x"] + f["w"] and f["y"] <= cy <= f["y"] + f["h"]]
+    hit = min(hits, key=lambda f: f["w"] * f["h"]) if hits else None
+    gm = re.fullmatch(r"group:([^/]+)/(collector|plc|target:\d+|input:(\d+))", bid)
+    mm = re.fullmatch(r"manual:(.+)", bid)
+    om = re.fullmatch(r"office:(\d+)", bid)
+    ops, msg, together = [], "", {bid: (dx, dy)}
+    if hit is None or hit["id"] == box.get("frame"):
+        return ops, together, msg
+    if mode == "process" and hit["id"].startswith("pframe:"):
+        p = hit["id"][len("pframe:"):]
+        if om:
+            ops.append({"op": "set_office_at", "index": int(om.group(1)), "space": p})
+        elif mm or (gm and not gm.group(3)):
+            gid = (mm or gm).group(1)
+            ops.append({"op": "set_process", "id": gid, "process": p})
+            together = {b["id"]: (dx, dy) for b in boxes if b["id"] == bid or b["id"].startswith(f"group:{gid}/")}   # 그 그룹의 상자를 함께
+        msg = f"'{p}' 공정으로 옮겼습니다" if ops else ""
+    elif mode != "process" and hit["id"].startswith("frame:"):
+        host = hit["id"][len("frame:"):]
+        if om:
+            ops.append({"op": "set_office_at", "index": int(om.group(1)), "host": host})
+        elif mm:
+            ops.append({"op": "set_host", "id": mm.group(1), "host": host})
+        msg = "끌어 놓은 그룹에 붙였습니다" if ops else ""
+    return ops, together, msg
+
+
+def ensure(prj: Project, col: dict, mode: str) -> tuple[dict, bool]:
+    """그 그림의 좌표 배치를 돌려준다. 없으면 지금 그림을 굳혀 만들고(아직 쓰는 중은 아니다), 있으면 새 요소·없어진 요소를 맞춘다.
+    돌려주는 값: (배치, 파일과 달라졌는지)."""
+    mode = figure_mode(col, mode)
+    cur = load_fig(prj.base_dir, mode)
+    if cur is None:
+        return freeze(prj, col, mode), True
+    fig = fill(prj, col, mode, cur)
+    return fig, fig != cur
+
+
+def sync_after_edit(pdir, prj: Project, old: dict, new: dict) -> None:
+    """구성(collection.json)을 고쳐 저장한 뒤 부른다: 좌표 배치가 있는 그림마다 after_edit 로 맞춰 저장한다. 어느 창에서 고쳤든 같다."""
+    for mode in OFFSET_MODES:
+        cur = load_fig(pdir, mode)
+        if cur is None:
+            continue
+        fig = after_edit(prj, old, new, mode, cur)
+        if fig != cur:
+            save_fig(pdir, mode, fig)

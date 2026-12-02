@@ -271,6 +271,99 @@ def link_key(b: dict) -> str | None:
     return None
 
 
+def canvas_keys(boxes: list[dict]) -> dict[str, str]:
+    """상자 id → 좌표 방식('수정2', docs/hw_canvas_plan.md 4.3)의 열쇠. 요소의 뜻으로 가리키는 열쇠(link_key)를 쓰고, 그런 열쇠가 없는 상자
+    (공정 공간·라인 틀·범례처럼 이름으로 된 id)는 상자 id 를 쓴다. 같은 열쇠가 둘이면 둘째부터는 상자 id 다."""
+    out, seen = {}, set()
+    for b in boxes:
+        k = link_key(b) or b["id"]
+        if k in seen:
+            k = b["id"]
+        seen.add(k)
+        out[b["id"]] = k
+    return out
+
+
+PIN_SKIP = ("slot", "phead")    # 좌표를 따로 두지 않는 상자: 구성 모드의 빈 자리, 공정명 띠(틀과 하나라 틀을 따라 다시 둔다)
+FRAME_MIN = 60.0                # 좌표 방식에서 틀·구역의 가장 작은 너비·높이
+PIN_MIN = (20.0, 16.0)          # 그 밖의 상자의 가장 작은 너비·높이(저장한 크기를 그대로 쓰되 0 이 되지 않게)
+
+
+def apply_pins(boxes: list[dict], pins: dict) -> dict:
+    """좌표 방식: pins["boxes"] {열쇠: {"x", "y"[, "w", "h"][, "parts": {조각: [dx, dy]}]}} 의 자리·크기로 상자를 둔다(자동 배치가 끝난 상자를 고친다).
+    좌표가 없는 상자(새로 넣은 요소)는 가장 가까운 좌표 있는 조상 틀이 자동 자리에서 옮겨진 만큼 함께 옮긴다(틀 안의 자동 자리).
+    크기도 저장한 값을 쓴다(자동 크기는 열 너비 같은 구성에 따라 달라져, 좌표만 두면 구성을 고칠 때 상자 모양이 바뀐다).
+    이미지·명칭 조각은 새 상자에 맞춰 다시 둔 뒤 조각의 옮긴 거리를 더한다.
+    돌려주는 값: 선 손잡이·통신 표기의 옮긴 거리(pins["wires"]). 상자에 딸린 손잡이는 열쇠("wire:@<열쇠>")를 지금 상자 id 로 바꾼다."""
+    spots = pins.get("boxes") or {}
+    keys = canvas_keys(boxes)
+    by_id = {b["id"]: b for b in boxes}
+    base = {b["id"]: (b["x"], b["y"]) for b in boxes}
+
+    def carried(b: dict) -> tuple[float, float]:
+        fid, depth = b.get("frame"), 0
+        while fid in by_id and depth < 6:
+            p = spots.get(keys[fid])
+            if p:
+                return p["x"] - base[fid][0], p["y"] - base[fid][1]
+            fid, depth = by_id[fid].get("frame"), depth + 1
+        return 0.0, 0.0
+    for b in boxes:
+        if b["kind"] in PIN_SKIP:
+            continue
+        p = spots.get(keys[b["id"]])
+        if p:
+            b["x"], b["y"] = float(p["x"]), float(p["y"])
+            if "w" in p and "h" in p:
+                lo = (FRAME_MIN, FRAME_MIN) if b["kind"] in ("frame", "zone") else PIN_MIN
+                b["w"], b["h"] = max(lo[0], float(p["w"])), max(lo[1], float(p["h"]))
+        else:
+            dx, dy = carried(b)
+            b["x"] += dx
+            b["y"] += dy
+        if b["kind"] in PART_KINDS:
+            b["parts"] = part_boxes(b)
+            for key, d in ((p or {}).get("parts") or {}).items():
+                if key in b["parts"]:
+                    r = b["parts"][key]
+                    b["parts"][key] = [r[0] + d[0], r[1] + d[1], r[2] + d[0], r[3] + d[1]]
+    ids = {k: i for i, k in keys.items()}
+    out = {}
+    for k, v in (pins.get("wires") or {}).items():
+        m = re.fullmatch(r"wire:@(.+?)(:[hv])?", k)
+        if m:
+            if m.group(1) not in ids:
+                continue
+            k = f"wire:{ids[m.group(1)]}{m.group(2) or ''}"
+        out[k] = v
+    return out
+
+
+HW_CANVAS_FILE = "hw_canvas.json"   # 좌표 방식('수정2')의 배치. 그림(group | process)마다 {"on", "boxes", "wires"}(hw_canvas.py)
+
+
+def active_pins(pdir, mode: str) -> dict | None:
+    """그 그림이 좌표 방식 배치를 쓰는 중이면 그 배치({"boxes", "wires"}), 아니면 None. 파일이 없거나 읽지 못하면 None(옛 방식으로 그린다)."""
+    p = Path(pdir) / HW_CANVAS_FILE if pdir else None
+    if p is None or not p.exists():
+        return None
+    try:
+        fig = (json.loads(p.read_text(encoding="utf-8")) or {}).get(mode)
+    except (ValueError, OSError):
+        return None
+    return fig if isinstance(fig, dict) and fig.get("on") and isinstance(fig.get("boxes"), dict) else None
+
+
+def saved_layout(prj: Project, col: dict, mode: str | None = None, slots: bool = False) -> dict:
+    """저장한 배치로 계산한 그림(layout_hw): 좌표 방식 배치를 쓰는 그림이면 그 좌표로, 아니면 위치 조정(hw_layout.json)으로.
+    작업판 그림, 문서에 넣는 그림, PPT 가 이 함수로 같은 배치를 쓴다."""
+    mode = figure_mode(col, mode)
+    pins = None if slots else active_pins(prj.base_dir, mode)
+    if pins is not None:
+        return layout_hw(prj, col, 1.0, None, False, mode, pins=pins)
+    return layout_hw(prj, col, 1.0, load_offsets(prj.base_dir, mode), slots, mode)
+
+
 def note_runs(text: str, spans: list[dict]) -> list[tuple]:
     """메모 한 줄을 색·굵게가 같은 조각으로 나눈다: [(글, 색 또는 None, 굵게)]. 범위가 겹치면 뒤의 것이 이긴다(docs/hw_notes.md 2장)."""
     if not text:
@@ -563,7 +656,7 @@ def figure_mode(col: dict, mode: str | None = None) -> str:
 
 
 def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | None = None, slots: bool = False,
-              mode: str | None = None, width: float | None = None) -> dict:
+              mode: str | None = None, width: float | None = None, pins: dict | None = None) -> dict:
     """상자와 선의 좌표(너비 W 단위). {"w", "h", "boxes": [상자], "lines": [선], "labels": [글자], "unused": [쓰지 않은 위치 기록]}
 
     slots: 작업판의 "구성" 모드(2026-11-25, docs/diagram_editor_design.md). 양식의 빈 자리(+ 집계 장치, + 대상 설비, + PLC,
@@ -1226,6 +1319,9 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     # 위치 조정: 틀을 옮기면 그 틀의 상자(frame)가 함께 옮겨진다. 상자 안의 사진·명칭·설명은 개별 요소로, 상자를 따라가고
     # 저마다 더 옮길 수 있다(식별자 "<상자>#pic|name|text", 2026-11-24 사용자 요청)
     offsets = offsets or {}
+    # 좌표 방식('수정2', 2026-12-02 사용자 결정, docs/hw_canvas_plan.md): pins 를 주면 상자의 자리·크기를 저장한 좌표로 두고, 옮긴 뒤 자리를 다시
+    # 고치는 자동 규칙(가운데 맞춤, 틀 늘리기·감싸기·내리기)을 쓰지 않는다. 선은 그 자리에서 지금과 같은 방법으로 긋는다
+    fixed = pins is not None
     synced = bool(slots and offsets)
     if synced:
         # 구성 탭(빈 자리 있는 그림)도 위치 탭과 같은 자리에 그린다(2026-11-30 사용자 요청: 위치 탭에서 틀 순서를 바꿔 놓았더니 구성 탭에서는
@@ -1243,7 +1339,14 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             b["count"] = ocnt.get(office[int(om_.group(1))], 1)
     known = {b["id"] for b in boxes}
     parent_of = {b["id"]: b["frame"] for b in boxes if b.get("frame")}   # 상자 → 든 틀(안쪽 그룹 틀 → 라인 틀, 구역 요소 → 구역 → 틀)
-    for b in boxes:
+    row_top = lambda a, b_: min((x["y"] for x in boxes[a:b_] if x["kind"] in ("frame", "phead", "line", "zone") and not x.get("inner")),   # noqa: E731
+                                default=None)
+    if fixed:
+        row_top0 = [row_top(a, b_) for a, b_ in row_spans]   # 줄마다 자동 자리의 맨 위(집계 선이 틀을 따라가게, 아래 '선')
+        offsets = apply_pins(boxes, pins)              # 돌려받는 것: 선 손잡이·통신 표기의 옮긴 거리(상자 id 기준)
+        known |= {f"{b['id']}#{k}" for b in boxes for k in (b.get("parts") or {})}
+    rules = [] if fixed else boxes                     # 아래 자동 규칙을 적용할 상자(좌표 방식이면 없다)
+    for b in rules:
         dx = dy = 0.0
         own = offsets.get(b["id"])
         if own:
@@ -1275,7 +1378,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     # 기준이 맞추기 전 자리로 바뀌어 놓으면 튀고, 같은 틀의 다른 기기가 다시 가운데로 움직였다). 가운데는 사람이 옮긴 양(상자·이미지 조각)을 뺀 자리로 잰다
     by_id = {b["id"]: b for b in boxes}
     sets: dict = {}
-    for b in boxes:
+    for b in rules:
         om_ = re.fullmatch(r"office:(\d+)", b["id"])
         if not om_ or b.get("under") or "pic" not in (b.get("parts") or {}) or homes[int(om_.group(1))] in (None, "zone"):
             continue
@@ -1296,7 +1399,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             bx["parts"] = {k: [r[0] + d, r[1], r[2] + d, r[3]] for k, r in bx["parts"].items()}
     # 공정별 공간 틀은 위치 조정 뒤 안에 든 상자에 맞춘다(2026-11-27 사용자 요청: 그룹을 틀 밖으로 옮겨도 그 자리만큼 틀이 길었다).
     # 가운데가 틀의 가로 범위 밖이거나 틀 위로 나간 상자는 빼고 잰다
-    for fb in boxes:
+    for fb in rules:
         if fb["kind"] != "frame" or not fb["id"].startswith("pframe:"):
             continue
         # 틀 안으로 본다: 가운데가 틀의 가로 범위 안이고 틀 위쪽보다 아래(2026-11-30: 전에는 상자 위쪽이 틀 위쪽보다 아래여야 해서, 키 큰
@@ -1316,7 +1419,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             fb["h"] = EMPTY_FRAME_H
     # 그룹별 그림의 그룹 틀은 안에 든 상자를 틀 아래 너머로 옮기면 그만큼 아래로 늘어난다(2026-11-30 사용자 요청: 기기를 틀 안에 넣으면
     # 틀 아래가 넓어지고, 다시 빼면 좁아진다). 줄 안에서 맞춘 처음 높이보다 줄지는 않는다. 틀 아래에 둔 기기(outside)는 감싸지 않는다
-    for fb in boxes:
+    for fb in rules:
         if fb["kind"] != "frame" or not fb["id"].startswith("frame:"):
             continue
         inside = [b for b in boxes if b.get("frame") == fb["id"] and b["kind"] != "slot" and not b.get("outside")
@@ -1327,7 +1430,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     # 멀리 둬도 틀이 그만큼 커지고, '틀 아래'면 가까워도 틀이 넓어지지 않는다). 위·아래·왼쪽·오른쪽 모두. '틀 아래'(outside)는 감싸지 않는다.
     # 그룹별 그림의 그룹 틀만이다. 공정별 그림의 공간 틀은 공정으로 자리가 정해지고 밖으로 옮긴 상자는 빼고 잰다(2026-11-27 사용자 요청, 위)
     get_ = {b["id"]: b for b in boxes}
-    for fb in boxes:
+    for fb in rules:
         if fb["kind"] != "frame" or not fb["id"].startswith("frame:"):
             continue
         for b in boxes:
@@ -1354,7 +1457,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         fb["w"] = max(fb["w"] + sz["dx"], max((b["x"] + b["w"] + pad - fb["x"] for b in inner), default=60))
         fb["h"] = max(fb["h"] + sz["dy"], max((b["y"] + b["h"] + pad + 10 - fb["y"] for b in inner), default=60))
     # 묶음 틀 안 구역은 안쪽 그룹 틀이 (옮기거나 늘어나) 내려오면 그 아래로 함께 내린다(구역을 따로 옮겼으면 그대로)
-    for zb in [b for b in boxes if b["kind"] == "zone" and str(b.get("frame", "")).startswith("lframe:") and not offsets.get(b["id"])]:
+    for zb in [b for b in rules if b["kind"] == "zone" and str(b.get("frame", "")).startswith("lframe:") and not offsets.get(b["id"])]:
         mem = [f for f in boxes if f["kind"] == "frame" and f.get("frame") == zb["frame"]]
         need = max((f["y"] + f["h"] for f in mem), default=zb["y"]) + 40 - zb["y"]
         if need > 0:
@@ -1363,18 +1466,18 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                     b["y"] += need
                     if b.get("parts"):
                         b["parts"] = {k: [q[0], q[1] + need, q[2], q[3] + need] for k, q in b["parts"].items()}
-    for fb in boxes:                                   # 구역 크기를 먼저(넣은 틀이 그 구역을 감싸게)
+    for fb in rules:                                   # 구역 크기를 먼저(넣은 틀이 그 구역을 감싸게)
         if fb["kind"] == "zone":
             resize(fb)
-    for fb in boxes:                                   # 그룹 틀은 안에 넣은 구역이 크기로 늘어나면 그만큼 늘어난다
+    for fb in rules:                                   # 그룹 틀은 안에 넣은 구역이 크기로 늘어나면 그만큼 늘어난다
         if fb["kind"] == "frame" and fb["id"].startswith("frame:"):
             zs = [z for z in boxes if z["kind"] == "zone" and z.get("frame") == fb["id"]]
             if zs:
                 fb["h"] = max(fb["h"], max(z["y"] + z["h"] for z in zs) + 24 - fb["y"])
-    for fb in boxes:
+    for fb in rules:
         if fb["kind"] == "frame" and not fb["id"].startswith("lframe:"):
             resize(fb)
-    for fb in boxes:                                   # 라인 틀은 안쪽 그룹 틀(옮기거나 늘어난 뒤)을 모두 감싼다
+    for fb in rules:                                   # 라인 틀은 안쪽 그룹 틀(옮기거나 늘어난 뒤)을 모두 감싼다
         mem = [f for f in boxes if f["kind"] == "frame" and f.get("frame") == fb["id"]] if fb["id"].startswith("lframe:") else []
         if mem:                                        # 라인 틀 안 구역은 둘레 14·아래 24 를 두고 감싼다
             zs = [z for z in boxes if z["kind"] == "zone" and z.get("frame") == fb["id"]]
@@ -1465,6 +1568,11 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             y0, y1 = (y0 + y1) / 2 - 30, (y0 + y1) / 2 + 30
         handles.append({"id": key, "kind": "wire", "axis": "x", "x": x - 10, "y": y0, "w": 20, "h": y1 - y0, "label": label})
     row_buses = [y + woff(f"wire:obus:{r}", "y") for r, y in enumerate(row_buses)]
+    if fixed and len(row_spans) == len(row_buses):     # 좌표 방식: 줄의 집계 선은 그 줄의 틀이 옮겨진 만큼 따라간다(기본 자리, 손잡이로 더 옮긴다)
+        for r, (a, b_) in enumerate(row_spans):
+            now_ = row_top(a, b_)
+            if now_ is not None and row_top0[r] is not None:
+                row_buses[r] += now_ - row_top0[r]
     if row_buses:
         bus_y = row_buses[0]
     if chains:
@@ -1745,7 +1853,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     width, h = _fit_bounds(boxes, lines_out, labels, wraps, probe, M, W, handles)
     shift = [round(lg_["x"] - lg0[0], 1), round(lg_["y"] - lg0[1], 1)] if lg_ else [0.0, 0.0]
     return {"w": width, "h": h, "shift": shift, "boxes": boxes, "lines": lines_out, "labels": labels, "wraps": wraps, "unused": unused,
-            "handles": handles}
+            "handles": handles, **({"wires": offsets} if fixed else {})}   # wires: 좌표 방식의 선 손잡이·표기 옮긴 거리(화면이 쓴다)
 
 
 def _fit_bounds(boxes: list, lines: list, labels: list, wraps: list, probe, margin: float, base_w: float = W,
@@ -2058,9 +2166,12 @@ def render(prj: Project, col: dict, color: str | None = None, width: int = W, st
     slots: 작업판 "구성" 모드의 그림(빈 자리만큼 비워 둔다. 자리 표시는 화면이 겹쳐 그린다).
     mode: group(그룹별 그림) | process(공정별 그림). 없으면 사업계획서에 넣는 그림(columns)."""
     mode = figure_mode(col, mode)
+    pins = active_pins(prj.base_dir, mode) if offsets is None and not slots else None   # 좌표 방식('수정2')을 쓰는 그림은 그 좌표 그대로
     if offsets is None:
         offsets = load_offsets(prj.base_dir, mode)     # 그 그림의 위치 조정(그림마다 따로)
-    im = draw_hw(prj, col, layout_hw(prj, col, stretch, offsets, slots, mode, layout_w), color)   # layout_w: 그림 너비(문서 칸 맞춤)
+    geo = layout_hw(prj, col, 1.0, None, False, mode, pins=pins) if pins is not None else \
+        layout_hw(prj, col, stretch, offsets, slots, mode, layout_w)   # layout_w: 그림 너비(문서 칸 맞춤)
+    im = draw_hw(prj, col, geo, color)
     if width != W:                                   # 요소의 크기 비율(width / W)을 지킨다. 넓어진 그림은 그만큼 넓게 나온다
         im = im.resize((max(1, round(im.width * width / W)), max(1, round(im.height * width / W))), Image.LANCZOS)
     return im
@@ -2075,13 +2186,16 @@ def box_sig(b: dict) -> str:
     return hashlib.md5(json.dumps(keep, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:10]
 
 
-def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str | None = None, offsets: dict | None = None) -> dict:
+def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str | None = None, offsets: dict | None = None,
+                        geo: dict | None = None) -> dict:
     """화면의 HW 구성도 작업판에 줄 값: 그림 크기와 옮길 수 있는 상자의 자리·이름. slots 이면 구성 모드의 빈 자리도 준다.
-    mode: 그릴 그림(group | process, 없으면 사업계획서에 넣는 그림). offsets: 없으면 저장한 위치 조정."""
+    mode: 그릴 그림(group | process, 없으면 사업계획서에 넣는 그림). offsets: 없으면 저장한 위치 조정.
+    geo: 같은 값으로 이미 계산한 배치(layout_hw). 주면 다시 계산하지 않는다(미리 보기 그림과 상자를 함께 줄 때, 2026-12-02 전사 점검 4단계)."""
     mode = figure_mode(col, mode)
     if offsets is None:
         offsets = load_offsets(prj.base_dir, mode)
-    geo = layout_hw(prj, col, 1.0, offsets, slots, mode)
+    if geo is None:
+        geo = layout_hw(prj, col, 1.0, offsets, slots, mode)
     names = {"legend": "범례", "frame": "그룹 영역", "line": "라인명", "plc": "PLC", "phead": "공정명", "loc": "설치 위치",
              "zone": "구역", "ztext": "글 상자", "zlist": "데이터 목록"}
     out = []

@@ -1,0 +1,416 @@
+"""HW 구성도 '수정2'(좌표 방식 배치, hw_canvas.py, docs/hw_canvas_plan.md).
+
+실행: python -m unittest test_hw_canvas   (poc 폴더에서)
+"""
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import ImageChops
+
+import hw_canvas
+from collection import apply_edit, normalize
+from hw_canvas import CanvasError, after_edit, clean_fig, ensure, fill, freeze, layout, load_fig, move, save_fig, screen, sync_after_edit
+from hw_diagram import canvas_keys, draw_hw, layout_hw, render, save_offsets, saved_layout
+from test_hw_diagram import _box, _collection, _project
+
+
+def _col(**office_at) -> dict:
+    """그룹 둘(침지·포장), 연결 기기 셋. office_at 로 붙일 곳을 정한다(test_hw_diagram.TestOfficeAt 과 같은 구성)."""
+    return normalize({"upper": ["MES"], "office": ["mon", "PC - 생산량", "feeder"], "office_at": office_at, "groups": [
+        {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "targets": ["침지기", "feeder"], "data": ["가동"]},
+        {"id": "g2", "collector": "col", "kind": "new", "process": "포장", "targets": ["포장기"], "data": ["수온"]}]})
+
+
+def _spots(geo: dict) -> dict:
+    """상자 id → (x, y, w, h), 그림 맞춤이 민 거리를 뺀 값."""
+    sx, sy = geo.get("shift", [0.0, 0.0])
+    return {b["id"]: (round(b["x"] - sx, 2), round(b["y"] - sy, 2), round(b["w"], 2), round(b["h"], 2)) for b in geo["boxes"]}
+
+
+class TestFreeze(unittest.TestCase):
+    def _same_picture(self, prj, col, mode, offsets):
+        old = layout_hw(prj, col, 1.0, offsets, False, mode)
+        fig = freeze(prj, col, mode, offsets)
+        new = layout(prj, col, mode, fig)
+        self.assertEqual(_spots(old), _spots(new))
+        a, b = draw_hw(prj, col, old), draw_hw(prj, col, new)
+        self.assertEqual(a.size, b.size)
+        self.assertIsNone(ImageChops.difference(a.convert("RGB"), b.convert("RGB")).getbbox())   # 화소까지 같다
+        return fig
+
+    def test_frozen_figure_is_the_same_picture(self):
+        """굳힌 그림은 지금 그림(자동 배치 + 위치 조정)과 화소까지 같다: 옮긴 상자·틀, 크기, 이미지 조각, 선 손잡이, 통신 표기, 메모, 붙인 기기."""
+        prj = _project()
+        base = {**_collection(), "notes": [{"id": "n1", "pos": {"group": [200, 150], "process": [220, 150]}, "lines": ["메모", "둘째 줄"]}]}
+        cases = [
+            (normalize(base), "group", {}),
+            (normalize(base), "group", {"frame:g1": {"dx": -60, "dy": 140}, "group:g1/target:0": {"dx": 30, "dy": 20}, "office:0": {"dx": -500, "dy": 300},
+                                        "size:office:0": {"dx": 80, "dy": 30}, "office:0#pic": {"dx": 12, "dy": -8}, "upper:1": {"dx": 40, "dy": 0},
+                                        "wire:obus:0": {"dx": 0, "dy": 22}, "wire:net": {"dx": -35, "dy": 0}, "link:upper": {"dx": 25, "dy": -10},
+                                        "legend": {"dx": -700, "dy": 60}, "note:n1": {"dx": 90, "dy": 15}, "size:frame:g2": {"dx": 120, "dy": 200}}),
+            (normalize({**base, "columns": "process"}), "process", {"pframe:침지": {"dx": 80, "dy": 120}, "wire:net": {"dx": 20, "dy": 0}}),
+            (_col(mon={"host": "g1", "place": "below"}, **{"PC - 생산량": {"host": "g2"}}), "group",
+             {"office:0": {"dx": 200, "dy": 60}, "wire:office:0:h": {"dx": 0, "dy": -14}, "frame:g2": {"dx": 0, "dy": 260}}),
+            (_col(mon={"space": "포장", "place": "below"}), "process", {"office:0": {"dx": -80, "dy": 40}}),
+        ]
+        for col, mode, offsets in cases:
+            with self.subTest(mode=mode, offsets=sorted(offsets)):
+                fig = self._same_picture(prj, col, mode, offsets)
+                self.assertFalse(fig["on"])                               # 굳히기만 해서는 쓰는 중이 아니다
+                self.assertEqual(fill(prj, col, mode, fig), fig)          # 모든 상자에 좌표가 있다(더 채울 것이 없다)
+
+    def test_keys_are_meanings_not_indexes(self):
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        for k in ("upper:MES", "office:mon", "group:g1/collector", "group:g1/target:feeder", "frame:g1", "legend"):
+            self.assertIn(k, fig["boxes"])
+        self.assertFalse(any(k.startswith(("upper:0", "office:0")) for k in fig["boxes"]))
+        self.assertTrue(all({"x", "y", "w", "h"} <= set(p) for p in fig["boxes"].values()))   # 자리와 크기를 모두 둔다
+
+
+class TestNothingElseMoves(unittest.TestCase):
+    """좌표 방식의 핵심: 도구는 사람이 시킬 때만 상자를 옮긴다(docs/hw_canvas_plan.md 4.1)."""
+
+    def test_moving_one_box_moves_only_that_box(self):
+        prj, col = _project(), _col(mon={"host": "g1", "place": "below"}, **{"PC - 생산량": {"host": "g1", "place": "below"}})
+        fig = freeze(prj, col, "group", {})
+        before = _spots(layout(prj, col, "group", fig))
+        fig2 = move(prj, col, "group", fig, {"move": {"office:0": {"dx": 400, "dy": 900}}})
+        after = _spots(layout(prj, col, "group", fig2))
+        changed = {k for k in before if before[k] != after[k]}
+        self.assertEqual(changed, {"office:0"})                              # 같은 틀의 다른 기기도, 틀의 크기도 그대로다
+        self.assertEqual(after["office:0"][:2], (before["office:0"][0] + 400, before["office:0"][1] + 900))
+        # 기존 방식에서는 같은 일을 하면 다른 상자가 움직인다(틀이 옮긴 상자만큼 늘어난다)
+        old0 = _spots(layout_hw(prj, col, 1.0, {}, False, "group"))
+        old1 = _spots(layout_hw(prj, col, 1.0, {"group:g1/target:0": {"dx": 0, "dy": 600}}, False, "group"))
+        self.assertNotEqual(old0["frame:g1"], old1["frame:g1"])
+        fig3 = move(prj, col, "group", fig, {"move": {"group:g1/target:0": {"dx": 0, "dy": 600}}})
+        self.assertEqual(_spots(layout(prj, col, "group", fig3))["frame:g1"], before["frame:g1"])
+
+    def test_detaching_a_device_does_not_reflow_the_figure(self):
+        """기존 방식은 붙이지 않은 연결 기기가 처음 생기면 열 영역이 줄어 모든 틀이 다시 놓인다. 좌표 방식은 그 기기만 첫 자리를 얻는다."""
+        prj = _project()
+        col = _col(mon={"host": "g1"}, **{"PC - 생산량": {"host": "g1"}}, feeder={"host": "g2"})
+        free = _col(**{"PC - 생산량": {"host": "g1"}}, feeder={"host": "g2"})
+        a, b = _spots(layout_hw(prj, col, 1.0, {}, False, "group")), _spots(layout_hw(prj, free, 1.0, {}, False, "group"))
+        self.assertNotEqual(a["frame:g2"], b["frame:g2"])                    # 기존 방식: 다른 틀이 움직인다
+        fig = freeze(prj, col, "group", {})
+        fig2 = after_edit(prj, col, free, "group", fig)
+        c = _spots(layout(prj, free, "group", fig2))
+        keep = [k for k in a if k != "office:0" and not k.startswith("office:0")]
+        self.assertEqual({k: c[k] for k in keep}, {k: a[k] for k in keep})
+
+    def test_frame_carries_children_and_selected_child_moves_once(self):
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        before = _spots(layout(prj, col, "group", fig))
+        fig2 = move(prj, col, "group", fig, {"move": {"frame:g1": {"dx": 50, "dy": 70}, "group:g1/collector": {"dx": 50, "dy": 70}}})
+        after = _spots(layout(prj, col, "group", fig2))
+        inside = [k for k in before if k == "frame:g1" or k.startswith("group:g1/")]
+        self.assertTrue(inside)
+        for k in inside:                                                     # 틀과 안의 상자 모두 한 번만 옮겨진다
+            self.assertEqual(after[k][:2], (before[k][0] + 50, before[k][1] + 70), k)
+        self.assertEqual(after["frame:g2"], before["frame:g2"])
+
+    def test_size_part_and_wire_deltas(self):
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        geo = layout(prj, col, "group", fig)
+        w0 = _box(geo, "office:0")["w"]
+        pic0 = _box(geo, "office:0")["parts"]["pic"]
+        bus0 = next(h for h in geo["handles"] if h["id"] == "wire:obus:0")["y"]
+        fig = move(prj, col, "group", fig, {"size": {"office:0": {"dx": 60, "dy": 0}, "frame:g1": {"dx": -5000, "dy": 40}},
+                                            "part": {"office:0#pic": {"dx": 7, "dy": -3}}, "wire": {"wire:obus:0": {"dx": 0, "dy": 18}}})
+        fig = move(prj, col, "group", fig, {"part": {"office:0#pic": {"dx": 1, "dy": 1}}, "wire": {"wire:obus:0": {"dx": 0, "dy": 2}, "wire:없는것": {"dx": 1, "dy": 1}}})
+        geo = layout(prj, col, "group", fig)
+        self.assertEqual(_box(geo, "office:0")["w"], w0 + 60)
+        self.assertEqual(_box(geo, "frame:g1")["w"], 60.0)                    # 틀은 60 까지 줄어든다(안에 든 것과 관계없이 사람이 정한다)
+        self.assertEqual(fig["boxes"]["office:mon"]["parts"]["pic"], [8.0, -2.0])
+        pic = _box(geo, "office:0")["parts"]["pic"]
+        self.assertAlmostEqual(pic[1] - pic0[1], -2.0, places=3)
+        self.assertAlmostEqual(next(h for h in geo["handles"] if h["id"] == "wire:obus:0")["y"] - bus0, 20, places=3)
+        self.assertNotIn("wire:없는것", fig["wires"])
+        with self.assertRaises(CanvasError):
+            move(prj, col, "group", fig, {"move": {"office:0": {"dx": float("nan"), "dy": 0}}})
+        with self.assertRaises(CanvasError):
+            move(prj, col, "group", fig, {"move": {"office:0": {"dx": 1e9, "dy": 0}}})
+
+
+class TestStructureChanges(unittest.TestCase):
+    def test_new_target_gets_a_free_spot_and_frame_grows_once(self):
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        before = _spots(layout(prj, col, "group", fig))
+        new = apply_edit(col, prj, {"op": "add_target", "id": "g1", "ref": "mon"})
+        fig2 = after_edit(prj, col, new, "group", fig)
+        geo = layout(prj, new, "group", fig2)
+        after = _spots(geo)
+        nb = next(b for b in geo["boxes"] if b["kind"] == "target" and b.get("ref") == "mon" and b["id"].startswith("group:g1/"))
+        self.assertIn("group:g1/target:mon", fig2["boxes"])
+        for k, v in before.items():                                          # 있던 상자는 제자리(틀은 크기만 늘 수 있다)
+            if k == "frame:g1" or k.startswith("lframe:"):
+                self.assertEqual(after[k][:2], v[:2], k)
+                self.assertGreaterEqual(after[k][2], v[2])
+                self.assertGreaterEqual(after[k][3], v[3])
+            else:
+                self.assertEqual(after[k], v, k)
+        fr = _box(geo, "frame:g1")
+        self.assertLessEqual(nb["x"] + nb["w"], fr["x"] + fr["w"] + 0.01)      # 새 대상 설비는 틀 안에 들어 있고
+        self.assertLessEqual(nb["y"] + nb["h"], fr["y"] + fr["h"] + 0.01)
+        sibs = [b for b in geo["boxes"] if b.get("frame") == "frame:g1" and b is not nb and b["kind"] not in ("phead", "slot")]
+        hit = [s["id"] for s in sibs if nb["x"] < s["x"] + s["w"] - 2 and s["x"] < nb["x"] + nb["w"] - 2
+               and nb["y"] < s["y"] + s["h"] - 2 and s["y"] < nb["y"] + nb["h"] - 2]
+        self.assertEqual(hit, [])                                            # 다른 상자와 겹치지 않는다
+        self.assertEqual(fill(prj, new, "group", fig2), fig2)                # 다시 채워도 그대로(한 번만 늘린다)
+
+    def test_only_boxes_whose_text_changed_are_resized(self):
+        """데이터 항목을 더한 집계 장치만 그만큼 높아진다. 같은 줄의 다른 집계 장치는 자동 높이가 함께 늘어도(줄 맞춤) 그대로 둔다."""
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        extra = ["전력량", "온도", "압력", "유량", "진동", "소음", "속도", "수위"]
+        more = normalize({**col, "groups": [{**g, "data": g["data"] + extra} if g["id"] == "g1" else g for g in col["groups"]]})
+        auto0, auto1 = (layout_hw(prj, c, 1.0, {}, False, "group") for c in (col, more))
+        grow = _box(auto1, "group:g1/collector")["h"] - _box(auto0, "group:g1/collector")["h"]
+        self.assertGreater(grow, 0)
+        self.assertGreater(_box(auto1, "group:g2/collector")["h"], _box(auto0, "group:g2/collector")["h"])   # 자동 배치는 같은 줄을 함께 늘린다
+        fig2 = after_edit(prj, col, more, "group", fig)
+        self.assertAlmostEqual(fig2["boxes"]["group:g1/collector"]["h"], fig["boxes"]["group:g1/collector"]["h"] + grow, places=2)
+        rest = {k: v for k, v in fig2["boxes"].items() if k != "group:g1/collector"}
+        self.assertEqual(rest, {k: v for k, v in fig["boxes"].items() if k != "group:g1/collector"})
+        noted = normalize({**col, "notes": [{"id": "n1", "pos": {"group": [100, 100]}, "lines": ["짧은 글"]}]})
+        figN = freeze(prj, noted, "group", {})
+        longer = normalize({**noted, "notes": [{**noted["notes"][0], "lines": ["훨씬 더 긴 글을 적은 메모입니다", "둘째 줄"]}]})
+        figN2 = after_edit(prj, noted, longer, "group", figN)
+        self.assertGreater(figN2["boxes"]["note:n1"]["w"], figN["boxes"]["note:n1"]["w"])   # 메모는 글에 맞춰 너비·높이 모두
+        self.assertGreater(figN2["boxes"]["note:n1"]["h"], figN["boxes"]["note:n1"]["h"])
+        self.assertEqual((figN2["boxes"]["note:n1"]["x"], figN2["boxes"]["note:n1"]["y"]), (figN["boxes"]["note:n1"]["x"], figN["boxes"]["note:n1"]["y"]))
+
+    def test_removed_and_renamed_elements(self):
+        prj, col = _project(), _collection()
+        fig = move(prj, col, "group", freeze(prj, col, "group", {}), {"move": {"upper:1": {"dx": 300, "dy": 0}}})
+        spot = fig["boxes"]["upper:VPN 라우터"]
+        gone = apply_edit(col, prj, {"op": "remove_office", "index": 0})
+        fig2 = after_edit(prj, col, gone, "group", fig)
+        self.assertNotIn("office:mon", fig2["boxes"])                         # 뺀 기기의 좌표는 버린다
+        self.assertIn("office:PC - 생산량", fig2["boxes"])                    # 순번이 당겨져도 다른 기기의 좌표는 그대로
+        self.assertEqual(fig2["boxes"]["office:PC - 생산량"], fig["boxes"]["office:PC - 생산량"])
+        renamed = normalize({**col, "upper": ["MES", "방화벽", "Edge PC"]})   # 이름만 바꾼 상위 시스템: 같은 자리의 좌표를 새 열쇠로 옮긴다
+        fig3 = after_edit(prj, col, renamed, "group", fig)
+        self.assertNotIn("upper:VPN 라우터", fig3["boxes"])
+        self.assertEqual((fig3["boxes"]["upper:방화벽"]["x"], fig3["boxes"]["upper:방화벽"]["y"]), (spot["x"], spot["y"]))
+
+    def test_new_group_frame_does_not_overlap_pinned_frames(self):
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        before = _spots(layout(prj, col, "group", fig))
+        new = normalize({**col, "groups": col["groups"] + [{"id": "g3", "collector": "col", "kind": "new", "targets": ["mon"], "data": ["전력"]}]})
+        fig2 = after_edit(prj, col, new, "group", fig)
+        geo = layout(prj, new, "group", fig2)
+        after = _spots(geo)
+        self.assertEqual({k: after[k] for k in before if not k.startswith("lframe:")}, {k: v for k, v in before.items() if not k.startswith("lframe:")})
+        f3 = _box(geo, "frame:g3")
+        for other in ("frame:g1", "frame:g2"):
+            o = _box(geo, other)
+            self.assertFalse(f3["x"] < o["x"] + o["w"] - 2 and o["x"] < f3["x"] + f3["w"] - 2 and f3["y"] < o["y"] + o["h"] - 2 and o["y"] < f3["y"] + f3["h"] - 2)
+        inner = [b for b in geo["boxes"] if b["id"].startswith("group:g3/")]
+        self.assertTrue(inner)
+        for b in inner:                                                      # 새 틀 안의 상자는 틀과 함께 간다
+            self.assertTrue(f3["x"] - 1 <= b["x"] and b["x"] + b["w"] <= f3["x"] + f3["w"] + 1, b["id"])
+
+
+class TestFileAndSavedLayout(unittest.TestCase):
+    def test_save_load_and_figures_are_separate(self):
+        prj, col = _project(), _collection()
+        with tempfile.TemporaryDirectory() as tmp:
+            prj.base_dir = Path(tmp)
+            self.assertIsNone(load_fig(tmp, "group"))
+            fig, changed = ensure(prj, col, "group")
+            self.assertTrue(changed)
+            save_fig(tmp, "group", fig)
+            save_fig(tmp, "process", {**freeze(prj, col, "process", {}), "on": True})
+            self.assertEqual(load_fig(tmp, "group"), fig)
+            self.assertEqual(ensure(prj, col, "group"), (fig, False))
+            self.assertTrue(load_fig(tmp, "process")["on"])
+            save_fig(tmp, "group", None)                                      # 한 그림만 지운다
+            self.assertIsNone(load_fig(tmp, "group"))
+            self.assertIsNotNone(load_fig(tmp, "process"))
+            save_fig(tmp, "process", None)
+            self.assertFalse((Path(tmp) / "hw_canvas.json").exists())
+            (Path(tmp) / "hw_canvas.json").write_text("{깨진 파일", encoding="utf-8")
+            self.assertIsNone(load_fig(tmp, "group"))                         # 읽지 못하면 없는 것으로(기존 방식으로 그린다)
+
+    def test_saved_layout_follows_the_canvas_only_when_on(self):
+        prj, col = _project(), _collection()
+        with tempfile.TemporaryDirectory() as tmp:
+            prj.base_dir = Path(tmp)
+            save_offsets(tmp, {"office:0": {"dx": -300, "dy": 200}}, "group")
+            old = _spots(saved_layout(prj, col, "group"))
+            fig = move(prj, col, "group", freeze(prj, col, "group"), {"move": {"office:0": {"dx": 0, "dy": 500}}})
+            save_fig(tmp, "group", fig)
+            self.assertEqual(_spots(saved_layout(prj, col, "group")), old)    # 아직 쓰는 중이 아니다: 기존 방식 그림
+            save_fig(tmp, "group", {**fig, "on": True})
+            new = _spots(saved_layout(prj, col, "group"))
+            self.assertEqual(new["office:0"][:2], (old["office:0"][0], old["office:0"][1] + 500))
+            a = render(prj, col, mode="group")                                # 작업판·문서 그림도 같은 배치
+            b = draw_hw(prj, col, layout(prj, col, "group", fig))
+            self.assertIsNone(ImageChops.difference(a.convert("RGB"), b.convert("RGB")).getbbox())
+            self.assertEqual(_spots(saved_layout(prj, col, "process")), _spots(layout_hw(prj, col, 1.0, {}, False, "process")))   # 다른 그림은 그대로
+            sc = screen(prj, col, "group", fig)
+            self.assertTrue(sc["fixed"])
+            self.assertTrue(all(b.get("offset") is None for b in sc["boxes"] if b["kind"] not in ("wire", "link")))
+
+    def test_sync_after_edit_updates_saved_canvas(self):
+        prj, col = _project(), _collection()
+        with tempfile.TemporaryDirectory() as tmp:
+            prj.base_dir = Path(tmp)
+            sync_after_edit(tmp, prj, col, col)                               # 좌표 배치가 없으면 만들지 않는다
+            self.assertFalse((Path(tmp) / "hw_canvas.json").exists())
+            save_fig(tmp, "group", {**freeze(prj, col, "group", {}), "on": True})
+            new = apply_edit(col, prj, {"op": "add_target", "id": "g2", "ref": "mon"})
+            sync_after_edit(tmp, prj, col, new)
+            fig = load_fig(tmp, "group")
+            self.assertIn("group:g2/target:mon", fig["boxes"])
+            self.assertTrue(fig["on"])
+
+    def test_clean_fig_rejects_bad_values(self):
+        for bad in (None, {}, {"boxes": []}, {"boxes": {"a": 1}}, {"boxes": {"a": {"x": "1", "y": 0}}}, {"boxes": {"a": {"x": True, "y": 0}}},
+                    {"boxes": {"a": {"x": 0, "y": 0, "w": 10}}}, {"boxes": {"a": {"x": 0, "y": 1e12}}}):
+            with self.subTest(bad=bad):
+                with self.assertRaises(CanvasError):
+                    clean_fig(bad)
+        ok = clean_fig({"boxes": {"a": {"x": 1, "y": 2, "w": 30, "h": 40, "parts": {"pic": [1, 2], "모름": [0, 0]}, "extra": 1}},
+                        "wires": {"wire:net": {"dx": 0, "dy": 0}, "wire:trunk": {"dx": 3}}})
+        self.assertEqual(ok, {"on": False, "boxes": {"a": {"x": 1.0, "y": 2.0, "w": 30.0, "h": 40.0, "parts": {"pic": [1.0, 2.0]}}},
+                              "wires": {"wire:trunk": {"dx": 3.0, "dy": 0.0}}})
+
+    def test_canvas_keys_fall_back_to_ids_for_duplicates(self):
+        boxes = [{"id": "upper:0", "kind": "upper", "ref": "MES"}, {"id": "upper:1", "kind": "upper", "ref": "MES"}, {"id": "legend", "kind": "legend"}]
+        self.assertEqual(canvas_keys(boxes), {"upper:0": "upper:MES", "upper:1": "upper:1", "legend": "legend"})
+        self.assertTrue(hasattr(hw_canvas, "sync_after_edit"))
+
+
+class TestServerApi(unittest.TestCase):
+    """화면이 쓰는 경로(layout_server.App.hw_canvas): 열기, 옮기기, 통째로 바꾸기, 쓰기, 예상 경로. 구성을 고치면 좌표 배치도 맞춘다."""
+
+    def _app(self, tmp):
+        import json
+        from layout_server import App
+        pdir = Path(tmp)
+        _project().save(pdir / "project.json")
+        (pdir / "collection.json").write_text(json.dumps(_collection(), ensure_ascii=False), encoding="utf-8")
+        save_offsets(pdir, {"office:0": {"dx": -200, "dy": 120}}, "group")
+        return App(pdir)
+
+    def test_open_move_use_set(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._app(tmp)
+            box = lambda r, i: next(b for b in r["boxes"] if b["id"] == i)   # noqa: E731
+            old = app.hw_geometry(False, "group")
+            r = app.hw_canvas({"figure": "group", "do": "open"})
+            self.assertTrue(r["ok"] and r["canvas"]["boxes"] and r["on"] is False and r["canvas"] is not None, r.get("errors"))
+            self.assertEqual({(b["id"], b["x"], b["y"], b["w"], b["h"]) for b in r["boxes"]}, {(b["id"], b["x"], b["y"], b["w"], b["h"]) for b in old["boxes"]})
+            self.assertIsNone(box(r, "office:0")["offset"])                   # 좌표 방식의 상자에는 옮긴 거리가 없다
+            snap = r["canvas"]
+            m = app.hw_canvas({"figure": "group", "do": "move", "move": {"office:0": {"dx": 30, "dy": -40}}})
+            self.assertEqual((box(m, "office:0")["x"], box(m, "office:0")["y"]), (box(r, "office:0")["x"] + 30, box(r, "office:0")["y"] - 40))
+            self.assertNotIn("fixed", app.hw_geometry(False, "group"))        # 아직 쓰는 중이 아니다: 작업판은 기존 방식 그림
+            self.assertEqual(box(app.hw_geometry(False, "group"), "office:0")["x"], box(old, "office:0")["x"])
+            u = app.hw_canvas({"figure": "group", "do": "use", "on": True})
+            self.assertTrue(u["on"])
+            g = app.hw_geometry(False, "group")
+            self.assertTrue(g["fixed"])
+            self.assertEqual(box(g, "office:0")["x"], box(m, "office:0")["x"])
+            self.assertEqual(app.hw_png(False, "group"), app.hw_png(False, "group", canvas=True))   # 작업판 그림도 이 배치
+            self.assertNotIn("fixed", app.hw_geometry(False, "process"))      # 다른 그림은 그대로
+            # 구성을 고치면(어느 창에서든) 좌표 배치도 맞춘다: 새 대상 설비의 좌표가 생기고 있던 상자는 그대로
+            e = app.edit_collection({"op": "add_target", "id": "g2", "ref": "mon"})
+            self.assertTrue(e["ok"], e)
+            fig = load_fig(tmp, "group")
+            self.assertIn("group:g2/target:mon", fig["boxes"])
+            self.assertEqual(fig["boxes"]["office:mon"], u["canvas"]["boxes"]["office:mon"])
+            # 통째로 바꾸기(실행 취소·닫을 때 되돌리기): 모르는 열쇠는 버리고 빠진 상자는 첫 자리를 채운다
+            s = app.hw_canvas({"figure": "group", "do": "set", "canvas": {**snap, "boxes": {**snap["boxes"], "없는 상자": {"x": 0, "y": 0, "w": 10, "h": 10}}}})
+            self.assertTrue(s["ok"])
+            self.assertNotIn("없는 상자", s["canvas"]["boxes"])
+            self.assertIn("group:g2/target:mon", s["canvas"]["boxes"])
+            self.assertEqual(s["canvas"]["boxes"]["office:mon"], snap["boxes"]["office:mon"])
+            bad = app.hw_canvas({"figure": "group", "do": "move", "move": {"office:0": {"dx": "x", "dy": 0}}})
+            self.assertFalse(bad["ok"])
+            self.assertFalse(app.hw_canvas({"figure": "group", "do": "모름"})["ok"])
+            gone = app.hw_canvas({"figure": "group", "do": "set", "canvas": None})
+            self.assertTrue(gone["ok"] and gone["canvas"] is None)
+            self.assertIsNone(load_fig(tmp, "group"))
+            self.assertNotIn("fixed", app.hw_geometry(False, "group"))
+
+    def test_drop_changes_membership_only_inside_another_frame(self):
+        """끌어 놓기(docs/hw_canvas_plan.md 4.4): 다른 틀 안에 놓을 때만 소속이 바뀐다. 빈 곳에 놓으면 자리만 옮기고, 멀리 놓아도 붙일 곳을 떼지 않는다."""
+        import json
+        from layout_server import App
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            _project().save(pdir / "project.json")
+            (pdir / "collection.json").write_text(json.dumps(_col(mon={"host": "g1", "place": "below"}), ensure_ascii=False), encoding="utf-8")
+            app = App(pdir)
+            box = lambda r, i: next(b for b in r["boxes"] if b["id"] == i)   # noqa: E731
+            r = app.hw_canvas({"figure": "group", "do": "open"})
+            mon, g2 = box(r, "office:0"), box(r, "frame:g2")
+            far = app.hw_canvas({"figure": "group", "do": "drop", "id": "office:0", "dx": 0, "dy": 900})   # 틀 아래 멀리: 떼지 않는다
+            self.assertTrue(far["ok"] and far["changed"] is False, far)
+            self.assertEqual(app.collection()["office_at"]["mon"]["host"], "g1")
+            self.assertEqual(box(far, "office:0")["y"], mon["y"] + 900)
+            mon = box(far, "office:0")
+            dx, dy = g2["x"] + g2["w"] / 2 - (mon["x"] + mon["w"] / 2), g2["y"] + g2["h"] / 2 - (mon["y"] + mon["h"] / 2)
+            into = app.hw_canvas({"figure": "group", "do": "drop", "id": "office:0", "dx": dx, "dy": dy})    # 다른 그룹 틀 안: 붙일 곳이 바뀐다
+            self.assertTrue(into["ok"] and into["changed"], into)
+            self.assertEqual(app.collection()["office_at"]["mon"]["host"], "g2")
+            got = box(into, "office:0")
+            self.assertAlmostEqual(got["x"] + got["w"] / 2, g2["x"] + g2["w"] / 2, places=0)   # 놓은 자리에 그대로
+            self.assertAlmostEqual(got["y"] + got["h"] / 2, g2["y"] + g2["h"] / 2, places=0)
+            self.assertEqual((box(into, "frame:g2")["x"], box(into, "frame:g2")["w"], box(into, "frame:g2")["h"]), (g2["x"], g2["w"], g2["h"]))   # 틀은 그대로
+
+    def test_auto_place_and_fit_frame(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._app(tmp)
+            box = lambda r, i: next(b for b in r["boxes"] if b["id"] == i)   # noqa: E731
+            r = app.hw_canvas({"figure": "group", "do": "open"})
+            f0, t0, g2 = box(r, "frame:g1"), box(r, "group:g1/target:0"), box(r, "frame:g2")
+            m = app.hw_canvas({"figure": "group", "do": "move", "move": {"group:g1/target:0": {"dx": 40, "dy": 700}, "frame:g2": {"dx": 0, "dy": 90}}})
+            self.assertEqual((box(m, "frame:g1")["w"], box(m, "frame:g1")["h"]), (f0["w"], f0["h"]))   # 틀은 따라 늘지 않는다
+            fit = app.hw_canvas({"figure": "group", "do": "fit", "id": "frame:g1"})                     # 내용에 맞춤: 누를 때만 늘린다
+            ff, tt = box(fit, "frame:g1"), box(fit, "group:g1/target:0")
+            self.assertGreaterEqual(ff["y"] + ff["h"], tt["y"] + tt["h"])
+            self.assertEqual((tt["x"], tt["y"]), (t0["x"] + 40, t0["y"] + 700))                         # 안의 상자는 움직이지 않는다
+            self.assertFalse(app.hw_canvas({"figure": "group", "do": "fit", "id": "office:0"})["ok"])
+            auto = app.hw_canvas({"figure": "group", "do": "auto", "ids": ["frame:g1"]})                # 고른 틀만 자동 자리로
+            self.assertEqual((box(auto, "group:g1/target:0")["x"], box(auto, "group:g1/target:0")["y"]), (t0["x"], t0["y"]))
+            self.assertEqual((box(auto, "frame:g1")["w"], box(auto, "frame:g1")["h"]), (f0["w"], f0["h"]))
+            self.assertEqual(box(auto, "frame:g2")["y"], g2["y"] + 90)                                   # 고르지 않은 틀은 그대로
+            whole = app.hw_canvas({"figure": "group", "do": "auto"})                                    # 전체: 초안 배치로
+            self.assertEqual(box(whole, "frame:g2")["y"], g2["y"])                                       # 옮겼던 틀이 초안 자리로
+            self.assertEqual(box(whole, "group:g1/target:0")["y"], t0["y"])
+            self.assertEqual(whole["on"], auto["on"])
+
+    def test_route_preview_and_versions(self):
+        from diagram_versions import list_versions, restore_version, save_version
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._app(tmp)
+            app.hw_canvas({"figure": "group", "do": "open"})
+            before = (Path(tmp) / "hw_canvas.json").read_text(encoding="utf-8")
+            first = load_fig(tmp, "group")
+            r = app.hw_canvas({"figure": "group", "do": "route", "move": {"office:0": {"dx": 0, "dy": 300}}, "ids": ["office:0"]})
+            self.assertTrue(r["ok"] and r["lines"], r)                        # 옮긴 기기에 이어지는 선이 새 자리로 온다
+            self.assertEqual((Path(tmp) / "hw_canvas.json").read_text(encoding="utf-8"), before)   # 파일은 바꾸지 않는다
+            self.assertEqual(app.hw_canvas({"figure": "group", "do": "route", "move": {}, "ids": ["office:0"]})["lines"], [])
+            # 그림 버전: 좌표 배치도 함께 저장하고 되돌린다. 배치가 없던 버전으로 돌리면 배치도 없앤다
+            v0 = save_version(tmp, "hw", "수동", "배치 있음")
+            app.hw_canvas({"figure": "group", "do": "move", "move": {"office:0": {"dx": 77, "dy": 0}}})
+            moved = load_fig(tmp, "group")
+            restore_version(tmp, "hw", v0["v"] if isinstance(v0, dict) else v0)
+            self.assertNotEqual(load_fig(tmp, "group"), moved)
+            self.assertEqual(load_fig(tmp, "group"), first)             # 저장한 버전의 배치로 돌아온다
+            self.assertTrue(list_versions(tmp, "hw"))
+
+
+if __name__ == "__main__":
+    unittest.main()

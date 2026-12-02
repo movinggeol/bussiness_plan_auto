@@ -231,7 +231,8 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     def kc(k):
         return new_hex if k == "new" else old_hex
 
-    geo = layout_hw(prj, col, 1.0, load_offsets(prj.base_dir, col.get("columns") or "group"))
+    from hw_diagram import saved_layout
+    geo = saved_layout(prj, col)                       # 저장한 배치(좌표 방식 '수정2' 를 쓰는 그림이면 그 좌표, 아니면 위치 조정)
     s = deck.slide(geo["w"], geo["h"], "HW 구성도")
     lw = 4
     for b in geo["boxes"]:

@@ -69,6 +69,9 @@ def current_state(pdir, key: str) -> dict:
     for name in ("hw_layout.json", "collection.json"):
         p = pdir / name
         out[name] = json.loads(p.read_text(encoding="utf-8")) if p.exists() else None
+    p = pdir / "hw_canvas.json"                       # 좌표 방식('수정2') 배치. 있을 때만 적는다(없던 때의 버전과 같은 내용이면 같게 보이게)
+    if p.exists():
+        out["hw_canvas.json"] = json.loads(p.read_text(encoding="utf-8"))
     return out
 
 
@@ -87,10 +90,10 @@ def _write_state(pdir, key: str, state: dict) -> None:
         if "zones" in c:                              # 집계 원(2026-11-26). 그 전 버전에는 없으므로 지금 값을 둔다
             save_zones(pdir, did, c["zones"])
         return
-    for name in ("hw_layout.json", "collection.json"):
+    for name in ("hw_layout.json", "collection.json", "hw_canvas.json"):   # 좌표 방식 배치가 없던 버전으로 돌리면 그 배치도 없앤다
         p = pdir / name
         if state.get(name) is None:
-            if p.exists() and name == "hw_layout.json":
+            if p.exists() and name in ("hw_layout.json", "hw_canvas.json"):
                 p.unlink()
         else:
             atomic_write(p, json.dumps(state[name], ensure_ascii=False, indent=2))
