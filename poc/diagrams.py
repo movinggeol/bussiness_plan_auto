@@ -13,7 +13,7 @@ import io
 
 from PIL import Image, ImageDraw, ImageFont
 
-from collection import display_name, kind_of, resolve
+from collection import _inside_rel, display_name, kind_of, resolve
 from equipment import Project, project_colors
 from hwpx_doc import norm
 
@@ -85,8 +85,11 @@ def picture_of(prj: Project, col: dict, ref: str):
     rel = (col.get("pictures") or {}).get(ref)
     if not rel:
         return None
+    # 고객사 폴더 안의 상대 경로만(2026-12-02 전사 점검: 절대 경로·'..' 경로를 그대로 돌려줘 PC 의 다른 파일이 그림으로 읽혔다)
+    if not _inside_rel(rel):
+        return None
     p = Path(rel)
-    return p if p.is_absolute() or prj.base_dir is None else prj.base_dir / p
+    return p if prj.base_dir is None else prj.base_dir / p
 
 
 def _wrap(d, text: str, font, width: float) -> list[str]:

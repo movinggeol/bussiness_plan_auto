@@ -245,7 +245,8 @@ def normalize(col: dict) -> dict:
     if std is not None:
         out["std"] = std
     if isinstance(col.get("pictures"), dict):      # 자유 글자 설비의 그림 {명칭: 경로(프로젝트 폴더 기준 상대 경로)}
-        out["pictures"] = {_text(k): _text(v) for k, v in col["pictures"].items() if _text(k) and _text(v)}
+        # 고객사 폴더 안의 상대 경로만 둔다(2026-12-02 전사 점검: 아무 경로나 남아 '/img/free/<명칭>'으로 PC 의 다른 파일이 읽혔다)
+        out["pictures"] = {_text(k): _text(v) for k, v in col["pictures"].items() if _text(k) and _text(v) and _inside_rel(_text(v))}
     if col.get("headings"):
         out["headings"] = {k: _text(v) for k, v in col["headings"].items() if k in DEFAULT_HEADINGS and _text(v)}
     if isinstance(col.get("renamed"), dict):       # 표기 통일 {문서의 이전 표기: 통일한 표기}
@@ -589,6 +590,14 @@ def check_input(col: dict, prj: Project) -> dict:
     return col
 
 
+def _inside_rel(rel: str) -> bool:
+    """고객사 폴더 기준의 상대 경로이고 폴더 밖으로 나가지 않는가(절대 경로, 드라이브, '..' 은 아니다)."""
+    from pathlib import PurePosixPath, PureWindowsPath
+    w = PureWindowsPath(rel)
+    return (bool(rel) and not w.is_absolute() and not w.drive and not rel.startswith(("/", "\\"))
+            and ".." not in w.parts and ".." not in PurePosixPath(rel).parts)
+
+
 def save_input(project_dir: str | Path, data: dict, prj: Project) -> dict:
     """화면에서 받은 구성을 확인해 저장한다. 바꾸기 전에 사본을 남긴다(master_edit.backup_master).
 
@@ -602,6 +611,11 @@ def save_input(project_dir: str | Path, data: dict, prj: Project) -> dict:
     for key in ("pictures", "headings", "renamed", "std"):
         if key not in data and key in cur:
             data[key] = cur[key]
+    # 그림 경로는 이미지 업로드(set_picture)만 만든다. 화면이 보낸 pictures 는 이름을 옮기는 데만 쓰고, 파일에 없던 경로는 버린다
+    # (2026-12-02 전사 점검: 요청의 경로를 그대로 저장해 PC 의 아무 파일이나 그림으로 읽혔다)
+    if isinstance(data.get("pictures"), dict):
+        known = set((cur.get("pictures") or {}).values())
+        data["pictures"] = {k: v for k, v in data["pictures"].items() if v in known}
     col = check_input(data, prj)
     backup_master(Path(project_dir), "수집 구성 변경")
     save_collection(project_dir, col)

@@ -322,6 +322,25 @@ class TestRender(unittest.TestCase):
         save_input(self.dir, {"groups": col["groups"], "office": col["office"]}, prj)   # 화면은 pictures 를 보내지 않는다
         self.assertEqual(load_collection(self.dir)["pictures"], {"침지조": rel})
 
+    def test_picture_path_stays_inside_company_folder(self):
+        """회귀(2026-12-02 전사 점검): 수집 구성의 그림 경로(pictures)를 검사하지 않아, 저장 요청에 PC 의 아무 경로나 넣으면
+        '/img/free/<명칭>'이 그 파일을 돌려주었다. 저장은 파일에 있던 경로만 받고(이름 옮기기는 된다), 정리·그림 찾기는 고객사 폴더 안의
+        상대 경로만 쓴다."""
+        prj = _project()
+        prj.base_dir = self.dir
+        save_input(self.dir, _collection(), prj)
+        rel = set_picture(self.dir, "침지조", "침지조.png", _png())
+        col = load_collection(self.dir)
+        secret = self.dir.parent / "secret.txt"
+        bad = {"침지조": rel, "X": str(secret), "Y": "../secret.txt", "Z": "images/../../secret.txt", "W": "project.json"}
+        save_input(self.dir, {"groups": col["groups"], "office": col["office"], "pictures": bad}, prj)
+        self.assertEqual(load_collection(self.dir)["pictures"], {"침지조": rel})            # 새 경로는 버린다
+        save_input(self.dir, {"groups": col["groups"], "office": col["office"], "pictures": {"침지기": rel}}, prj)
+        self.assertEqual(load_collection(self.dir)["pictures"], {"침지기": rel})            # 이름 옮기기는 된다
+        for v in (str(secret), "../secret.txt", "images/../../secret.txt", r"\\host\share\a.png"):
+            self.assertNotIn("X", normalize({**col, "pictures": {"X": v}}).get("pictures", {}), v)
+            self.assertIsNone(picture_of(prj, {"pictures": {"X": v}}, "X"), v)
+
 
 @unittest.skipUnless((PULIP / "plan_v5.hwpx").exists() and (PULIP / "project_fixture.json").exists()
                      and (PULIP / "collection_fixture.json").exists(), "samples/pulip 사본이 없으면 건너뛴다")

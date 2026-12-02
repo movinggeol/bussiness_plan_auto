@@ -80,7 +80,7 @@
 | `groups[].host`, `under`, `place` | 사람 입력 그룹을 붙일 곳(2026-11-30 시연 회의 조치: 바깥 TCP-IP 흐름의 기기를 안쪽 OPC-UA 흐름의 그룹·공정에 맞춘다, Figma 풀잎라인 v5.0·담꽃 V3.1·HW구성도_양식 2.1). `host` 수집 그룹 id(그룹별 그림에서 그 그룹 틀에), `under` 그 그룹의 대상 설비(그 설비 바로 아래), `place: "below"` 면 틀 아래(틀이 감싸지 않는다). 공정별 그림에서는 그룹의 공정 공간에 놓이고 `under` 는 같은 공간의 그룹일 때 쓴다. 입력 장치(`inputs[]`)도 `place` 를 둔다 |
 | `groups[].data`, `data_type`, `cycle` | 수집 데이터 항목, 데이터 유형, 수집 주기 |
 | `groups[].counts` | 그룹에 넣은 대상 설비(`t:<설비>`)의 수량(2026-11-26 사용자 요청). 없으면 1대이고 2대 이상만 적는다. 2.1 상자 이름 뒤 " x수량"은 이 값으로 붙인다(전에는 기준정보 전체 수량이 붙어 태블릿 4대가 한 번에 "x4"로 들어갔다). 작업판에서 그 상자를 한 번 더 누르거나 작은 도구줄의 "수량 n대"로 고친다(`set_count`) |
-| `pictures` | 자유 글자의 사진(선택): 대상 설비, 사무실 기기, 상위 시스템, 입력 장치, `PLC`. 화면에서 올리면 `images/c_<요약값>.<확장자>` |
+| `pictures` | 자유 글자의 사진(선택): 대상 설비, 사무실 기기, 상위 시스템, 입력 장치, `PLC`. 화면에서 올리면 `images/c_<요약값>.<확장자>`. 고객사 폴더 안의 상대 경로만 쓴다(절대 경로, `..`, `\\서버` 경로는 정리할 때 버리고 그림 찾기 `diagrams.picture_of`도 쓰지 않는다, 2026-12-02 전사 점검: 저장 요청에 PC 의 아무 경로나 넣으면 `/img/free/<명칭>`이 그 파일을 돌려주었다) |
 | `headings` | 문서에서 장을 찾는 글자(선택). 기본값: `hw` "HW 구성도", `collect` "데이터 집계 포인트"(알림에만 쓴다), `plan_table` "AI 제조데이터 수집", `goal_table` "주요 공정별 스마트", `standard` "표준연계". 2026-11-23부터 기본값은 양식 설정(`form.json`, [form_config.md](form_config.md))에서 오고 이 값이 그 위에 덮어쓴다. 수집 표의 열 이름도 양식 설정(`plan_columns`)을 따른다 |
 | `renamed` | 표기 통일(선택): `{문서의 이전 표기: 통일한 표기}`. 2.1을 다시 그리면 변경 내역에 `[표기 통일]`로 알리고, 본문·표에 이전 표기가 남아 있으면 절과 함께 알린다(고치지 않는다). 그림 속 글자는 읽지 못한다. 화면에서는 아직 고칠 수 없다(파일에 적는다). 이전 표기가 지금 기준정보 설비 이름이면 낡은 기록이라 쓰지 않는다(`_renamed_pairs`, 2026-12-02 알림 점검: samples/pulip 에서 새 설비 '침지기'를 '침지조'로 통일하라고 잘못 알렸다). 통일한 표기가 HW 구성도에 없으면 `[표기 통일] '세척기' → '자동 세척기' 기록은 HW 구성도에 '자동 세척기'이(가) 없어 쓰지 않았습니다`로만 알린다(화면에서 고칠 수 없는 기록이라 확인 필요로 올리지 않는다) |
 
@@ -513,7 +513,7 @@ python bpa.py sync <고객사 폴더> <문서.hwpx> -o <결과.hwpx> [--no-colle
 
 | 방식 | 주소 | 보내는 것 | 동작 |
 |---|---|---|---|
-| POST | `/api/collection` | 데이터 수집 구성 | 확인 후 `collection.json` 저장(백업을 먼저 남긴다). `pictures`·`headings`·`renamed`를 보내지 않으면 파일의 값을 유지한다 |
+| POST | `/api/collection` | 데이터 수집 구성 | 확인 후 `collection.json` 저장(백업을 먼저 남긴다). `pictures`·`headings`·`renamed`를 보내지 않으면 파일의 값을 유지한다. `pictures`를 보내면 파일에 이미 있는 경로만 받는다(이름 옮기기는 되고, 새 그림은 `/api/collection/picture`로 올린다) |
 | POST | `/api/collection/picture` | 파일 본문, 머리글 `X-Name`, `X-Filename` | 자유 글자의 사진 저장 |
 | GET | `/api/hw` | `?slots=1`(구성 모드) | 작업판 값: `w`, `h`, `boxes[{id, kind, x, y, w, h, label, offset}]`, `unused`, `has_groups`, `slots`. 구성 모드면 빈 자리 `{kind: "slot", id, label, accept, group, process}` 도 준다 |
 | POST | `/api/hw/layout` | `{boxes: {식별자: {dx, dy}}, slots}` | 위치 조정을 통째로 저장(지금 구성에 없는 식별자는 버린다). 작업판 값을 돌려준다 |
@@ -698,5 +698,6 @@ python -m unittest test_collection test_hw_diagram     # 전체 명령은 README
 | 2026-12-02 | 담꽃 V3.1 2.1 처럼 선 긋기 1·2단계(사용자 요청): 다음 줄 잇기 "줄 사이"(`row_link`·`process_row_link`), 공정 순서 화살표(`process_flow`). 2장·10장 |
 | 2026-12-02 | 3단계 공정 안 요소 잇기(사용자 결정: 설계 시안 6장 추천대로): `inner_links`, 상자 두 개를 골라 "선으로 잇기", 선 손잡이의 화살표·방향 바꾸기·제외. 설계 docs/hw_inner_links.md. 2장·10장 |
 | 2026-12-02 | 확인 필요 알림 점검(사용자 요청: 부적절하거나 읽기 어려운 알림): 게이트웨이 규칙이 '표준연계 수정'(`std`)을 보지 않아 잘못 알리던 것, 상위 시스템·구역의 신규 설비를 HW 구성도에 없다고 알리던 것, 삭제한 집계 장치를 두 번 알리던 것, HW 구성도에 상자 하나(전체 수량 표기)로 나오는 설비에 남는 대수를 알리던 것을 고침. 2.8 문서 대조도 `std` 를 보게 함(5.2). 그룹을 화면 번호 "그룹 N"으로, 없어진 '+ 집계 장치' 자리·'공정 공간 추가' 안내를 지금 화면으로, 머리말 중복 "[수집 구성]" 삭제, 용어(삭제·제외). 5장, 회귀 테스트 `test_collection` 의 `test_gateway_rule_follows_user_standard`·`test_group_findings_use_screen_numbers`·`test_deleted_collector_is_reported_once_by_name`·`test_single_box_with_quantity_is_not_short` |
+| 2026-12-02 | 전사 점검(서버 보안): `pictures`는 고객사 폴더 안의 상대 경로만 쓰고(`normalize`·`diagrams.picture_of`), 저장 요청의 `pictures`는 파일에 있던 경로만 받음(`save_input`). 2장·8장, 회귀 테스트 `test_collection` 의 `test_picture_path_stays_inside_company_folder` |
 | 2026-12-02 | 반영 결과 알림 점검(사용자 요청): 낡은 표기 통일 기록(이전 표기가 지금 기준정보 설비 이름)을 쓰지 않음, 1.4 대조는 공정을 정하지 않은 자동 그룹이 있으면 '자동인데 없다'를 판단하지 않음, 2.8 본문 대조를 한 줄로, '그림을 고쳐야 하는 절'을 '그림을 확인할 절'로. 회귀 테스트 `test_collection.TestDocument` 의 `test_stale_renamed_pair_is_ignored`·`test_goal_table_skips_groups_without_process`, `test_run_sync_redraws_collection_pictures` 보강 |
 | 2026-12-02 | 사용자 지시: 메모를 설비에 붙이지 않고 도면에서 추가(미리 보기 머리 '메모 ▾', `notes`), 옆 상자 기능 흡수(둥근 모서리, 고른 글자만 색·굵게), 지시선은 `inner_links`, 메모 관리 창, 그룹·그룹 해제(`obj_groups`). 옛 `upper_notes`·`office_notes` 는 서버가 읽을 때 새 메모로 자동 변환(바꾸기 전 사본), 상위 시스템·연결 기기 도구줄의 '메모 추가'·'옆 상자 추가'를 뺌. 설계 [hw_notes.md](hw_notes.md). 2장·3장 |
