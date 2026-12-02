@@ -496,6 +496,11 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
   이름표와의 짝은 위치로 짐작하므로 몇 장은 이웃 이름이 붙는다(목록에서 그림을 보고 고르므로 순서에만 영향이 있다).
   양식 초안을 만들 때는 그림이 없는 설비에 이름이 같은 그림을 자동으로 넣는다([form_draft.md](form_draft.md) 5.5). 이름이 같은 그림이 여럿이면
   그중 무작위 하나이고 같은 고객사에서는 늘 같은 그림이다(`library.pick_same`, 2026-11-30 사용자 결정, 자주 쓰는 설비 목록과 같은 방식).
+- **다른 고객사의 설비 그림**(2026-12-02 사용자 점검: 라이브러리 창에 다른 고객사에서 쓴 그림이 나오지 않았다): 같은 작업 폴더의 다른 고객사
+  폴더에서 마스터의 `image` 가 가리키는 `images/` 그림을 함께 보인다(`library._company_items`, 경로 `고객사/<폴더 이름>/<파일 이름>`, 이름 아래
+  고객사명). 지금 고객사의 그림은 빼고, 라이브러리 그림과 같은 순서 규칙을 따른다(같은 순위면 라이브러리 그림이 앞). 고르면 지금 고객사 폴더로
+  복사한다. 읽기는 다른 고객사 폴더의 `images/` 바로 아래 그림만 받는다(`read_library(..., pdir)`). 양식 초안의 자동 채우기와 자주 쓰는 설비의
+  그림 고르기에는 쓰지 않는다. 라이브러리(NAS)에 닿지 못해도 다른 고객사 그림은 보인다.
 - **아이콘 폴더**(2026-11-30 사용자 결정): 명칭과 그림을 NAS 기본 경로의 `0. 공용 자료\아이콘`([nas_store.md](nas_store.md))에 모았다.
   파일 이름이 명칭이고, 한 폴더에 같은 이름을 둘 수 없으므로 `데이터 수집장치 (2).png`처럼 끝의 " (번호)"가 붙은 것은 같은 설비의 다른 그림으로 본다.
   이 폴더에 그림이 있으면 고르기는 이 폴더만 쓰고, 없으면 위의 사진 폴더와 아이콘 모음을 쓴다. 위치는 `BPA_ICON_DIR`로 바꾸고(빈 값이면 쓰지 않음),
@@ -1229,4 +1234,5 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | 2026-12-02 | 사용자 요청: 설비 표(자세히) 창 높이를 도면과 표 중 긴 쪽으로(최대 설비 15개, 늘린 높이는 기억하지 않음), 15개를 넘으면 쪽 넘기기, '자동 배치'를 아래 단추 줄 '설비 추가' 왼쪽으로. 브라우저 점검 `equipment_full_size_paging` |
 | 2026-12-02 | 전사 점검 4단계(쓰이지 않는 코드): 늘 꺼져 있거나 누를 수 없던 화면 코드를 지움. 작업판의 옛 '구성' 모드와 '자동 정렬' 메뉴([collection.md](collection.md) 변경 이력), '수정' 창 미리 보기에서 상자를 누르던 `hwCtx`·`colDrawEdit`·`hwDrawSlot`, 집계 장치 후보 원(`drawCandidates`·`cgPick`·`colPins`·`draftPins`), 숨겨 두었던 라인 묶음 칸(`colLineBox`·`drawLines`, 왼쪽 목록의 '라인 N개'), 검증 결과 접기(`checkFold`), 켜지지 않던 `body.wideList` 규칙과 `#eqCount`, 좁은 설비 목록의 클릭 처리기, 같은 조건의 안내 문구, 쓰지 않는 CSS(`#qtyWarn`·`.mgrid`·`.gd`·`#hwMini .lbl`). `hwEqName` 은 `eqName` 을 부른다. 저장된 라인 묶음은 그대로 그린다. 남긴 것: `colTab`(다른 작업과 겹침), 상태 점(안내 문구에 쓰임) |
 | 2026-12-02 | 사용자 요청: 설비 표(자세히) 창에서 도면을 읽어 둔 방과 표의 설치 위치 열을 마우스로 서로 강조(`lpHot`, 표 칸의 `data-loc`). 브라우저 점검 `equipment_full_map_locations` 에 더함 |
+| 2026-12-02 | 사용자 점검(d2 세션 전달) 4건: 자주 쓰는 설비는 빈 칸만 채우고 값이 다른 고객사가 여럿이면 '값 출처'로 고름(`sources`), 설비 추가 저장은 창을 닫고 알리며 저장 중 단추를 막음, 라이브러리 창에 다른 고객사의 설비 그림(4.8), 설치 위치 이름 바꾸기 확인([location_table.md](location_table.md)). 회귀 시험 `test_library.TestPresets`(`test_sources_by_company_newest_first`, `test_other_company_pictures`), `test_master_edit.TestLocations.test_rename_reports_moved_and_merged`, 브라우저 점검 `equipment_presets_pick`·`equipment_add_edit_image_delete`·`equipment_table_locations` |
 | 2026-12-02 | 사용자 점검: 창 두 개가 서로 다른 고객사를 열면 저장이 거부되거나 '기준정보에 없는 설비' 오류가 남. 모든 요청에 이 창의 고객사·도면을 붙이고(`view`, 그림 주소는 `viewUrl`의 `co`·`dr`) 서버가 그 고객사로 처리(`Studio.bind`, `Studio.stale` 없앰). 6장 "요청마다 고객사·도면 지정", 회귀 시험 `test_each_window_saves_to_its_own_company` |

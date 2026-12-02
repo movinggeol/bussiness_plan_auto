@@ -223,7 +223,7 @@ function fillPreset(it, i) {
   }
   if (it.pick && (!eqPending || eqPending.auto)) {
     eqPending = { lib: it.pick, auto: true };
-    showPendingPicture("/library/" + it.pick.split("/").map(encodeURIComponent).join("/"), "라이브러리 이미지를 선택했습니다. 저장할 때 함께 업로드합니다.");
+    showPendingPicture(viewUrl("/library/" + it.pick.split("/").map(encodeURIComponent).join("/")), "라이브러리 이미지를 선택했습니다. 저장할 때 함께 업로드합니다.");
     said.push("이미지를 선택했습니다");
   }
   $("eqMsg").textContent = said.length ? said.join(", ") + ". 수량을 넣고 저장하십시오." : "";
@@ -265,6 +265,7 @@ async function equipmentCall(path, options) {      // 오류는 설비 정보 �
 // 라이브러리 사진 고르기(library.py): 설비 이름과 같은 사진을 먼저, 나머지는 이름이 비슷한 순서로 보인다. 고르면 고객사 폴더로 복사한다.
 // 원천은 NAS 아이콘 폴더(0. 공용 자료\아이콘, 파일 이름이 명칭)이고, 없으면 범례 생성기 사진 폴더와 아이콘 모음이다(2026-11-30).
 // 찾기 칸에 글자를 넣으면 그 글자와 비슷한 이름만 보인다. 아이콘 추가는 명칭과 그림을 아이콘 폴더에 새 파일로 더한다.
+// 같은 작업 폴더의 다른 고객사 설비 그림도 함께 보인다(2026-12-02 사용자 점검, library._company_items). 이름 아래에 고객사명을 적는다.
 let libName = "", libFindTimer = null, libSeq = 0;
 async function showLibrary(find) {
   const seq = ++libSeq;
@@ -275,11 +276,12 @@ async function showLibrary(find) {
   for (const it of r.items) {
     const b = document.createElement("button");
     b.className = it.match === "exact" ? "hit" : "";
-    b.title = it.path;
+    b.title = it.company ? it.company + "의 설비 이미지" : it.path;
     const img = document.createElement("img");
     img.alt = it.label; img.loading = "lazy";
-    img.src = "/library/" + it.path.split("/").map(encodeURIComponent).join("/");
+    img.src = viewUrl("/library/" + it.path.split("/").map(encodeURIComponent).join("/"));   // 고객사 폴더 기준(다른 고객사 그림)
     b.append(img, it.label);
+    if (it.company) { const co = document.createElement("small"); co.className = "co"; co.textContent = it.company; b.append(co); }
     b.addEventListener("click", () => pickLibrary(it.path));
     list.append(b);
   }
@@ -319,7 +321,7 @@ $("eqLibFile").addEventListener("change", async () => {
 async function pickLibrary(path) {
   if (!eqEdit) {                                   // 새 설비: 저장할 때 이 사진을 정한다
     eqPending = { lib: path };
-    showPendingPicture("/library/" + path.split("/").map(encodeURIComponent).join("/"), "선택한 이미지는 저장할 때 함께 업로드합니다.");
+    showPendingPicture(viewUrl("/library/" + path.split("/").map(encodeURIComponent).join("/")), "선택한 이미지는 저장할 때 함께 업로드합니다.");
     $("eqLib").hidden = true;
     return;
   }

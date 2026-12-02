@@ -369,6 +369,7 @@ import AskDialog from "./AskDialog.vue";
   #eqLibList button { height:auto; padding:var(--sp-2); display:flex; flex-direction:column; align-items:center; gap:var(--sp-1); font-size:var(--fs-xs); white-space:normal; }
   #eqLibList button.hit { border-color:var(--accent); }
   #eqLibList img { width:64px; height:46px; object-fit:contain; }
+  #eqLibList small.co { color:var(--sub); }                  /* 다른 고객사 설비 그림의 고객사명(2026-12-02) */
   .epic .btn, .epic button { justify-content:center; }
   .eform { flex:1; min-width:0; display:grid; grid-template-columns:56px 1fr; gap:var(--sp-2) var(--sp-4); align-items:center; align-content:start; }
   .eform label { color:var(--sub); font-size:var(--fs-md); }

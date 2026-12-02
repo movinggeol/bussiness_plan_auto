@@ -1087,7 +1087,7 @@ class App:
                 from library import LibraryError, read_library
                 rel = str((data or {}).get("path", ""))
                 try:
-                    picture = read_library(rel)
+                    picture = read_library(rel, pdir=self.dir)          # 다른 고객사 설비 그림("고객사/...")도 고른다(2026-12-02)
                 except LibraryError as e:
                     return {"ok": False, "errors": [str(e)]}
                 return {"ok": True, "file": set_equipment_image(self.dir, eq_id, Path(rel).name, picture).name}
@@ -1100,7 +1100,8 @@ class App:
         """name: 설비 이름(같은·비슷한 것 먼저). find: 찾기 칸의 글자(주면 그 글자와 비슷한 것만, 비슷한 순서). source: "icons"(아이콘 폴더) 또는 "library"."""
         from library import LibraryError, icon_dir, list_library
         try:
-            items = list_library(find, close_only=True) if find.strip() else list_library(name)
+            # 같은 작업 폴더의 다른 고객사 설비 그림도 함께(2026-12-02 사용자 요청, 항목의 company 에 업체명)
+            items = list_library(find, close_only=True, pdir=self.dir) if find.strip() else list_library(name, pdir=self.dir)
         except LibraryError as e:
             return {"ok": False, "errors": [str(e)]}
         folder = icon_dir()
@@ -1123,7 +1124,7 @@ class App:
     def library_file(self, rel: str) -> bytes | None:
         from library import LibraryError, read_library
         try:
-            return read_library(rel)
+            return read_library(rel, pdir=self.dir)
         except (LibraryError, OSError):
             return None
 

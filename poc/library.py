@@ -9,6 +9,9 @@
    폴더 밖에도 낱장 사진이 있다("PLC.png", "모바일1.png").
 2. 아이콘 모음(기본: 사진 폴더에서 두 단계 위의 "아이콘모음.pptx", Figma "아이콘_모음" 섹션의 원본, 2026-11-24): 제목이 "아이콘"인
    쪽의 그림을 가장 가까운 이름표와 짝지어 "아이콘모음/<이름>/<쪽>-<번호>.png"로 보인다. 그림의 잘린 범위(PowerPoint 자르기)를 그대로 따른다.
+3. 다른 고객사의 설비 그림(2026-12-02 사용자 요청: 라이브러리 창에 다른 고객사에서 쓴 그림이 나오지 않았다): 같은 작업 폴더의 다른
+   고객사 폴더 images/ 에 있는 설비 그림을 "고객사/<폴더 이름>/<파일 이름>"으로 보인다(이름은 그 고객사의 설비 명칭, company 에 업체명).
+   설비 정보 창의 목록과 읽기에만 쓴다(고객사 폴더 pdir 을 줄 때). 양식 초안의 자동 채우기·자주 쓰는 설비의 그림 고르기에는 쓰지 않는다.
 설비 정보 창에서 목록을 보고 고르면 사진을 고객사 폴더로 복사한다(master_edit.set_equipment_image, 그림 올리기와 같은 함수).
 양식 초안을 만들 때는 그림이 없는 설비에 이름이 같은 첫 그림을 자동으로 넣는다(fill_pictures).
 
@@ -41,6 +44,7 @@ ICON_DIR_NAME = "아이콘"                     # NAS 기본 경로의 "0. 공�
 ICON_DIR_PREFIX = "아이콘"                   # 아이콘 폴더 그림의 경로 머리("아이콘/<파일 이름>")
 COPY_TAIL_RE = re.compile(r"\s*\((\d+)\)$")   # "명칭 (2)": 같은 설비의 다른 그림
 CLOSE_RATIO = 0.4                            # 찾기: 이름이 이만큼 비슷하면 보인다(서로 포함되면 늘 보인다)
+COMPANY_PREFIX = "고객사"                    # 같은 작업 폴더의 다른 고객사 설비 그림("고객사/<폴더 이름>/<images 의 파일 이름>", 2026-12-02)
 _NS = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main",
        "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
        "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
@@ -262,17 +266,58 @@ def _source_items(root: Path | None) -> list[dict]:
     return out
 
 
-def list_library(name: str, root: Path | None = None, close_only: bool = False) -> list[dict]:
-    """라이브러리 사진 목록 [{"path": 라이브러리 기준 경로(/ 구분), "label": 견준 이름, "match": "exact"|"partial"|"", "score"}].
-    순서: 같은 이름 -> 서로 포함되는 이름 -> 나머지. 같은 순위 안에서는 이름이 비슷한 순서(같으면 원천·경로 순서).
-    close_only(찾기): 같거나 포함되거나 비슷한 정도가 CLOSE_RATIO 이상인 것만. 쓸 수 있는 원천이 없으면 LibraryError."""
+def _company_items(pdir) -> list[dict]:
+    """같은 작업 폴더의 다른 고객사 설비 그림 [{"path": "고객사/<폴더 이름>/<파일 이름>", "label": 설비 명칭, "names", "company": 업체명}].
+    설비 마스터(project.json)의 image 가 그 고객사 폴더의 images/ 안 파일을 가리키는 것만(폴더 이름 순, 마스터의 설비 순서).
+    읽지 못하는 고객사는 건너뛴다."""
+    from equipment import Project
+    from master_edit import IMAGE_DIR
+
+    pdir = Path(pdir).resolve()
+    try:
+        dirs = sorted(p for p in pdir.parent.iterdir() if p.is_dir() and p.resolve() != pdir and (p / "project.json").is_file())
+    except OSError:
+        return []
+    out, seen = [], set()
+    for d in dirs:
+        try:
+            prj = Project.load(d / "project.json")
+        except (ValueError, KeyError, TypeError, OSError):
+            continue
+        for e in prj.equipment:
+            rel = str(e.image or "").replace("\\", "/")
+            name = rel.rsplit("/", 1)[-1]
+            if rel != f"{IMAGE_DIR}/{name}" or Path(name).suffix.lower() not in IMAGE_EXT or not (d / IMAGE_DIR / name).is_file():
+                continue
+            path = f"{COMPANY_PREFIX}/{d.name}/{name}"
+            if path not in seen and norm(e.name):
+                seen.add(path)
+                out.append({"path": path, "label": e.name, "names": [e.name], "company": prj.company or d.name})
+    return out
+
+
+def list_library(name: str, root: Path | None = None, close_only: bool = False, pdir=None) -> list[dict]:
+    """라이브러리 사진 목록 [{"path": 라이브러리 기준 경로(/ 구분), "label": 견준 이름, "match": "exact"|"partial"|"", "score", "company"}].
+    순서: 같은 이름 -> 서로 포함되는 이름 -> 나머지. 같은 순위 안에서는 이름이 비슷한 순서(같으면 원천·경로 순서, 다른 고객사 그림은 뒤).
+    close_only(찾기): 같거나 포함되거나 비슷한 정도가 CLOSE_RATIO 이상인 것만.
+    pdir(지금 고객사 폴더)를 주면 같은 작업 폴더의 다른 고객사 설비 그림도 넣는다(company 에 업체명, 라이브러리 그림은 "").
+    쓸 수 있는 원천이 없으면 LibraryError(다른 고객사 그림이 있으면 그것만 돌려준다)."""
     key = norm(name).casefold()
+    try:
+        items = _source_items(root)
+    except LibraryError:
+        items = _company_items(pdir) if pdir is not None else []
+        if not items:
+            raise
+    else:
+        if pdir is not None:
+            items = items + _company_items(pdir)
     out = []
-    for it in _source_items(root):
+    for it in items:
         m, s = _match(key, it["names"]), _similar(key, it["names"])
         if close_only and key and not m and s < CLOSE_RATIO:
             continue
-        out.append({"path": it["path"], "label": it["label"], "match": m, "score": round(s, 3)})
+        out.append({"path": it["path"], "label": it["label"], "match": m, "score": round(s, 3), "company": it.get("company", "")})
     rank = {"exact": 0, "partial": 1, "": 2}
     return sorted(out, key=lambda x: (rank[x["match"]], -x["score"]))    # sorted 는 안정 정렬: 같으면 원천 순서
 
@@ -286,8 +331,20 @@ def pick_same(name: str, seed: str, root: Path | None = None) -> str | None:
     return hits[zlib.crc32((seed + "|" + norm(name).casefold()).encode("utf-8")) % len(hits)]
 
 
-def read_library(rel: str, root: Path | None = None) -> bytes:
-    """라이브러리 사진 파일 내용. 라이브러리 밖을 가리키거나 그림 파일이 아니면 LibraryError."""
+def read_library(rel: str, root: Path | None = None, pdir=None) -> bytes:
+    """라이브러리 사진 파일 내용. 라이브러리 밖을 가리키거나 그림 파일이 아니면 LibraryError.
+    pdir(지금 고객사 폴더)를 주면 "고객사/<폴더 이름>/<파일 이름>"(다른 고객사 설비 그림, _company_items)도 읽는다:
+    같은 작업 폴더에 있는 다른 고객사 폴더(project.json 이 있는 것)의 images/ 바로 아래 그림 파일만."""
+    if pdir is not None and rel.startswith(COMPANY_PREFIX + "/"):
+        from master_edit import IMAGE_DIR
+        parts = rel.split("/")
+        here = Path(pdir).resolve()
+        folder = here.parent / parts[1] if len(parts) == 3 and parts[1] not in ("", ".", "..") and "\\" not in rel else None
+        p = folder / IMAGE_DIR / parts[2] if folder is not None and parts[2] not in ("", ".", "..") else None
+        if (p is None or folder.resolve().parent != here.parent or folder.resolve() == here or not (folder / "project.json").is_file()
+                or p.resolve().parent != (folder / IMAGE_DIR).resolve() or p.suffix.lower() not in IMAGE_EXT or not p.is_file()):
+            raise LibraryError(f"라이브러리 이미지가 아닙니다: {rel}")
+        return p.read_bytes()
     base = Path(root or library_root())
     if rel.startswith(ICON_DIR_PREFIX + "/"):
         folder = icon_dir(root_given=root is not None)

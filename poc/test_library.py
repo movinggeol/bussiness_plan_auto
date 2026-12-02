@@ -337,6 +337,42 @@ class TestPresets(unittest.TestCase):
         self.assertEqual(top["values"], top["sources"][0]["values"])
         self.assertEqual((len(by["청소기"]["sources"]), by["PLC"]["sources"]), (1, []))
 
+    def test_other_company_pictures(self):
+        """라이브러리 창에 같은 작업 폴더의 다른 고객사 설비 그림도 나온다(2026-12-02 사용자 점검: 다른 고객사의 그림이 나오지 않았다).
+        마스터에 적힌 images/ 의 그림만, 지금 고객사는 빼고. 고르면 지금 고객사 폴더로 복사한다. 다른 폴더의 파일은 읽지 않는다."""
+        from unittest import mock
+
+        from layout_server import App
+        ga = self.ws / "가"
+        _png(ga / "images" / "a.png", "#ff8800")
+        prj = Project.load(ga / "project.json")
+        prj.equipment[0].image = "images/a.png"
+        prj.save(ga / "project.json")
+        _png(self.ws / "나" / "images" / "c.png")                                   # 마스터에 적히지 않은 파일은 보이지 않는다
+        Project("다", "사업", [], [Equipment("d", "PLC", qty_new={"-": 1})]).save(self.ws / "다" / "project.json")
+        here = self.ws / "다"
+        co = [(i["path"], i["label"], i["company"], i["match"]) for i in list_library("데이터 수집장치", self.lib, pdir=here) if i["company"]]
+        self.assertEqual(co, [("고객사/가/a.png", "데이터수집장치", "가", "exact")])
+        self.assertFalse(any(i["company"] for i in list_library("데이터 수집장치", self.lib)))      # 고객사 폴더를 주지 않으면 없다
+        self.assertFalse(any(i["company"] for i in list_library("데이터 수집장치", self.lib, pdir=ga)))   # 지금 고객사의 그림은 빼고
+        self.assertTrue(read_library("고객사/가/a.png", self.lib, pdir=here).startswith(b"\x89PNG"))
+        for bad in ("고객사/가/../가/images/a.png", "고객사/../가/a.png", "고객사/가/project.json", "고객사/다/a.png", "고객사/없음/a.png",
+                    "고객사/나/x.png", "고객사/가/"):
+            with self.assertRaises(LibraryError, msg=bad):
+                read_library(bad, self.lib, pdir=here)
+        with self.assertRaises(LibraryError):
+            read_library("고객사/가/a.png", self.lib)                                  # 고객사 폴더 없이는 라이브러리 안의 경로로 본다
+        with mock.patch.dict(os.environ, {"BPA_LIBRARY_DIR": str(self.lib), "BPA_ICON_DECK": ""}):
+            app = App(here)
+            listed = app.library_list("데이터 수집장치")
+            self.assertIn("고객사/가/a.png", [i["path"] for i in listed["items"]])
+            self.assertIsNotNone(app.library_file("고객사/가/a.png"))
+            self.assertIsNone(app.library_file("고객사/다/a.png"))
+            r = app.edit_equipment("library", "d", {"path": "고객사/가/a.png"})
+            self.assertTrue(r["ok"], r)
+        e = Project.load(here / "project.json").find("PLC")
+        self.assertEqual((here / e.image).read_bytes(), (ga / "images" / "a.png").read_bytes())   # 지금 고객사 폴더로 복사했다
+
     def test_library_unreachable_still_lists_used(self):
         from library import equipment_presets
         old = os.environ.get("BPA_ICON_DECK")
