@@ -54,7 +54,7 @@ PARTS = (("python", "python"), ("poc", "app/poc"), ("templates", "app/samples/te
 # 표준 라이브러리에서 빼는 것(시험·편집기·GUI·설치 도구). 이 도구는 쓰지 않는다
 LIB_SKIP = {"site-packages", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "__pycache__"}
 # poc 에서 넣는 자료(파이썬 파일 밖). 시험 파일(test_*, ui_check.mjs)과 build/ 는 넣지 않는다. 화면은 build_ui 의 빌드 결과를 넣는다
-POC_FILES = ("review_prompt.md",)
+POC_FILES = ("review_prompt.md", "room_prompt.md", "ppt_prompt.md")
 POC_GLOBS = ("*.py", "*.ps1")
 POC_DIRS = ("forms", "assets")
 

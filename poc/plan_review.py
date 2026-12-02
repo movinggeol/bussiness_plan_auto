@@ -332,6 +332,26 @@ def cli_step(ev: dict, parts: list[tuple[str, int, int]], seen: set) -> str | No
     return None
 
 
+PROMPT_NOTE_RE = re.compile(r"<!--.*?-->", re.S)
+PROMPT_HEAD_RE = re.compile(r"^## ([\w.]+)[ \t]*$", re.M)
+
+
+def prompt_parts(path: Path) -> dict[str, str]:
+    """요청문 파일(room_prompt.md, ppt_prompt.md)을 '## 키' 절로 나눠 {키: 글}로 돌려준다.
+    <!-- --> 설명은 빼고, 절 앞뒤의 빈 줄은 지운다. 누를 때마다 읽으므로 파일을 고치면 서버를 다시 띄우지 않아도 된다."""
+    text = PROMPT_NOTE_RE.sub("", Path(path).read_text(encoding="utf-8"))
+    bits = PROMPT_HEAD_RE.split(text)
+    return {bits[k]: bits[k + 1].strip("\n") for k in range(1, len(bits) - 1, 2)}
+
+
+def fill_prompt(template: str, /, **values) -> str:
+    """요청문의 $이름 에 값을 넣는다. 값이 빈 $이름 하나만 있는 줄은 뺀다. 값이 빠지면 KeyError."""
+    from string import Template
+    keep = [ln for ln in template.split("\n")
+            if not ((m := re.fullmatch(r"\s*\$(\w+)\s*", ln)) and values.get(m.group(1), None) == "")]
+    return Template("\n".join(keep)).substitute({k: str(v) for k, v in values.items()})
+
+
 def run_cli(cmd: list[str], prompt: str, cwd: str, env: dict, on_event=None, popen=None) -> tuple[dict | None, str]:
     """CLI 를 stream-json 으로 실행해 줄마다 on_event(ev)를 부르고 (마지막 result 줄, stderr 끝부분)을 돌려준다.
     CLI_TIMEOUT 을 넘기면 끝내고 ReviewError. popen: subprocess.Popen 과 같은 함수(시험에서 바꿔 끼운다)."""

@@ -41,7 +41,7 @@ Python 설치나 명령 입력 없이, NAS 배포 폴더의 실행기 하나를 
   python\                          개발 PC에 설치된 Python 3.14 사본(표준 라이브러리, python314._pth 로 격리) + 패키지
     Lib\site-packages\             lxml, Pillow, PyMuPDF, openpyxl(+et_xmlfile)
   app\poc\                         poc 의 실행 파일(시험 파일 제외): *.py, ui\dist\(화면 빌드 결과), hwp_com.ps1, ocr_win.ps1,
-                                   review_prompt.md, forms\, assets\
+                                   review_prompt.md, room_prompt.md, ppt_prompt.md, forms\, assets\
   app\samples\templates\           수정전후 대비표 양식, 공고 양식 사본(도입기업 자료는 넣지 않는다)
   python.old\, app\poc.old\ ...    바로 앞 판의 부품(판을 바꿀 때 하나만 남긴다)
 
@@ -232,7 +232,7 @@ python build/build_dist.py --publish    위와 같이 만든 뒤 NAS 배포 폴�
    PYTHONPATH·레지스트리·사용자 패키지를 보지 않고 이 경로만 쓴다(`import site`를 넣지 않으므로 사용자 site-packages도 읽지 않는다).
 2. lxml, Pillow, PyMuPDF, openpyxl, et_xmlfile을 설치된 배포판의 파일 목록(`importlib.metadata`)대로 `python\Lib\site-packages`로 복사한다.
    내려받지 않으므로 개발 PC와 같은 판이 들어간다. `anthropic`은 넣지 않는다.
-3. 꺼낸 `poc`에서 시험 파일(`test_*`, `ui_check.mjs`)과 `build\`를 뺀 `*.py`, `*.ps1`, `review_prompt.md`, `forms\`, `assets\`, 꺼낸 코드에서 빌드한 화면 `ui\dist\`([vue_ui.md](vue_ui.md) 4장)를
+3. 꺼낸 `poc`에서 시험 파일(`test_*`, `ui_check.mjs`)과 `build\`를 뺀 `*.py`, `*.ps1`, `review_prompt.md`, `room_prompt.md`, `ppt_prompt.md`, `forms\`, `assets\`, 꺼낸 코드에서 빌드한 화면 `ui\dist\`([vue_ui.md](vue_ui.md) 4장)를
    `app\poc`로, `samples\templates`를 `app\samples\templates`로 복사한다.
 4. `csc.exe /target:winexe /codepage:65001 /out:설비편집.exe launcher.cs`로 실행기를 만든다(`poc/build/launcher.cs`).
 5. `version.txt`(날짜 기반 판 번호, 커밋, Python·패키지 판)를 쓴다. 올릴 때의 판 번호는 NAS 배포 폴더에 있는 오늘 판의 다음 번호다.

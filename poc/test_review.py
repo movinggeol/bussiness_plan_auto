@@ -652,5 +652,41 @@ class TestClaudeLogin(unittest.TestCase):
         self.assertNotIn("VS Code", str(cm.exception))
 
 
+class TestPromptFiles(unittest.TestCase):
+    """요청문 파일(room_prompt.md, ppt_prompt.md)을 읽어 채우는 것. 샘플 없이 실행된다."""
+
+    def test_parts_and_fill(self):
+        from plan_review import fill_prompt, prompt_parts
+        p = Path(tempfile.mkdtemp()) / "p.md"
+        p.write_text("<!--\n설명 $x\n## no\n-->\n## prompt\n\n가 $a\n$b\n$c\n값 $$5\n\n## row\n- $a\n", encoding="utf-8")
+        part = prompt_parts(p)
+        self.assertEqual(set(part), {"prompt", "row"})                       # 설명 상자 안의 '## no' 는 절이 아니다
+        self.assertEqual(fill_prompt(part["prompt"], a="A", b="", c="$c 그대로"), "가 A\n$c 그대로\n값 $5")
+        with self.assertRaises(KeyError):
+            fill_prompt(part["row"])
+
+    def test_room_prompt(self):
+        from room_find import _prompt
+        text = _prompt(["세척실", "사무실"], (1200, 800))
+        self.assertIn("(가로 1200, 세로 800 화소)", text)
+        self.assertTrue(text.endswith("설치 위치 목록:\n- 세척실\n- 사무실"))
+        self.assertTrue(_prompt([], (1, 1)).endswith("설치 위치 목록:\n- (없음)"))
+        self.assertNotIn("<!--", text)
+
+    def test_ppt_prompt(self):
+        from ppt_import import _claude_prompt
+        fig = {"key": "layout:a", "label": "설치 위치도",
+               "new_shapes": [{"type": "sp", "name": "글자 1", "text": "$x 창고", "box": [1, 2, 3, 4]}]}
+        text = _claude_prompt(fig, True)
+        self.assertIn("'설치 위치도' 그림", text)
+        self.assertIn("\n0. 종류 sp, 이름 '글자 1', 글자 '$x 창고', 범위 [1, 2, 3, 4]\n", text)
+        self.assertIn("slide.png", text)
+        self.assertIn("action add_text", text)
+        other = _claude_prompt(dict(fig, key="hw:b"), False)
+        self.assertNotIn("slide.png", other)                                  # 그림이 없으면 그 줄이 빠진다
+        self.assertNotIn("\n\n", other)
+        self.assertIn("데이터 수집 구성 창", other)
+
+
 if __name__ == "__main__":
     unittest.main()

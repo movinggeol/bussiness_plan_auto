@@ -19,6 +19,7 @@ NS = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main",
 TAG_RE = re.compile(r"^bpa:(e\d{17}):(hw|(?:layout|collect):[^:]+):(.+)$")
 MOVE_TOL = 1.0              # 그림 단위: 이보다 작게 옮긴 것은 반올림 차이로 본다
 MAX_PPTX = 60 * 1024 * 1024
+PROMPT_FILE = Path(__file__).with_name("ppt_prompt.md")   # "Claude로 읽기" 요청문(코드와 따로 고친다)
 
 
 class ImportError_(ValueError):
@@ -473,18 +474,14 @@ def slide_png(pptx, index: int, out_png) -> bool:
 
 
 def _claude_prompt(fig: dict, has_image: bool) -> str:
+    """요청문. 글은 PROMPT_FILE(ppt_prompt.md)에 있고 코드와 따로 고친다."""
+    from plan_review import fill_prompt, prompt_parts
+    part = prompt_parts(PROMPT_FILE)
     kind = fig["key"].split(":", 1)[0]
-    nl = chr(10)
-    rows = nl.join(f"{i}. 종류 {s['type']}, 이름 '{s['name']}', 글자 '{s['text']}', 범위 {s['box']}"
-                   for i, s in enumerate(fig["new_shapes"]))
-    can = ("설치 위치도는 글자 요소를 더할 수 있다(action add_text, text 에 넣을 글자). 그 밖의 도형(화살표, 표시, 그림)은 도구가 나타낼 수 "
-           "없으므로 action none 과 그 이유를 적는다." if kind == "layout" else
-           "이 그림은 새 도형을 도구 자료로 나타낼 수 없다. 모두 action none 으로 두고, 사람이 무엇을 바꾸려 한 것인지와 도구의 어느 창에서 "
-           "고치면 되는지(데이터 수집 구성 창, 설비 정보 창 등)를 reason 에 적는다.")
-    return (f"스마트공장 사업계획서의 '{fig['label']}' 그림을 사람이 PowerPoint 에서 고쳤다. 도구가 내보내지 않은, 사람이 새로 그린 도형 목록이다"
-            f"(범위는 그림 좌표 [x0, y0, x1, y1]).{nl}{rows}{nl}"
-            + ("작업 폴더의 slide.png 가 그 슬라이드 그림이다. 먼저 읽어 도형이 무엇을 뜻하는지 본다." + nl if has_image else "")
-            + f"{can}{nl}도형마다 하나씩, shape 에 위 번호를 적어 proposals 로 답한다. 한국어 업무 문어체로 짧게 쓴다.")
+    rows = "\n".join(fill_prompt(part["shape"], i=i, type=s["type"], name=s["name"], text=s["text"], box=s["box"])
+                     for i, s in enumerate(fig["new_shapes"]))
+    return fill_prompt(part["prompt"], label=fig["label"], shapes=rows, image=part["image"] if has_image else "",
+                       rule=part["rule.layout" if kind == "layout" else "rule.other"])
 
 
 def claude_proposals(pptx, fig: dict, model: str | None = None, popen=None, progress=None) -> list[dict]:

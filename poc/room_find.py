@@ -27,6 +27,7 @@ from PIL import Image, ImageDraw
 from equipment import Project, atomic_write
 from hwpx_doc import norm
 
+PROMPT_FILE = Path(__file__).with_name("room_prompt.md")   # Claude 에 보내는 요청문(코드와 따로 고친다)
 ROOMS_FILE = "rooms.json"         # 고객사 폴더: {"<도면 그림 SHA1>": {"size", "rooms", "names", "at", "spots"}}
 SPOT_HALF = 12                    # 도면에서 고른 자리를 장소 이름 사각형처럼 쓸 때의 반 변(원래 좌표)
 KEEP = 20                         # rooms.json 에 남기는 도면 수
@@ -66,14 +67,11 @@ def cached_rooms(pdir: str | Path, drawing: str | Path) -> dict | None:
 
 
 def _prompt(names: list[str], size: tuple[int, int]) -> str:
-    listed = "\n".join(f"- {n}" for n in names) or "- (없음)"
-    return (f"현재 폴더의 drawing.png 는 공장 평면도입니다(가로 {size[0]}, 세로 {size[1]} 화소). Read 도구로 그림을 읽으십시오.\n"
-            "그림에 적힌 장소(방·실·구역) 이름을 모두 찾아, 장소마다 다음을 적으십시오.\n"
-            "- text: 그림에 적힌 이름 글자 그대로(줄이 나뉘어 있으면 이어서)\n"
-            f"- box: 그 이름 글자를 둘러싼 사각형 [왼쪽, 위, 오른쪽, 아래]. 위 그림의 화소 단위이고 왼쪽 위가 0,0 입니다\n"
-            "- match: 아래 설치 위치 목록에서 같은 장소를 가리키는 이름 하나(띄어쓰기·'실' 같은 붙임말 차이는 같은 장소로 봅니다). "
-            "없으면 빈 글자\n"
-            "범례·제목·치수·설비 이름은 장소가 아닙니다. 설치 위치 목록:\n" + listed)
+    """요청문. 글은 PROMPT_FILE(room_prompt.md)에 있고 코드와 따로 고친다."""
+    from plan_review import fill_prompt, prompt_parts
+    part = prompt_parts(PROMPT_FILE)
+    listed = "\n".join(fill_prompt(part["name"], name=n) for n in names) or part["empty"]
+    return fill_prompt(part["prompt"], width=size[0], height=size[1], names=listed)
 
 
 def call_rooms(image_path: str | Path, names: list[str], model: str | None = None, popen=None,
