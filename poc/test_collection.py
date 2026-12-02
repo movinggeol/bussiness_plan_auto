@@ -168,6 +168,10 @@ class TestCheckCollection(unittest.TestCase):
         # 상위 시스템이나 구역의 기기로 그린 설비는 HW 구성도에 나온다(2026-12-02 알림 점검: 이것도 없다고 잘못 알렸다)
         self.assertNotIn(want, check_collection(prj, dict(col, upper=["관제 모니터", "MES"])))
         self.assertNotIn(want, check_collection(prj, dict(col, zones=[{"id": "z1", "items": [{"t": "eq", "ref": "mon"}]}])))
+        # 구역은 만든 그림에만 그린다. 문서에 넣는 그림(columns)이 아닌 그림의 구역에만 넣은 설비는 문서의 2.1 에 없다(2026-12-02 점검)
+        other = [{"id": "z1", "fig": "process", "items": [{"t": "eq", "ref": "mon"}]}]
+        self.assertIn(want, check_collection(prj, dict(col, zones=other)))
+        self.assertNotIn(want, check_collection(prj, dict(col, columns="process", zones=other)))
 
     def test_gateway_rule(self):
         col = _collection()

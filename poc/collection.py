@@ -939,8 +939,11 @@ def check_collection(prj: Project, col: dict) -> list[str]:
 
 
 def _drawn_extra_ids(prj: Project, col: dict) -> set[str]:
-    """mentioned_ids 밖에서 HW 구성도에 그리는 기준정보 설비: 상위 시스템, 구역의 기기 요소."""
-    refs = list(col.get("upper") or []) + [it["ref"] for z in col.get("zones") or [] for it in z["items"] if it.get("t") == "eq"]
+    """mentioned_ids 밖에서 사업계획서의 HW 구성도(columns 그림)에 그리는 기준정보 설비: 상위 시스템, 그 그림의 구역의 기기 요소.
+    구역은 만든 그림(fig)에만 그린다(hw_diagram.layout_hw). 다른 그림의 구역에만 넣은 설비는 문서의 2.1 에 없다(2026-12-02 점검)."""
+    fig = "process" if col.get("columns") == "process" else "group"
+    refs = list(col.get("upper") or []) + [it["ref"] for z in col.get("zones") or [] if z.get("fig", fig) == fig
+                                           for it in z["items"] if it.get("t") == "eq"]
     return {e.id for e in (resolve(prj, r) for r in refs) if e is not None}
 
 
