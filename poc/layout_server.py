@@ -1056,12 +1056,14 @@ class App:
         """설치 위치(설비 표의 열, 2.2 설치 수량 열)를 정한다(master_edit.set_locations). 입력 오류는 화면 문장으로 돌려준다."""
         from master_edit import set_locations
         moved: dict[str, int] = {}
+        renames: dict[str, dict] = {}
         try:
-            prj = set_locations(self.dir, names, renamed if isinstance(renamed, dict) else None, moved)
+            prj = set_locations(self.dir, names, renamed if isinstance(renamed, dict) else None, moved, renames)
         except MasterError as e:
             return {"ok": False, "errors": [str(e)]}
-        # unassigned: 뺀 위치에 있던 수량을 '미정'으로 돌린 대수 {위치: 대수}(2026-11-26). 화면이 알린다
-        return {"ok": True, "locations": prj.locations, "unassigned": moved}
+        # unassigned: 뺀 위치에 있던 수량을 '미정'으로 돌린 대수 {위치: 대수}(2026-11-26). renamed: 이름을 바꿔 수량을 옮긴 것
+        # {이전 이름: {"to", "qty", "merged"}}(2026-12-02). 화면이 알린다
+        return {"ok": True, "locations": prj.locations, "unassigned": moved, "renamed": renames}
 
     def edit_equipment(self, action: str, eq_id: str | None, data: dict | None = None,
                        filename: str = "", body: bytes = b"") -> dict:

@@ -298,13 +298,16 @@ def save_master(pdir: Path, prj: Project, reason: str | None = None, edit=None) 
 LOCATION_MAX = 30          # 설치 위치 이름 글자 수
 
 
-def set_locations(pdir: Path, names, renamed=None, unassigned: dict | None = None) -> Project:
+def set_locations(pdir: Path, names, renamed=None, unassigned: dict | None = None, moved_out: dict | None = None) -> Project:
     """설치 위치(2.2 설치 수량 열) 목록을 정한다(2026-11-25 사용자 결정, docs/location_table.md).
 
     names: 새 목록(순서가 2.2 열 순서). renamed: {이전 이름: 새 이름}. 이름을 바꾼 위치는 설비 수량의 키도 옮긴다.
     공정 목록을 쓰던 고객사는 처음 정할 때 그 이름들이 이전 이름이다.
     수량이 있는 위치를 목록에서 빼면 그 수량을 '미정'(키 "-")으로 돌린다. 설비별 신규·기존 수량(합계)은 그대로다(2026-11-26 사용자 요청:
     수량을 먼저 정하고 위치는 나중에 나눈다. 전에는 받지 않았다). unassigned 를 주면 {뺀 위치: 미정으로 돌린 대수}를 채운다.
+    바꾼 이름이 목록에서 뺀 다른 위치의 이름과 같으면 그 위치에 남은 수량과 합쳐진다. moved_out 을 주면 수량을 옮긴 이름 바꾸기를
+    {이전 이름: {"to": 새 이름, "qty": 옮긴 대수, "merged": 새 이름에 원래 있던 대수}}로 채운다(2026-12-02 사용자 점검: 이름을 바꾸면 수량이
+    알림 없이 옮겨져 화장실 수량이 완제품 냉동실로 넘어갔다. 화면은 저장 전에 확인받고 저장 뒤 이 값으로 알린다).
     """
     prj = _load(pdir)
     if not isinstance(names, list):
@@ -325,11 +328,18 @@ def set_locations(pdir: Path, names, renamed=None, unassigned: dict | None = Non
             raise MasterError(f"없는 설치 위치입니다: {old}")
         if new not in clean:
             raise MasterError(f"바꾼 이름이 목록에 없습니다: {new}")
+    def total(key: str) -> int:
+        return sum(q.get(key, 0) for e in prj.equipment for q in (e.qty_new, e.qty_existing))
+
+    # 새 이름에 원래 있던 수량(그 이름도 다른 이름으로 바뀌면 비워지므로 0)
+    report = {old: {"to": new, "qty": total(old), "merged": 0 if new in moves else total(new)} for old, new in moves.items()}
     for e in prj.equipment:
         for qty in (e.qty_new, e.qty_existing):
             taken = {old: qty.pop(old) for old in moves if old in qty}      # 먼저 모두 빼고 넣는다(두 이름을 맞바꿔도 섞이지 않는다)
             for old, n in taken.items():
                 qty[moves[old]] = qty.get(moves[old], 0) + n
+    if moved_out is not None:
+        moved_out.update({old: r for old, r in report.items() if r["qty"]})
     moved: dict[str, int] = {}
     for e in prj.hw_items:
         for q in (e.qty_new, e.qty_existing):

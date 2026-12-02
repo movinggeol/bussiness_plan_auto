@@ -841,7 +841,7 @@ backup/
 | POST | `/api/pptx/apply` | `{"import_id", "picks", "extra"}` | 고른 바꿀 것과 Claude 제안을 반영하고 그림마다 새 버전 |
 | GET | `/api/versions?key=` | 그림 키(`layout:<도면 id>`, `collect:<도면 id>`, `hw`) | 버전 목록 |
 | POST | `/api/versions/save`, `/api/versions/restore` | `{"key", "note"}` / `{"key", "v"}` | 지금 상태를 버전으로 / 그 버전으로 되돌린다 |
-| POST | `/api/locations` | `{"locations": [...], "renamed": {이전: 새}}` | 설치 위치(설비 표의 열, 2.2 설치 수량 열)를 정한다. 수량의 키를 옮기고, 뺀 위치의 수량은 미정(`-`)으로 돌린다(응답 `unassigned` {위치: 대수}) |
+| POST | `/api/locations` | `{"locations": [...], "renamed": {이전: 새}}` | 설치 위치(설비 표의 열, 2.2 설치 수량 열)를 정한다. 수량의 키를 옮기고, 뺀 위치의 수량은 미정(`-`)으로 돌린다(응답 `unassigned` {위치: 대수}, 이름을 바꿔 옮긴 수량 `renamed` {이전: {to, qty, merged}}, 2026-12-02) |
 | GET | `/img/drawing` | | 도면 그림 |
 | GET | `/img/layout` | | 만든 설치 위치도 그림 |
 | GET | `/img/eq/<식별자>` | | 설비 그림. `?download=1`이면 `<설비 명칭>.<확장자>`로 내려받게 한다 |

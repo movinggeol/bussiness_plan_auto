@@ -99,6 +99,26 @@ class TestLocations(_TempProject):
         set_locations(self.dir, ["A", "B", "C"])
         self.assertEqual(self.project().locations, ["A", "B", "C"])
 
+    def test_rename_reports_moved_and_merged(self):
+        """이름을 바꾸면 수량도 옮겨지고, 바꾼 이름이 삭제한 위치의 이름과 같으면 남은 수량과 합쳐진다. 무엇을 옮겼는지 돌려준다
+        (2026-12-02 사용자 점검: 화장실 수량이 알림 없이 완제품 냉동실로 넘어갔다. 화면은 저장 전에 확인받고 저장 뒤 이 값으로 알린다)."""
+        from master_edit import set_locations
+        set_locations(self.dir, ["화장실", "완제품 냉동실", "사무실"], {"침지": "화장실"})
+        update_equipment(self.dir, "col", {"qty_new": {"화장실": 2, "완제품 냉동실": 1}, "qty_existing": {"화장실": 1}})
+        back, moved = {}, {}
+        set_locations(self.dir, ["완제품 냉동실", "사무실"], {"화장실": "완제품 냉동실"}, back, moved)   # 완제품 냉동실 줄을 지우고 화장실 이름을 바꿨다
+        e = self.project().find("데이터 수집장치")
+        self.assertEqual((e.qty_new, e.qty_existing), ({"완제품 냉동실": 3}, {"완제품 냉동실": 1}))
+        self.assertEqual(moved, {"화장실": {"to": "완제품 냉동실", "qty": 3, "merged": 1}})
+        self.assertEqual(back, {})                    # 삭제한 줄의 이름을 다시 썼으므로 '미정'으로 돌린 수량은 없다
+        moved = {}
+        set_locations(self.dir, ["창고", "사무실"], {"완제품 냉동실": "창고", "사무실": "사무실"}, None, moved)
+        self.assertEqual(moved, {"완제품 냉동실": {"to": "창고", "qty": 4, "merged": 0}})
+        moved = {}
+        set_locations(self.dir, ["사무실", "창고"], {"창고": "사무실", "사무실": "창고"}, None, moved)   # 맞바꾸기는 합쳐지지 않는다
+        self.assertEqual(moved, {"창고": {"to": "사무실", "qty": 4, "merged": 0}})
+        self.assertEqual(self.project().find("데이터 수집장치").qty_new, {"사무실": 3})
+
     def test_process_edits_do_not_touch_location_quantities(self):
         from master_edit import set_locations
         from workspace import update_company

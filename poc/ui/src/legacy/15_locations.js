@@ -217,10 +217,7 @@ $("locDlg").addEventListener("close", locDropHide);
 $("locSave").addEventListener("click", async () => {
   const rows = [...$("locList").children], names = rows.map((li) => li.querySelector("input").value.trim()), renamed = {};
   rows.forEach((li, i) => { if (li.dataset.old != null && names[i] !== li.dataset.old) renamed[li.dataset.old] = names[i]; });
-  // 수량이 있는 위치를 빼면 거부하지 않고 그 수량을 '미정'으로 돌린다(2026-11-26 사용자 요청). 설비별 신규·기존 수량은 그대로다
-  const gone = (S.columns || []).filter((c) => !rows.some((li) => li.dataset.old === c) && qtyAt(c) > 0);
-  if (gone.length && !confirm("수량이 있는 위치를 삭제합니다: " + gone.map((c) => c + "(" + qtyAt(c) + "대)").join(", ")
-    + "\n이 위치에 나눈 수량은 '미정'으로 돌아갑니다. 설비별 신규·기존 수량은 그대로이며, 설비 표에서 위치를 다시 나눌 수 있습니다.\n계속하시겠습니까?")) return;
+  if (!(await locConfirm(rows, names, renamed))) return;
   if (!(await flushSave())) { $("locMsg").textContent = saveFailText(); return; }
   const r = await api("/api/locations", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ locations: names, renamed }) }, true);
@@ -228,9 +225,32 @@ $("locSave").addEventListener("click", async () => {
   await load(false);
   $("locDlg").close();
   const back = Object.values(r.unassigned || {}).reduce((s, n) => s + n, 0);
-  if (back) notice("설치 위치를 저장했습니다. 삭제한 위치의 수량 " + back + "대는 '미정'으로 돌렸습니다. 설비 표에서 위치를 다시 나누십시오.");
+  const moved = Object.entries(r.renamed || {}).map(([o, m]) => o + " " + m.qty + "대 → " + m.to + (m.merged ? "(합쳐 " + (m.qty + m.merged) + "대)" : ""));
+  const said = (moved.length ? " 수량을 옮겼습니다: " + moved.join(", ") + "." : "") + (back ? " 삭제한 위치의 수량 " + back + "대는 '미정'으로 돌렸습니다." : "");
+  if (said) notice("설치 위치를 저장했습니다." + said);
   else setStatus("설치 위치를 저장했습니다");
 });
+// 저장 전 확인(2026-12-02 사용자 점검: 이름 칸에서 도면 장소를 고르면 이름 바꾸기가 되어, 화장실 수량이 알림 없이 완제품 냉동실로 넘어갔다).
+// 수량이 있는 위치의 이름 바꾸기는 "화장실 3대 → 완제품 냉동실"처럼 보이고, 바꾼 이름이 삭제한 위치의 이름과 같아 수량이 합쳐지면 따로 알린다.
+// 수량이 있는 위치를 삭제하면 그 수량은 '미정'으로 돌아간다(2026-11-26). 삭제한 위치의 이름을 다시 쓰면 수량이 남으므로 '미정'에 넣지 않는다
+async function locConfirm(rows, names, renamed) {
+  const one = (s) => s.split(/\s+/).filter(Boolean).join(" ");      // 서버와 같이 띄어쓰기를 하나로
+  const keep = new Set(names.map(one)), olds = new Set(rows.map((li) => li.dataset.old).filter((x) => x != null));
+  const moves = [], merges = [], gone = [];
+  for (const [o, n] of Object.entries(renamed)) {
+    const q = qtyAt(o), to = one(n);
+    if (!q) continue;
+    const had = to in renamed ? 0 : qtyAt(to);       // 새 이름에 남아 있는 수량(그 위치도 이름을 바꾸면 비워진다)
+    moves.push("- " + o + " " + q + "대 → " + to);
+    if (had) merges.push("- " + to + ": 남아 있던 " + had + "대와 합쳐 " + (q + had) + "대");
+  }
+  for (const c of S.columns || []) if (!olds.has(c) && !keep.has(c) && qtyAt(c) > 0) gone.push("- " + c + " " + qtyAt(c) + "대");
+  const parts = [];
+  if (moves.length) parts.push("이름을 바꾼 위치의 수량을 새 이름으로 옮깁니다.\n" + moves.join("\n"));
+  if (merges.length) parts.push("바꾼 이름이 삭제한 위치와 같아 수량이 합쳐집니다. 합친 뒤에는 위치별로 다시 나눌 수 없습니다.\n" + merges.join("\n"));
+  if (gone.length) parts.push("삭제한 위치의 수량은 '미정'으로 돌아갑니다. 설비별 신규·기존 수량은 그대로이며 설비 표에서 다시 나눌 수 있습니다.\n" + gone.join("\n"));
+  return !parts.length || await ask(parts.join("\n\n") + "\n\n계속하시겠습니까?");   // 앱 안의 확인 창(01_state.js)
+}
 // 공정 창(2026-11-26 사용자 요청: 공정은 그것이 필요한 HW 구성도에서 넣는다). 고객사 정보의 공정 목록을 고친다(/api/companies/<id>).
 // 설비 수량에 쓰이는 공정은 뺄 수 없다(서버가 거부하고 이유를 알린다)
 // 2026-12-01 사용자 요청: 작업판 도구 줄의 "공정" 단추를 없애고 '수정' 창의 "공정 목록"(늘 보임)에서 연다

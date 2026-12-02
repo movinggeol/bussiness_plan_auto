@@ -357,6 +357,35 @@ async function main() {
       `!document.getElementById('locDlg').open && !S.columns.includes("임시")`, "수량이 있는 위치 빼기");
     if ((await total()) !== t1 || (await qty("-")) !== d1 + 1 || !(await evaluate("document.getElementById('notice').textContent")).includes("'미정'으로 돌렸습니다"))
       throw new Error("뺀 위치의 수량: " + JSON.stringify([await total(), t1, await qty("-"), d1, await evaluate("document.getElementById('notice').textContent")]));
+    // 이름을 바꾸면 저장 전에 옮길 수량을 확인받고, 바꾼 이름이 삭제한 위치와 같아 합쳐지면 따로 알린다. 저장 뒤 알림에 옮긴 수량을 적는다.
+    // 확인 창에서 취소하면 저장하지 않는다(2026-12-02 사용자 점검: 화장실 수량이 알림 없이 완제품 냉동실로 넘어갔다). 끝에 합계 되돌리기로 미정을 맞춘다
+    await locSave(`document.getElementById('locAdd').click(); [...document.querySelectorAll('#locList li input')].pop().value = "임시";
+      document.getElementById('locAdd').click(); [...document.querySelectorAll('#locList li input')].pop().value = "임시2";`,
+      `!document.getElementById('locDlg').open && S.columns.includes("임시") && S.columns.includes("임시2")`, "임시 위치 둘 추가");
+    await setCell("임시", 1);
+    await until(`(${eqOf}.by_process.existing["임시"] || 0) === 1`, "임시 위치 수량");
+    await setCell("임시2", 2);
+    await until(`(${eqOf}.by_process.existing["임시2"] || 0) === 2`, "임시2 위치 수량");
+    await evaluate("window.__asked = ''; 0");                                   // 앱 안의 확인 창(ask)이 물은 문장
+    try {
+      await locSave(`const rows = [...document.querySelectorAll('#locList li')];
+        rows.find((li) => li.querySelector("input").value === "임시").querySelector("button.danger").click();
+        rows.find((li) => li.querySelector("input").value === "임시2").querySelector("input").value = "임시";`,
+        `!document.getElementById('locDlg').open && !S.columns.includes("임시2") && (${eqOf}.by_process.existing["임시"] || 0) === 3`, "삭제한 위치 이름으로 바꾸기");
+      const said = await evaluate("[window.__asked, document.getElementById('notice').textContent]");
+      if (!said[0].includes("임시2 2대 → 임시") || !said[0].includes("남아 있던 1대와 합쳐 3대") || said[0].includes("'미정'")
+        || !said[1].includes("수량을 옮겼습니다: 임시2 2대 → 임시(합쳐 3대)")) throw new Error("이름 바꾸기 확인·알림: " + JSON.stringify(said));
+      await evaluate("window.__askReply = false; openLocDlg(); 0");
+      await until("document.getElementById('locDlg').open", "설치 위치 창(취소)");
+      await evaluate(`(() => { [...document.querySelectorAll('#locList li input')].find((x) => x.value === "임시").value = "임시3"; document.getElementById('locSave').click(); return 0; })()`);
+      await sleep(300);
+      if (!(await evaluate("document.getElementById('locDlg').open && S.columns.includes('임시') && !S.columns.includes('임시3')"))) throw new Error("확인 창에서 취소했는데 저장했습니다");
+      await evaluate("document.getElementById('locClose').click(); 0");
+    } finally {
+      await evaluate("window.__askReply = undefined; 0");
+    }
+    await locSave(`[...document.querySelectorAll('#locList li')].find((li) => li.querySelector("input").value === "임시").querySelector("button.danger").click();`,
+      `!document.getElementById('locDlg').open && !S.columns.includes("임시")`, "임시 위치 빼기");
     await rename(col + "실", col);
     await setCell(col, before || "");
     await until(`(S.equipment.find((e) => e.id === "${eq}").by_process.existing[${JSON.stringify(col)}] || 0) === ${before}`, "수량 되돌리기");
