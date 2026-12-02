@@ -342,7 +342,7 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
     pcols = sorted(proc.values())
     for c in t.cells():
         if has_total and c.row == first + n and c.formula is not None:
-            set_formula_expr(c, f"=SUM(?{first + 1}:?{first + n})")
+            set_formula_expr(c, _sum_above(first, n))
         elif draft and c.formula is not None and c.col == tot.get("sum") and first <= c.row < first + n and pcols \
                 and pcols == list(range(pcols[0], pcols[0] + len(pcols))) and pcols[-1] < 26:
             # 양식 초안: 공정 열 수가 바뀌면 양식의 합계 계산식("=SUM(B?:H?)", 공정 7개 기준)이 맞지 않는다. 공정 열 범위로 다시 쓴다
@@ -447,7 +447,7 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
     t.tbl.set("rowCnt", str(max(c.row + c.rowspan for c in t.cells())))
     for c in t.cells():
         if c.row == first + n and c.formula is not None:
-            set_formula_expr(c, f"=SUM(?{first + 1}:?{first + n})")
+            set_formula_expr(c, _sum_above(first, n))
     recalc_table(t)
     _fill_sum_row(t, first, n)
     _diff_rows(sec, old, new, labels, changes)
@@ -607,7 +607,7 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
     t.tbl.set("rowCnt", str(max(c.row + c.rowspan for c in t.cells())))
     for c in t.cells():
         if c.row == first + n and c.formula is not None:
-            set_formula_expr(c, f"=SUM(?{first + 1}:?{first + n})")
+            set_formula_expr(c, _sum_above(first, n))
     recalc_table(t)
     total_cell = t.cell(first + n, t.cols - 1)
     if total_cell is not None and total_cell.formula is None:     # 공고 양식: 합계 칸에 계산식이 없다
@@ -618,6 +618,12 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
                                "소계": f"소계({unit})"}, changes)
     _allow_split(t, sec, old_size, changes, force=draft)
     return old, new
+
+
+def _sum_above(first: int, n: int) -> str:
+    """합계 행의 계산식: 바로 위 n 행(데이터 행 first..first+n-1, 0부터)의 합. 행이 없으면 0(2026-12-02 전사 점검: 행이 0개면
+    "=SUM(?k:?k-1)"이 합계 칸 자신을 더해 이전 합계가 남았고, 한글에서는 순환 계산식이 되었다)."""
+    return f"=SUM(?{first + 1}:?{first + n})" if n > 0 else "=0"
 
 
 # ---------- 1.6 ----------

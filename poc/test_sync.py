@@ -558,6 +558,22 @@ class TestSyncPulip(unittest.TestCase):
         self.assertTrue(any(c.item.startswith("H/W") and "현금" in c.field for c in changes))
         self.assertFalse(any("적은 재원의 합" in n for n in notes))
 
+    def test_43_without_new_equipment_total_is_zero(self):
+        """회귀(2026-12-02 전사 점검): 4.3 에 넣을 신규 설비가 없어 행이 0개가 되면 합계 계산식이 "=SUM(?k:?k-1)"로 합계 칸 자신을
+        더해 이전 합계(81,330천원)가 남았다(한글에서는 순환 계산식). 행이 없으면 0 을 쓴다."""
+        from form_config import find_table
+        from hwpx_doc import HwpxDoc, cell_number
+        from sync import sync_43
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        for e in prj.equipment:                          # 모두 기존 수량으로 옮긴다
+            e.qty_existing = {k: e.qty_existing.get(k, 0) + e.qty_new.get(k, 0) for k in {*e.qty_existing, *e.qty_new}}
+            e.qty_new = {}
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        sync_43(d, prj, [])
+        t = find_table(d, "t43")
+        row = next(c.row for c in t.cells() if c.text.replace(" ", "").startswith("합계"))
+        self.assertEqual(cell_number(t.cell(row, t.cols - 1).text), 0)
+
     def test_funding_with_sub_thousand_total_is_not_reported(self):
         """회귀(2026-12-02 전사 점검): 합계에 천원 미만 금액이 있으면(…500원) 반영이 적은 재원의 합을 천원 미만까지 견주어, 반영 창에서
         맞게 적어도 늘 '적은 재원의 합이 다르다'고 알렸다. 저장 때와 같이 천원 사사오입(master_edit.funding_total)으로 견준다."""
