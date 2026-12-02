@@ -254,7 +254,8 @@ function hwPop(rect, build) {
     }
     const f = box.querySelector("textarea, input");
     if (f) { f.focus(); if (f.select) f.select(); }
-    box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); hwClosePop(); } });
+    // Esc 는 팝업만 닫는다. preventDefault 가 없으면 창 안의 팝업에서 누른 Esc 에 창까지 닫혔다(2026-12-02 전사 점검)
+    box.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); hwClosePop(); } });
   });
 }
 const hwEsc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));

@@ -114,7 +114,8 @@
   #sumCheck[data-st="bad"] .v { background:var(--bad-bg); border-color:var(--bad-line); color:var(--bad); }
   #syncBtn { flex:none; }
   body.empty #sumBar .sumCo, body.empty #sumBar .sumStats > * { display:none; }
-  body.empty header > :not(h1):not(#status):not(#sumBar) { pointer-events:none; opacity:0.4; }
+  /* 고객사가 없으면 머리줄 단추를 막는다. '프로그램 끝내기'는 고객사 없이도 쓴다(2026-12-02 전사 점검: 이 규칙에 막혀 누를 수 없었다) */
+  body.empty header > :not(h1):not(#status):not(#sumBar):not(#exitBtn) { pointer-events:none; opacity:0.4; }
 
   /* ---- 화면 틀: 왼쪽(고객사·사업계획서·도면), 가운데(작업판), 오른쪽(설비 표·선택 항목·검증 결과) ---- */
   main { flex:1; min-height:0; display:grid; grid-template-columns:var(--w-left) minmax(0, 1fr) var(--w-side); gap:var(--sp-4); padding:var(--sp-4); }

@@ -266,7 +266,13 @@ async function pollSync() {
   const st = await api("/api/sync", undefined, true);
   if (!st.ok) { $("syncMsg").textContent = errorText(st); $("syncRun").disabled = false; return; }
   showSync(st);
-  if (st.state === "running" && $("syncDlg").open) syncTimer = setTimeout(pollSync, 1000);
+  // 이 화면에서 실행한 반영은 창을 닫아도 끝날 때까지 묻는다. 창이 열려 있을 때만 물어, 실행 중에 창을 닫으면 끝난 뒤의 다시 읽기가
+  // 창을 다시 열 때까지 일어나지 않았다(2026-12-02 전사 점검)
+  if (st.state === "running" && ($("syncDlg").open || syncRan)) syncTimer = setTimeout(pollSync, 1000);
   // 반영이 기준정보를 바꿀 수 있어(양식 초안의 그림 자동 채우기) 끝나면 설비 목록과 그림을 한 번 다시 읽는다
-  else if (st.state !== "running" && syncRan) { syncRan = false; await load(false); }
+  else if (st.state !== "running" && syncRan) {
+    syncRan = false;
+    await load(false);
+    if (!$("syncDlg").open) setStatus(st.state === "done" ? "사업계획서 반영을 마쳤습니다" : "사업계획서 반영이 실패했습니다", st.state !== "done");
+  }
 }

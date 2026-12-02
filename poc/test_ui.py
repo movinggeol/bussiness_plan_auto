@@ -31,6 +31,7 @@ CHECKS = ["drag_does_not_reload_images", "old_anchor_data_upgraded", "undo_redo_
           "workspace_fold_sections", "company_find_and_groups", "sync_funding", "equipment_full_map_locations", "equipment_dialog_location_map", "hw_reload_once", "hw_qty_left_upper_rename", "drawing_views_in_tree", "file_drag_and_drop", "quote_upload_rebuild",
           "equipment_number_edit", "upload_size_limit", "equipment_presets_pick", "equipment_library_pick",
           "leader_merge", "leader_click_selects_item", "dwell_snap_align", "leader_shape_select", "stage_centered", "dialog_drag_by_header", "plan_review_dialog", "ppt_export", "ppt_reimport_and_versions", "plan_import_dialog", "program_exit", "claude_login",
+          "dialog_escape_close_confirm", "buttons_after_empty_or_failure",          # 2026-12-02 전사 점검 3단계(화면 결함)
           # 점검 목록에서 빠져 있던 셋(2026-12-02 전사 점검: 11-27·11-30 에 생긴 뒤 판정되지 않아 실패해도 통과했다)
           "std_dialog", "slanted_leader_reroutes", "office_attach"]
 DOC = "plan_v5.hwpx"            # 문서 반영 점검에 쓰는 문서(없으면 그 점검은 안내 문구만 확인한다)

@@ -30,7 +30,7 @@ for (const t of ["pointerup", "pointercancel"]) $("stdPrevBox").addEventListener
 $("stdSave").addEventListener("click", async () => {
   const r = await postJson("/api/std", { std: stdDraft });
   if (!r.ok) { $("stdMsg").textContent = r.offline ? OFFLINE : errorText(r); return; }
-  stdSaved = JSON.stringify(stdDraft);
+  stdSaved = stdBase = JSON.stringify(stdDraft);
   $("stdState").textContent = "";
   await load(false);
   drawStd();
@@ -42,15 +42,19 @@ $("stdAuto").addEventListener("click", async () => {
   if (!r.ok) { $("stdMsg").textContent = r.offline ? OFFLINE : errorText(r); return; }
   await load(false);
   const s = await api("/api/std", undefined, true);
-  if (s.ok) { stdDraft = clone(s.std); stdSaved = ""; stdAutoVal = s.auto; }
+  if (s.ok) { stdDraft = clone(s.std); stdSaved = ""; stdBase = JSON.stringify(s.std); stdAutoVal = s.auto; }
   $("stdState").textContent = "자동 구성(저장하면 이 값으로 고정합니다)";
   drawStd(); stdPreview(0);
   $("stdMsg").textContent = "자동 구성으로 되돌렸습니다.";
 });
-$("stdClose").addEventListener("click", () => {
-  if (stdSaved && stdDirty() && !confirm("저장하지 않은 변경이 있습니다. 닫으시겠습니까?")) return;
+function stdTryClose() {
+  if (stdDraft && JSON.stringify(stdDraft) !== stdBase && !confirm("저장하지 않은 변경이 있습니다. 닫으시겠습니까?")) return;
   $("stdDlg").close();
-});
+}
+$("stdClose").addEventListener("click", stdTryClose);
+// Esc 는 열린 팝업("추가…" 등)이 있으면 그것만 닫고, 없으면 '닫기'와 같다(dialogEsc). 전에는 Esc 로 확인 없이 닫혔고, 팝업에서 누른
+// Esc 에도 창까지 닫혔다(2026-12-02 전사 점검)
+dialogEsc("stdDlg", () => { if (hwPopEl) hwClosePop(); else stdTryClose(); }, stdTryClose);
 // 상위 시스템 이름을 바꾸면 그 이름으로 가리키던 요소 잇는 선·메모 지시선(inner_links)과 그림의 그룹(obj_groups)도 새 이름으로 바꾼다.
 // 연결 키가 이름(upper:<이름>)이라 바꾸지 않으면 저장할 때 정리되어 말없이 사라졌다(2026-12-02 점검)
 function renameUpperKeys(col, old, name) {
@@ -401,7 +405,7 @@ function hwDragStart(ev, h) {
     else if (moved) { if (h.drop) h.drop(e); } else if (h.click) h.click(e);
   };
   const up = (e) => stop(e, false);
-  const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); stop(e, true); } };
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); stop(e, true); } };   // 끌기만 그만둔다(창은 닫지 않는다)
   window.addEventListener("pointermove", move); window.addEventListener("pointerup", up); window.addEventListener("keydown", key, true);
 }
 function hwNote(ghost, text, ok) {

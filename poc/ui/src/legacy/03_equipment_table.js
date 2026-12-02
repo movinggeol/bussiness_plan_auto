@@ -21,7 +21,8 @@ function editNumber(no, e) {
   inp.addEventListener("click", (ev) => ev.stopPropagation());
   inp.addEventListener("keydown", (ev) => {
     ev.stopPropagation();                            // 도면 단축키(방향키·Delete 등)로 넘기지 않는다
-    if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") finish(false);
+    // Esc 는 번호 고치기만 그만둔다(preventDefault 가 없으면 '자세히' 창까지 닫혔다, 2026-12-02 전사 점검)
+    if (ev.key === "Enter") finish(true); else if (ev.key === "Escape") { ev.preventDefault(); finish(false); }
   });
   inp.addEventListener("blur", () => finish(true));
 }

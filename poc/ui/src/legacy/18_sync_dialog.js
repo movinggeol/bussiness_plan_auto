@@ -78,7 +78,7 @@ $("syncBtn").addEventListener("click", () => {
   $("syncDlg").showModal();
   pollSync();                // 앞서 실행한 것이 있으면 그 상태를 보여 준다
 });
-$("syncClose").addEventListener("click", () => { clearTimeout(syncTimer); $("syncDlg").close(); });
+$("syncClose").addEventListener("click", () => { if (!syncRan) clearTimeout(syncTimer); $("syncDlg").close(); });   // 실행한 반영은 끝날 때까지 묻는다(pollSync)
 // 4.1 설비 행의 재원(master_edit.set_funding). 2026-11-30 사용자 요청: 비율 대신 문서를 고르면 지금 H/W(N/W) 금액과 문서 4.1 표의
 // 이전 값을 보이고 금액(천원)을 직접 적는다. 현금·현물을 적으면 정부지원금 칸에 나머지를 미리 채운다(정부지원금을 직접 적기 전까지).
 // 세 칸의 합이 지금 금액과 같으면 바로 저장하고, 행의 세 칸을 모두 비우면 그 행을 지운다(문서의 현금·현물을 두는 방식).

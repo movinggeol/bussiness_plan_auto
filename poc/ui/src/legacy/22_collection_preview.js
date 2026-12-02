@@ -356,7 +356,7 @@ $("colImport").addEventListener("click", async () => {
 // 창을 열 때 상태(구성, 그림별 위치 조정, 데이터 집계 포인트면 집계 원·도면 배치)와 그림을 받아 둔다. '수정 전'을 누르는 동안 열었을 때의 그림을
 // 지금 그림 위에 같은 자리·배율로 덮어 보인다. '저장'은 수정 후로 닫고, '닫기'·Esc 는 수정한 것이 있으면 물은 뒤 열었을 때 상태로 되돌리고
 // 닫는다(미리 보기의 수정은 바로 저장되므로 열었을 때 값을 다시 저장한다). 설비 이미지의 업로드·삭제는 파일이라 되돌리지 않는다
-let colOpenSnap = null, colClosing = false, colEscBusy = false, colBeforeOn = false, colRevertMode = false;
+let colOpenSnap = null, colClosing = false, colBeforeOn = false, colRevertMode = false;
 const colPlain = (c) => { const x = clone(c); delete x.pictures; delete x.headings; delete x.renamed; return x; };   // 창이 고치지 않는 값은 빼고 비교·저장
 const offKey = (o) => JSON.stringify(Object.entries(o || {}).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
 async function colKeepShot(snap, f, url) {           // 그림(f)을 받아 두고 크기를 잰다. 받지 못하면 '수정 전' 보기만 쓰지 못한다
@@ -462,18 +462,25 @@ async function colTryClose() {
   } finally { colClosing = false; }
 }
 $("colClose").addEventListener("click", colTryClose);
-// Esc 는 먼저 열린 팝업·도구줄·글 칸·선택을 닫는다. 그런 것이 없을 때만 '닫기'와 같다
-$("colDlg").addEventListener("keydown", (ev) => {
-  if (ev.key !== "Escape") return;
-  if (colRevertMode) { colRevertSet(false); colEscBusy = true; return; }   // 원복 고르기를 그만둔다
-  if (colNotePlace || hwLinkFrom) { if (colNotePlace) colNotePlaceSet(false); if (hwLinkFrom) hwLinkEnd(); colEscBusy = true; return; }   // 메모 둘 자리·지시선 고르기를 그만둔다
-  colEscBusy = !!(hwPopEl || document.getElementById("hwMini") || document.querySelector(".noteEdit") || hwSel.length);
-}, true);
-$("colDlg").addEventListener("cancel", (ev) => {
-  ev.preventDefault();
-  if (colEscBusy) { colEscBusy = false; return; }
+// 창의 Esc 를 브라우저의 창 닫기(cancel)에 맡기지 않고 직접 처리한다(2026-12-02 점검). 맡기면 창 안의 팝업에서 누른 Esc 에도 창이 닫혔고,
+// cancel 을 막은 바로 뒤의 Esc 는 (Esc 는 사용자 활성화가 아니라) 브라우저가 막을 수 없게 보내 닫기 확인 없이 창이 닫혔다.
+// 창이 아니라 문서에서 받는다: 팝업이 닫히는 등 초점이 창 밖(body)으로 나가면 창에 단 처리기에는 Esc 가 오지 않는다(Chrome 시험).
+// 다른 창이 함께 열려 있으면(이 창 위에 뜬 창) 그 창이 받게 둔다. onEsc: 이 창의 Esc, onClose: Esc 밖의 닫기 요청(cancel)
+function dialogEsc(id, onEsc, onClose) {
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape" || !$(id).open || document.querySelectorAll("dialog[open]").length !== 1) return;
+    ev.preventDefault();
+    onEsc(ev);
+  }, true);
+  $(id).addEventListener("cancel", (ev) => { ev.preventDefault(); onClose(); });
+}
+// '수정' 창의 Esc 는 먼저 열린 팝업·도구줄·글 칸·선택을 닫는다. 그런 것이 없을 때만 '닫기'와 같다
+dialogEsc("colDlg", () => {
+  if (colRevertMode) { colRevertSet(false); return; }   // 원복 고르기를 그만둔다
+  if (colNotePlace || hwLinkFrom) { if (colNotePlace) colNotePlaceSet(false); if (hwLinkFrom) hwLinkEnd(); return; }   // 메모 둘 자리·지시선 고르기를 그만둔다
+  if (hwPopEl || document.getElementById("hwMini") || document.querySelector(".noteEdit") || hwSel.length) return;   // 각자의 처리기(hwKey 등)가 닫는다
   colTryClose();
-});
+}, colTryClose);
 // 수정 전 그림: 지금 고치는 그림(그룹별·공정별)의 열었을 때 그림을 그 그림 왼쪽에 둔다. 배율은 그림 좌표로 잰다(지금 그림을 새로 받는
 // 중이어도 맞다). 위치 다듬기 그림은 작업판과 같은 배율, 저장 전 미리 보기는 그 그림의 화소 배율(같은 그리기)에 맞춘다
 function colBeforeShot() {

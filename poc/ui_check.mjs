@@ -3955,6 +3955,84 @@ async function main() {
     }
   });
 
+  // 창의 Esc·닫기 확인(2026-12-02 전사 점검 3단계). 표준연계 창은 저장한 적 없는(자동 구성) 고객사에서도 고친 내용이 있으면 닫기 전에 묻고,
+  // 팝업에서 누른 Esc 는 팝업만 닫는다. 팝업이 닫혀 초점이 창 밖으로 나간 뒤 연달아 누른 Esc 도 묻는다(전에는 브라우저가 둘째 Esc 의
+  // 창 닫기를 막지 못해 그냥 닫혔다). '수정' 창도 같다. 실제 Esc 와 마우스 누름(사용자 활성화)으로 시험한다
+  await check("dialog_escape_close_confirm", async () => {
+    const esc = async () => { await key("Escape", "Escape", 27); await sleep(150); };
+    const press = async (sel) => { const p = await center(sel); await mouse("mousePressed", p[0], p[1]); await mouse("mouseReleased", p[0], p[1], { buttons: 0 }); await sleep(100); };
+    const state = (id) => evaluate(`[document.getElementById('${id}').open, window.__asks.length, !!hwPopEl]`);
+    const expect = async (id, want, what) => { const r = await state(id); if (JSON.stringify(r) !== JSON.stringify(want)) throw new Error(what + ": " + JSON.stringify(r)); };
+    const popup = () => evaluate("hwPop(document.querySelector('dialog[open] h2').getBoundingClientRect(), (box) => { box.innerHTML = '<input>'; }); 0");
+    await evaluate("window.__confirm = window.confirm; window.__asks = []; window.__answer = false; window.confirm = (m) => { window.__asks.push(m); return window.__answer; }; 0");
+    const out = [];
+    try {
+      await evaluate("openStd(); 0");
+      await until("document.getElementById('stdDlg').open && !!stdDraft", "표준연계 창");
+      out.push(await evaluate("S.collection.std ? '저장한 표준연계' : '자동 구성'"));
+      await evaluate("stdDraft.chain.unshift({ name: '시험 시스템', style: 'pic' }); drawStd(); 0");
+      await evaluate("document.getElementById('stdClose').click(); 0");
+      await expect("stdDlg", [true, 1, false], "표준연계 '닫기'(열림, 물은 수, 팝업)");
+      await press("#stdDlg h2");
+      await popup();
+      await until("!!hwPopEl && document.activeElement === hwPopEl.querySelector('input')", "표준연계 창의 팝업");
+      await esc();
+      await expect("stdDlg", [true, 1, false], "팝업의 Esc");
+      await press("#stdDlg h2");
+      await esc(); await esc();
+      await expect("stdDlg", [true, 3, false], "연달아 누른 Esc");
+      await evaluate("window.__answer = true; 0");
+      await esc();
+      await until("!document.getElementById('stdDlg').open", "확인하면 닫힘");
+      // '수정' 창: 왼쪽 칸을 고친 뒤 팝업 Esc, 이어서 Esc 두 번은 되돌리기를 묻고 창은 남는다
+      await evaluate("window.__asks = []; window.__answer = false; document.getElementById('colBtn').click(); 0");
+      await until("document.getElementById('colDlg').open && !!colOpenSnap", "수정 창", 15000);
+      await evaluate("hwSel = []; { const u = document.getElementById('colUpper'); window.__upper = u.value; u.value = (u.value ? u.value + ', ' : '') + '시험 시스템'; u.dispatchEvent(new Event('input')); } 0");
+      await press("#colTitle");
+      await popup();
+      await until("!!hwPopEl", "수정 창의 팝업");
+      await esc();
+      await expect("colDlg", [true, 0, false], "수정 창 팝업의 Esc");
+      await press("#colTitle");
+      await esc(); await esc();
+      await until("window.__asks.length === 2", "수정 창 Esc 두 번의 물음");
+      await expect("colDlg", [true, 2, false], "수정 창 Esc 두 번");
+      out.push(await evaluate("window.__asks[0].slice(0, 20)"));
+      return out.join(" / ");
+    } finally {
+      await evaluate(`window.confirm = window.__confirm; if (typeof hwClosePop === 'function') hwClosePop();
+        if (document.getElementById('colDlg').open) { const u = document.getElementById('colUpper'); u.value = window.__upper ?? u.value; u.dispatchEvent(new Event('input')); document.getElementById('colDlg').close(); }
+        if (document.getElementById('stdDlg').open) document.getElementById('stdDlg').close(); 0`);
+    }
+  });
+
+  // 머리줄·작업 단추가 막히지 않는가(2026-12-02 전사 점검 3단계): 고객사가 없어도 '프로그램 끝내기'는 누를 수 있다. 견적서 '적용'이 실패하면
+  // 다시 누를 수 있다. 반영을 실행하고 창을 닫아도 끝날 때까지 상태를 물어 끝나면 화면을 다시 읽고 알린다
+  await check("buttons_after_empty_or_failure", async () => {
+    const r = await evaluate(`(() => { const had = document.body.classList.contains('empty'); document.body.classList.add('empty');
+      const pe = (id) => getComputedStyle(document.getElementById(id)).pointerEvents;
+      const out = [pe('exitBtn'), pe('colorBtn')]; if (!had) document.body.classList.remove('empty'); return out; })()`);
+    if (r[0] === "none" || r[1] !== "none") throw new Error("고객사가 없을 때 머리줄 단추(끝내기, 설비 색상): " + JSON.stringify(r));
+    await evaluate(`(() => { window.__fetch = window.fetch; window.__sync = "running";
+      window.fetch = (u, o) => { u = String(u);
+        if (u.includes("/api/master/rebuild")) return Promise.resolve(new Response(JSON.stringify({ ok: false, errors: ["시험 실패"] })));
+        if (/\\/api\\/sync$/.test(u)) return Promise.resolve(new Response(JSON.stringify({ ok: true, state: window.__sync, step: "시험", result: null, error: "시험" })));
+        return window.__fetch(u, o); };
+      return 0; })()`);
+    try {
+      await evaluate("document.getElementById('qtApply').disabled = false; document.getElementById('qtApply').click(); 0");
+      await until("document.getElementById('qtMsg').textContent.includes('시험 실패')", "적용 실패 알림");
+      if (await evaluate("document.getElementById('qtApply').disabled")) throw new Error("적용이 실패한 뒤 '적용'이 꺼져 있습니다");
+      await evaluate("document.getElementById('syncDlg').open && document.getElementById('syncDlg').close(); setStatus(''); syncRan = true; pollSync(); 0");
+      await sleep(400);
+      await evaluate("window.__sync = 'error'; 0");
+      await until("!syncRan && document.getElementById('status').textContent.includes('반영이 실패했습니다')", "창을 닫은 뒤 반영이 끝남", 5000);
+      return "끝내기 " + r[0];
+    } finally {
+      await evaluate("window.fetch = window.__fetch; clearTimeout(syncTimer); syncRan = false; document.getElementById('qtApply').disabled = true; document.getElementById('qtMsg').textContent = ''; setStatus(''); 0");
+    }
+  });
+
 }
 
 let code = 0;

@@ -161,7 +161,7 @@ $("qtApply").addEventListener("click", async () => {
   if (!(await flushSave())) { $("qtMsg").textContent = saveFailText(); return; }
   $("qtApply").disabled = true;
   const r = await postJson("/api/master/rebuild", { apply: true });
-  if (!r.ok) { $("qtMsg").textContent = errorText(r); return; }
+  if (!r.ok) { $("qtMsg").textContent = errorText(r); $("qtApply").disabled = false; return; }   // 다시 누를 수 있게 둔다(2026-12-02 전사 점검)
   quoteReset();
   await load(false);
   $("qtMsg").textContent = r.applied ? "기준정보를 다시 만들었습니다. 이전 상태는 백업에 남겼습니다." : "바뀌는 것이 없습니다.";

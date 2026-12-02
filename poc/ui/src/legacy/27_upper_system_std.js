@@ -60,6 +60,9 @@ $("upDlg").addEventListener("close", () => { upStd = null; });
 // stdDraft: {chain: [{name, style}], targets: [설비 id 또는 명칭]}. "저장"하면 collection.json 의 std 에 적는다(/api/std).
 const STD_STYLES = [["pic", "이미지"], ["pill", "타원 글자"], ["pill_pic", "타원 글자+이미지"]];
 let stdDraft = null, stdSaved = "", stdAutoVal = null, stdTimer = null, stdUrl = null, stdSeq = 0, stdZoom = 1, upStd = null;
+// stdBase: 창을 열거나 저장하거나 자동 구성으로 되돌린 때의 값. 닫을 때 이것과 다르면 묻는다. 저장한 적 없는(자동 구성) 고객사는
+// stdSaved 가 "" 라서 묻지 않고 닫혀 고친 내용이 사라졌다(2026-12-02 전사 점검)
+let stdBase = "";
 const stdDirty = () => !!stdDraft && JSON.stringify(stdDraft) !== stdSaved;
 async function openStd() {
   if (!S) return;
@@ -67,6 +70,7 @@ async function openStd() {
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
   stdDraft = clone(r.std); stdAutoVal = r.auto;
   stdSaved = r.saved ? JSON.stringify(r.std) : "";
+  stdBase = JSON.stringify(r.std);
   $("stdState").textContent = r.saved ? "" : "자동 구성(저장하면 이 값으로 고정합니다)";
   $("stdMsg").textContent = "";
   stdZoom = 1;
