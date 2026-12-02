@@ -516,6 +516,28 @@ class TestSingleColumnForms(unittest.TestCase):
             self.assertEqual([str(f) for f in check_all(doc, prj) if f.kind != "규칙"], [])
             return doc
 
+    def test_gyeonggi_44_follows_won_unit(self):
+        """회귀(2026-12-02 전사 점검): 4.4 반영이 양식 단위 설정(units.t44)을 보지 않고 천원으로 써, 경기도형("원" 단위)에서
+        N/W 금액이 1000분의 1(3,600,000원 -> "3,600")이 되었다. 4.3 처럼 양식 단위를 따른다."""
+        from equipment import Equipment
+        from form_config import find_table, open_doc
+        from sync import sync_44
+        form = form_copy("경기도형_2026")
+        if not form.exists():
+            self.skipTest("경기도형_2026 공고 양식 사본이 없습니다")
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            (pdir / "form.json").write_text(json.dumps({"base": "경기도형_2026"}), encoding="utf-8")
+            prj = Project("시험", "사업", ["입고"], [Equipment("sw", "스위치", cost_type="NW", group="N/W 공사",
+                                                             unit_price=3600000, qty_new={"입고": 1})])
+            doc = open_doc(form, pdir)
+            changes = []
+            sync_44(doc, prj, changes)
+            t = find_table(doc, "t44")
+            self.assertEqual([t.cell(1, c).text.strip() for c in (1, 3, 5)], ["스위치", "3,600,000", "3,600,000"])
+            self.assertEqual(t.cell(2, t.cols - 1).text.strip(), "3,600,000원")
+            self.assertTrue(any("소계(원)" in str(c) for c in changes))
+
     def test_chungnam_form(self):
         self.draft("충남소기업형_2026", "충남소기업형_2026")
 

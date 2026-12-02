@@ -798,7 +798,9 @@ def sync_44(doc: HwpxDoc, prj: Project, changes: list[Change]) -> None:
     old_size = _table_size(t)
     cells = t.cells()
     total_row = next(c.row for c in cells if norm(c.text).startswith("합계"))
-    labels = {1: "규격", 3: "단가(천원)", 4: "수량", 5: "소계(천원)"}
+    # 금액 단위는 양식 설정을 따른다(2026-12-02 전사 점검: 경기도형처럼 4.4 가 "원" 단위인 양식에 천원으로 써 1000분의 1이 되었다. 4.3 과 같다)
+    unit = form_of(doc).get("units", {}).get("t44", "천원")
+    labels = {1: "규격", 3: f"단가({unit})", 4: "수량", 5: f"소계({unit})"}
     old = {}
     for r in range(1, total_row):
         row = {c.col: c.text.strip() for c in cells if c.row == r}
@@ -806,6 +808,12 @@ def sync_44(doc: HwpxDoc, prj: Project, changes: list[Change]) -> None:
         row["_name"] = t.cell(r, 1).text.strip()
         if norm(t.cell(r, 0).text) != norm(NW_EMPTY[0]):
             old[norm(row["_name"])] = row
+    # 단가·소계 칸 끝에 단위 글자를 붙인 문서("890,000원")는 그 표기를 따른다(4.3 의 tail 과 같다)
+    def tail(key):
+        vals = [v.get(key, "").strip() for v in old.values() if v.get(key, "").strip()]
+        m = [re.search(r"\d\s*(천원|원)$", v) for v in vals]
+        return m[0].group(1) if vals and all(m) else ""
+    price_tail, sub_tail = tail(3), tail(5)
     trs = _tr_map(t)
     proto = copy.deepcopy(trs[1])
     row_h = min(_size(tc)[1] for tc in proto.findall("hp:tc", NS) if tc.find("hp:cellSpan", NS).get("rowSpan") == "1")
@@ -818,8 +826,8 @@ def sync_44(doc: HwpxDoc, prj: Project, changes: list[Change]) -> None:
     n = max(len(items), 1)
     _shift_rows_after(t, total_row - 1, n - (total_row - 1))
     new = {}
-    rows = [(e.group, e.name, spec_for_doc(e), money(e.unit_price, "천원", 1), f"{e.new_total}개",
-             money(e.amount, "천원", 1)) for e in items] or [NW_EMPTY]
+    rows = [(e.group, e.name, spec_for_doc(e), money(e.unit_price, unit, 1) + price_tail, f"{e.new_total}개",
+             money(e.amount, unit, 1) + sub_tail) for e in items] or [NW_EMPTY]
     for i, vals in enumerate(rows):
         tr = copy.deepcopy(proto)
         run = 1                                     # 같은 구분이 이어지는 행 수(첫 행의 구분 칸을 합친다)
@@ -841,10 +849,10 @@ def sync_44(doc: HwpxDoc, prj: Project, changes: list[Change]) -> None:
             new[norm(vals[1])] = {"_name": vals[1], 1: "\n".join(vals[2]), 3: vals[3], 4: vals[4], 5: vals[5]}
     t.tbl.set("rowCnt", str(max(c.row + c.rowspan for c in t.cells())))
     total_cell = t.cell(1 + n, t.cols - 1)
-    want = money(prj.nw_total, "천원") + "천원"
+    want = money(prj.nw_total, unit) + unit
     _diff_rows(sec, old, new, labels, changes)
     if norm(total_cell.text) != norm(want):
-        changes.append(Change(sec, "합계", "합계(천원)", total_cell.text.strip(), want))
+        changes.append(Change(sec, "합계", f"합계({unit})", total_cell.text.strip(), want))
         if total_cell.formula is None:
             _set_tc(total_cell.tc, want)
     for c in t.cells():
