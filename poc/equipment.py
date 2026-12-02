@@ -263,6 +263,8 @@ class RowKeys:
     - 같은 명칭이 여럿인 설비: "norm(명칭)#순번"(기준정보 순서). 문서의 같은 명칭 행은 doc_key 로 짝짓는다:
       행의 글자(4.3 규격 칸 등, hint)에 설비의 모델명이 들어 있으면 그 설비, 아니면 아직 짝이 없는 설비를 기준정보 순서대로.
       기준정보보다 행이 많으면 남는 행은 "norm(명칭)#+순번"(기준정보에 없는 행)으로 둔다.
+    - 기준정보에 하나뿐인 명칭의 행이 문서에 여럿이면 둘째 행부터 같은 "norm(명칭)#+순번"이다(2026-12-02 전사 점검: 두 행이 한 열쇠로
+      겹쳐 1.6 에 금액이 두 번 들어갔다).
     표마다 doc_keyer() 로 새 짝짓기를 시작한다(행을 위에서 아래로 넣는다)."""
 
     def __init__(self, items):
@@ -289,6 +291,12 @@ class RowKeys:
 
         def key(k: str, hint: str = "") -> str:
             if k not in self.dups:
+                # 기준정보에 하나뿐인 명칭의 행이 문서에 둘 이상이면 둘째부터는 기준정보에 없는 행으로 둔다(2026-12-02 전사 점검:
+                # 같은 명칭 설비 둘 중 하나를 지우고 반영하면 두 문서 행이 한 열쇠로 겹쳐 1.6 에 남은 설비 금액이 두 번 들어갔다)
+                if k in used:
+                    extra[k] = extra.get(k, 0) + 1
+                    return f"{k}#+{extra[k]}"
+                used.add(k)
                 return k
             same = [e for e in self.items if norm(e.name) == k and self.by_id[e.id] not in used]
             h = norm(hint)

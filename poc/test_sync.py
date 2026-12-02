@@ -367,6 +367,33 @@ class TestSyncPulip(unittest.TestCase):
             self.assertEqual([c for c in again if c.section.startswith(("2.2", "4.3", "1.6"))], [])
             self.assertEqual([f for f in check_all(d2, prj) if not f.section.startswith(("문서 앞부분", "1.6 SW, HW"))], [])
 
+    def test_removing_one_of_same_name_equipment_deletes_its_rows(self):
+        """회귀(2026-12-02 전사 점검): 같은 명칭 설비 둘 중 하나를 지우고 다시 반영하면, 남은 하나로는 '같은 명칭 여럿'이 아니라서
+        두 문서 행이 한 열쇠로 겹쳤다. 1.6 은 두 행 모두 남은 설비의 금액으로 덮어 금액이 두 번 들어갔고, 2.2·4.3 은 지운 설비의 행을
+        남은 설비 값으로 '바꾼' 것처럼 알렸다. 둘째 행부터는 기준정보에 없는 행으로 보고 지운다."""
+        import copy as _copy
+        import tempfile
+        from hwpx_doc import HwpxDoc
+        from form_config import find_table
+        from sync import sync_all
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        base = prj.find("데이터 수집장치")
+        twin = _copy.deepcopy(base)
+        twin.id, twin.model, twin.spec, twin.unit_price, twin.maker = "eq_twin", "TWIN-100", "- 통신: LTE", 777_000, "다른제조사"
+        twin.qty_new, twin.qty_existing = {prj.columns[0]: 1}, {}
+        prj.equipment.insert(prj.equipment.index(base) + 1, twin)
+        _, _, _, d = self._run(prj)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "twins.hwpx"
+            d.save(str(out))
+            d2 = HwpxDoc(str(out))
+            prj.equipment.remove(twin)
+            changes, _ = sync_all(d2, prj)
+            t16 = find_table(d2, "t16")
+            self.assertEqual(sum(1 for c in t16.cells() if c.text.replace(" ", "") == "데이터수집장치" and c.col == 1), 1)
+            removed = {c.section[:3] for c in changes if c.item.replace(" ", "") == "데이터수집장치" and "행 삭제" in str(c)}
+            self.assertEqual(removed, {"1.6", "2.2", "4.3"})
+
     def test_scenario_b(self):
         from p1_sync_demo import scenario
         prj = Project.load(SAMPLES / "project_fixture.json")
