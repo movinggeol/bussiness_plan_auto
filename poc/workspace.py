@@ -353,6 +353,24 @@ def rename_drawing(pdir: Path, did: str, name: str) -> None:
     _save_drawings(pdir, items)
 
 
+def set_drawing_pos(pdir: Path, did: str, x, y) -> None:
+    """작업판에서 도면 틀의 자리(2026-12-02 사용자 요청: 도면이 여러 장이면 한 화면에 Figma 섹션처럼 띄우고 자리를 옮긴다).
+    좌표는 도면마다 긴 변을 1000 으로 맞춘 공통 좌표(틀 왼쪽 위). 그림과 문서에는 쓰지 않고 작업판 보기에만 쓴다."""
+    import math
+    items = list_drawings(pdir)
+    meta = next((d for d in items if d["id"] == did), None)
+    if meta is None:
+        raise WorkspaceError(f"없는 도면입니다: {did}")
+    try:
+        x, y = float(x), float(y)
+    except (TypeError, ValueError):
+        raise WorkspaceError("도면 자리가 올바르지 않습니다.") from None
+    if not (math.isfinite(x) and math.isfinite(y) and abs(x) < 1e6 and abs(y) < 1e6):
+        raise WorkspaceError("도면 자리가 올바르지 않습니다.")
+    meta["pos"] = [round(x, 1), round(y, 1)]
+    _save_drawings(pdir, items)
+
+
 def move_drawing(pdir: Path, did: str, delta: int) -> None:
     """도면 순서를 바꾼다(delta: -1 위로, 1 아래로). 순서가 문서 2.3·2.7.1 의 그림 순서다."""
     items = list_drawings(pdir)

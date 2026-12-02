@@ -66,6 +66,7 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 | `id` | 도면 식별자 `d1`, `d2` …(쓰지 않는 가장 작은 번호). 파일 이름에 쓴다 |
 | `name` | 화면에 보이는 이름(60자 이내) |
 | `layout` | 배치 파일(업체 폴더 기준). 배치 파일의 `drawing`이 그림 파일을 가리킨다 |
+| `pos` | 작업판에서 도면 틀의 자리 `[x, y]`(선택, 2026-12-02). 도면마다 도면 그림의 긴 변을 1000 으로 맞춘 공통 좌표에서 그림 영역(틀)의 왼쪽 위. 없으면 화면이 두 열로 차례로 놓는다. 그림·문서에는 쓰지 않는다 |
 
 - 파일이 없으면 `layout.json` 하나를 "도면 1"(`d1`)로 본다. 이전 판 업체 폴더를 바꾸지 않고 그대로 읽기 위해서다.
   목록을 바꾸는 작업(추가, 이름 바꾸기 등)을 하면 그때 파일을 만든다.
@@ -264,6 +265,8 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 | POST | `/api/companies/<id>/delete` | | 업체 삭제(작업 폴더의 `trash/`로). 옮긴 폴더 `trash`(작업 폴더 기준)를 돌려준다 |
 | POST | `/api/drawings` | 파일 본문, 머리글 `X-Name`, `X-Filename` | 도면 추가. 새 도면으로 바뀐다 |
 | POST | `/api/drawings/<id>/rename` | `{name}` | 도면 이름 바꾸기 |
+| POST | `/api/drawings/<id>/pos` | `{x, y}` | 작업판의 도면 틀 자리(`drawings.json` 의 `pos`, 2026-12-02) |
+| GET | `/img/drawview/<id>` | | 고르지 않은 도면 틀의 설치 위치도 미리 보기(배율 1, 배치·도면·기준정보가 바뀔 때만 다시 그린다) |
 | POST | `/api/drawings/<id>/move` | `{delta}`(-1 위, 1 아래) | 도면 순서 바꾸기 |
 | POST | `/api/drawings/<id>/delete` | | 도면 삭제(`trash/`로) |
 | POST | `/api/drawing` | 파일 본문, 머리글 `X-Filename` | 지금 도면의 그림 바꾸기(도면이 없으면 "도면 1" 생성) |

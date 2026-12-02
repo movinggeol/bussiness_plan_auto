@@ -39,6 +39,7 @@ from legend import LEGEND_DEFAULTS, detect_legend_style, find_legend_picture, in
 from workspace import (WorkspaceError, add_drawing, add_plan, companies, company_groups, convert_plan, create_company, delete_company,
                        create_group, rename_company_group, set_company_group, set_group_members, ungroup_companies,
                        delete_drawing, delete_plan, find_drawing, find_plan, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
+                       set_drawing_pos,
                        rename_drawing, save_drawing_image, update_company, update_plan)
 from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, catalog_file, collect_images, delete_equipment,
                          external_images, group_choices, is_manual, list_backups, list_quotes, list_removed, rebuild_master,
@@ -142,7 +143,8 @@ class App:
             "api_version": API_VERSION, "bounds": bounds, "company_id": self.dir.name, "max_upload": MAX_UPLOAD,
             "drawing_id": meta["id"] if meta else None, "drawing_name": meta["name"] if meta else "",
             "drawings": [{"id": m["id"], "name": m["name"], "items": len(ly.get("items", [])),
-                          "has_image": bool(ly.get("drawing")) and (self.dir / ly["drawing"]).exists()} for m, ly in all_lays],
+                          "has_image": bool(ly.get("drawing")) and (self.dir / ly["drawing"]).exists(), **self.frame_info(m, ly, prj)}
+                         for m, ly in all_lays],
             "placed_elsewhere": placed_elsewhere, "plans": list_plans(self.dir), "business": prj.business,
             "company": prj.company, "processes": prj.processes, "new_color": new_hex, "existing_color": existing_hex,
             # 설비 표의 열(2.2 설치 수량 열): 설치 위치, 정하지 않았으면 공정. locations 가 null 이면 아직 정하지 않았다(2026-11-25)
@@ -741,6 +743,36 @@ class App:
         names = self.project().columns
         return {"ok": True, **self._job_view(self._rooms), "has_drawing": drawing is not None and drawing.exists(), "found": found,
                 "names": names, "mapping": match_rooms(names, found["rooms"]) if found else {}}
+
+    def frame_info(self, meta: dict, lay: dict, prj) -> dict:
+        """작업판에 도면 여러 장을 한 화면에 띄울 때 쓰는 값(2026-12-02 사용자 요청): 도면 그림 크기 w·h, 틀 자리 pos(없으면 화면이
+        차례로 놓는다), 그림 영역 bounds(도면 좌표, 미리 보기 그림이 덮는 곳), 미리 보기 그림을 다시 받을지 가르는 sig."""
+        f = self.dir / lay["drawing"] if lay.get("drawing") else None
+        if f is None or not f.exists():
+            return {}
+        with Image.open(f) as im:
+            w, h = im.size
+        stamps = [p.stat().st_mtime_ns for p in (f, self.dir / meta["layout"], self.dir / "project.json", self.dir / "overrides.json")
+                  if p.exists()]
+        return {"w": w, "h": h, "pos": meta.get("pos"), "bounds": canvas_bounds(prj, lay, (w, h)), "sig": format(hash(tuple(stamps)) & 0xFFFFFFFF, "x")}
+
+    def drawing_view(self, did: str) -> bytes | None:
+        """도면 did 의 설치 위치도 미리 보기(작업판에서 고르지 않은 도면 틀에 보인다, 2026-12-02). 배치·도면이 바뀌지 않으면 다시 그리지 않는다."""
+        meta = find_drawing(self.dir, did)
+        if meta is None:
+            return None
+        lay = load_layout(self.dir, meta["layout"])
+        prj = self.project()
+        info = self.frame_info(meta, lay, prj)
+        if not info:
+            return None
+        cache = self.__dict__.setdefault("_views", {})
+        if cache.get(did, (None,))[0] != info["sig"]:
+            im = render_layout(prj, lay, self.dir, None, scale=1)
+            buf = io.BytesIO()
+            im.save(buf, "PNG")
+            cache[did] = (info["sig"], buf.getvalue())
+        return cache[did][1]
 
     def rooms_regions(self, did: str | None = None) -> dict:
         """설비 정보 창의 도면에 그릴 설치 위치 경계(2026-12-02 사용자 요청: 설치 위치가 표로만 있어 도면의 어디인지 모호했다).
@@ -1411,11 +1443,11 @@ class App:
         return {"ok": True, "file": str(out), "files": files}
 
     def upload_drawing(self, filename: str, body: bytes) -> dict:
-        """지금 보는 도면의 그림을 바꾼다. 도면이 없으면 "도면 1"을 만든다."""
+        """지금 보는 도면의 그림을 바꾼다. 도면이 없으면 "도면1"을 만든다(기본 이름 "도면N", 2026-12-02)."""
         meta = self.meta()
         if meta is None:
             try:
-                self.drawing_id = add_drawing(self.dir, "도면 1", filename, body)
+                self.drawing_id = add_drawing(self.dir, "도면1", filename, body)
             except WorkspaceError as e:
                 return {"ok": False, "errors": [str(e)]}
             lay = self.load()
@@ -1584,6 +1616,8 @@ class Studio:
             rename_drawing(app.dir, did, data.get("name", ""))
         elif action == "move":
             move_drawing(app.dir, did, int(data.get("delta", 0)))
+        elif action == "pos":                    # 작업판의 도면 틀 자리(2026-12-02)
+            set_drawing_pos(app.dir, did, data.get("x"), data.get("y"))
         elif action == "delete":
             delete_drawing(app.dir, did)
             if app.drawing_id == did:
@@ -1756,6 +1790,12 @@ def make_handler(studio: Studio):
                     else:
                         ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
                         self._send(200, f.read_bytes(), ctype, f.name if parse_qs(url.query).get("download") else None)
+                elif path.startswith("/img/drawview/"):     # 고르지 않은 도면 틀의 설치 위치도 미리 보기(2026-12-02)
+                    png = app.drawing_view(unquote(path)[len("/img/drawview/"):])
+                    if png is None:
+                        self._json({"ok": False, "errors": ["그림이 없습니다"]}, 404)
+                    else:
+                        self._send(200, png, "image/png")
                 elif path.startswith("/img/element/"):
                     png = app.element_image(unquote(path)[len("/img/element/"):])
                     if png is None:

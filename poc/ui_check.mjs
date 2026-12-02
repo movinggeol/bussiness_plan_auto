@@ -3112,8 +3112,8 @@ async function main() {
     // 2) 도면: "2층"을 추가하면 그 도면이 열리고, 거기 놓은 설비는 다른 도면의 배치 수에 합쳐진다.
     const d1 = await evaluate("S.drawing_id");
     await click("#drAdd");
-    // 이름 기본값은 "도면 (n)"이다(2026-11-27 사용자 요청)
-    if ((await evaluate("document.getElementById('drName').value")) !== "도면 (" + ((await evaluate("S.drawings.length")) + 1) + ")") throw new Error("도면 이름 기본값: " + await evaluate("document.getElementById('drName').value"));
+    // 이름 기본값은 "도면n"이다(2026-12-02 사용자 요청. 11-27 에는 "도면 (n)")
+    if ((await evaluate("document.getElementById('drName').value")) !== "도면" + ((await evaluate("S.drawings.length")) + 1)) throw new Error("도면 이름 기본값: " + await evaluate("document.getElementById('drName').value"));
     await setVal("drName", "2층");
     await setFile("#drFile", join(fixtures, "drawing2.png"));
     await click("#drOk");
@@ -3125,8 +3125,25 @@ async function main() {
     await until(`S.drawing_id === "${d1}" && S.layout.items.length > 0`, "도면 1로 돌아가기");
     if ((await evaluate(`(S.placed_elsewhere["${eq}"] || {}).existing`)) !== 1) throw new Error("다른 도면의 배치 수가 합쳐지지 않았습니다");
     if (!(await evaluate(`document.querySelector('#eqList .eq[data-eq="${eq}"] .chip[data-kind="existing"]').textContent`)).startsWith("기존 1/")) throw new Error("목록의 배치 수에 다른 도면이 빠졌습니다");
-    // 이름 바꾸기, 순서 바꾸기, 지우기
+    // 도면 여러 장을 한 화면에(2026-12-02 사용자 요청): 다른 도면은 미리 보기 틀로 보이고, 틀마다 왼쪽 위에 이름표가 있다. 틀을 끌면 자리를
+    // 저장하고(drawings.json 의 pos), 틀을 누르면 그 도면을 편집한다(편집은 고른 도면 하나만, 사용자 결정)
     const d2 = await evaluate(`S.drawings.find((d) => d.name === "2층").id`);
+    await until(`document.querySelectorAll('#svg .frBox').length === 1 && document.querySelectorAll('#svg .frLabel').length === 2
+      && document.querySelector('#svg .frBox').getAttribute('data-frame') === "${d2}"`, "다른 도면 틀과 이름표");
+    const view = await evaluate(`(() => { const im = document.querySelector('#svg [data-frame-g="${d2}"] image');
+      return fetch(im.getAttribute('href')).then((r) => r.ok ? r.headers.get('content-type') : "실패 " + r.status); })()`);
+    if (view !== "image/png") throw new Error("다른 도면 틀의 미리 보기: " + view);
+    await sleep(500);                                // 미리 보기 그림이 그려진 뒤 찍는다
+    await shot("_frames");
+    const fb = await center(`#svg .frBox[data-frame="${d2}"]`);
+    await dragMouse(fb, [fb[0] + 60, fb[1] + 30], 6);
+    await until(`Array.isArray(S.drawings.find((d) => d.id === "${d2}").pos)`, "도면 틀 자리");
+    const saved = await (await fetch(new URL("/api/state", url))).json();
+    if (!Array.isArray(saved.drawings.find((d) => d.id === d2).pos)) throw new Error("도면 틀 자리를 저장하지 않았습니다");
+    const fb2 = await center(`#svg .frBox[data-frame="${d2}"]`);
+    await mouse("mousePressed", fb2[0], fb2[1]); await mouse("mouseReleased", fb2[0], fb2[1], { buttons: 0 });
+    await until(`S.drawing_id === "${d2}" && document.querySelector('#svg .frBox').getAttribute('data-frame') === "${d1}"`, "틀을 눌러 그 도면 편집");
+    // 이름 바꾸기, 순서 바꾸기, 지우기
     await click(`#drList li[data-dr="${d2}"]`);
     await until(`S.drawing_id === "${d2}"`, "2층 열기");
     await btnIn(`#drList li[data-dr="${d2}"]`, "이름 수정");

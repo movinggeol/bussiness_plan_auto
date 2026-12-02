@@ -509,9 +509,9 @@ class TestStudio(_Root):
         app = st.app()
         self.assertEqual((st.current, app.state()["drawing"], app.state()["drawings"]), (cid, None, []))
         self.assertFalse(app.save_layout({"zones": [], "items": []})["ok"])
-        r = app.upload_drawing("a.png", _png())                                  # 도면이 없으면 "도면 1"을 만든다
+        r = app.upload_drawing("a.png", _png())                                  # 도면이 없으면 "도면1"을 만든다(기본 이름 "도면N", 2026-12-02)
         self.assertTrue(r["ok"])
-        self.assertEqual([d["name"] for d in app.state()["drawings"]], ["도면 1"])
+        self.assertEqual([d["name"] for d in app.state()["drawings"]], ["도면1"])
         self.assertFalse(app.start_sync("p1", False, False)["ok"])               # 등록한 사업계획서가 없다
 
     def test_hwp_upload_starts_conversion(self):
