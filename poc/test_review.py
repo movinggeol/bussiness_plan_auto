@@ -129,6 +129,16 @@ class TestReview(unittest.TestCase):
         self.assertEqual(r["cost_usd"], round((150000 * 4 + 8000 * 20) / 1e6, 4))
         self.assertEqual(load_review(self.dir, self.pid)["summary"], "제조AI특화 양식")
 
+    def test_plan_id_stays_inside_review_folder(self):
+        """회귀(2026-12-02 전사 점검): 요청의 사업계획서 id 를 그대로 경로에 붙여 review 폴더 밖(../ 등)을 읽고 쓸 수 있었다."""
+        from plan_review import ReviewError, capture_dir, review_path
+        for bad in ("../x", "..\\x", "a/b", "C:\\x", "", None, "p1.json"):
+            with self.subTest(bad), self.assertRaises(ReviewError):
+                review_path(self.dir, bad)
+            with self.subTest(bad), self.assertRaises(ReviewError):
+                capture_dir(self.dir, bad)
+        self.assertEqual(review_path(self.dir, self.pid).name, f"{self.pid}.json")
+
     def test_refusal_and_bad_answer_are_reported(self):
         from plan_review import ReviewError
         with self.assertRaises(ReviewError):

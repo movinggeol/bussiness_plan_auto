@@ -319,6 +319,16 @@ class TestPlans(_Root):
 
 
 class TestStudio(_Root):
+    def test_review_id_outside_folder_is_refused(self):
+        """회귀(2026-12-02 전사 점검): 설비 부분 찾기의 사업계획서 id 에 ../ 나 한글을 넣으면 review 폴더 밖 경로를 만들거나 서버 오류(500)가
+        났다. 없는 버전으로 알리고 그림은 없다고 한다."""
+        app = make_studio(self.legacy_company("가업체")).app()
+        for bad in ("../x", "..\\x", "한글"):
+            r = app.review_get(bad)
+            self.assertFalse(r["ok"], bad)
+            self.assertIn("없는 사업계획서 버전", r["errors"][0])
+            self.assertIsNone(app.review_image(bad, "b_f1.png"), bad)
+
     def test_company_folder_opens_its_workspace(self):
         pdir = self.legacy_company("가업체")
         self.legacy_company("나업체")

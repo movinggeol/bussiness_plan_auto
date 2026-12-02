@@ -1241,8 +1241,11 @@ class App:
         """저장한 찾기 결과와 진행 상태. 찾은 곳마다 고칠 수 있는지(fixable)와 캡처 주소를 붙인다.
         도구 대조(check, 몇 초)는 창을 열 때(check=True)와 찾기가 끝났을 때만 다시 하고, 진행 상태를 묻는 동안에는 보관한 것을 쓴다.
         대조 항목마다 Claude 도 짚었는지(claude)를 붙인다."""
-        from plan_review import check_items, fixable, load_review, mark_claude
-        rev = load_review(self.dir, doc)
+        from plan_review import ReviewError, check_items, fixable, load_review, mark_claude
+        try:
+            rev = load_review(self.dir, doc)
+        except ReviewError as e:                     # 버전 id 가 아닌 값(2026-12-02 전사 점검)
+            return {"ok": False, "errors": [str(e)]}
         stamp = rev.get("at") if rev else None
         cached = self._check.get(doc)
         if check or cached is None or cached[0] != stamp:
@@ -1303,7 +1306,7 @@ class App:
 
     def review_image(self, doc: str, name: str) -> bytes | None:
         from plan_review import capture_dir
-        if not re.fullmatch(r"[ab]_f\d+\.png", name) or not re.fullmatch(r"[\w-]+", doc):
+        if not re.fullmatch(r"[ab]_f\d+\.png", name) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", doc):   # plan_review._pid 와 같은 규칙
             return None
         p = capture_dir(self.dir, doc) / name
         return p.read_bytes() if p.is_file() else None

@@ -416,8 +416,15 @@ def call_claude_cli(pdf: Path, summary: dict, model: str | None = None, popen=No
 
 
 # ---------- 1. 분석 ----------
+def _pid(pid) -> str:
+    """사업계획서 버전 id(p1 등)만 경로에 쓴다(2026-12-02 전사 점검: 요청의 값을 그대로 붙여 review 폴더 밖 경로가 만들어졌다)."""
+    if not isinstance(pid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", pid):
+        raise ReviewError("없는 사업계획서 버전입니다.")
+    return pid
+
+
 def review_path(pdir: Path, pid: str) -> Path:
-    return Path(pdir) / REVIEW_DIR / f"{pid}.json"
+    return Path(pdir) / REVIEW_DIR / f"{_pid(pid)}.json"
 
 
 def load_review(pdir: Path, pid: str) -> dict | None:
@@ -653,7 +660,7 @@ def capture(d, page: int, rect, out_png: Path, kind: str = "text", region=None) 
 
 
 def capture_dir(pdir: Path, pid: str) -> Path:
-    return Path(pdir) / REVIEW_DIR / pid
+    return Path(pdir) / REVIEW_DIR / _pid(pid)
 
 
 def make_captures(pdir: Path, pid: str, pdf: Path, findings: list[dict], prefix: str, texts: dict | None = None) -> dict:

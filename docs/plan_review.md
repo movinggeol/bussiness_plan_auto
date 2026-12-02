@@ -230,6 +230,7 @@ CLI 방식(`plan_review.call_claude_cli`):
 | 거절(`refusal`) | 처리하지 않았다고 알린다 |
 | 답이 잘림(`max_tokens`) | 문서를 나눠 다시 하라고 알린다 |
 | PDF 32MB 초과 | 크기를 알린다(나눠 보내기는 아직 없다) |
+| 사업계획서 버전 id 가 아닌 값(`../`, 한글 등) | "없는 사업계획서 버전입니다." 결과·캡처 경로는 영문·숫자·`_`·`-` 40자 이내 id 로만 만든다(`_pid`, 2026-12-02 전사 점검: 요청 값을 그대로 붙여 review 폴더 밖 경로가 만들어졌다) |
 
 ## 11. 확인한 것과 하지 못한 것
 
@@ -253,3 +254,4 @@ CLI 방식(`plan_review.call_claude_cli`):
 | 2026-11-23 | 기본 모델을 `claude-sonnet-5-5`로 바꿈(사용자 결정) |
 | 2026-11-23 | 찾기 창에 도구 대조(check)를 합침: 묶음별 차이, Claude도 찾음/도구 대조만 표시, 묶음 골라 고치기 |
 | 2026-11-23 | 다른 고객사·양식 3건(담꽃, 지디알, 메딕프로코리아) 실측, 고치기 전 캡처의 쪽 범위 제한(`page_window`) |
+| 2026-12-02 | 사업계획서 버전 id 검사(10절, 전사 점검). 회귀 테스트 `test_review.TestReview.test_plan_id_stays_inside_review_folder`, `test_workspace.TestStudio.test_review_id_outside_folder_is_refused` |
