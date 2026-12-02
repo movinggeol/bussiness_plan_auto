@@ -242,7 +242,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             s.rect(b["x"], b["y"], b["w"], b["h"], fill=_tint(new_hex), text=b["name"], size=40, bold=True, color=INK, name="라인명",
                    tag=f"box:{b['id']}")
     for ln in geo["lines"]:
-        s.polyline(ln["pts"], ln["color"], width=ln.get("w", lw), dash=ln["dash"], name="연결선")
+        s.polyline(ln["pts"], ln["color"], width=ln.get("w", lw), dash=ln["dash"], name="연결선", arrow=ln.get("arrow"))   # 공정 순서 화살촉(2026-12-02)
         if ln.get("dot"):
             x, y = ln["dot"]
             s.ellipse(x - 9, y - 9, 18, 18, fill=ln["color"], name="연결점")
@@ -281,13 +281,28 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
                 s.round_rect(x0, y0, w, h, fill="#FFFFFF", line="#7F7F7F", line_w=lw, radius=h * 0.45, text=b["name"], size=40,
                              bold=True, color=INK, name="상위 시스템")
             name = b["name"]
-        elif k == "unote":                            # 상위 시스템 옆 상자·메모(2026-11-30)
-            from hw_diagram import NOTE_FILL, NOTE_LINE
-            if b.get("style") == "memo":
-                s.rect(x0, y0, w, h, fill=NOTE_FILL, text=NL.join(b["lines"]), size=24, bold=True, color=INK, name="메모")
+        elif k == "unote":                            # 상위 시스템 옆 상자·메모(2026-11-30), 도면에서 추가한 메모(2026-12-02, docs/hw_notes.md)
+            from hw_diagram import NOTE_EDGE, NOTE_FILL, NOTE_LINE, NOTE_RADIUS, NOTE_SUB, note_runs
+            memo = b.get("style") == "memo"
+            rnd = b["round"] if b.get("round") is not None else not memo   # 둥근 모서리(그림과 같다)
+            box_ = (lambda *a, **kw: s.round_rect(*a, radius=NOTE_RADIUS, **kw)) if rnd else s.rect
+
+            def runs_(base_ink):                      # 줄마다 글 조각(글 일부의 색·굵게). 색을 정하지 않은 조각은 그 줄의 색
+                return [[(t, c or (b.get("ink") or (INK if (j == 0 or memo) else base_ink)), True if bo else None)
+                         for t, c, bo in note_runs(ln, [q for q in b.get("spans") or [] if q["l"] == j])]
+                        for j, ln in enumerate(b["lines"])]
+            if "fill" in b or "border" in b:          # 모양을 정한 메모(2026-12-01): 배경색 유무, 외곽선 점선·실선(그림과 같다)
+                fill_ = b.get("fill") or (NOTE_FILL if memo else "#FFFFFF")
+                edge = b.get("border") or ("none" if memo else "solid")
+                box_(x0, y0, w, h, fill=None if fill_ == "none" else fill_, line=None if edge == "none" else (b.get("edge") or NOTE_EDGE), line_w=lw,
+                     dash=edge == "dashed", text=runs_(INK), size=round((b.get("size") or 26) * 24 / 26), bold=False,
+                     color=b.get("ink") or INK, name="메모")
+            elif memo:                                # 글자 크기·색(2026-12-01): 그림의 26 이 PPT 24 다
+                box_(x0, y0, w, h, fill=NOTE_FILL, text=runs_(INK), size=round((b.get("size") or 26) * 24 / 26), bold=True,
+                     color=b.get("ink") or INK, name="메모")
             else:
-                s.round_rect(x0, y0, w, h, fill="#FFFFFF", line=NOTE_LINE, line_w=lw, radius=18, text=NL.join(b["lines"]), size=26,
-                             bold=True, color=INK, name="옆 상자")
+                box_(x0, y0, w, h, fill="#FFFFFF", line=NOTE_LINE, line_w=lw, text=runs_(NOTE_SUB), size=26,
+                     bold=True, color=INK, name="옆 상자")
             name = b["lines"][0]
         elif k == "phead":                            # 공정명 띠(공간 틀 바로 위의 분홍 띠)
             s.rect(x0, y0, w, h, fill=PROCESS_FILL, text=b["name"], size=46, bold=True, color=INK, name="공정명")
@@ -474,7 +489,7 @@ def export_pptx(project_dir: str | Path, out_path: str | Path, color: str | None
 
     pdir = Path(project_dir)
     prj = Project.load(pdir / "project.json")
-    project_colors(prj, color)                        # 잘못된 색(빨간색 등)은 여기서 ValueError
+    project_colors(prj, color)                        # 잘못된 색(형식 오류, 신규·기존 같은 색)은 여기서 ValueError
     deck, names = Deck(), []
     eid = export_id()
     record = {"export_id": eid, "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "slides": {}}

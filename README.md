@@ -117,14 +117,14 @@ python build/build_dist.py --publish   # NAS ...\ㅎ.자동화 프로그램 파�
 #   다른 사람은 NAS 판 폴더의 설비편집.exe 만 복사해 실행하고, 실행할 때 새 판을 받는다. 개발 PC 는 settings.env 의 BPA_APP_DIR 로 저장소 코드를 바로 실행한다
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes
 ```
 
 ## 규칙
 
 - **표시 색**: 도면·구성도에 빨간색을 쓰지 않는다(이사님 지시). 신규 도입 장비는 보라·주황·노랑, 기존 장비는 파랑을
   미리 정한 색으로 두고(지정하지 않으면 신규 보라, 기존 파랑), 배치 화면의 "설비 색상"에서 그 밖의 색(`#RRGGBB`)도 고를 수 있다.
-  빨간색 계열과 신규·기존이 같은 색은 화면과 서버가 모두 거부한다. 범례와 설치 위치도가 같은 색을 쓴다.
+  신규·기존이 같은 색은 화면과 서버가 모두 거부한다. 사용자가 화면에서 직접 고른 빨간색은 막지 않고 그 칸 바로 옆에 작은 알림만 띄운다(사용자 결정 2026-12-02). 범례와 설치 위치도가 같은 색을 쓴다.
 - **설비명 대조**: 띄어쓰기를 무시하고 같은 설비로 본다(명칭이 같아도 모델명, 없으면 규격이 다르면 다른 설비로 둘 수 있다. 문서 행은 4.3 은 규격 칸의 모델명으로, 2.2·1.6 은 같은 명칭끼리 행 순서로 짝짓는다, 2026-11-26 사용자 결정, `equipment.RowKeys`. 견적서 한 장에 같은 명칭·다른 모델 행이 있으면 행마다 다른 설비로 들인다, 2026-11-27)("관제모니터" = "관제 모니터"). 표와 범례(도구가 그리는 그림 포함)에서는 같은 설비의
   명칭을 기준정보 표기로 통일한다: 도구가 쓰는 표(1.6, 2.2, 4.3, 4.4)는 띄어쓰기 차이도 알리고 반영할 때 기준정보 표기로 고치며(칸 안의
   줄바꿈은 둔다), 다른 담당자 표(수집 표 등)는 고치지 않고 `[명칭]`으로 알린다. 본문 문장의 표기는 달라도 되므로 알리지 않고 그대로 둔다
@@ -225,7 +225,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 - **견적서**: 설비 표의 "견적서" 창에서 H/W 견적서(엑셀)를 올리고, 바뀔 내용을 본 뒤 "적용"으로 기준정보를 다시 만든다
   (`bpa.py master`와 같다). 견적서에서 온 모델명·단가·규격은 이렇게만 바뀐다(명칭은 설비 정보 창에서 고칠 수 있다). 설비규격(4.3 구분 분류표)은 기획팀 라이브러리에서 읽고,
   읽지 못하면 다시 만들지 않는다([docs/web_only.md](docs/web_only.md)).
-- **설비 정보·색·데이터 관리**: 설비 카드로 공정별 수량과 사진, 명칭(문서에 쓰는 표기)을 고치고, "설비 색상"에서 신규·기존 색(빨간색 거부)을, "데이터 관리"에서
+- **설비 정보·색·데이터 관리**: 설비 카드로 공정별 수량과 사진, 명칭(문서에 쓰는 표기)을 고치고, "설비 색상"에서 신규·기존 색(빨간색은 옆에 알림)을, "데이터 관리"에서
   삭제한 설비 복원, 사진 모으기, 기준정보 백업 복원을 한다. 배치는 자동 저장되고 서버에 연결하지 못하면 알린 뒤 다시 시도한다.
 
 ## 코드 구성 (`poc/`)
@@ -236,7 +236,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `hwpx_doc.py` | HWPX 읽기·쓰기(표, 행 추가·삭제, 열 삭제·복제와 열 너비, 계산식 계산, 그림·표시, 누름틀 필드, 글자 묶음 경계를 넘는 글자 바꾸기, 예시 글자 모양을 본문 글자로) |
 | `draft.py` | 공고 양식 알아보기, 양식 초안(2.2 공정 열, 예시 글자 모양 정리) |
 | `hwp_com.ps1`, `hwp_auto.py` | 한글 자동화(변환, PDF 출력), PDF에서 인쇄 쪽 번호 찾기 |
-| `equipment.py`, `p1_build_master.py` | 설비 마스터, 견적서 가져오기, 규격 분류, 색 확인(빨간색 거부) |
+| `equipment.py`, `p1_build_master.py` | 설비 마스터, 견적서 가져오기, 규격 분류, 색 확인(형식, 빨간색 판정) |
 | `master_edit.py` | 배치 화면에서 하는 마스터 편집(설비 추가·수정·삭제·되살리기, 그림 올리기·모으기), 마스터 사본, `overrides.json` 기록, 견적서 올리기와 견적서로 기준정보 다시 만들기 |
 | `sync_run.py` | 문서 반영 실행(명령줄 `sync`와 배치 화면의 "문서 반영"이 함께 쓴다) |
 | `picture_text.py`, `ocr_win.ps1` | 그림 속 설비명 대조: 도구가 그리지 않은 2.1·범례 그림을 Windows 내장 OCR(한국어)로 읽어 빠진 설비를 알린다([docs/picture_check.md](docs/picture_check.md)) |
@@ -260,6 +260,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `job_progress.py` | 오래 걸리는 작업(설비 부분 찾기, 고친 결과 보기, 사업계획서 반영, 장소 찾기, PPT Claude 읽기)의 진행률 어림: 경과 시간 / 최근 걸린 시간(`out/job_times.json`), 끝나기 전 95% 까지. 화면은 진행 문구 아래 막대와 % 로 보인다 |
 | `pptx_writer.py`, `diagram_ppt.py` | PPTX 직접 작성(도형·글자·선·그림·묶음, 다시 읽을 표시), 설치 위치도·범례·데이터 집계 포인트·HW 구성도를 도형으로 내보내기 |
 | `ppt_import.py`, `ppt_auto.ps1`, `diagram_versions.py` | 고친 PPT 다시 읽기·비교·반영, Claude로 새 도형 읽기(슬라이드 그림은 PowerPoint로), 그림 버전 |
+| `hw_notes.py` | HW 구성도 메모: 옛 메모(상위 시스템 옆 상자·노란 메모, 연결 기기 메모)를 도면에서 추가하는 메모(`notes`, 지시선은 `inner_links`)로 한 번 자동 변환(바꾸기 전 사본, [docs/hw_notes.md](docs/hw_notes.md)) |
 | `hw_diagram.py` | 2.1 HW 구성도(라인 묶음 양식, 수집 그룹별·공정별 열) 자동 배치·위치 조정(`hw_layout.json`)·그리기 |
 | `standard_diagram.py` | 2.8 표준연계 그림(OPC-UA 표준연계 그룹의 설비 → 게이트웨이 → HUB → 상위 시스템, 양식 초안에만 넣는다). HUB 아이콘은 `assets/hub.png` |
 | `collect_diagram.py` | 데이터 집계 포인트(2.7.1, 전북 등 2.5): 집계 영역·상위 시스템·통신 방식의 자동 배치, 도면별 위치 조정(`collect_layout.json`), 그리기 |

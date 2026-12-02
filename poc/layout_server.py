@@ -50,8 +50,10 @@ UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
 # 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
 API_VERSION = 44
-# 위치 탭에서 틀에 붙인 기기를 틀 아래 테두리에 걸쳐 놓았을 때 틀 안으로 보는 겹침(그림 좌표). layout_ui.html 의 hwDropMay 와 같다
-DROP_IN = 20
+# '틀 아래' 기기를 끌어 놓을 때 붙일 곳을 그대로 두는 거리(그림 좌표): 놓은 상자 위쪽이 틀 아래에서 이만큼 안. 더 멀거나 틀 옆이면 붙일 곳을 뗀다.
+# 2026-12-01 사용자 지적: '그룹 2(틀 아래)' 기기를 멀리 옮겨도 그대로 '틀 아래'로 남아 실제 그림과 달랐다. 기본 틀 아래 여백(hw_diagram.BELOW_GAP 90)의 두 배.
+# layout_ui.html 의 hwDropMay 와 같다
+BELOW_NEAR = 180
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
 MAX_UPLOAD = 500 * 1024 * 1024
@@ -110,7 +112,12 @@ class App:
         return Project.load(self.dir / "project.json")
 
     def collection(self) -> dict:
-        return load_collection(self.dir)
+        col = load_collection(self.dir)
+        if col.get("upper_notes") or col.get("office_notes"):   # 옛 메모를 새 메모로 한 번 바꾼다(2026-12-02 사용자 결정, docs/hw_notes.md 4장)
+            from hw_notes import migrate_notes
+            migrate_notes(self.dir, self.project())
+            col = load_collection(self.dir)
+        return col
 
     def state(self) -> dict:
         prj, lay, col, meta = self.project(), self.load(), self.collection(), self.meta()
@@ -436,9 +443,9 @@ class App:
         - 공정별 그림: 수집 그룹의 집계 장치·PLC·대상 설비·사람 입력 그룹 상자를 다른 공정 공간 틀에 놓으면 그 그룹의 공정을 바꾼다.
           연결 기기는 놓은 공간에 붙인다.
         - 그룹별 그림: 사람 입력 그룹·연결 기기를 다른 수집 그룹 틀에 놓으면 그 그룹에 붙인다.
-        - 붙인 기기(사람 입력 그룹, 입력 장치, 연결 기기)를 제 틀 안에 놓으면 틀 안(틀이 늘어난다), 틀 아래에 놓으면 틀 아래(틀은 그대로)로 바꾸고
-          놓은 자리에 둔다. 틀 아래 테두리에 걸쳐 놓으면(상자 위쪽이 틀 아래보다 DROP_IN 이상 위) 틀 안이다(2026-11-30 사용자 요청: 틀 아래에
-          걸쳐 넣어도 가운데가 틀 밖이면 틀 아래로 되어 틀이 늘지 않았다). 화면의 hwDropMay 와 같은 기준이다.
+        - 붙인 기기의 배치할 자리(틀 안·틀 아래)는 끌어 놓아도 바꾸지 않는다(2026-12-01 사용자 지시. 전에는 제 틀 안·아래에 놓으면 바꿨다).
+          '틀 안' 기기는 어디에 놓아도 틀이 감싼다(hw_diagram.layout_hw). '틀 아래' 기기를 틀 아래 BELOW_NEAR 밖이나 틀 옆에 놓으면 붙일 곳을
+          떼고 놓은 자리에 둔다. 화면의 hwDropMay 와 같은 기준이다.
         바꿀 것이 없으면 {"ok", "changed": False}(화면이 위치만 저장한다). 바꾸면 구성을 저장하고(백업을 남긴다) {"ok", "changed": True, "message"}."""
         import re as _re
         from collection import apply_edit, check_input
@@ -482,21 +489,18 @@ class App:
             elif mm:
                 ops.append({"op": "set_host", "id": mm.group(1), "host": host})
             msg = "끌어 놓은 그룹에 붙였습니다"
-        elif own is not None and (mm or om or (gm and gm.group(3))):   # 제 틀: 안 / 아래
+        elif own is not None and (mm or om) and box.get("outside"):   # 제 틀 아래에 둔 기기
+            # 배치할 자리(틀 안·틀 아래)는 끌어 놓아도 바꾸지 않는다(2026-12-01 사용자 지시: '틀 안'이면 멀리 둬도 틀이 그만큼 커지고(layout_hw),
+            # '틀 아래'면 가까워도 틀이 넓어지지 않는다. 바꾸려면 붙일 곳 창·도구줄의 '틀 안으로/틀 아래로'). 다만 '틀 아래' 기기를 틀 아래
+            # BELOW_NEAR 밖이나 틀 옆에 놓으면 붙일 곳을 떼고 놓은 자리에 둔다(같은 날 사용자 지적: 멀리 옮겨도 '그룹 2(틀 아래)'로 남았다)
             within, bottom = vis["x"] <= cx <= vis["x"] + vis["w"], vis["y"] + vis["h"]
-            inside = (hit is not None and hit["id"] in (own["id"], vis["id"])) or (hit is None and within and cy > bottom
-                                                                                   and box["y"] + dy < bottom - DROP_IN)
-            below = hit is None and within and cy > bottom and not inside
-            was_below = bool(box.get("outside"))
-            if (inside and was_below) or (below and not was_below):
-                place = "below" if below else "in"
+            near = within and cy > bottom and box["y"] + dy - bottom <= BELOW_NEAR
+            if hit is None and not near and (om or mode != "process"):
                 if om:
-                    ops.append({"op": "set_office_place", "index": int(om.group(1)), "place": place})
-                elif mm:
-                    ops.append({"op": "set_place", "id": mm.group(1), "place": place})
+                    ops.append({"op": "set_office_at", "index": int(om.group(1))})
                 else:
-                    ops.append({"op": "set_place", "id": gm.group(1), "index": int(gm.group(3)), "place": place})
-                keep, msg = True, ("틀 아래에 두었습니다" if below else "틀 안에 넣었습니다")
+                    ops.append({"op": "set_host", "id": mm.group(1), "host": ""})
+                keep, msg = True, "붙일 곳을 해제하고 끌어 놓은 자리에 두었습니다"
         if not ops:
             return {"ok": True, "changed": False}
         try:
@@ -574,7 +578,8 @@ class App:
         from hw_diagram import figure_mode
         mode = figure_mode(self.collection(), fig)
         geo_boxes = geometry_for_screen(self.project(), self.collection(), False, mode)["boxes"]
-        known = {b["id"] for b in geo_boxes} | {"size:" + b["id"] for b in geo_boxes if b["kind"] in ("frame", "zone")}   # 구역 크기(구성 탭)
+        from hw_diagram import SIZE_KINDS
+        known = {b["id"] for b in geo_boxes} | {"size:" + b["id"] for b in geo_boxes if b["kind"] in SIZE_KINDS}   # 틀·구역·설비 상자 크기
         save_offsets(self.dir, {k: v for k, v in boxes.items() if k in known}, mode)
         return self.hw_geometry(bool(data.get("slots")), mode)
 

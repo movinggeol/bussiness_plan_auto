@@ -254,7 +254,7 @@
 자료와 주소는 [collection.md](collection.md) 3장(화면), 5장(빠진 것 확인), 8장(`/api/hw?slots=1`, `/api/collection/edit`).
 점검: `test_collection.TestApplyEdit`, `test_hw_diagram.TestBuildSlots`, 브라우저 점검 `hw_build_mode_slots`.
 
-2026-11-30 사용자 결정으로 빈 자리를 비운 구성 화면은 쓰지 않는다. 고치기는 위치 탭에서 상자를 누르는 도구줄로, '수정' 창의 구성 탭은
+2026-11-30 사용자 결정으로 빈 자리를 비운 구성 화면은 쓰지 않는다(2026-12-01 사용자 지시로 '수정' 창의 구성·위치 탭도 하나로 합쳤다. [collection.md](collection.md) 3장). 고치기는 위치 탭에서 상자를 누르는 도구줄로, '수정' 창의 구성 탭은
 같은 작업판 그림 위의 구역 편집(크기, 한 틀로 묶기, 구역과 요소)으로 바꿨다. [collection.md](collection.md) 3장. 브라우저 점검
 `hw_build_mode_slots` 는 이름은 그대로 두고 새 동작을 본다.
 

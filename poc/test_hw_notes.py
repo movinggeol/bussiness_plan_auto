@@ -1,0 +1,155 @@
+"""HW 구성도 메모(도면에서 추가하는 메모, docs/hw_notes.md) 시험: 자료 정리, 고치기(op), 열쇠, 그림의 글 일부 색, PPT 조각, 옛 메모 자동 변환.
+
+실행: python -m unittest test_hw_notes   (poc 폴더에서)
+"""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from collection import CollectionError, apply_edit, inner_key_ok, normalize
+from hw_diagram import layout_hw, link_key, load_offsets, note_runs, render, save_offsets
+from test_hw_diagram import _collection, _project
+
+BLUE = "#2e75b6"
+
+
+def _with_notes(**kw) -> dict:
+    col = _collection()
+    return normalize({**col, "notes": [{"id": "n1", "pos": {"group": [200, 150]}, "lines": ["GPU 서버", "-RTX5090 32GB*2"], "style": "box",
+                                         "spans": [{"l": 1, "s": 0, "e": 8, "c": BLUE}]}], **kw})
+
+
+class TestNoteData(unittest.TestCase):
+    def test_normalize_drops_bad_notes_spans_and_groups(self):
+        col = normalize({**_collection(), "notes": [
+            {"id": "n1", "pos": {"group": [1, 2], "x": [3, 4]}, "lines": ["가", "나다"], "spans": [
+                {"l": 1, "s": 0, "e": 99, "c": "#2E75B6"},      # 줄 끝까지로 잘라 맞춘다
+                {"l": 3, "s": 0, "e": 1, "c": "#000000"},       # 없는 줄
+                {"l": 0, "s": 0, "e": 1},                       # 색도 굵게도 없음
+                {"l": 0, "s": 1, "e": 1, "b": True}]},          # 빈 범위
+            {"id": "n1", "pos": {"group": [0, 0]}, "lines": ["겹친 id"]},
+            {"id": "x1", "pos": {"group": [0, 0]}, "lines": ["잘못된 id"]},
+            {"id": "n2", "pos": {}, "lines": ["자리 없음"]},
+            {"id": "n3", "pos": {"process": [5, 6]}, "lines": [], "style": "이상한 값"}],
+            "obj_groups": [{"fig": "group", "keys": ["note:n1", "upper:MES", "upper:없음", "note:n1"]}, {"fig": "group", "keys": ["note:n1", "frame:g1"]},
+                           {"fig": "process", "keys": ["frame:g1"]}]})
+        self.assertEqual(col["notes"], [{"id": "n1", "pos": {"group": [1.0, 2.0]}, "lines": ["가", "나다"], "style": "memo",
+                                         "spans": [{"l": 1, "s": 0, "e": 2, "c": "#2e75b6"}]}])
+        self.assertEqual(col["obj_groups"], [{"fig": "group", "keys": ["note:n1", "upper:MES"]}])   # 한 요소는 한 그룹에만, 둘 미만이면 버린다
+
+    def test_keys(self):
+        col = _with_notes()
+        for k, ok in (("note:n1", True), ("note:n2", False), ("upper:MES", True), ("upper:없음", False), ("frame:g1", True), ("frame:g9", False)):
+            self.assertEqual(inner_key_ok(k, col), ok, k)
+        geo = layout_hw(_project(), col, mode="group")
+        keys = {link_key(b) for b in geo["boxes"]}
+        self.assertTrue({"note:n1", "upper:MES", "upper:VPN 라우터", "frame:g1"} <= keys, keys)
+
+    def test_ops(self):
+        prj, col = _project(), _with_notes()
+        col = apply_edit(col, prj, {"op": "add_note", "fig": "process", "x": 10.04, "y": 20, "lines": ["새 메모"]})
+        self.assertEqual(col["notes"][1], {"id": "n2", "pos": {"process": [10.0, 20.0]}, "lines": ["새 메모"], "style": "memo"})
+        col = normalize(apply_edit(col, prj, {"op": "set_note", "id": "n2", "lines": ["첫 줄", "둘째 줄"], "spans": [{"l": 1, "s": 0, "e": 2, "c": BLUE, "b": True}]}))
+        self.assertEqual(col["notes"][1]["spans"], [{"l": 1, "s": 0, "e": 2, "c": BLUE, "b": True}])
+        col = apply_edit(col, prj, {"op": "set_note_shape", "id": "n2", "round": "1", "border": "dashed"})
+        self.assertIs(col["notes"][1]["round"], True)
+        self.assertEqual(col["notes"][1]["border"], "dashed")
+        col = apply_edit(col, prj, {"op": "set_note_shape", "id": "n2", "round": ""})
+        self.assertNotIn("round", col["notes"][1])
+        col = apply_edit(col, prj, {"op": "add_inner_link", "fig": "group", "from": "note:n1", "to": "upper:MES"})
+        col = apply_edit(col, prj, {"op": "add_obj_group", "fig": "group", "keys": ["note:n1", "upper:MES", "없는 열쇠"]})
+        self.assertEqual(col["obj_groups"], [{"fig": "group", "keys": ["note:n1", "upper:MES"]}])
+        col = apply_edit(col, prj, {"op": "add_obj_group", "fig": "group", "keys": ["note:n1", "frame:g1"]})   # 다른 그룹에 든 것은 옮긴다
+        self.assertEqual(col["obj_groups"], [{"fig": "group", "keys": ["note:n1", "frame:g1"]}])
+        self.assertNotIn("obj_groups", apply_edit(col, prj, {"op": "remove_obj_group", "fig": "group", "key": "frame:g1"}))
+        with self.assertRaises(CollectionError):
+            apply_edit(col, prj, {"op": "add_obj_group", "fig": "group", "keys": ["note:n1"]})
+        gone = normalize(apply_edit(col, prj, {"op": "remove_note", "id": "n1"}))   # 지운 메모의 지시선·그룹도 정리에서 빠진다
+        self.assertNotIn("inner_links", gone)
+        self.assertNotIn("obj_groups", gone)
+        for bad in ({"op": "set_note", "id": "n9", "lines": ["x"]}, {"op": "set_note", "id": "n2", "lines": []},
+                    {"op": "set_note_shape", "id": "n2", "round": "가"}, {"op": "add_note", "fig": "group", "x": "?", "y": 0}):
+            with self.assertRaises(CollectionError):
+                apply_edit(col, prj, bad)
+
+
+class TestNoteDrawing(unittest.TestCase):
+    def test_runs(self):
+        self.assertEqual(note_runs("GPU 서버", [{"l": 0, "s": 0, "e": 3, "c": BLUE}, {"l": 0, "s": 2, "e": 5, "b": True}]),
+                         [("GP", BLUE, False), ("U", BLUE, True), (" 서", None, True), ("버", None, False)])
+        self.assertEqual(note_runs("", []), [("", None, False)])
+
+    def test_box_only_in_its_figure_with_leader_and_span_color(self):
+        prj = _project()
+        col = normalize({**_with_notes(), "inner_links": [{"fig": "group", "from": "note:n1", "to": "upper:MES"}]})
+        geo = layout_hw(prj, col, mode="group")
+        nb = next(b for b in geo["boxes"] if b["id"] == "note:n1")
+        self.assertEqual((nb["kind"], nb["x"] - geo["shift"][0], nb["y"] - geo["shift"][1]), ("unote", 200, 150))
+        self.assertTrue(any(ln.get("ilink") == 0 for ln in geo["lines"]))           # 지시선은 공정 안 요소 잇기 선
+        self.assertFalse(any(b["id"] == "note:n1" for b in layout_hw(prj, col, mode="process")["boxes"]))   # 자리가 없는 그림에는 없다
+        img = render(prj, col, mode="group").convert("RGB")
+        k = img.width / geo["w"]
+        crop = img.crop((int(nb["x"] * k), int(nb["y"] * k), int((nb["x"] + nb["w"]) * k), int((nb["y"] + nb["h"]) * k)))
+        blue = sum(n for n, p in crop.getcolors(1 << 22) if abs(p[0] - 0x2e) < 40 and abs(p[1] - 0x75) < 40 and abs(p[2] - 0xb6) < 40)
+        self.assertGreater(blue, 20)                                                   # 둘째 줄 일부가 파랑으로 그려진다
+
+    def test_round_option_changes_corners(self):
+        prj = _project()
+        def corner(round_):
+            col = normalize({**_collection(), "notes": [{"id": "n1", "pos": {"group": [200, 150]}, "lines": ["메모"], "round": round_}]})
+            geo = layout_hw(prj, col, mode="group")
+            nb = next(b for b in geo["boxes"] if b["id"] == "note:n1")
+            img = render(prj, col, mode="group").convert("RGB")
+            k = img.width / geo["w"]
+            return img.getpixel((int(nb["x"] * k) + 2, int(nb["y"] * k) + 2))
+        self.assertNotEqual(corner(True), corner(False))                              # 둥글면 꼭짓점 안쪽이 바탕색이 아니다
+
+    def test_ppt_runs(self):
+        from pptx_writer import Deck
+        d = Deck()
+        s = d.slide(1000, 1000, "시험")
+        s.rect(0, 0, 100, 50, text=[[("가", BLUE, True), ("나", None, None)]], size=20, bold=False, color="#000000")
+        xml = s.shapes[-1][0]
+        self.assertIn('b="1"', xml)
+        self.assertIn("2E75B6", xml.upper())
+        self.assertIn("<a:t>나</a:t>", xml)
+
+
+class TestMigration(unittest.TestCase):
+    def test_old_notes_become_free_notes(self):
+        from hw_notes import migrate_notes
+        prj = _project()
+        col = normalize({**_collection(), "upper_notes": [
+            {"upper": "MES", "lines": ["GPU 서버", "-RTX5090"], "style": "box"},
+            {"upper": "MES", "lines": ["노란 메모"], "style": "memo", "side": "right", "fill": "none", "border": "dashed"}],
+            "office_notes": [{"office": "mon", "lines": ["기기 메모"]}]})
+        with tempfile.TemporaryDirectory() as d:
+            prj.base_dir = Path(d)
+            (Path(d) / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+            save_offsets(d, {"unote:0": {"dx": 30, "dy": -10}, "size:unote:0": {"dx": 40, "dy": 0}, "upper:0": {"dx": 5, "dy": 5}}, "group")
+            before = {b["id"]: (b["x"], b["y"]) for b in layout_hw(prj, col, 1.0, load_offsets(d, "group"), False, "group")["boxes"]}
+            res = migrate_notes(d, prj)
+            new = json.loads((Path(d) / "collection.json").read_text(encoding="utf-8"))
+            self.assertEqual(res, {"notes": 3, "links": 4})
+            self.assertNotIn("upper_notes", new)
+            self.assertNotIn("office_notes", new)
+            self.assertEqual([n["style"] for n in new["notes"]], ["box", "memo", "memo"])
+            self.assertEqual(new["notes"][1].get("border"), "dashed")
+            # 선으로 이어졌던 메모(형태를 정하지 않은 0번·기기 메모)만 지시선: 두 그림 모두
+            self.assertEqual(sorted((x["fig"], x["from"], x["to"]) for x in new["inner_links"]),
+                             [("group", "note:n1", "upper:MES"), ("group", "note:n3", "office:mon"),
+                              ("process", "note:n1", "upper:MES"), ("process", "note:n3", "office:mon")])
+            off = load_offsets(d, "group")
+            self.assertNotIn("unote:0", off)
+            self.assertEqual(off.get("size:note:n1"), {"dx": 40, "dy": 0})
+            self.assertEqual(off.get("upper:0"), {"dx": 5, "dy": 5})
+            after = {b["id"]: (b["x"], b["y"]) for b in layout_hw(prj, normalize(new), 1.0, off, False, "group")["boxes"]}
+            self.assertEqual(after["note:n1"], before["unote:0"])                       # 보이던 자리 그대로
+            self.assertEqual(after["note:n3"], before["onote:0"])
+            self.assertTrue(list((Path(d) / "backup").glob("*메모 자동 변환*")))           # 바꾸기 전 사본
+            self.assertIsNone(migrate_notes(d, prj))                                     # 두 번 바꾸지 않는다
+
+
+if __name__ == "__main__":
+    unittest.main()

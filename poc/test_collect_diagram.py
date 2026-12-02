@@ -498,11 +498,12 @@ class TestZones(Base):
         self.assertTrue(mes_x0 < mes_x1 and ai_top < mes_y)
 
     def test_zone_style_color_alpha_line(self):
-        """원마다 색·투명도·외곽선(2026-11-27 사용자 요청). 빨간색은 받지 않는다. 그림과 PPT 가 같은 값을 쓴다."""
+        """원마다 색·투명도·외곽선(2026-11-27 사용자 요청). 사용자가 고른 빨간색은 받는다(2026-12-02 사용자 결정). 그림과 PPT 가 같은 값을 쓴다."""
         from collect_diagram import area_style, check_zones
         self.assertEqual(check_zones([{"id": "z1", "color": "#33aa55", "alpha": 0.3, "line": "dash"}]),
                          [{"id": "z1", "to": "", "color": "#33AA55", "alpha": 0.3, "line": "dash"}])
-        for bad in ([{"id": "z1", "color": "#FF0000"}], [{"id": "z1", "color": "green"}], [{"id": "z1", "alpha": 0}],
+        self.assertEqual(check_zones([{"id": "z1", "color": "#ff0000"}])[0]["color"], "#FF0000")
+        for bad in ([{"id": "z1", "color": "green"}], [{"id": "z1", "alpha": 0}],
                     [{"id": "z1", "alpha": 1.5}], [{"id": "z1", "line": "dot"}]):
             with self.assertRaises(ValueError):
                 check_zones(bad)

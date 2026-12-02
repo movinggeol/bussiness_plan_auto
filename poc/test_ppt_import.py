@@ -116,7 +116,8 @@ class TestRoundTrip(unittest.TestCase):
         self.assertIn("it0:card", rec["slides"]["layout:d1"]["tags"])
         self.assertIn("box:upper", rec["slides"]["collect:d1"]["tags"])
         # 틀 표시: 수집 그룹별 열이면 frame:, 공정별 공간이면 pframe:(samples/pulip 의 열 기준은 사용자가 바꿀 수 있다, 2026-11-27 공정별)
-        self.assertTrue(any(t.startswith(("box:frame:", "box:pframe:")) for t in rec["slides"]["hw"]["tags"]))
+        # 그룹들을 한 틀로 묶었으면 묶음 틀(lframe:)만 그린다(안쪽 그룹 틀은 그리지 않는다, 2026-12-01 사용자 자료가 한 틀로 묶임)
+        self.assertTrue(any(t.startswith(("box:frame:", "box:pframe:", "box:lframe:")) for t in rec["slides"]["hw"]["tags"]))
 
     def test_unchanged_ppt_has_no_changes(self):
         from ppt_import import compare
@@ -177,8 +178,16 @@ class TestRoundTrip(unittest.TestCase):
         prj = Project.load(self.dir / "project.json")
         before = {b["id"]: (b["x"], b["y"]) for b in layout_hw(prj, load_collection(self.dir), 1.0, load_offsets(self.dir))["boxes"]}
         frame = next(b for b in layout_hw(prj, load_collection(self.dir), 1.0, load_offsets(self.dir))["boxes"] if b["kind"] == "frame")
-        inner = [b["id"] for b in layout_hw(prj, load_collection(self.dir), 1.0, load_offsets(self.dir))["boxes"]
-                 if b.get("frame") == frame["id"]]
+        # 틀 안의 그려지는 상자(묶음 틀이면 안쪽 그룹 틀 속 상자까지). 안쪽 그룹 틀은 PPT 에 없어 틀과 함께 옮겨진다(2026-12-01)
+        boxes = {b["id"]: b for b in layout_hw(prj, load_collection(self.dir), 1.0, load_offsets(self.dir))["boxes"]}
+
+        def under(b):
+            while b.get("frame") in boxes:
+                if b["frame"] == frame["id"]:
+                    return True
+                b = boxes[b["frame"]]
+            return False
+        inner = [i for i, b in boxes.items() if under(b) and not b.get("inner")]
         self.assertTrue(inner)
         p = Pptx(self.pptx)
         p.move(":box:" + frame["id"], 0, 254000)

@@ -582,13 +582,15 @@ class TestServerApp(_TempProject):
         self.assertEqual(lay["items"], [])
         self.assertEqual(validate_layout(lay, self.project()), [])           # 다시 저장할 수 있다
 
-    def test_set_colors_saves_hex_and_rejects_red_and_same(self):
+    def test_set_colors_saves_hex_and_red_but_rejects_same(self):
         app = App(self.dir)
         self.assertEqual(app.set_colors("#00b050", "파랑"), {"ok": True, "new_color": "#00B050", "existing_color": "#2E75B6"})
         self.assertEqual((self.project().new_color, self.overrides()["existing_color"]), ("#00B050", "#2E75B6"))
-        self.assertFalse(app.set_colors("#FF0000", None)["ok"])
         self.assertFalse(app.set_colors("#2E75B6", None)["ok"])                     # 기존 색과 같음
         self.assertEqual(self.project().new_color, "#00B050")                      # 거부한 값은 저장하지 않는다
+        # 사용자가 직접 고른 빨간색은 막지 않는다(2026-12-02 사용자 결정: 화면은 옆에 작은 알림만)
+        self.assertEqual(app.set_colors("#FF0000", None)["new_color"], "#FF0000")
+        self.assertEqual(self.project().new_color, "#FF0000")
 
 
 def _quote(rows, sheets=("HW본견적",), cover=True) -> bytes:
@@ -853,10 +855,12 @@ class TestColors(unittest.TestCase):
         self.assertEqual(color_hex("#00b050"), "#00B050")
         self.assertEqual(color_hex(None, "노랑"), "#FFC000")
 
-    def test_color_hex_rejects_red_and_bad_format(self):
-        for bad in ("#FF0000", "#C00000", "#E81010", "빨강", "#12345", "00B050"):
+    def test_color_hex_rejects_bad_format_but_keeps_red(self):
+        for bad in ("빨강", "#12345", "00B050"):
             with self.subTest(bad), self.assertRaises(ValueError):
                 color_hex(bad)
+        for red in ("#FF0000", "#c00000", "#E81010"):                                  # 사용자가 고른 빨간색은 받는다(2026-12-02 사용자 결정)
+            self.assertEqual(color_hex(red), red.upper())
 
     def test_is_red_boundaries(self):
         self.assertFalse(is_red("#ED7D31"))     # 주황
@@ -949,7 +953,7 @@ class TestRunSync(unittest.TestCase):
             self.assertIn(f"변경 {len(r['changes'])}건", r["files"]["report"].read_text(encoding="utf-8"))
             self.assertIn("문서를 읽는 중", steps)
             with self.assertRaises(ValueError):
-                run_sync(pdir, src, pdir / "out" / "x.hwpx", color="#FF0000")
+                run_sync(pdir, src, pdir / "out" / "x.hwpx", color="#12345")
             with self.assertRaises(ValueError):
                 run_sync(pdir / "없는 폴더", src, pdir / "out" / "x.hwpx")
         self.assertEqual(src.stat().st_mtime_ns, stamp)

@@ -16,8 +16,18 @@ collection.json (프로젝트 폴더에 둔다)
                                                   공정마다, 담꽃 v3.1 2.1, Figma 양식). 적지 않은 파일은 group. 파일이 없는 새 고객사는 process.
                                                   두 그림은 따로 있다(2026-11-30 시연 회의 조치): 수집 그룹 자료는 같이 쓰고, 한 줄 칸 수·공간·
                                                   위치 조정(hw_layout.json 의 group·process)은 그림마다 따로 둔다
-  "process_spaces": ["침지", "포장"],             공정별 그림의 공간(고객사 공정 목록에서 고른 공정, 그 순서). 없으면 그룹이 쓰는 공정
   "process_per_row": 2,                           공정별 그림 한 줄의 칸 수(per_row 는 그룹별 그림의 것)
+  "inner_links": [{"fig": "process", "from": "group:g1/plc", "to": "loc:침지|원재료 냉장실", "arrow": true}],
+                                                  공정 안 요소 잇기(선택, 2026-12-02, docs/hw_inner_links.md). 끝은 요소의 뜻으로 가리키는 열쇠.
+                                                  메모의 지시선도 이것이다(note:<메모 id> → 상자, docs/hw_notes.md)
+  "notes": [{"id": "n1", "pos": {"group": [x, y]}, "lines": [글 줄], "spans": [{"l", "s", "e", "c", "b"}], "style": "memo", "round": true, ...}],
+                                                  도면에서 추가하는 메모(선택, 2026-12-02, docs/hw_notes.md). 그림별 자리(pos)가 있는 그림에만 그린다.
+                                                  spans 는 줄 안 글자 범위의 색·굵게, 형태 값은 _note_shape 와 같고 round 는 둥근 모서리
+  "obj_groups": [{"fig": "group", "keys": ["note:n1", "upper:AI Server"]}],
+                                                  그림별 그룹(선택, 2026-12-02): 함께 고르고 함께 옮기는 요소들(열쇠는 inner_links 와 같다)
+  "process_flow": true,                           공정별 그림에서 공정 목록 순서대로 이웃한 공정을 회색 화살표로 잇는다(선택, 2026-12-02, 담꽃 V3.1 2.1)
+  "process_row_link": "gap",                      다음 줄 집계 장치로 가는 선의 길(선택, 2026-12-02): gap 은 윗줄 틀 사이로 내려와 줄 사이를 지난다(담꽃 V3.1 2.1).
+                                                  없으면 왼쪽 여백으로 내려간다. row_link 는 그룹별 그림의 것
   "groups": [{                                    수집 그룹: 집계 장치 1대와 그 장치가 모으는 설비·데이터
      "id": "g1",                                  배치 자료(layout.json)의 items[].group 이 가리키는 식별자
      "collector": "data_collector",               집계 장치(마스터 H/W 설비 식별자)
@@ -164,8 +174,12 @@ def normalize(col: dict) -> dict:
             out[key] = n
     if col.get("process_band") is False:            # 공정별 그림의 공정명 띠를 숨긴다(2026-11-30). 보이기(기본)는 적지 않는다
         out["process_band"] = False
-    if isinstance(col.get("process_spaces"), list):  # 공정별 그림의 공간(고른 공정, 순서). 빈 목록도 그대로 둔다(아무 공간도 없음)
-        out["process_spaces"] = list(dict.fromkeys(_texts(col["process_spaces"])))
+    if col.get("process_flow") is True:             # 공정별 그림의 공정 순서 화살표(2026-12-02, 담꽃 V3.1 2.1). 없으면 긋지 않는다
+        out["process_flow"] = True
+    for key in ("row_link", "process_row_link"):     # 다음 줄 집계 장치로 가는 선의 길(2026-12-02, 담꽃 V3.1 2.1): gap 줄 사이. 왼쪽 여백(기본)은 적지 않는다
+        if _text(col.get(key)) == "gap":
+            out[key] = "gap"
+    # process_spaces(공정별 그림의 공간을 따로 고르던 값, 2026-11-30)는 2026-12-01 부터 쓰지 않는다(공간은 그룹이 쓰는 공정, space_list). 저장하면 지워진다
     groups = []
     for g in col.get("groups") or []:
         if not isinstance(g, dict):
@@ -197,17 +211,20 @@ def normalize(col: dict) -> dict:
     oside = _office_side(col.get("office_side"), out["office"])
     if oside:
         out["office_side"] = oside
+    ocnt = _office_counts(col.get("office_counts"), out["office"])   # 연결 기기 수량(2026-12-01): 그림 이름 뒤에 적는 대수
+    if ocnt:
+        out["office_counts"] = ocnt
     # 상위 시스템 옆 상자·메모(2026-11-30, Figma (주)풀잎라인_v5.0 2.1: AI Server 옆 'GPU 서버' 상자와 노란 메모). 없는 상위 시스템의 것은 버린다
     notes = []
     for x in col.get("upper_notes") or []:
         if isinstance(x, dict) and _text(x.get("upper")) in out["upper"] and _lines(x.get("lines")):
             notes.append({"upper": _text(x["upper"]), "lines": _lines(x.get("lines"))[:NOTE_LINES_MAX],
                           "style": "memo" if _text(x.get("style")) == "memo" else "box",
-                          "side": "right" if _text(x.get("side")) == "right" else "left"})
+                          "side": "right" if _text(x.get("side")) == "right" else "left", **_note_shape(x)})
     if notes:
         out["upper_notes"] = notes
     # 연결 기기 메모(2026-12-01 사용자 요청: 틀 아래에 둔 태블릿 PC 같은 기기에 메모를 붙인다). 없는 연결 기기의 것은 버린다
-    onotes = [{"office": _text(x["office"]), "lines": _lines(x.get("lines"))[:NOTE_LINES_MAX]}
+    onotes = [{"office": _text(x["office"]), "lines": _lines(x.get("lines"))[:NOTE_LINES_MAX], **_note_shape(x)}
               for x in col.get("office_notes") or []
               if isinstance(x, dict) and _text(x.get("office")) in out["office"] and _lines(x.get("lines"))]
     if onotes:
@@ -215,6 +232,15 @@ def normalize(col: dict) -> dict:
     zones = _zones(col.get("zones"))               # 구역과 그 안의 요소(2026-11-30, 구성 탭)
     if zones:
         out["zones"] = zones
+    fnotes = _notes(col.get("notes"))              # 도면에서 추가하는 메모(2026-12-02, docs/hw_notes.md). 열쇠(note:<id>)를 쓰는 잇기보다 먼저
+    if fnotes:
+        out["notes"] = fnotes
+    links = _inner_links(col.get("inner_links"), out)   # 공정 안 요소 잇기(2026-12-02, docs/hw_inner_links.md)
+    if links:
+        out["inner_links"] = links
+    ogs = _obj_groups(col.get("obj_groups"), out)   # 그림별 그룹(2026-12-02, docs/hw_notes.md)
+    if ogs:
+        out["obj_groups"] = ogs
     std = normalize_std(col.get("std"))            # 2.8 표준연계를 사용자가 고친 값(2026-11-30). 없으면 수집 그룹으로 자동
     if std is not None:
         out["std"] = std
@@ -254,6 +280,188 @@ def _zones(raw) -> list[dict]:
     return out
 
 
+def _note_lines(lines: list[str]) -> list[str]:
+    """메모 글 줄. 한도를 넘으면 잘라 버리지 않고 알린다(2026-12-01 사용자 지적: 넘는 줄이 말없이 저장되지 않았다)."""
+    if len(lines) > NOTE_LINES_MAX:
+        raise CollectionError(f"메모는 {NOTE_LINES_MAX}줄까지 적을 수 있습니다({len(lines)}줄)")
+    return lines
+
+
+def inner_key_ok(key: str, col: dict) -> bool:
+    """공정 안 요소 잇기의 끝(요소의 뜻으로 가리키는 열쇠, docs/hw_inner_links.md 3장)이 정리한 구성(col)에 있는가.
+    group:<그룹>/collector|plc|target:<설비>|input:<설비>, office:<기기>, manual:<그룹>, loc:<공정 또는 그룹>|<장소>, zone:<구역>/eq:<설비>"""
+    gs = {g["id"]: g for g in col.get("groups") or []}
+    m = re.fullmatch(r"group:([^/]+)/(collector|plc|target:(.+)|input:(.+))", key)
+    if m:
+        g = gs.get(m.group(1))
+        if g is None or g.get("manual"):
+            return False
+        if m.group(2) in ("collector", "plc"):
+            return m.group(2) == "collector" or bool(g.get("plc"))
+        if m.group(3) is not None:
+            return m.group(3) in g["targets"]
+        return any(x["ref"] == m.group(4) for x in g.get("inputs") or [])
+    m = re.fullmatch(r"office:(.+)", key)
+    if m:
+        return m.group(1) in (col.get("office") or [])
+    m = re.fullmatch(r"manual:([^/]+)", key)
+    if m:
+        return bool((gs.get(m.group(1)) or {}).get("manual"))
+    m = re.fullmatch(r"loc:([^|]+)\|(.+)", key)
+    if m:
+        return any(m.group(2) in [t.strip() for t in (g.get("location") or "").split(",")] and m.group(1) in (g.get("process"), g["id"])
+                   for g in gs.values())
+    m = re.fullmatch(r"zone:([^/]+)/eq:(.+)", key)
+    if m:
+        return any(z["id"] == m.group(1) and any(it.get("t") == "eq" and it.get("ref") == m.group(2) for it in z.get("items") or [])
+                   for z in col.get("zones") or [])
+    # 메모·상위 시스템·그룹 틀(2026-12-02, docs/hw_notes.md): 메모의 지시선과 그림의 그룹이 가리킨다
+    m = re.fullmatch(r"note:(n\d{1,4})", key)
+    if m:
+        return any(n["id"] == m.group(1) for n in col.get("notes") or [])
+    m = re.fullmatch(r"upper:(.+)", key)
+    if m:
+        return m.group(1) in (col.get("upper") or [])
+    m = re.fullmatch(r"frame:([^/#]+)", key)
+    if m:
+        return m.group(1) in gs
+    return False
+
+
+NOTES_MAX, SPANS_MAX = 60, 400
+
+
+def _spans(raw, lines: list[str]) -> list[dict]:
+    """메모 글 일부의 색·굵게(2026-12-02 사용자 결정: 고른 글자만): [{l: 줄, s: 시작, e: 끝(그 글자 앞), c: "#rrggbb", b: 굵게}].
+    줄·범위를 벗어난 것은 잘라 맞추고, 색도 굵게도 없거나 빈 범위는 버린다"""
+    out = []
+    for s in raw or []:
+        if not isinstance(s, dict) or len(out) >= SPANS_MAX:
+            continue
+        try:
+            ln, a, b = int(s.get("l")), int(s.get("s")), int(s.get("e"))
+        except (TypeError, ValueError):
+            continue
+        if not 0 <= ln < len(lines):
+            continue
+        a, b = max(0, a), min(len(lines[ln]), b)
+        if a >= b:
+            continue
+        sp = {"l": ln, "s": a, "e": b}
+        c = _text(s.get("c")).lower()
+        if re.fullmatch(r"#[0-9a-f]{6}", c):
+            sp["c"] = c
+        if s.get("b") is True:
+            sp["b"] = True
+        if len(sp) > 3:
+            out.append(sp)
+    return out
+
+
+def _notes(raw) -> list[dict]:
+    """도면에서 추가하는 메모(2026-12-02, docs/hw_notes.md 2장). 자리(pos)·글이 없거나 id 가 겹치면 버린다."""
+    out, ids = [], set()
+    for x in raw or []:
+        if not isinstance(x, dict) or len(out) >= NOTES_MAX:
+            continue
+        nid = _text(x.get("id"))
+        lines = _lines(x.get("lines"))[:NOTE_LINES_MAX]
+        if not re.fullmatch(r"n\d{1,4}", nid) or nid in ids or not lines:
+            continue
+        pos = {}
+        for f, p in (x.get("pos") or {}).items() if isinstance(x.get("pos"), dict) else []:
+            if f in ("group", "process") and isinstance(p, (list, tuple)) and len(p) == 2 \
+                    and all(isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) <= 50000 for v in p):
+                pos[f] = [round(float(p[0]), 1), round(float(p[1]), 1)]
+        if not pos:
+            continue
+        nt = {"id": nid, "pos": pos, "lines": lines, "style": "box" if _text(x.get("style")) == "box" else "memo", **_note_shape(x)}
+        spans = _spans(x.get("spans"), lines)
+        if spans:
+            nt["spans"] = spans
+        if isinstance(x.get("round"), bool):
+            nt["round"] = x["round"]
+        ids.add(nid)
+        out.append(nt)
+    return out
+
+
+def _obj_groups(raw, col: dict) -> list[dict]:
+    """그림별 그룹(2026-12-02, docs/hw_notes.md): [{fig, keys}]. 없는 요소는 빼고, 한 요소는 한 그룹에만, 둘 미만이면 버린다."""
+    out, used = [], set()
+    for x in raw or []:
+        if not isinstance(x, dict):
+            continue
+        fig = "group" if _text(x.get("fig")) == "group" else "process"
+        keys = []
+        for k in x.get("keys") or []:
+            k = _text(k)
+            if k and k not in keys and (fig, k) not in used and inner_key_ok(k, col):
+                keys.append(k)
+        if len(keys) >= 2:
+            used |= {(fig, k) for k in keys}
+            out.append({"fig": fig, "keys": keys[:50]})
+    return out
+
+
+def _inner_links(raw, col: dict) -> list[dict]:
+    """공정 안 요소 잇기(2026-12-02 사용자 결정, docs/hw_inner_links.md): [{fig: group|process, from, to, arrow?}].
+    끝이 없어진 선(설비·그룹·구역 요소 삭제), 같은 두 요소의 겹친 선, 자기 자신을 잇는 선은 버린다"""
+    out, seen = [], set()
+    for x in raw or []:
+        if not isinstance(x, dict):
+            continue
+        fig = "group" if _text(x.get("fig")) == "group" else "process"
+        a, b = _text(x.get("from")), _text(x.get("to"))
+        if not a or not b or a == b or not inner_key_ok(a, col) or not inner_key_ok(b, col) or (fig, frozenset((a, b))) in seen:
+            continue
+        seen.add((fig, frozenset((a, b))))
+        out.append({"fig": fig, "from": a, "to": b, **({"arrow": True} if x.get("arrow") is True else {})})
+    return out
+
+
+NOTE_BORDERS = ("none", "dashed", "solid")
+NOTE_SIZE = (12, 96)                                # 메모 글자 크기 범위(그림 좌표, 기본 26)
+
+
+def _note_shape(x: dict) -> dict:
+    """메모 모양(2026-12-01 사용자 요청: 노란 메모뿐 아니라 틀 안의 '작업자'·데이터 목록 같은 점선 상자도). fill: 배경색 "#rrggbb" 또는
+    "none"(배경 없음), border: none|dashed|solid(외곽선). 정한 값만 남긴다(없으면 원래 모양: 메모는 노란 바탕, 옆 상자는 초록 테두리)."""
+    out = {}
+    fill = _text(x.get("fill")).lower()
+    if fill == "none" or re.fullmatch(r"#[0-9a-f]{6}", fill):   # 사용자가 고른 빨간색도 둔다(2026-12-02 사용자 결정: 막지 않고 화면에서 옆에 알림만)
+        out["fill"] = fill
+    if _text(x.get("border")) in NOTE_BORDERS:
+        out["border"] = _text(x.get("border"))
+    edge = _text(x.get("edge")).lower()                # 외곽선 색(같은 날 사용자 요청). 없으면 진회색(hw_diagram.NOTE_EDGE)
+    if re.fullmatch(r"#[0-9a-f]{6}", edge):
+        out["edge"] = edge
+    ink = _text(x.get("ink")).lower()                  # 글자 색·크기(같은 날 사용자 요청). 없으면 원래 글자
+    if re.fullmatch(r"#[0-9a-f]{6}", ink):
+        out["ink"] = ink
+    try:
+        size = int(x.get("size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    if NOTE_SIZE[0] <= size <= NOTE_SIZE[1]:
+        out["size"] = size
+    return out
+
+
+def _office_counts(raw, office: list[str]) -> dict:
+    """연결 기기 수량 {기기: 대수}(2026-12-01 사용자 요청: 여러 대인 기기는 기준정보 총 수량 대신 적은 대수를 그림에 붙인다).
+    2~999 만 남긴다(1대는 적지 않는다). 연결 기기 목록에 없는 기기는 버린다."""
+    out = {}
+    for ref, n in (raw.items() if isinstance(raw, dict) else []):
+        try:
+            n = int(n)
+        except (TypeError, ValueError):
+            continue
+        if _text(ref) in office and 2 <= n <= 999:
+            out[_text(ref)] = n
+    return out
+
+
 def _office_side(raw, office: list[str]) -> dict:
     """연결 기기 선이 붙는 쪽 {기기: top|bottom|left|right}(2026-11-30 사용자 요청). 연결 기기 목록에 없는 기기와 모르는 값은 버린다."""
     if not isinstance(raw, dict):
@@ -290,7 +498,7 @@ def _office_at(raw, office: list[str], groups: list[dict]) -> dict:
 
 STD_STYLES = ("pic", "pill", "pill_pic")            # 표준연계 시스템 표시: 사진(옆에 명칭), 둥근 띠 글자, 둥근 띠 글자와 사진
 STD_CHAIN_MAX, STD_TARGETS_MAX = 6, 12
-NOTE_LINES_MAX = 8                                  # 상위 시스템 옆 상자·메모의 줄 수
+NOTE_LINES_MAX = 30                                 # 상위 시스템 옆 상자·메모의 줄 수(2026-12-01 사용자 지적: 8줄이 넘는 데이터 목록 메모가 잘렸다)
 OFFICE_SIDES = ("top", "bottom", "left", "right")    # 연결 기기 선이 붙는 쪽(office_side). 없으면 자동(세로선을 향한 쪽, 틀에 붙인 기기는 위)
 # 구역(2026-11-30 사용자 결정: 구성 탭에서 구역을 만들고 그 안에 요소를 더한다. Figma 담꽃 V3.1 2.1 의 작업자 · 태블릿 PC · 데이터 목록 칸)
 ZONES_MAX, ZONE_ITEMS_MAX, ZONE_LINES_MAX = 12, 6, 20
@@ -1033,10 +1241,12 @@ def import_from_doc(doc: HwpxDoc, prj: Project, col: dict) -> tuple[list[dict], 
 EDIT_OPS = ("add_upper", "move_upper", "remove_upper", "add_group", "remove_group", "move_group", "set_collector",
             "add_target", "remove_target", "move_target", "set_plc", "set_port", "set_data", "add_input", "remove_group_input",
             "add_office", "remove_office", "move_office", "set_link", "set_count", "set_space_process",
-            "add_space", "remove_space", "move_space", "attach_input", "set_input_under", "set_host", "set_place",
+            "attach_input", "set_input_under", "set_host", "set_place",
             "set_office_at", "set_office_place", "set_process", "add_upper_note", "set_upper_note", "remove_upper_note",
-            "set_office_side", "merge_groups", "unmerge_line", "add_zone", "remove_zone", "set_zone_host", "add_zone_item",
-            "set_zone_item", "remove_zone_item", "move_zone_item", "add_office_note", "set_office_note", "remove_office_note")
+            "set_office_side", "set_office_count", "set_note_shape", "merge_groups", "unmerge_line", "add_zone", "remove_zone", "set_zone_host", "add_zone_item",
+            "set_zone_item", "remove_zone_item", "move_zone_item", "add_office_note", "set_office_note", "remove_office_note",
+            "add_inner_link", "set_inner_link", "remove_inner_link",
+            "add_note", "set_note", "remove_note", "add_obj_group", "remove_obj_group")
 
 
 def _new_group_id(col: dict) -> str:
@@ -1065,11 +1275,9 @@ def _move(items: list, i: int, to: int) -> None:
 
 
 def space_list(col: dict, prj: Project) -> list[str]:
-    """공정별 그림의 공간(2026-11-30 시연 회의 조치: 그룹별·공정별을 독립된 그림으로, 공정별은 고객사 공정 목록에서 골라 구성).
-    process_spaces 가 있으면 그중 공정 목록에 있는 것(그 순서), 없으면 수집 그룹이 쓰는 공정(공정 목록 순서). '공정 없음' 공간은 없다."""
+    """공정별 그림의 공간: 수집 그룹이 쓰는 공정(고객사 공정 목록 순서). '공정 없음' 공간은 없다.
+    2026-12-01 사용자 결정: 그룹을 추가할 때 공정을 고르므로 공간을 따로 고르지 않는다(이전 2026-11-30 시연 회의 조치의 process_spaces 는 쓰지 않는다)."""
     procs = list(prj.processes)
-    if "process_spaces" in col:
-        return [p for p in col["process_spaces"] if p in procs]
     used = {g.get("process") for g in col.get("groups") or []}
     return [p for p in procs if p in used]
 
@@ -1254,33 +1462,11 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         src, dst = _text(op.get("from")), _text(op.get("to"))
         if dst and dst not in procs:
             raise CollectionError("공정 목록에 없는 공정입니다. '수정' 창의 '공정 목록'에서 먼저 추가하십시오")
-        spaces = space_list(col, prj)
         hit = [g for g in col["groups"] if (g["process"] if g["process"] in procs else "") == src]
-        if not hit and src not in spaces:
+        if not hit:                                  # 공간은 그룹이 쓰는 공정이다(2026-12-01). 공간의 공정을 바꾸면 그 그룹들의 공정이 바뀐다
             raise CollectionError("그 공간에 수집 그룹이 없습니다")
         for g in hit:
             g["process"] = dst
-        if src in spaces:                            # 공간 목록도 고친다(같은 공정의 공간이 있으면 합쳐진다, 2026-11-30)
-            i = spaces.index(src)
-            spaces = [p for p in spaces if p != src]
-            if dst and dst not in spaces:
-                spaces.insert(i, dst)
-            col["process_spaces"] = spaces
-    elif name in ("add_space", "remove_space", "move_space"):   # 공정별 그림의 공간(고객사 공정 목록에서 고른다, 2026-11-30)
-        spaces, p = space_list(col, prj), _text(op.get("name"))
-        if p not in prj.processes:
-            raise CollectionError("공정 목록에 없는 공정입니다. '공정 목록'에서 먼저 넣으십시오")
-        if name == "add_space":
-            if p in spaces:
-                raise CollectionError("이미 공간이 있는 공정입니다")
-            spaces.insert(idx("index", spaces, 1) if op.get("index") is not None else len(spaces), p)
-        elif p not in spaces:
-            raise CollectionError("공간이 없는 공정입니다")
-        elif name == "remove_space":             # 그 공정의 그룹은 공정을 그대로 두고 공정별 그림에서만 빠진다
-            spaces.remove(p)
-        else:
-            _move(spaces, spaces.index(p), idx("to", spaces, 1))
-        col["process_spaces"] = spaces
     elif name == "attach_input":                     # 대상 설비 바로 아래에 기기를 붙인다(1:N, 2026-11-30 시연 회의 조치: 포장기에 태블릿·스캐너·프린터)
         g = group()
         under = g["targets"][idx("index", g["targets"])]
@@ -1343,7 +1529,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             lines = _lines(op.get("lines"))
             if not lines:
                 raise CollectionError("적을 글자가 없습니다")
-            notes.append({"upper": col["upper"][idx("index", col["upper"])], "lines": lines,
+            notes.append({"upper": col["upper"][idx("index", col["upper"])], "lines": _note_lines(lines),
                           "style": "memo" if _text(op.get("style")) == "memo" else "box",
                           "side": "right" if _text(op.get("side")) == "right" else "left"})
         else:
@@ -1354,7 +1540,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
                 if op.get("lines") is not None:
                     if not _lines(op.get("lines")):
                         raise CollectionError("적을 글자가 없습니다")
-                    notes[k]["lines"] = _lines(op.get("lines"))
+                    notes[k]["lines"] = _note_lines(_lines(op.get("lines")))
                 if op.get("side") in ("left", "right"):
                     notes[k]["side"] = op["side"]
         if not notes:
@@ -1364,8 +1550,6 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         if p not in prj.processes:
             raise CollectionError("공정 목록에 없는 공정입니다")
         g["process"] = p
-        if "process_spaces" in col and p not in col["process_spaces"]:
-            col["process_spaces"] = list(col["process_spaces"]) + [p]
     elif name in ("add_zone", "remove_zone", "set_zone_host", "add_zone_item", "set_zone_item", "remove_zone_item", "move_zone_item"):
         zones = col.setdefault("zones", [])         # 구역(2026-11-30 사용자 결정, 구성 탭의 구역 만들기·요소 더하기)
         host = _text(op.get("host"))
@@ -1453,13 +1637,132 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             os_.pop(ref, None)
         if not os_:
             col.pop("office_side")
+    elif name == "set_office_count":                 # 연결 기기 수량(2026-12-01 사용자 요청). 1 이하·빈 값이면 지운다
+        ref = col["office"][idx("index", col["office"])]
+        try:
+            n = int(op.get("n") or 0)
+        except (TypeError, ValueError):
+            raise CollectionError("수량은 숫자로 적으십시오")
+        if n > 999:
+            raise CollectionError("수량은 999 이하로 적으십시오")
+        oc = col.setdefault("office_counts", {})
+        if n >= 2:
+            oc[ref] = n
+        else:
+            oc.pop(ref, None)
+        if not oc:
+            col.pop("office_counts")
+    elif name == "add_inner_link":                   # 공정 안 요소 잇기(2026-12-02, docs/hw_inner_links.md): 두 요소의 열쇠
+        fig = "group" if _text(op.get("fig")) == "group" else "process"
+        a, b = _text(op.get("from")), _text(op.get("to"))
+        if not a or not b or a == b:
+            raise CollectionError("서로 다른 두 상자를 고르십시오")
+        if not inner_key_ok(a, col) or not inner_key_ok(b, col):
+            raise CollectionError("이을 수 없는 상자입니다")
+        links = col.setdefault("inner_links", [])
+        if any(x["fig"] == fig and {x["from"], x["to"]} == {a, b} for x in links):
+            raise CollectionError("이미 이은 상자입니다")
+        links.append({"fig": fig, "from": a, "to": b})
+    elif name in ("set_inner_link", "remove_inner_link"):   # arrow: 화살촉 켜기·끄기, flip: 방향 바꾸기
+        links = col.get("inner_links") or []
+        k = idx("index", links)
+        if name == "remove_inner_link":
+            links.pop(k)
+            if not links:
+                col.pop("inner_links", None)
+        else:
+            if "arrow" in op:
+                if op.get("arrow") is True:
+                    links[k]["arrow"] = True
+                else:
+                    links[k].pop("arrow", None)
+            if op.get("flip") is True:
+                links[k]["from"], links[k]["to"] = links[k]["to"], links[k]["from"]
+    elif name == "add_note":                         # 도면에서 메모 추가(2026-12-02, docs/hw_notes.md): 그 그림의 그 자리(그림 맞춤 전 좌표)
+        fig = "group" if _text(op.get("fig")) == "group" else "process"
+        try:
+            x, y = float(op.get("x")), float(op.get("y"))
+        except (TypeError, ValueError):
+            raise CollectionError("메모 자리가 올바르지 않습니다") from None
+        notes = col.setdefault("notes", [])
+        if len(notes) >= NOTES_MAX:
+            raise CollectionError(f"메모는 {NOTES_MAX}개까지 둘 수 있습니다")
+        used = {n["id"] for n in notes}
+        nid = next(f"n{k}" for k in range(1, NOTES_MAX + len(used) + 2) if f"n{k}" not in used)
+        notes.append({"id": nid, "pos": {fig: [round(x, 1), round(y, 1)]}, "lines": _note_lines(_lines(op.get("lines")) or ["메모"]), "style": "memo"})
+    elif name in ("set_note", "remove_note"):        # 메모 글(과 글 일부의 색·굵게) 바꾸기, 지우기
+        notes = col.get("notes") or []
+        k = next((i for i, n in enumerate(notes) if n["id"] == _text(op.get("id"))), None)
+        if k is None:
+            raise CollectionError("메모를 찾지 못했습니다")
+        if name == "remove_note":
+            notes.pop(k)
+            if not notes:
+                col.pop("notes", None)
+        else:
+            lines = _lines(op.get("lines"))
+            if not lines:
+                raise CollectionError("적을 글자가 없습니다")
+            notes[k]["lines"] = _note_lines(lines)
+            spans = _spans(op.get("spans"), notes[k]["lines"])
+            if spans:
+                notes[k]["spans"] = spans
+            else:
+                notes[k].pop("spans", None)
+    elif name in ("add_obj_group", "remove_obj_group"):   # 그림별 그룹·그룹 해제(2026-12-02, docs/hw_notes.md)
+        fig = "group" if _text(op.get("fig")) == "group" else "process"
+        groups = col.setdefault("obj_groups", [])
+        if name == "add_obj_group":
+            keys = [k for k in dict.fromkeys(_text(k) for k in op.get("keys") or []) if k and inner_key_ok(k, col)]
+            if len(keys) < 2:
+                raise CollectionError("그룹으로 묶을 수 있는 상자를 둘 이상 고르십시오")
+            for g in groups:                         # 다른 그룹에 든 요소는 그 그룹에서 뺀다
+                if g["fig"] == fig:
+                    g["keys"] = [k for k in g["keys"] if k not in keys]
+            groups[:] = [g for g in groups if len(g["keys"]) >= 2]
+            groups.append({"fig": fig, "keys": keys})
+        else:
+            key = _text(op.get("key"))
+            if not any(g["fig"] == fig and key in g["keys"] for g in groups):
+                raise CollectionError("그룹을 찾지 못했습니다")
+            groups[:] = [g for g in groups if not (g["fig"] == fig and key in g["keys"])]
+        if not groups:
+            col.pop("obj_groups", None)
+    elif name == "set_note_shape":                   # 메모 모양(2026-12-01 사용자 요청): which office|upper, note 순번, fill·border(빈 값이면 원래 모양)
+        if op.get("id") is not None:                 # 도면에서 추가한 메모(2026-12-02): id 로 가리킨다. round: 둥근 모서리(1|0, 빈 값이면 기본)
+            nt = next((n for n in col.get("notes") or [] if n["id"] == _text(op.get("id"))), None)
+            if nt is None:
+                raise CollectionError("메모를 찾지 못했습니다")
+            if "round" in op:
+                v = _text(op.get("round")).lower()
+                if not v:
+                    nt.pop("round", None)
+                elif v in ("1", "true", "0", "false"):
+                    nt["round"] = v in ("1", "true")
+                else:
+                    raise CollectionError("메모 모양 값이 올바르지 않습니다")
+        else:
+            notes = col.get("office_notes" if _text(op.get("which")) == "office" else "upper_notes") or []
+            nt = notes[idx("note", notes)]
+        for key, ok in (("fill", lambda v: v == "none" or re.fullmatch(r"#[0-9a-f]{6}", v)), ("border", lambda v: v in NOTE_BORDERS),
+                        ("edge", lambda v: re.fullmatch(r"#[0-9a-f]{6}", v)), ("ink", lambda v: re.fullmatch(r"#[0-9a-f]{6}", v)),
+                        ("size", lambda v: v.isdigit() and NOTE_SIZE[0] <= int(v) <= NOTE_SIZE[1])):
+            if key not in op:
+                continue
+            v = _text(op.get(key)).lower()
+            if not v:
+                nt.pop(key, None)
+            elif ok(v):
+                nt[key] = int(v) if key == "size" else v
+            else:
+                raise CollectionError("메모 모양 값이 올바르지 않습니다")
     elif name in ("add_office_note", "set_office_note", "remove_office_note"):   # 연결 기기 메모(2026-12-01 사용자 요청)
         notes = col.setdefault("office_notes", [])
         if name == "add_office_note":
             lines = _lines(op.get("lines"))
             if not lines:
                 raise CollectionError("적을 글자가 없습니다")
-            notes.append({"office": col["office"][idx("index", col["office"])], "lines": lines[:NOTE_LINES_MAX]})
+            notes.append({"office": col["office"][idx("index", col["office"])], "lines": _note_lines(lines)})
         else:
             k = idx("note", notes)
             if name == "remove_office_note":
@@ -1467,7 +1770,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             else:
                 if not _lines(op.get("lines")):
                     raise CollectionError("적을 글자가 없습니다")
-                notes[k]["lines"] = _lines(op.get("lines"))[:NOTE_LINES_MAX]
+                notes[k]["lines"] = _note_lines(_lines(op.get("lines")))
         if not notes:
             col.pop("office_notes")
     elif name == "set_office_place":                 # 붙인 연결 기기를 틀 안 / 틀 아래(below)
@@ -1490,6 +1793,12 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             col["office_at"] = oat
         else:
             del col["office_at"]
+    if "office_counts" in col:                       # 뺀 연결 기기의 수량도 뗀다(2026-12-01)
+        oc = _office_counts(col["office_counts"], col["office"])
+        if oc:
+            col["office_counts"] = oc
+        else:
+            del col["office_counts"]
     if "office_notes" in col:                        # 뺀 연결 기기의 메모도 뗀다(2026-12-01)
         col["office_notes"] = [x for x in col["office_notes"] if x["office"] in col["office"]]
         if not col["office_notes"]:

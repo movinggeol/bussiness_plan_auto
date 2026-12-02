@@ -108,12 +108,16 @@ class Slide:
         return f'<a:ln w="{self._l(width)}">{_fill(color)}{d}{tip}</a:ln>'
 
     def _text(self, text, size, bold, color, align, anchor, wrap) -> str:
+        """text: 글자(줄은 "\\n") 또는 줄마다 조각 목록 [[(글, 색 또는 None, 굵게 또는 None), ...], ...](메모 글 일부의 색·굵게, 2026-12-02).
+        조각의 색·굵게가 None 이면 도형의 color·bold 를 쓴다"""
         if text is None:
             return ""
+        lines = text if isinstance(text, list) else [[(ln, None, None)] for ln in str(text).split("\n")]
         paras = []
-        for line in str(text).split("\n"):
-            run = (f'<a:r><a:rPr lang="ko-KR" sz="{self._pt(size)}" b="{1 if bold else 0}" dirty="0">{_fill(color or "#000000")}'
-                   f'<a:latin typeface="{FONT}"/><a:ea typeface="{FONT}"/></a:rPr><a:t>{escape(line)}</a:t></a:r>') if line else ""
+        for runs in lines:
+            run = "".join(f'<a:r><a:rPr lang="ko-KR" sz="{self._pt(size)}" b="{1 if (bold if b_ is None else b_) else 0}" dirty="0">'
+                          f'{_fill(c_ or color or "#000000")}<a:latin typeface="{FONT}"/><a:ea typeface="{FONT}"/></a:rPr>'
+                          f'<a:t>{escape(t)}</a:t></a:r>' for t, c_, b_ in runs if t)
             paras.append(f'<a:p><a:pPr algn="{align}"/>{run}<a:endParaRPr lang="ko-KR" sz="{self._pt(size)}"/></a:p>')
         return (f'<p:txBody><a:bodyPr wrap="{"square" if wrap else "none"}" lIns="0" tIns="0" rIns="0" bIns="0" '
                 f'anchor="{anchor}" rtlCol="0"><a:noAutofit/></a:bodyPr><a:lstStyle/>{"".join(paras)}</p:txBody>')
@@ -138,7 +142,7 @@ class Slide:
                   f'{self._text(text if text is not None else "", size, bold, color, align, anchor, wrap)}</p:sp>',
                   self._box(x, y, w, h))
         if tag and tag in self.tags and text is not None:
-            self.tags[tag]["text"] = str(text)
+            self.tags[tag]["text"] = ("\n".join("".join(r[0] for r in runs) for runs in text) if isinstance(text, list) else str(text))
 
     def rect(self, x, y, w, h, **kw) -> None:
         self.shape("rect", x, y, w, h, **kw)

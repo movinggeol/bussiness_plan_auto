@@ -174,16 +174,13 @@ def is_red(hex_color: str) -> bool:
 def color_hex(value: str | None, default: str = DEFAULT_NEW_COLOR) -> str:
     """색 지정(미리 정한 색 이름 또는 #RRGGBB)을 #RRGGBB 로 바꾼다. 비어 있으면 default 를 쓴다.
 
-    빨간색 계열과 형식이 틀린 값은 ValueError.
+    형식이 틀린 값은 ValueError. 빨간색 계열은 받는다(2026-12-02 사용자 결정: 사용자가 직접 고른 빨간색은 막지 않고 화면에서 옆에 작은 알림만. 도구가 스스로 빨간색을 쓰지는 않는다).
     """
     value = (value or default).strip()
     hex_color = {**NEW_COLORS, **EXISTING_COLORS}.get(value, value)
     if not _HEX_RE.fullmatch(hex_color):
         raise ValueError(f"색은 {list(NEW_COLORS) + list(EXISTING_COLORS)} 중 하나이거나 #RRGGBB 형식이어야 합니다: {value}")
-    hex_color = hex_color.upper()
-    if is_red(hex_color):
-        raise ValueError(f"빨간색 계열은 쓸 수 없습니다: {hex_color}")
-    return hex_color
+    return hex_color.upper()
 
 
 def project_colors(prj: "Project", new: str | None = None, existing: str | None = None) -> tuple[str, str]:

@@ -149,7 +149,7 @@ class TestLegendPicture(unittest.TestCase):
 
     def test_style_defaults_and_bad_saved_value(self):
         prj = _project()
-        prj.legend = {"columns": 3, "header": "#FF0000", "qty_space": True}
+        prj.legend = {"columns": 3, "header": "빨강", "qty_space": True}
         st = legend_style(prj)                                             # 잘못된 값은 기본값을 쓴다
         self.assertEqual((st["columns"], st["header"], st["qty_space"]), (1, LEGEND_DEFAULTS["header"], True))
 
@@ -183,7 +183,7 @@ class TestSetLegend(unittest.TestCase):
 
     def test_rejects_bad_input_and_placed_item(self):
         for bad in ({"numbering": ["없음"]}, {"numbering": ["pc", "pc"]}, {"in_legend": {"pc": "예"}},
-                    {"legend": {"header": "#FF0000"}}, {"legend": {"columns": 3}}):
+                    {"legend": {"header": "#12345"}}, {"legend": {"columns": 3}}):
             with self.assertRaises(MasterError):
                 set_legend(self.dir, bad)
         with self.assertRaisesRegex(MasterError, "도면에 배치된 설비는 범례에서 제외할 수 없습니다"):

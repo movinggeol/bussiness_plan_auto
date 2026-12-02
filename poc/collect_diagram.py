@@ -87,7 +87,7 @@ def save_offsets(pdir, drawing_id: str, offsets: dict) -> None:
 # 신규·기존과 유선·무선은 고르지 않는다(색은 든 설비의 구분으로 정한다). 수집 그룹(collection.json)과 따로 두며 2.1 에는 쓰지 않는다.
 # - 원 목록: collect_layout.json 의 drawings[도면 id].zones = [{"id": "z1", "to": "Edge PC", "rx"?: 250, "ry"?: 180}]
 #   to: 연결할 상위 시스템(collection.json 의 upper 이름, "" 이면 잇지 않음). rx·ry: 사람이 정한 반지름(그림 너비 2400 기준, 없으면 자동).
-#   모양(2026-11-27 사용자 요청, 없으면 지금처럼): color(#RRGGBB, 빨간색 안 됨, 없으면 든 설비의 신규·기존 색), alpha(채우기 불투명도 0.05~1,
+#   모양(2026-11-27 사용자 요청, 없으면 지금처럼): color(#RRGGBB, 사용자가 고른 빨간색도 받음(2026-12-02 사용자 결정), 없으면 든 설비의 신규·기존 색), alpha(채우기 불투명도 0.05~1,
 #   없으면 AREA_ALPHA), line(외곽선 "solid" 실선 | "dash" 점선 | "none" 없음, 없으면 실선).
 # - 든 설비: 설치 위치도 배치 items[].area = "@z1". 설비를 지우거나 옮겨도 표시를 따라간다.
 # - zones 가 있으면(빈 목록 포함) 그 도면은 이 원만 그린다(수집 그룹에서 거리로 고르는 자동 영역, 도면에 없는 그룹 글자는 그리지 않는다).
@@ -134,11 +134,8 @@ def check_zones(zones) -> list[dict]:
                 raise ValueError("집계 포인트의 크기가 올바르지 않습니다.")
             c[k] = round(v)
         if z.get("color") is not None:
-            from equipment import is_red
             if not isinstance(z["color"], str) or not re.fullmatch(r"#[0-9A-Fa-f]{6}", z["color"]):
                 raise ValueError("집계 포인트의 색이 올바르지 않습니다.")
-            if is_red(z["color"]):
-                raise ValueError("집계 포인트에 빨간색은 쓰지 않습니다. 다른 색을 선택하십시오.")
             c["color"] = z["color"].upper()
         if z.get("alpha") is not None:
             v = z["alpha"]

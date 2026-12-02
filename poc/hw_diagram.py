@@ -30,6 +30,7 @@ HW_LAYOUT_FILE = "hw_layout.json"
 INK, SUB, FRAME = "#1F1F1F", "#595959", "#404040"
 NOTE_LINE, NOTE_SUB, NOTE_FILL = "#3E8E41", "#2E75B6", "#FFF200"   # 상위 시스템 옆 상자 테두리·둘째 줄 글자, 메모 바탕(Figma 풀잎라인 v5.0)
 NET = "#1F4E79"               # 사무실·입력 장치 선(TCP-IP, 짙은 남색)
+FLOW = "#8C8C8C"              # 공정 순서 화살표(2026-12-02, 장비 색·통신 선과 겹치지 않는 회색)
 MIN_COL_W = 420               # 열이 이보다 좁아지면 다음 줄로 나눈다(담꽃 v3.1 2.1 처럼 4열씩)
 UPPER_PIC_W = 170             # 사진이 있는 상위 시스템 상자의 사진 칸 너비
 WRAP_PAD = 12                 # 집계 장치·PLC 묶음 상자와 안쪽 상자 사이 여백
@@ -150,6 +151,8 @@ def remap_offsets(offsets: dict, old: dict, new: dict) -> dict:
     res = {}
     for key, v in offsets.items():
         base, sep, part = key.partition("#")
+        pre = "size:" if base.startswith("size:") and not base.startswith("size:zone:") else ""   # 설비 상자 크기도 순번을 따라간다(2026-12-01)
+        base = base[len(pre):]
         m = re.fullmatch(r"(upper|office):(\d+)", base)
         t = re.fullmatch(r"group:([^/]+)/target:(\d+)", base)
         z = re.fullmatch(r"(size:|wire:)?zone:(z\d+)(/item:(\d+))?", base)
@@ -170,7 +173,7 @@ def remap_offsets(offsets: dict, old: dict, new: dict) -> dict:
             if j is None:
                 continue
             base = f"group:{t.group(1)}/target:{j}"
-        res[base + sep + part] = v
+        res[pre + base + sep + part] = v
     return res
 
 
@@ -242,6 +245,74 @@ def _tint(hex_color: str, k: float = 0.78) -> str:
     return "#%02X%02X%02X" % tuple(int(v + (255 - v) * k) for v in (r, g, b))
 
 
+def link_key(b: dict) -> str | None:
+    """상자를 공정 안 요소 잇기의 열쇠로(요소의 뜻으로 가리킨다, collection.inner_key_ok·docs/hw_inner_links.md 3장). 이을 수 없는 상자는 None"""
+    i, k = b["id"], b["kind"]
+    if re.fullmatch(r"group:[^/]+/(collector|plc)", i) or re.fullmatch(r"manual:[^/#]+", i):
+        return i
+    m = re.fullmatch(r"(group:[^/]+)/(target|input):\d+", i)
+    if m and b.get("ref"):
+        return f"{m.group(1)}/{m.group(2)}:{b['ref']}"
+    if re.fullmatch(r"office:\d+", i) and b.get("ref"):
+        return f"office:{b['ref']}"
+    if k == "loc" and b.get("frame") and b.get("name"):
+        return f"loc:{b['frame'].split(':', 1)[1]}|{b['name']}"
+    m = re.fullmatch(r"(zone:[^/]+)/item:\d+", i)
+    if m and k == "zdev" and b.get("ref"):
+        return f"{m.group(1)}/eq:{b['ref']}"
+    # 메모·상위 시스템·그룹 틀(2026-12-02, docs/hw_notes.md): 메모의 지시선과 그림의 그룹이 가리킨다
+    if re.fullmatch(r"note:n\d{1,4}", i) or re.fullmatch(r"frame:[^/#:]+", i):
+        return i
+    if re.fullmatch(r"upper:\d+", i) and b.get("ref"):
+        return f"upper:{b['ref']}"
+    return None
+
+
+def note_runs(text: str, spans: list[dict]) -> list[tuple]:
+    """메모 한 줄을 색·굵게가 같은 조각으로 나눈다: [(글, 색 또는 None, 굵게)]. 범위가 겹치면 뒤의 것이 이긴다(docs/hw_notes.md 2장)."""
+    if not text:
+        return [(text, None, False)]
+    col_, bold = [None] * len(text), [False] * len(text)
+    for s in spans:
+        for i in range(max(0, s["s"]), min(len(text), s["e"])):
+            if s.get("c"):
+                col_[i] = s["c"]
+            if s.get("b"):
+                bold[i] = True
+    out, start = [], 0
+    for i in range(1, len(text) + 1):
+        if i == len(text) or (col_[i], bold[i]) != (col_[start], bold[start]):
+            out.append((text[start:i], col_[start], bold[start]))
+            start = i
+    return out
+
+
+def note_line_width(probe, text: str, spans: list[dict], font) -> float:
+    """굵은 조각은 굵은 글꼴로 재어 메모 한 줄의 너비를 낸다."""
+    from diagrams import FONT_B, _font
+    fb = _font(FONT_B, font.size)
+    return sum(probe.textlength(t, font=fb if bo else font) for t, _, bo in note_runs(text, spans))
+
+
+def link_path(a: dict, b: dict) -> list:
+    """두 상자를 잇는 선(공정 안 요소 잇기). 위아래로 떨어져 있으면 위 상자의 아래 가운데에서 아래 상자의 위 가운데로 꺾고, 같은 높이면
+    마주 보는 옆면 가운데끼리. 이미지가 있는 상자는 이미지에 닿는다(통신 선과 같다). 처음 점이 a 쪽이다"""
+    def rect(x: dict) -> tuple:
+        p = (x.get("parts") or {}).get("pic")
+        return tuple(p) if p else (x["x"], x["y"], x["x"] + x["w"], x["y"] + x["h"])
+    (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = rect(a), rect(b)
+    acx, bcx, acy, bcy = (ax0 + ax1) / 2, (bx0 + bx1) / 2, (ay0 + ay1) / 2, (by0 + by1) / 2
+    if by0 >= ay1:
+        return _orth((acx, ay1), (bcx, by0))
+    if ay0 >= by1:
+        return _orth((acx, ay0), (bcx, by1))
+    ex, sx = (ax1, bx0) if bx0 >= ax1 else (ax0, bx1)
+    if abs(acy - bcy) < 0.5:
+        return [(ex, acy), (sx, bcy)]
+    m = (ex + sx) / 2
+    return [(ex, acy), (m, acy), (m, bcy), (sx, bcy)]
+
+
 def _orth(a, b) -> list:
     """a 에서 b 까지 세로-가로-세로로 꺾는 점들(같은 세로줄이면 곧은 선)."""
     (x0, y0), (x1, y1) = a, b
@@ -274,6 +345,7 @@ def upper_boxes(prj: Project, col: dict, cx: float, y: float, gap: float = 50.0)
         else:
             w = max(probe.textlength(name, font=f_box) + 140, 320)
             b = {"id": f"upper:{i}", "kind": "upper", "x": cx - w / 2, "y": y, "w": w, "h": 90, "name": name}
+        b["ref"] = u                                   # 상위 시스템 원래 값(열쇠 upper:<이름>, 2026-12-02 docs/hw_notes.md)
         out.append(b)
         y += b["h"] + gap
     return out
@@ -301,6 +373,40 @@ def _locations(groups: list[dict]) -> list[str]:
 
 # 사진·명칭·설명을 개별 요소로 두는 상자. 상위 시스템(upper, 망 장비 device)은 두 번 누르면 이름·사진 창을 열므로 넣지 않는다
 PART_KINDS = ("collector", "target", "input", "office", "plc", "zdev")
+# 크기를 바꿀 수 있는 상자(위치 조정 "size:<상자>"): 틀·구역과 설비·기기·구역 요소(2026-12-01 사용자 요청: 태블릿 PC 같은 설비도 틀 크기 조정)
+SIZE_KINDS = ("frame", "zone", "target", "input", "office", "zdev", "ztext", "zlist", "unote")   # unote: 메모(2026-12-01)
+NOTE_EDGE = "#404040"           # 모양을 정한 메모의 외곽선 색(점선·실선, 2026-12-01)
+NOTE_KEYS = ("fill", "border", "edge", "ink", "size")
+NOTE_RADIUS = 18                                       # 둥근 메모(옆 상자)의 모서리 반지름
+
+
+def _center_runs(d, box, segs: list[tuple], font, ink: str) -> None:
+    """색·굵게가 다른 조각들을 한 줄로 가운데에 쓴다(메모 글 일부의 색, 2026-12-02). 색이 없는 조각은 ink."""
+    from diagrams import FONT_B, _font
+    fb = _font(FONT_B, font.size)
+    x0, y0, x1, y1 = box
+    widths = [d.textlength(t, font=fb if bo else font) for t, _, bo in segs]
+    full = "".join(t for t, _, _ in segs)
+    l, t_, r, b_ = d.textbbox((0, 0), full or " ", font=font)
+    x = x0 + (x1 - x0 - sum(widths)) / 2 - l
+    y = y0 + (y1 - y0 - (b_ - t_)) / 2 - t_
+    for (t, c, bo), w_ in zip(segs, widths):
+        d.text((x, y), t, font=fb if bo else font, fill=c or ink)
+        x += w_
+
+
+def _dashed_round_rect(d, box, fill: str, width: int, dash: int, r: float = 18) -> None:
+    """둥근 모서리 점선 사각형: 곧은 변은 점선, 모서리는 원호(메모 외곽선 점선 + 둥근 모서리)."""
+    from diagrams import _dashed_line
+    x0, y0, x1, y1 = box
+    r = min(r, (x1 - x0) / 2, (y1 - y0) / 2)
+    for p, q in (((x0 + r, y0), (x1 - r, y0)), ((x0 + r, y1), (x1 - r, y1)), ((x0, y0 + r), (x0, y1 - r)), ((x1, y0 + r), (x1, y1 - r))):
+        _dashed_line(d, p, q, fill, width, dash)
+    for (cx, cy, a0) in ((x0 + r, y0 + r, 180), (x1 - r, y0 + r, 270), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90)):
+        d.arc([cx - r, cy - r, cx + r, cy + r], a0, a0 + 90, fill=fill, width=width)   # 메모 모양 값(배경·외곽선·외곽선 색·글자 색·글자 크기, collection._note_shape)
+BOX_SIZE_MIN = (100.0, 80.0)  # 설비·기기 상자를 줄일 때의 가장 작은 너비·높이
+# 배치할 자리(틀 안·틀 아래)를 정하는 기기: 연결 기기, 사람 입력 그룹, 입력 장치
+PLACED_RE = re.compile(r"office:\d+|manual:[^/#]+|group:[^/#]+/input:\d+")
 PART_LABELS = {"pic": "이미지", "name": "명칭", "text": "설명"}
 NAME_LH = 34                  # 대상 설비·입력 장치 이름을 여러 줄로 적을 때의 줄 간격
 NAME_PAD = 12                 # 이름과 상자 테두리 사이(양쪽 합)
@@ -486,16 +592,14 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     # 열: {"key": 틀 식별자, "title": 공정명(공정별) 또는 None, "auto": [자동 그룹], "manual": [사람 입력 그룹]}
     spans = []                                         # (라인 이름, 첫 열, 끝 열): 수집 그룹별일 때만
     if by_process:
-        # 공정별 그림의 공간은 고객사 공정 목록에서 고른 공정(process_spaces, 2026-11-30 시연 회의 조치: 그룹별과 섞지 않는다).
-        # '공정 없음' 공간은 두지 않는다. 공간에 없는 공정의 그룹은 이 그림에 나오지 않는다(collection.hidden_in_process_figure 로 알린다)
+        # 공정별 그림의 공간은 수집 그룹이 쓰는 공정(고객사 공정 목록 순서, 2026-12-01 사용자 결정: 공정 공간을 따로 고르지 않는다).
+        # '공정 없음' 공간은 두지 않는다. 공정을 정하지 않은 그룹은 이 그림에 나오지 않는다(collection.hidden_in_process_figure 로 알린다)
         from collection import space_list
         names = space_list(col, prj)
         cols = [{"key": f"pframe:{p}", "title": p,
                  "auto": [g for g in auto if g.get("process") == p],
                  "manual": [g for g in manual if g.get("process") == p]} for p in names]
-        if slots:                                      # 구성: 공정 목록에서 공간을 더하는 자리
-            cols.append({"key": "slot:space", "title": None, "auto": [], "manual": [], "slot": True})
-        loose = []
+        loose = []                                     # 공간은 그룹이 쓰는 공정이다(2026-12-01 사용자 결정, collection.space_list). "+ 공정" 자리는 없다
     else:                                              # 열 순서: 라인 묶음의 그룹 순서, 그다음 라인에 들지 않은 그룹
         ids = [g["id"] for g in auto]
         order: list[str] = []
@@ -521,7 +625,12 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             p = at.get("space") or (gmap_all.get(at.get("host")) or {}).get("process")
             return f"pframe:{p}" if p and f"pframe:{p}" in keys else None
         return f"frame:{at['host']}" if at.get("host") and f"frame:{at['host']}" in keys else None
-    homes = [office_home(ref) for ref in office]
+    # 이 그림의 구역에 넣은 기기는 구역에만 그린다(2026-12-01: 연결 기기이기도 한 태블릿 PC 가 구역과 틀 아래에 두 번 그려졌다).
+    # 식별자 office:i 의 순번은 그대로 두어 다른 연결 기기의 위치 조정이 밀리지 않는다
+    fig_now = "process" if by_process else "group"
+    zoned = {it.get("ref") for z in col.get("zones") or [] if z.get("fig", fig_now) == fig_now
+             for it in z.get("items") or [] if it.get("t") == "eq"}
+    homes = ["zone" if ref in zoned else office_home(ref) for ref in office]
     free_office = [i for i, hm in enumerate(homes) if hm is None]
 
     def office_item(i: int) -> dict:
@@ -533,7 +642,6 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     def placed_office(fr: str) -> list[dict]:
         return [office_item(i) for i, hm in enumerate(homes) if hm == fr]
     # 구역에 기기가 있으면 연결 기기가 없어도 TCP-IP 세로선을 둔다(2026-11-30 검토: 세로선이 없어 구역의 기기에 선이 없었다)
-    fig_now = "process" if by_process else "group"
     zdev_any = any(it.get("t") == "eq" for z in col.get("zones") or [] if z.get("fig", fig_now) == fig_now for it in z.get("items") or [])
     net = bool(office) or zdev_any
     ow = 260 if free_office or slots else 0
@@ -590,11 +698,13 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         ub = uppers[(col.get("upper") or []).index(nt["upper"])]
         memo = nt.get("style") == "memo"
         fonts = [f_n2 if memo else (f_n1 if j == 0 else f_n2) for j in range(len(nt["lines"]))]
+        if nt.get("size"):                             # 글자 크기를 정한 메모(2026-12-01): 모든 줄을 그 크기로
+            fonts = [_font(FONT_R, nt["size"])] * len(nt["lines"])
         nw = max(probe.textlength(t, font=f) for t, f in zip(nt["lines"], fonts)) + 56
-        nh = sum(40 if (f is f_n1) else 32 for f in fonts) + 28
+        nh = (nt["size"] + 6) * len(fonts) + 28 if nt.get("size") else sum(40 if (f is f_n1) else 32 for f in fonts) + 28
         nx = ub["x"] - 70 - nw if nt.get("side") != "right" else ub["x"] + ub["w"] + 70
         add(id=f"unote:{i}", kind="unote", x=nx, y=ub["y"] + ub["h"] / 2 - nh / 2, w=nw, h=nh, lines=nt["lines"], style=nt.get("style"),
-            upper=ub["id"], name=nt["lines"][0])
+            upper=ub["id"], name=nt["lines"][0], **{k: nt[k] for k in NOTE_KEYS if k in nt})
     top = (uppers[-1]["y"] + uppers[-1]["h"]) if uppers else M
     bus_y = top + 70 * s
 
@@ -779,10 +889,12 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         return y + h
 
     row_buses: list[float] = []                       # 줄마다 집계 선의 높이
+    row_spans: list[tuple[int, int]] = []             # 줄마다 그 줄에서 더한 상자(boxes 의 범위). 줄 사이로 잇는 선이 틀을 피할 때 쓴다
     y_bus = bus_y
     in_bottom = bus_y
     first_col = 0
     for r, row in enumerate(rows):
+        n_row0 = len(boxes)
         x_start = row_x0(len(row))
         xs_row = col_xs(row)
         frame_top = y_bus + 40
@@ -1024,6 +1136,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             for (its, tb, x0, fr, fi), fb in zip(below_pend, frames):   # 틀 아래에 둔 기기(그 틀 바로 밑, 틀은 감싸지 않는다)
                 if its:
                     row_bottom = in_bottom = max(row_bottom, place_set(its, tb, x0, fb["y"] + fb["h"] + BELOW_GAP * s, fr, (r, "b"), fi, True))
+        row_spans.append((n_row0, len(boxes)))
         y_bus = row_bottom + 110 * s
         if r + 1 < len(rows) and titled(rows[r + 1]):   # 다음 줄의 공정명 띠 자리
             y_bus += BAND_H + FRAME_OVER
@@ -1074,10 +1187,29 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         anc = obox.get(f"office:{office.index(nt['office'])}") if nt.get("office") in office else None
         if not anc:
             continue
-        nw = max(probe.textlength(t, font=f_n2) for t in nt["lines"]) + 56
-        nh = 32 * len(nt["lines"]) + 28
+        fs_ = nt.get("size") or 26                      # 글자 크기(2026-12-01, 기본 26)
+        f_o = _font(FONT_R, fs_) if nt.get("size") else f_n2
+        nw = max(probe.textlength(t, font=f_o) for t in nt["lines"]) + 56
+        nh = (fs_ + 6) * len(nt["lines"]) + 28
         add(id=f"onote:{i}", kind="unote", x=anc["x"] + anc["w"] + 40, y=anc["y"] + anc["h"] / 2 - nh / 2, w=nw, h=nh,
-            lines=nt["lines"], style="memo", anchor=anc["id"], frame=anc["id"], name=nt["lines"][0])
+            lines=nt["lines"], style="memo", anchor=anc["id"], frame=anc["id"], name=nt["lines"][0],
+            **{k: nt[k] for k in NOTE_KEYS if k in nt})
+    # 도면에서 추가한 메모(2026-12-02 사용자 지시, docs/hw_notes.md): 그 그림의 자리(pos, 그림 맞춤 전 좌표)에 둔다. 설비에 붙지 않고
+    # 가리키는 곳은 지시선(inner_links)으로 잇는다. 크기는 옛 메모와 같은 규칙(style memo: 보통 글자, box: 첫 줄 굵고 크게)
+    fig_ = "process" if by_process else "group"
+    for nt in col.get("notes") or []:
+        p_ = (nt.get("pos") or {}).get(fig_)
+        if not p_:
+            continue
+        memo_ = nt.get("style") != "box"
+        fonts_ = [f_n2 if memo_ else (f_n1 if j == 0 else f_n2) for j in range(len(nt["lines"]))]
+        if nt.get("size"):
+            fonts_ = [_font(FONT_R, nt["size"])] * len(nt["lines"])
+        sp_ = nt.get("spans") or []
+        nw = max(note_line_width(probe, t, [s for s in sp_ if s["l"] == j], f) for j, (t, f) in enumerate(zip(nt["lines"], fonts_))) + 56
+        nh = (nt["size"] + 6) * len(fonts_) + 28 if nt.get("size") else sum(40 if (f is f_n1) else 32 for f in fonts_) + 28
+        add(id=f"note:{nt['id']}", kind="unote", x=p_[0], y=p_[1], w=nw, h=nh, lines=nt["lines"], style="box" if not memo_ else "memo",
+            name=nt["lines"][0], spans=sp_, **({"round": nt["round"]} if "round" in nt else {}), **{k: nt[k] for k in NOTE_KEYS if k in nt})
     # 위치 조정: 틀을 옮기면 그 틀의 상자(frame)가 함께 옮겨진다. 상자 안의 사진·명칭·설명은 개별 요소로, 상자를 따라가고
     # 저마다 더 옮길 수 있다(식별자 "<상자>#pic|name|text", 2026-11-24 사용자 요청)
     offsets = offsets or {}
@@ -1089,6 +1221,13 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         real = {b["id"]: b for b in layout_hw(prj, col, stretch, offsets, False, mode, width)["boxes"]}
         offsets = {**offsets, **{b["id"]: {"dx": real[b["id"]]["x"] - b["x"], "dy": real[b["id"]]["y"] - b["y"]}
                                  for b in boxes if b["id"] in real and not b.get("frame") and b["kind"] != "slot"}}
+    # 연결 기기의 수량은 적은 값만 붙인다(2026-12-01 사용자 요청: 데이터 수집장치·청소기처럼 여러 대인 기기에 기준정보 총 수량을 띄우지 말고
+    # 몇 대인지 적게 한다). 적지 않았으면 1(표기 없음). qty_mark 가 count 를 쓴다
+    ocnt = col.get("office_counts") or {}
+    for b in boxes:
+        om_ = re.fullmatch(r"office:(\d+)", b["id"])
+        if om_ and int(om_.group(1)) < len(office):
+            b["count"] = ocnt.get(office[int(om_.group(1))], 1)
     known = {b["id"] for b in boxes}
     parent_of = {b["id"]: b["frame"] for b in boxes if b.get("frame")}   # 상자 → 든 틀(안쪽 그룹 틀 → 라인 틀, 구역 요소 → 구역 → 틀)
     for b in boxes:
@@ -1104,6 +1243,10 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             fid, depth = parent_of.get(fid), depth + 1
         b["x"] += dx
         b["y"] += dy
+        sz = offsets.get("size:" + b["id"]) if b["kind"] not in ("frame", "zone") else None
+        if sz and b["kind"] in SIZE_KINDS:            # 설비·기기 상자 크기: 오른쪽·아래로 늘이거나 줄인다(사진·이름은 새 크기에 맞춰 가운데)
+            b["w"] = max(BOX_SIZE_MIN[0], b["w"] + sz["dx"])
+            b["h"] = max(BOX_SIZE_MIN[1], b["h"] + sz["dy"])
         if b["kind"] in PART_KINDS:
             b["parts"] = part_boxes(b)
             for key, r in b["parts"].items():
@@ -1112,6 +1255,28 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 o = offsets.get(pid)
                 if o:
                     b["parts"][key] = [r[0] + o["dx"], r[1] + o["dy"], r[2] + o["dx"], r[3] + o["dy"]]
+    # 붙일 곳을 정한 연결 기기는 이미지의 가로 가운데를 붙인 틀(그룹 틀·공정 공간)의 가로 가운데에 맞춘다(2026-12-02 사용자 요청: 상자 크기를
+    # 늘이면 이미지가 상자 가운데를 따라 틀 가운데에서 벗어났다). 한 틀에 여럿이면 처음과 끝 이미지의 가운데를 맞춘다. 대상 설비 아래(under)에
+    # 붙인 것과 사람이 옮긴 상자(위치 조정)는 그대로 둔다
+    by_id = {b["id"]: b for b in boxes}
+    sets: dict = {}
+    for b in boxes:
+        om_ = re.fullmatch(r"office:(\d+)", b["id"])
+        if not om_ or b.get("under") or "pic" not in (b.get("parts") or {}) or homes[int(om_.group(1))] in (None, "zone"):
+            continue
+        own = offsets.get(b["id"])
+        if own and (own.get("dx") or own.get("dy")):
+            continue
+        sets.setdefault((b.get("frame"), bool(b.get("outside"))), []).append(b)
+    for (fid, _), bs in sets.items():
+        fb = by_id.get(fid)
+        if fb is None:
+            continue
+        cs = [(bx["parts"]["pic"][0] + bx["parts"]["pic"][2]) / 2 for bx in bs]
+        d = fb["x"] + fb["w"] / 2 - (min(cs) + max(cs)) / 2
+        for bx in bs:
+            bx["x"] += d
+            bx["parts"] = {k: [r[0] + d, r[1], r[2] + d, r[3]] for k, r in bx["parts"].items()}
     # 공정별 공간 틀은 위치 조정 뒤 안에 든 상자에 맞춘다(2026-11-27 사용자 요청: 그룹을 틀 밖으로 옮겨도 그 자리만큼 틀이 길었다).
     # 가운데가 틀의 가로 범위 밖이거나 틀 위로 나간 상자는 빼고 잰다
     for fb in boxes:
@@ -1141,11 +1306,29 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                   and fb["x"] <= b["x"] + b["w"] / 2 <= fb["x"] + fb["w"] and b["y"] + b["h"] / 2 >= fb["y"]]
         if inside:
             fb["h"] = max(fb["h"], max(b["y"] + b["h"] for b in inside) + 24 - fb["y"])
+    # 배치할 자리를 '틀 안'으로 정한 기기(연결 기기·사람 입력 그룹·입력 장치)는 어디로 옮겨도 그 틀이 감싼다(2026-12-01 사용자 지시: '틀 안'이면
+    # 멀리 둬도 틀이 그만큼 커지고, '틀 아래'면 가까워도 틀이 넓어지지 않는다). 위·아래·왼쪽·오른쪽 모두. '틀 아래'(outside)는 감싸지 않는다.
+    # 그룹별 그림의 그룹 틀만이다. 공정별 그림의 공간 틀은 공정으로 자리가 정해지고 밖으로 옮긴 상자는 빼고 잰다(2026-11-27 사용자 요청, 위)
+    get_ = {b["id"]: b for b in boxes}
+    for fb in boxes:
+        if fb["kind"] != "frame" or not fb["id"].startswith("frame:"):
+            continue
+        for b in boxes:
+            dev = get_.get(b.get("anchor")) if b["kind"] == "unote" else None   # '틀 안' 기기의 메모도 틀 안에서 자유롭게(2026-12-01)
+            if dev is not None:
+                if dev.get("frame") != fb["id"] or dev.get("outside"):
+                    continue
+            elif b.get("frame") != fb["id"] or b.get("outside") or not PLACED_RE.fullmatch(b["id"]):
+                continue
+            x0, y0 = min(fb["x"], b["x"] - 14), min(fb["y"], b["y"] - 14)
+            x1, y1 = max(fb["x"] + fb["w"], b["x"] + b["w"] + 14), max(fb["y"] + fb["h"], b["y"] + b["h"] + 24)
+            fb.update(x=x0, y=y0, w=x1 - x0, h=y1 - y0)
 
     def resize(fb: dict) -> None:
         """구역 크기(2026-11-30 사용자 결정: 구성 탭에서 틀을 늘리거나 줄인다). 위치 조정 "size:<틀>" 의 dx·dy 만큼 너비·높이를 바꾸되
         안에 든 것(라인 틀은 안쪽 틀)보다 작아지지 않는다."""
-        sz = offsets.get("size:" + fb["id"])
+        # 구역은 크기를 정하지 않았어도 안의 요소(크기를 늘린 요소 포함, 2026-12-01)를 감싼다
+        sz = offsets.get("size:" + fb["id"]) or ({"dx": 0, "dy": 0} if fb["kind"] == "zone" else None)
         if not sz:
             return
         inner = [b for b in boxes if b is not fb and fb["id"] in (b.get("frame"), parent_of.get(b.get("frame")))
@@ -1192,7 +1375,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             hb["w"] = f_["w"] * 0.86
             hb.update(x=f_["x"] + (f_["w"] - hb["w"]) / 2, y=f_["y"] - BAND_H)
     known -= {b["id"] for b in boxes if b["kind"] == "phead"}   # 띠의 옛 위치 조정은 쓰지 않는 값(저장 때 지운다)
-    known |= {"size:" + b["id"] for b in boxes if b["kind"] in ("frame", "zone")}   # 구역 크기도 쓰는 위치 조정이다
+    known |= {"size:" + b["id"] for b in boxes if b["kind"] in SIZE_KINDS}   # 틀·구역·설비 상자의 크기도 쓰는 위치 조정이다
     unused = [k for k in offsets if k not in known]
     if synced:                                         # 위치 탭 자리로 옮긴 상자에 맞춰 빈 자리를 다시 둔다(겹치지 않게)
         frames_ = [b for b in boxes if b["kind"] == "frame"]
@@ -1234,7 +1417,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
 
     for b in boxes:                                    # 상위 시스템 옆 상자·메모: 가까운 옆면끼리 점선(메모는 가는 회색)
         anc = b.get("upper") or b.get("anchor")          # 상위 시스템 메모, 또는 연결 기기 메모(2026-12-01)
-        if b["kind"] != "unote" or anc not in get:
+        if b["kind"] != "unote" or anc not in get or "fill" in b or "border" in b:   # 모양을 정한 메모(틀 안 상자)는 잇지 않는다(2026-12-01)
             continue
         u = get[anc]
         ny, uy = b["y"] + b["h"] / 2, u["y"] + u["h"] / 2
@@ -1271,6 +1454,26 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         trunk = new_hex if any(g["kind"] == "new" for g in chains) else old_hex
         xc = fx0 - 12 + woff("wire:trunk", "x")         # 다음 줄로 내려가는 세로선(왼쪽 여백)
         later = [r for r in range(1, len(rows)) if heads[r]]
+        # 줄 사이로 잇기(2026-12-02 사용자 요청, Figma 주식회사담꽃_V3.1 2.1): 다음 줄로 가는 선이 왼쪽 여백 대신 윗줄 틀 사이의 빈 곳으로
+        # 내려와, 아랫줄은 틀 위(줄 사이 틈)를 지나며 그 줄의 집계 장치로 내려간다. 틈이 없으면 왼쪽 여백
+        if col.get("process_row_link" if by_process else "row_link") == "gap" and later and len(row_spans) == len(rows):
+            def tops(k: int) -> list[dict]:
+                a, b_ = row_spans[k]
+                return [x for x in boxes[a:b_] if x["kind"] in ("frame", "phead", "line", "zone") and not x.get("inner")]
+            for r in later:
+                above = [x["y"] + x["h"] for x in boxes[row_spans[r - 1][0]:row_spans[r - 1][1]] if x["kind"] != "slot"]
+                here = [x["y"] for x in tops(r)]
+                if above and here:
+                    row_buses[r] = (max(above) + min(here)) / 2 + woff(f"wire:obus:{r}", "y")
+            fr0 = sorted((x for x in tops(0) if x["kind"] == "frame"), key=lambda x: x["x"])
+            cands = [(a["x"] + a["w"] + b_["x"]) / 2 for a, b_ in zip(fr0, fr0[1:]) if b_["x"] - (a["x"] + a["w"]) >= 16]
+            if fr0:
+                cands.append(fr0[-1]["x"] + fr0[-1]["w"] + 24)
+            free = [cx for cx in cands if all(not (x["x"] - 6 <= cx <= x["x"] + x["w"] + 6)
+                                               for k in range(later[-1]) for x in tops(k) if k > 0)]
+            want = bc(uppers[-1], "bottom")[0] if uppers else sum(h["x"] + h["w"] / 2 for _, h in heads[0]) / max(1, len(heads[0]))
+            if free:
+                xc = min(free, key=lambda cx: abs(cx - want)) + woff("wire:trunk", "x")
         ex = None
         for r in range(len(rows)):
             if r and r not in later:
@@ -1324,6 +1527,42 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 if j == 0 and plc is not None and g.get("port_down"):          # PLC 바로 아래(묶음 상자 안): 가지와 통신 방식
                     lines_out.append({"pts": [(a[0], a[1] + 22), (a[0] + 22, a[1] + 22)], "color": INK, "dash": False, "w": LINK_W})
                     labels.append({"x": a[0] + 30, "y": a[1] + 7, "text": g["port_down"], "color": SUB})
+    # 공정 순서 선(2026-12-02 사용자 요청, Figma 주식회사담꽃_V3.1 2.1): 공정별 그림에서 기준정보 공정 목록 순서대로 이웃한 공정을 화살표로
+    # 잇는다(process_flow). 같은 줄은 공정명 띠 사이(띠가 없으면 틀 위쪽 띠 자리), 줄이 바뀌면 앞 공정 틀 아래에서 내려와 다음 공정 띠 바로
+    # 위에서 꺾어 들어간다. 꺾이는 높이는 wire:flow:<뒤 공정> 으로 위아래로 옮긴다
+    if by_process and col.get("process_flow"):
+        order = {p: i for i, p in enumerate(prj.processes)}
+        pfs = sorted((b for b in boxes if b["kind"] == "frame" and b["id"].startswith("pframe:") and b.get("process")),
+                     key=lambda b: order.get(b["process"], len(order)))
+        head_of = {b["frame"]: b for b in boxes if b["kind"] == "phead"}
+
+        def band(b: dict) -> dict:
+            return head_of.get(b["id"]) or {"x": b["x"] + b["w"] * 0.07, "y": b["y"] + 8, "w": b["w"] * 0.86, "h": 40}
+        for a, b in zip(pfs, pfs[1:]):
+            ra, rb = band(a), band(b)
+            if abs(a["y"] - b["y"]) < a["h"] / 2 and ra["x"] + ra["w"] + 20 < rb["x"]:
+                y = rb["y"] + rb["h"] / 2
+                pts = [(ra["x"] + ra["w"] + 8, y), (rb["x"] - 8, y)]
+            else:
+                # 다음 공정 띠의 왼쪽 1/4 로 들어간다(가운데는 집계 선이 내려오는 자리라 겹친다)
+                ax, ay, bx = a["x"] + a["w"] / 2, a["y"] + a["h"], rb["x"] + rb["w"] / 4
+                gy = max(ay + 30, rb["y"] - 46) + woff(f"wire:flow:{b['process']}", "y")
+                pts = [(ax, ay), (ax, gy), (bx, gy), (bx, rb["y"] - 4)]
+                hhandle(f"wire:flow:{b['process']}", min(ax, bx), max(ax, bx), gy, "공정 순서 선: 위아래로 끌어 높이를 바꿉니다")
+            lines_out.append({"pts": pts, "color": FLOW, "dash": False, "arrow": "end"})
+    # 공정 안 요소 잇기(2026-12-02 사용자 결정, docs/hw_inner_links.md): 사람이 고른 두 상자를 가는 점선으로 잇는다(화살촉은 고르면).
+    # 상자마다 열쇠(key)를 두어 화면이 고른 상자를 열쇠로 보낸다. 이 그림에 없는 요소의 선은 긋지 않는다
+    by_key: dict = {}
+    for b in boxes:
+        k_ = link_key(b)
+        if k_:
+            b["key"] = k_
+            by_key.setdefault(k_, b)
+    for n, il in enumerate(col.get("inner_links") or []):
+        a_, b_ = by_key.get(il["from"]), by_key.get(il["to"])
+        if il.get("fig", "process") == fig_now and a_ is not None and b_ is not None:
+            lines_out.append({"pts": link_path(a_, b_), "color": INK, "dash": True, "w": LINK_W,
+                              "arrow": "end" if il.get("arrow") else None, "ilink": n})
     # 입력 장치·사무실 기기: TCP-IP 선(줄마다 입력 장치 위를 지나 오른쪽 사무실 선에 잇는다)
     inputs = [b for b in boxes if b["kind"] == "input"]
     loose_in = [b for b in inputs if b.get("row") is None]
@@ -1484,8 +1723,11 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                      and not b.get("outside") and within(b["x"], b["y"], b["w"], b["h"])]
             rects += [(w_["x"], w_["y"], w_["x"] + w_["w"], w_["y"] + w_["h"]) for w_ in wraps if within(w_["x"], w_["y"], w_["w"], w_["h"])]
             fb["r"] = math.floor(corner_radius(fb, rects) * 10) / 10     # 내려서 자른다(올리면 꼭짓점이 원호 밖으로 조금 나간다)
+    lg_ = next((b for b in boxes if b["id"] == "legend"), None)   # 그림 맞춤이 민 거리(메모 자리를 그림 맞춤 전 좌표로 되돌릴 때 쓴다)
+    lg0 = (lg_["x"], lg_["y"]) if lg_ else (0.0, 0.0)
     width, h = _fit_bounds(boxes, lines_out, labels, wraps, probe, M, W, handles)
-    return {"w": width, "h": h, "boxes": boxes, "lines": lines_out, "labels": labels, "wraps": wraps, "unused": unused,
+    shift = [round(lg_["x"] - lg0[0], 1), round(lg_["y"] - lg0[1], 1)] if lg_ else [0.0, 0.0]
+    return {"w": width, "h": h, "shift": shift, "boxes": boxes, "lines": lines_out, "labels": labels, "wraps": wraps, "unused": unused,
             "handles": handles}
 
 
@@ -1685,15 +1927,45 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                     text_lines(pt["text"], b["lines"])
         elif k == "unote":                                      # 상위 시스템 옆 상자(초록 둥근 테두리, 첫 줄 굵게)·메모(노란 바탕)
             memo = b.get("style") == "memo"
-            if memo:
-                d.rectangle([x0, y0, x1, y1], fill=NOTE_FILL)
+            # 둥근 모서리(2026-12-02 사용자 지시, 유무만): 정하지 않으면 옆 상자(box)는 둥글게, 메모는 각지게
+            rnd = b["round"] if b.get("round") is not None else not memo
+            def rect_(fill=None, outline=None, width=0):
+                if rnd:
+                    d.rounded_rectangle([x0, y0, x1, y1], radius=NOTE_RADIUS, fill=fill, outline=outline, width=width)
+                else:
+                    d.rectangle([x0, y0, x1, y1], fill=fill, outline=outline, width=width)
+            if "fill" in b or "border" in b:                    # 모양을 정한 메모(2026-12-01 사용자 요청): 배경색 유무, 외곽선 점선·실선
+                fill_ = b.get("fill") or (NOTE_FILL if memo else "#FFFFFF")
+                if fill_ != "none":
+                    rect_(fill=fill_)
+                edge = b.get("border") or ("none" if memo else "solid")
+                ec = b.get("edge") or NOTE_EDGE                 # 외곽선 색(같은 날 사용자 요청)
+                if edge == "solid":
+                    rect_(outline=ec, width=3)
+                elif edge == "dashed":
+                    (_dashed_round_rect if rnd else _dashed_rect)(d, [x0, y0, x1, y1], ec, 3, 10)
+            elif memo:
+                rect_(fill=NOTE_FILL)
             else:
-                d.rounded_rectangle([x0, y0, x1, y1], radius=18, fill="#FFFFFF", outline=NOTE_LINE, width=4)
+                rect_(fill="#FFFFFF", outline=NOTE_LINE, width=4)
             fb, fr_ = _font(FONT_B, 32), _font(FONT_R, 26)
-            ly = y0 + 14
+            tot = sum(40 if (j == 0 and not memo) else 32 for j in range(len(b["lines"])))
+            ly = y0 + max(14, (y1 - y0 - tot) / 2)             # 글은 가운데(크기를 늘린 메모, 2026-12-01)
+            shaped = "fill" in b or "border" in b               # 모양을 정한 메모는 보통 글자(Figma 풀잎라인 '작업자'·데이터 목록)
+            fsz = b.get("size")                                 # 글자 크기·색(2026-12-01 사용자 요청)
+            if fsz:
+                tot = (fsz + 6) * len(b["lines"])
+                ly = y0 + max(14, (y1 - y0 - tot) / 2)
             for j, t in enumerate(b["lines"]):
-                f, lh_ = (fb, 40) if (j == 0 and not memo) else (fr_ if not memo else _font(FONT_B, 26), 32)
-                _center_text(d, (x0 + 8, ly, x1 - 8, ly + lh_), t, f, INK if (j == 0 or memo) else NOTE_SUB)
+                f, lh_ = (fb, 40) if (j == 0 and not memo) else (fr_ if (not memo or shaped) else _font(FONT_B, 26), 32)
+                if fsz:
+                    f, lh_ = _font(FONT_B if (memo and not shaped) else FONT_R, fsz), fsz + 6
+                ink_ = b.get("ink") or (INK if (j == 0 or memo) else NOTE_SUB)
+                segs = note_runs(t, [s for s in b.get("spans") or [] if s["l"] == j])   # 글 일부의 색·굵게(2026-12-02)
+                if len(segs) > 1 or segs[0][1] or segs[0][2]:
+                    _center_runs(d, (x0 + 8, ly, x1 - 8, ly + lh_), segs, f, ink_)
+                else:
+                    _center_text(d, (x0 + 8, ly, x1 - 8, ly + lh_), t, f, ink_)
                 ly += lh_
         elif k == "phead":                                      # 공정명 띠: 틀 바로 위의 분홍 띠(양식, 선이 지나가도 글자가 보이게 상자 차례에 그린다)
             d.rectangle([x0, y0, x1, y1], fill=PROCESS_FILL)
@@ -1808,7 +2080,9 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str 
         # frame: 이 상자를 함께 옮기는 틀. 화면은 틀과 함께 고른 상자를 따로 더 옮기지 않는다(두 번 옮겨져 겉과 속이 갈라진다)
         out.append({"id": b["id"], "kind": b["kind"], "x": round(b["x"], 1), "y": round(b["y"], 1), "w": round(b["w"], 1),
                     "h": round(b["h"], 1), "label": label, "offset": offsets.get(b["id"]), "frame": b.get("frame"), "sig": box_sig(b)})
-        if b["kind"] in ("frame", "zone") and offsets.get("size:" + b["id"]):   # 구역 크기(구성 탭, 위치 조정 "size:<틀>")
+        if b.get("key"):                               # 공정 안 요소 잇기의 열쇠(2026-12-02). 화면이 두 상자를 이을 때 보낸다
+            out[-1]["key"] = b["key"]
+        if b["kind"] in SIZE_KINDS and offsets.get("size:" + b["id"]):   # 틀·구역·설비 상자 크기(위치 조정 "size:<상자>")
             out[-1]["size"] = offsets["size:" + b["id"]]
         if b.get("inner"):                             # 라인 틀 안의 그룹 틀(그림에는 그리지 않는다)
             out[-1]["inner"] = True
@@ -1828,6 +2102,13 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str 
         x0, y0, x1, y1 = link_pill(lb, probe.textlength(lb["text"], font=_font(FONT_B, 28)))
         out.append({"id": lb["id"], "kind": "link", "x": round(x0, 1), "y": round(y0, 1), "w": round(x1 - x0, 1), "h": round(y1 - y0, 1),
                     "label": ("집계 선 표기 " if lb["id"] == "link:upper" else "연결 기기 선 표기 ") + lb["text"], "offset": offsets.get(lb["id"])})
+    for ln in geo["lines"]:                        # 공정 안 요소 잇기의 선(2026-12-02): 가장 긴 마디 가운데의 작은 손잡이. 누르면 화살표·방향·제외
+        if ln.get("ilink") is None:
+            continue
+        segs = list(zip(ln["pts"], ln["pts"][1:]))
+        (x0, y0), (x1, y1) = max(segs, key=lambda q: abs(q[1][0] - q[0][0]) + abs(q[1][1] - q[0][1]))
+        out.append({"id": f"ilink:{ln['ilink']}", "kind": "ilink", "x": round((x0 + x1) / 2 - 16, 1), "y": round((y0 + y1) / 2 - 16, 1),
+                    "w": 32, "h": 32, "label": "요소 잇는 선: 누르면 화살표·방향·제외"})
     for hd in geo.get("handles", []):              # 선 손잡이(2026-11-30): 한 방향으로만 끈다
         out.append({"id": hd["id"], "kind": "wire", "axis": hd["axis"], "x": round(hd["x"], 1), "y": round(hd["y"], 1),
                     "w": round(hd["w"], 1), "h": round(hd["h"], 1), "label": hd["label"], "offset": offsets.get(hd["id"])})
@@ -1835,4 +2116,5 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str 
     if mode == "process":                          # 공정별 그림에 나오지 않는 그룹(공정이 공간에 없다)
         from collection import hidden_in_process_figure
         hidden = [g["id"] for g in hidden_in_process_figure(col, prj)]
-    return {"w": geo["w"], "h": round(geo["h"]), "boxes": out, "unused": geo["unused"], "mode": mode, "hidden": hidden}
+    return {"w": geo["w"], "h": round(geo["h"]), "boxes": out, "unused": geo["unused"], "mode": mode, "hidden": hidden,
+            "shift": geo.get("shift", [0.0, 0.0])}   # 그림 맞춤이 민 거리: 화면 좌표 - shift = 메모 자리(pos)

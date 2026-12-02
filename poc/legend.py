@@ -50,7 +50,7 @@ LEGEND_DEFAULTS = {
 
 
 def _frame(v) -> dict | None:
-    """frame 값을 확인한다(잘못되면 ValueError). 색은 #RRGGBB, 빨간색은 거부한다."""
+    """frame 값을 확인한다(잘못되면 ValueError). 색은 #RRGGBB(사용자가 고른 빨간색도 받는다, 2026-12-02)."""
     from equipment import color_hex
     if v is None:
         return None
@@ -88,7 +88,7 @@ def in_legend(e) -> bool:
 
 
 def normalize_legend_style(raw: dict | None) -> dict:
-    """범례 모양 입력을 확인해 기본값과 다른 값만 돌려준다. 잘못된 값이나 빨간색은 ValueError."""
+    """범례 모양 입력을 확인해 기본값과 다른 값만 돌려준다. 잘못된 값은 ValueError(사용자가 고른 빨간색은 받는다, 2026-12-02)."""
     from equipment import color_hex
     raw = raw or {}
     if not isinstance(raw, dict):
@@ -103,7 +103,7 @@ def normalize_legend_style(raw: dict | None) -> dict:
             if v not in ("kind", "single"):
                 raise ValueError("번호 원 색은 kind 또는 single 이어야 합니다.")
         elif key in ("header", "badge_color"):
-            v = color_hex(str(v), default)        # #RRGGBB 형식 확인, 빨간색 거부
+            v = color_hex(str(v), default)        # #RRGGBB 형식 확인
         elif key == "qty_space":
             v = bool(v)
         elif key == "frame":
