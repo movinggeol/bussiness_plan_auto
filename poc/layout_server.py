@@ -873,11 +873,12 @@ class App:
 
     def rooms_status(self) -> dict:
         """진행 상태와, 지금 도면에서 찾아 둔 장소·설치 위치 맞춤. {"state", "step", "error", "found", "names", "mapping"}"""
-        from room_find import cached_rooms, match_rooms, with_spots
+        from room_find import cached_rooms, match_rooms
         drawing = self.drawing_file()
         found = cached_rooms(self.dir, drawing) if drawing is not None and drawing.exists() else None
-        if found:                                   # 도면에서 고른 자리(spots)를 장소 목록 앞에 둔다(2026-11-27 시연 회의)
-            found = {**found, "rooms": with_spots(found), "read": bool(found.get("at"))}
+        if found:                                   # 도면에서 고른 자리(spots)는 2026-12-02 사용자 지시로 쓰지 않는다(rooms.json 에 남아도 무시)
+            found = {**found, "rooms": list(found.get("rooms") or []), "read": bool(found.get("at"))}
+            found.pop("spots", None)
             if not found["rooms"]:
                 found = None
         names = self.project().columns
@@ -916,24 +917,26 @@ class App:
 
     def rooms_regions(self, did: str | None = None) -> dict:
         """설비 정보 창의 도면에 그릴 설치 위치 경계(2026-12-02 사용자 요청: 설치 위치가 표로만 있어 도면의 어디인지 모호했다).
-        도면 did(없으면 지금 도면)에서 Claude 로 찾아 둔 장소(rooms.json, 고른 자리 포함)를 설치 위치에 맞추고, 그 장소의 방 영역
-        경계 상자를 돌려준다. {"drawing_id", "name", "size", "read", "regions": {설치 위치: [x0, y0, x1, y1]}, "drawings": [{id, name}]}.
-        도면을 읽지 않았으면 regions 는 비고 read 는 False. 경계는 방 영역(채우기)의 상자, 찾지 못하면 이름 둘레 사각형이다."""
+        도면 did(없으면 지금 도면)에서 Claude 로 찾아 둔 장소(rooms.json)를 설치 위치에 맞추고, 그 장소의 방 모양을 돌려준다.
+        {"drawing_id", "name", "size", "read", "regions": {설치 위치: [x0, y0, x1, y1]}, "outlines": {설치 위치: [[x, y], ...]},
+        "drawings": [{id, name}]}. 도면을 읽지 않았으면 regions·outlines 는 비고 read 는 False.
+        outlines 는 방 모양 다각형이다(room_find.room_shape, 2026-12-02 사용자 지시: 방은 사각형이 아니라 대각선 벽·다각형일 수 있다.
+        경계 상자로 그려 ㄱ자 방이 안쪽의 다른 방까지 덮었다). regions 는 그 다각형의 경계 상자다."""
         from PIL import Image
-        from room_find import cached_rooms, match_rooms, room_region, with_spots
+        from room_find import cached_rooms, match_rooms, room_shape
         drawings = [{"id": d["id"], "name": d["name"]} for d in list_drawings(self.dir)]
         meta = find_drawing(self.dir, did) if did else self.meta()
         if meta is None:
             return {"ok": True, "drawing_id": None, "drawings": drawings, "regions": {}, "read": False}
         lay = load_layout(self.dir, meta["layout"])
         drawing = self.dir / lay["drawing"] if lay.get("drawing") else None
-        out = {"ok": True, "drawing_id": meta["id"], "name": meta["name"], "drawings": drawings, "regions": {}, "read": False}
+        out = {"ok": True, "drawing_id": meta["id"], "name": meta["name"], "drawings": drawings, "regions": {}, "outlines": {}, "read": False}
         if drawing is None or not drawing.exists():
             return out
         with Image.open(drawing) as im:
             out["size"] = list(im.size)
             entry = cached_rooms(self.dir, drawing)
-            rooms = with_spots(entry) if entry else []
+            rooms = list(entry.get("rooms") or []) if entry else []
             if not rooms:
                 return out
             out["read"] = True
@@ -941,29 +944,13 @@ class App:
             key = (str(drawing), drawing.stat().st_mtime, json.dumps(rooms, sort_keys=True, ensure_ascii=False), json.dumps(names, ensure_ascii=False))
             cache = getattr(self, "_regions_cache", {})
             if key not in cache:
-                regions = {}
-                for loc, i in match_rooms(names, rooms).items():
-                    regions[loc] = room_region(im, rooms[i]["box"])[0]
-                cache = {key: regions}                  # 도면·장소가 바뀌지 않으면 다시 채우지 않는다(채우기는 장소마다 수십 ms)
+                outlines = {loc: room_shape(im, rooms[i]["box"], rooms[i].get("outline")) for loc, i in match_rooms(names, rooms).items()}
+                regions = {loc: [min(x for x, _ in sh), min(y for _, y in sh), max(x for x, _ in sh), max(y for _, y in sh)]
+                           for loc, sh in outlines.items()}
+                cache = {key: (regions, outlines)}      # 도면·장소가 바뀌지 않으면 다시 채우지 않는다(채우기는 장소마다 수십 ms)
                 self._regions_cache = cache
-            out["regions"] = cache[key]
+            out["regions"], out["outlines"] = cache[key]
         return out
-
-    def rooms_spot(self, data: dict) -> dict:
-        """도면에서 고른 설치 위치의 자리 {"location", "x", "y"}(도면 그림 좌표). x 가 없으면 지운다(room_find.set_spot)."""
-        from room_find import RoomError, set_spot
-        drawing = self.drawing_file()
-        if drawing is None or not drawing.exists():
-            return {"ok": False, "errors": ["도면 그림이 없습니다. 도면 그림을 업로드하십시오."]}
-        loc = str(data.get("location") or "")
-        if loc not in self.project().columns:
-            return {"ok": False, "errors": [f"없는 설치 위치입니다: {loc}"]}
-        try:
-            xy = None if data.get("x") is None else (float(data["x"]), float(data["y"]))
-            entry = set_spot(self.dir, drawing, loc, xy)
-        except (RoomError, TypeError, ValueError, KeyError) as e:
-            return {"ok": False, "errors": [str(e) if isinstance(e, RoomError) else "자리 좌표가 잘못되었습니다."]}
-        return {"ok": True, "spots": entry.get("spots", {})}
 
     def rooms_find(self) -> dict:
         """지금 도면 그림을 Claude 로 읽는다(사용자가 "도면 읽기"를 눌렀을 때만, 따로 실행하고 화면은 상태를 묻는다)."""
@@ -996,15 +983,15 @@ class App:
         mapping: {설치 위치: 장소 번호 또는 null}. 없으면 자동으로 맞춘 것을 쓴다.
         only: [설비 식별자] 를 주면 그 설비만 남은 수량을 놓는다(놓인 표시는 옮기지 않고 표시 크기도 그대로, 2026-11-30 사용자 요청: 설비 정보에서
         설치 위치 수량을 정하고 저장하면 도면에도 놓는다). 찾아 둔 장소가 없으면 {"ok": True, "norooms": True}(화면은 조용히 넘어간다)."""
-        from room_find import cached_rooms, match_rooms, plan_placements, room_fit, with_spots
+        from room_find import cached_rooms, match_rooms, plan_placements, room_fit
         prj, lay, meta = self.project(), self.load(), self.meta()
         drawing = self.drawing_file(lay)
         found = cached_rooms(self.dir, drawing) if drawing is not None and drawing.exists() else None
-        rooms = with_spots(found)
+        rooms = list((found or {}).get("rooms") or [])
         if not rooms and only:
             return {"ok": True, "norooms": True, "placements": [], "moves": [], "notes": []}
         if not rooms:
-            return {"ok": False, "errors": ["도면에서 설치 위치의 자리를 누르거나 '도면 읽기'로 장소를 찾으십시오."]}
+            return {"ok": False, "errors": ["'설치 위치' 창의 '도면 읽기'로 도면의 장소를 먼저 찾으십시오."]}
         if isinstance(mapping, dict):
             maps = {str(k): (int(v) if isinstance(v, int) or (isinstance(v, str) and v.isdigit()) else None) for k, v in mapping.items()}
         else:
@@ -1036,8 +1023,6 @@ class App:
             prj = set_locations(self.dir, names, renamed if isinstance(renamed, dict) else None, moved)
         except MasterError as e:
             return {"ok": False, "errors": [str(e)]}
-        from room_find import rename_spots
-        rename_spots(self.dir, renamed if isinstance(renamed, dict) else None, prj.locations or [])   # 도면에서 고른 자리의 이름도 따라간다
         # unassigned: 뺀 위치에 있던 수량을 '미정'으로 돌린 대수 {위치: 대수}(2026-11-26). 화면이 알린다
         return {"ok": True, "locations": prj.locations, "unassigned": moved}
 
@@ -2202,8 +2187,6 @@ def make_handler(studio: Studio):
                 elif path == "/api/rooms/place":          # {"mapping": {설치 위치: 장소 번호}} 남은 수량을 놓을 자리
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.rooms_place(req.get("mapping"), req.get("only")))   # only: [설비 식별자](그 설비만, 2026-11-30)
-                elif path == "/api/rooms/spot":           # 도면에서 고른 설치 위치의 자리 {"location", "x", "y"}(x 가 없으면 지움)
-                    self._json(app.rooms_spot(data))
                 elif path == "/api/locations":          # 설치 위치(설비 표의 열) {"locations": [...], "renamed": {이전: 새}}
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.set_locations(req.get("locations"), req.get("renamed")))

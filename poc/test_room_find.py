@@ -40,6 +40,15 @@ def inside(p, r) -> bool:
     return r[0] < p[0] < r[2] and r[1] < p[1] < r[3]
 
 
+def _in_poly(p, poly) -> bool:
+    """점이 다각형 [[x, y], ...] 안에 있는가(반직선 교차 수)."""
+    x, y, hit = p[0], p[1], False
+    for (ax, ay), (bx, by) in zip(poly, poly[1:] + poly[:1]):
+        if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
+            hit = not hit
+    return hit
+
+
 class TestRoomFind(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -72,6 +81,46 @@ class TestRoomFind(unittest.TestCase):
             box, mask, _ = room_region(open_im, LABEL_A)
             self.assertIsNone(mask)
             self.assertTrue(box[0] < LABEL_A[0] and box[2] > LABEL_A[2] and box[3] - box[1] < 400)
+
+    def test_room_shape_follows_l_shaped_and_diagonal_walls(self):
+        """회귀(2026-12-02 사용자 지시: 방은 사각형이 아니다. 대각선 벽·다각형이 있다): 설비 정보 창의 경계를 방 영역의 경계 상자로
+        그려 ㄱ자 방이 안쪽의 다른 방까지 덮었다. room_shape 는 벽을 따라 돈 다각형이다."""
+        from room_find import room_shape
+        im = Image.new("RGB", (600, 400), "white")
+        d = ImageDraw.Draw(im)
+        d.rectangle((20, 20, 280, 380), outline="black", width=3)        # ㄱ자 방: 오른쪽 위에 작은 방이 들어 있다
+        d.rectangle((180, 20, 280, 120), outline="black", width=3)
+        d.polygon([(300, 20), (580, 20), (580, 380), (300, 120)], outline="black", width=3)   # 왼쪽 아래 벽이 대각선
+        sh = room_shape(im, [60, 200, 120, 220])
+        self.assertTrue(_in_poly((100, 60), sh) and _in_poly((250, 300), sh), sh)    # ㄱ자의 두 팔
+        self.assertFalse(_in_poly((230, 70), sh), sh)                                # 안쪽의 작은 방은 빼다
+        self.assertLess(len(sh), 12)                                                 # 꼭짓점을 줄인다
+        tri = room_shape(im, [470, 60, 530, 80])
+        self.assertTrue(_in_poly((500, 300), tri), tri)
+        self.assertFalse(_in_poly((330, 300), tri), tri)                             # 대각선 벽 밖
+
+    def test_outline_from_claude_cuts_leak_and_covers_open_room(self):
+        """Claude 가 준 방 경계(outline): 벽 틈(문)으로 채우기가 옆 방까지 새면 경계로 자르고, 벽이 없어 채우지 못하면 경계 안을
+        방으로 본다(2026-12-02 사용자 지시). 경계가 없으면 이전과 같다."""
+        from room_find import room_region, room_shape
+        im = Image.new("RGB", (1000, 800), "white")                       # 두 방이 그림의 일부(열린 방 기준 LEAK_FRAC 밖)
+        d = ImageDraw.Draw(im)
+        d.rectangle((20, 20, 580, 380), outline="black", width=3)         # 두 방이 벽(x=200) 하나를 같이 쓰고, 그 벽에 문(틈)이 있다
+        d.line([(200, 20), (200, 150)], fill="black", width=3)
+        d.line([(200, 230), (200, 380)], fill="black", width=3)
+        label = [80, 40, 140, 60]
+        outline = [[20, 20], [200, 20], [200, 380], [20, 380]]
+        leak, _, _ = room_region(im, label)
+        self.assertGreater(leak[2], 500)                                 # 경계가 없으면 옆 방까지 샌다
+        cut, mask, _ = room_region(im, label, outline)
+        self.assertIsNotNone(mask)
+        self.assertTrue(cut[2] < 220 and cut[0] <= 25, cut)
+        self.assertFalse(_in_poly((400, 200), room_shape(im, label, outline)))
+        open_im = Image.new("RGB", (600, 400), "white")                  # 벽이 없으면 경계 안이 방(이름 둘레 사각형이 아니다)
+        box, mask, _ = room_region(open_im, LABEL_A, outline)
+        self.assertIsNotNone(mask)
+        self.assertTrue(all(abs(a - b) <= 3 for a, b in zip(box, (20, 20, 200, 380))), box)
+        self.assertEqual(room_shape(open_im, LABEL_A, outline), outline)
 
     def test_plan_placements_only_one_equipment(self):
         """설비 정보에서 설치 위치 수량을 정하고 저장하면 그 설비만 놓는다(2026-11-30 사용자 요청): only 로 고른 설비의 남은 수량만,
@@ -158,19 +207,24 @@ class TestRoomFind(unittest.TestCase):
                     sizes.append(im.size)
                 return super().__call__(cmd, **kw)
         run = Run([tool_event("Read", file_path="C:/임시/drawing.png"),
-                   cli_output({"rooms": [{"text": "세척실", "box": [10, 10, 50, 30], "match": "세척실"},
+                   cli_output({"rooms": [{"text": "세척실", "box": [10, 10, 50, 30], "match": "세척실",
+                                          "outline": [[5, 5], [60, 5], [60, 40], [5, 40], [5, 5]]},
+                                         {"text": "포장실", "box": [70, 10, 90, 30], "match": "", "outline": [[1, 1], [2, 2]]},
                                          {"text": "", "box": [1, 1, 2, 2], "match": ""}]})])
         steps = []
         with mock.patch.dict(os.environ, {"CLAUDE_CLI": sys.executable, "ANTHROPIC_API_KEY": "sk-ant-시험값"}):
             got = call_rooms(big, ["세척실"], popen=run, progress=steps.append)
         self.assertEqual(sizes, [(SEND_MAX, 1000)])                       # 줄여서 보낸다
-        self.assertEqual(got, [{"text": "세척실", "box": [20, 20, 100, 60], "match": "세척실"}])   # 원래 크기로 되돌린다(빈 이름은 버림)
+        # 원래 크기로 되돌린다(빈 이름은 버림). 방 경계도 되돌리고 닫는 점은 하나로, 점이 모자란 경계는 버린다(2026-12-02)
+        self.assertEqual(got, [{"text": "세척실", "box": [20, 20, 100, 60], "match": "세척실", "outline": [[10, 10], [120, 10], [120, 80], [10, 80]]},
+                               {"text": "포장실", "box": [140, 20, 180, 60], "match": ""}])
         cmd = run.cmd
         self.assertEqual(cmd[cmd.index("--tools") + 1], "Read")
         self.assertEqual(json.loads(cmd[cmd.index("--json-schema") + 1]), SCHEMA)
         self.assertIn("--no-session-persistence", cmd)
         self.assertNotIn("ANTHROPIC_API_KEY", run.kw["env"])            # API 키가 넘어가면 API 로 과금된다
         self.assertIn("세척실", run.input)
+        self.assertIn("대각선", run.input)                               # 방이 사각형이 아닐 수 있다고 알린다(2026-12-02 사용자 지시)
         self.assertIn("Claude Code가 도면을 읽는 중", steps)
 
     def test_cli_failure_is_reported(self):
@@ -515,35 +569,28 @@ class TestServer(unittest.TestCase):
         self.assertEqual(r["placements"], [])
         self.assertTrue(any("'세척실'" in n for n in r["notes"]))
 
-    def test_spot_clicked_on_drawing_places_without_claude(self):
-        """도면을 눌러 고른 자리(2026-11-27 시연 회의): Claude 로 읽지 않아도 그 자리의 방 안에 놓는다. 다시 읽어도, 이름을 바꿔도 따라간다."""
-        import time
+    def test_old_spots_are_not_used_and_regions_follow_room_shape(self):
+        """2026-12-02 사용자 지시: 설비 표 창에서 도면을 눌러 위치를 넣는 기능(고른 자리, spots)을 없앤다. rooms.json 에 남은 자리는
+        장소로 쓰지 않는다(화면에서 고칠 수 없는 값이 배치에 쓰이지 않게). 설비 정보 창의 경계는 방 모양(outlines)이다."""
         from layout_server import App
-        from room_find import cached_rooms
+        from room_find import ROOMS_FILE, drawing_key
+        key = drawing_key(self.dir / "drawing.png")
+        (self.dir / ROOMS_FILE).write_text(json.dumps({key: {"size": [600, 400], "rooms": [], "spots": {"세척실": [150, 200]}}},
+                                                      ensure_ascii=False), encoding="utf-8")
         app = App(self.dir)
-        self.assertFalse(app.rooms_spot({"location": "없는 곳", "x": 10, "y": 10})["ok"])
-        self.assertFalse(app.rooms_spot({"location": "세척실", "x": 900, "y": 10})["ok"])       # 도면 밖
-        self.assertTrue(app.rooms_spot({"location": "세척실", "x": 150, "y": 200})["ok"])
+        self.assertIsNone(app.rooms_status()["found"])
+        self.assertFalse(app.rooms_place(None)["ok"])
+        self.assertEqual(app.rooms_regions()["outlines"], {})
+        self.assertFalse(hasattr(app, "rooms_spot"))
+        entry = {"size": [600, 400], "rooms": rooms(), "names": ["세척실", "포장실"], "at": "2026-12-02 00:00:00", "spots": {"포장실": [150, 200]}}
+        (self.dir / ROOMS_FILE).write_text(json.dumps({key: entry}, ensure_ascii=False), encoding="utf-8")
         st = app.rooms_status()
-        self.assertEqual((st["found"]["rooms"][0]["text"], st["found"]["read"], st["mapping"]), ("세척실", False, {"세척실": 0}))
-        r = app.rooms_place(None)
-        self.assertEqual(len(r["placements"]), 2)
-        self.assertTrue(all(inside((p["x"], p["y"]), ROOM_A) for p in r["placements"]))
-        app.rooms_runner = lambda path, names, progress=None: rooms()       # 다시 읽어도 고른 자리는 남고, 고른 자리가 먼저 맞춰진다
-        app.rooms_find()
-        for _ in range(100):
-            if app.rooms_status()["state"] != "running":
-                break
-            time.sleep(0.05)
-        st = app.rooms_status()
-        self.assertEqual((len(st["found"]["rooms"]), st["mapping"]), (3, {"세척실": 0, "포장실": 2}))
-        self.assertTrue(app.set_locations(["세척장", "포장실"], {"세척실": "세척장"})["ok"])   # 이름을 바꾸면 자리도 따라간다
-        self.assertEqual(cached_rooms(self.dir, self.dir / "drawing.png")["spots"], {"세척장": [150, 200]})
-        self.assertTrue(app.set_locations(["포장실"], {})["ok"])                                # 빼면 자리도 지운다
-        self.assertEqual(cached_rooms(self.dir, self.dir / "drawing.png")["spots"], {})
-        self.assertTrue(app.rooms_spot({"location": "포장실", "x": 400, "y": 200})["ok"])
-        self.assertTrue(app.rooms_spot({"location": "포장실"})["ok"])                         # x 가 없으면 지운다
-        self.assertEqual(cached_rooms(self.dir, self.dir / "drawing.png")["spots"], {})
+        self.assertEqual((len(st["found"]["rooms"]), st["mapping"], "spots" in st["found"]), (2, {"세척실": 0, "포장실": 1}, False))
+        r = app.rooms_regions()
+        self.assertEqual(set(r["outlines"]), {"세척실", "포장실"})
+        sh = r["outlines"]["포장실"]                                    # 고른 자리(방 A)가 아니라 읽은 장소(방 B)의 모양
+        self.assertTrue(all(ROOM_B[0] - 3 <= x <= ROOM_B[2] + 3 and ROOM_B[1] - 3 <= y <= ROOM_B[3] + 3 for x, y in sh), sh)
+        self.assertEqual(r["regions"]["포장실"], [min(x for x, _ in sh), min(y for _, y in sh), max(x for x, _ in sh), max(y for _, y in sh)])
 
 
 class TestRegionsFollowLocationNames(unittest.TestCase):

@@ -81,8 +81,9 @@ function openEquipment(id) {
   if (!$("eqDlg").open) $("eqDlg").showModal();
 }
 // 설비 정보 창의 도면(2026-12-02 사용자 요청: 설치 위치가 표로만 있어 도면의 어디인지 모호했다). Claude 로 읽어 둔 장소를 설치 위치에
-// 맞춰 방 경계를 그린다(/api/rooms/regions, room_find.room_region). 이 설비의 수량이 있는 위치는 진하게, 줄이나 경계에 커서를 두면 서로
-// 강조하고, 경계를 누르면 그 줄의 신규 수량 칸으로 간다. 휠로 확대·축소하고 끌어 옮긴다(그림 화면 공통 규칙). 도면이 여럿이면 위에서 고른다
+// 맞춰 방 경계를 그린다(/api/rooms/regions, room_find.room_shape). 이 설비의 수량이 있는 위치는 진하게, 줄이나 경계에 커서를 두면 서로
+// 강조하고, 경계를 누르면 그 줄의 신규 수량 칸으로 간다. 휠로 확대·축소하고 끌어 옮긴다(그림 화면 공통 규칙). 도면이 여럿이면 위에서 고른다.
+// 경계는 방 모양 그대로 그린다(방은 대각선 벽·다각형일 수 있다). 도면 위에는 위치 이름 등 글씨를 띄우지 않는다(같은 날 사용자 지시)
 let eqMap = { did: null, size: null, regions: {}, k: 1, tx: 0, ty: 0, seq: 0 };
 async function eqMapLoad(did) {
   const box = $("eqMapBox"), dlg = $("eqDlg");
@@ -105,12 +106,11 @@ async function eqMapLoad(did) {
   const sv = $("eqMapSvg");
   sv.setAttribute("width", W); sv.setAttribute("height", H); sv.setAttribute("viewBox", "0 0 " + W + " " + H);
   sv.innerHTML = "";
-  const fs = Math.max(10, Math.round(Math.max(W, H) / 60));
+  const outlines = r.outlines || {};
   for (const [loc, b] of Object.entries(eqMap.regions)) {
-    const rc = el("rect", { x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1], class: "rg", "data-loc": loc }, sv);
-    const t = document.createElementNS(NS, "title"); t.textContent = loc; rc.append(t);
-    const lb = el("text", { x: b[0] + 4, y: b[1] + fs + 2, class: "lb", "font-size": fs }, sv);
-    lb.textContent = loc;
+    const sh = outlines[loc];
+    if (sh && sh.length >= 3) el("polygon", { points: sh.map((p) => p.join(",")).join(" "), class: "rg", "data-loc": loc }, sv);
+    else el("rect", { x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1], class: "rg", "data-loc": loc }, sv);
   }
   const names = S.columns || [];
   const miss = names.filter((n) => !eqMap.regions[n]);

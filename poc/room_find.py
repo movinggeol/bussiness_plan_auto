@@ -9,6 +9,10 @@
 - 이름 맞추기(match_rooms): Claude 가 적은 match, 없으면 띄어쓰기를 무시하고 같은 이름, 그다음 한쪽이 다른 쪽을 품는 이름.
 - 방 영역(room_region): 이름 사각형 바로 바깥의 밝은 점에서 시작해 선으로 둘러싸인 밝은 영역을 채우기로 찾는다(줄인 그림에서).
   영역이 그림의 LEAK_FRAC 보다 크거나 그림 가장자리 세 곳 이상에 닿으면(바깥으로 샘) 열린 방으로 보고 이름 둘레의 사각형을 쓴다.
+  Claude 가 방 경계(outline, 꼭짓점)를 주면 그 안의 시작점을 먼저 쓰고, 채운 영역이 경계보다 크게 새면 경계로 자르며, 채우지 못하면
+  경계 안을 방으로 본다(2026-12-02 사용자 지시: 방은 사각형이 아니라 대각선 벽·다각형일 수 있다).
+- 방 모양(room_shape): 방 영역의 바깥 둘레를 다각형 꼭짓점으로 돌려준다. 설비 정보 창이 방 모양 그대로 경계를 그린다(경계 상자로
+  그려 ㄱ자 방이 옆 방까지 덮었다, 같은 날).
 - 자동 배치(plan_placements): 설치 위치마다 (설비, 신규·기존)의 남은 수량을 그 방 안 격자(이름에 가까운 자리부터)에 놓을 자리를
   돌려준다. 그 방 안에 이미 놓인 표시는 빼고, 설비 전체 수량(놓은 수 포함)을 넘지 않는다. 화면이 받은 자리를 배치에 더한다.
 """
@@ -28,8 +32,7 @@ from equipment import Project, atomic_write
 from hwpx_doc import norm
 
 PROMPT_FILE = Path(__file__).with_name("room_prompt.md")   # Claude 에 보내는 요청문(코드와 따로 고친다)
-ROOMS_FILE = "rooms.json"         # 고객사 폴더: {"<도면 그림 SHA1>": {"size", "rooms", "names", "at", "spots"}}
-SPOT_HALF = 12                    # 도면에서 고른 자리를 장소 이름 사각형처럼 쓸 때의 반 변(원래 좌표)
+ROOMS_FILE = "rooms.json"         # 고객사 폴더: {"<도면 그림 SHA1>": {"size", "rooms", "names", "at"}}. 예전의 "spots"(도면에서 고른 자리)는 쓰지 않는다
 KEEP = 20                         # rooms.json 에 남기는 도면 수
 SEND_MAX = 1568                   # Claude 에 보내는 그림의 긴 변(화소). 이보다 크면 줄인다
 WORK_MAX = 1000                   # 방 영역을 찾을 때 줄이는 크기(채우기 시간)
@@ -38,9 +41,11 @@ LIGHT = 170                       # 이보다 밝은 화소를 방 안(바탕)�
 NO_PROCESS = "-"
 
 SCHEMA = {"type": "object", "required": ["rooms"], "properties": {"rooms": {"type": "array", "items": {
-    "type": "object", "required": ["text", "box", "match"], "properties": {
+    "type": "object", "required": ["text", "box", "match", "outline"], "properties": {
         "text": {"type": "string"}, "match": {"type": "string"},
-        "box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}}}}}}
+        "box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4},
+        # 방 경계의 꼭짓점 [[x, y], ...](방은 사각형이 아닐 수 있다, 2026-12-02 사용자 지시)
+        "outline": {"type": "array", "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}}}}}}}
 
 
 class RoomError(Exception):
@@ -138,8 +143,30 @@ def clean_rooms(raw: list, size: tuple[int, int], k: float = 1.0) -> list[dict]:
         y0, y1 = sorted((max(0.0, min(H, y0)), max(0.0, min(H, y1))))
         if x1 - x0 < 1 or y1 - y0 < 1:
             continue
-        out.append({"text": text, "box": [round(x0), round(y0), round(x1), round(y1)], "match": str(r.get("match") or "").strip()})
+        room = {"text": text, "box": [round(x0), round(y0), round(x1), round(y1)], "match": str(r.get("match") or "").strip()}
+        poly = clean_outline(r.get("outline"), size, k)
+        if poly:
+            room["outline"] = poly
+        out.append(room)
     return out
+
+
+def clean_outline(raw, size: tuple[int, int], k: float = 1.0) -> list[list[int]] | None:
+    """받은 방 경계 [[x, y], ...]를 원래 크기(1/k)로 되돌려 그림 안으로 자른다. 꼭짓점이 셋보다 적거나 넓이가 거의 없으면 None."""
+    W, H = size
+    pts = []
+    for p in raw if isinstance(raw, list) else []:
+        try:
+            x, y = (float(v) / k for v in p)
+        except (TypeError, ValueError):
+            return None
+        q = [round(max(0.0, min(W, x))), round(max(0.0, min(H, y)))]
+        if not pts or q != pts[-1]:
+            pts.append(q)
+    if len(pts) > 1 and pts[0] == pts[-1]:
+        pts.pop()
+    area = abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))) / 2
+    return pts if len(pts) >= 3 and area >= 16 else None
 
 
 def find_rooms(pdir: str | Path, drawing: str | Path, names: list[str], runner=None, progress=None) -> dict:
@@ -150,9 +177,7 @@ def find_rooms(pdir: str | Path, drawing: str | Path, names: list[str], runner=N
     rooms = (runner or call_rooms)(drawing, names, progress=progress)
     entry = {"size": list(size), "rooms": rooms, "names": list(names), "at": f"{datetime.now():%Y-%m-%d %H:%M:%S}"}
     cache = load_cache(pdir)
-    old = cache.pop(drawing_key(drawing), None)
-    if old and old.get("spots"):                  # 도면에서 고른 자리는 다시 읽어도 남긴다
-        entry["spots"] = old["spots"]
+    cache.pop(drawing_key(drawing), None)          # 맨 뒤(가장 최근)로 옮긴다
     cache[drawing_key(drawing)] = entry
     _save_cache(pdir, cache)
     return entry
@@ -164,56 +189,6 @@ def _save_cache(pdir: str | Path, cache: dict) -> None:
 
 
 # ---------- 1-1. 도면에서 고른 자리(2026-11-27 시연 회의: 글자를 읽지 않고 도면을 눌러 위치를 정한다) ----------
-def set_spot(pdir: str | Path, drawing: str | Path, loc: str, xy) -> dict:
-    """설치 위치 loc 의 자리를 도면 그림 좌표 xy=(x, y)로 정한다(None 이면 지운다). 도면 그림 내용별 항목(rooms.json)의 spots 에 둔다.
-    Claude 로 읽지 않은 도면이면 빈 항목을 만든다. 그 항목을 돌려준다."""
-    cache, key = load_cache(pdir), drawing_key(drawing)
-    entry = cache.pop(key, None)
-    if entry is None:
-        with Image.open(drawing) as im:
-            size = im.size
-        entry = {"size": list(size), "rooms": [], "names": [], "at": ""}
-    spots = entry.setdefault("spots", {})
-    if xy is None:
-        spots.pop(loc, None)
-    else:
-        x, y = float(xy[0]), float(xy[1])
-        W, H = entry["size"]
-        if not (0 <= x <= W and 0 <= y <= H):
-            raise RoomError("도면 그림 안을 누르십시오.")
-        spots[loc] = [round(x), round(y)]
-    cache[key] = entry                             # 고친 항목을 끝에 두어 오래된 것부터 지울 때 남긴다
-    _save_cache(pdir, cache)
-    return entry
-
-
-def rename_spots(pdir: str | Path, renamed: dict | None, names: list[str]) -> None:
-    """설치 위치 이름을 바꾸거나 뺐을 때 고른 자리의 이름도 따라 고친다(모든 도면)."""
-    cache, changed = load_cache(pdir), False
-    for entry in cache.values():
-        spots = entry.get("spots") if isinstance(entry, dict) else None
-        if not spots:
-            continue
-        new = {}
-        for k, v in spots.items():
-            k2 = (renamed or {}).get(k, k)
-            if k2 in names:
-                new[k2] = v
-        if new != spots:
-            entry["spots"], changed = new, True
-    if changed:
-        _save_cache(pdir, cache)
-
-
-def with_spots(entry: dict | None) -> list[dict]:
-    """장소 목록: 도면에서 고른 자리(앞, 그 설치 위치에 맞춘다)와 Claude 가 찾은 장소. 고른 자리는 작은 사각형을 장소 이름처럼 쓴다
-    (방 영역은 그 자리에서 채우기로 찾는다)."""
-    entry = entry or {}
-    h = SPOT_HALF
-    out = [{"text": loc, "box": [x - h, y - h, x + h, y + h], "match": loc, "spot": True} for loc, (x, y) in (entry.get("spots") or {}).items()]
-    return out + list(entry.get("rooms") or [])
-
-
 # ---------- 2. 이름 맞추기 ----------
 def match_rooms(names: list[str], rooms: list[dict]) -> dict[str, int]:
     """설치 위치 이름 -> rooms 의 번호. 한 장소는 한 위치에만 쓴다."""
@@ -239,9 +214,17 @@ def match_rooms(names: list[str], rooms: list[dict]) -> dict[str, int]:
 
 
 # ---------- 3. 방 영역과 놓을 자리 ----------
-def room_region(image: Image.Image, box) -> tuple[list[int], Image.Image | None, float]:
+def room_region(image: Image.Image, box, outline=None) -> tuple[list[int], Image.Image | None, float]:
     """장소 이름 사각형 box(원래 좌표)가 있는 방의 경계 상자(원래 좌표)와 방 영역 마스크(줄인 그림, 방 안 255), 줄인 배율.
-    방을 찾지 못하면(벽이 열려 영역이 너무 크거나 시작점이 없음) 이름 둘레의 사각형과 None."""
+    방을 찾지 못하면(벽이 열려 영역이 너무 크거나 시작점이 없음) 이름 둘레의 사각형과 None.
+    outline: Claude 가 준 방 경계 꼭짓점(원래 좌표, clean_outline). 있으면 그 안의 시작점부터 채우고, 벽 틈으로 새면 경계로 자르며,
+    채우지 못하면 경계 안의 밝은 곳을 방으로 본다(2026-12-02 사용자 지시: 방은 대각선 벽·다각형일 수 있다)."""
+    room, mask, k, _ = _room_mask(image, box, outline)
+    return room, mask, k
+
+
+def _room_mask(image: Image.Image, box, outline=None):
+    """room_region 과 같고, 영역을 얻은 방법("fill": 채우기, "outline": 받은 경계 안, None: 이름 둘레 사각형)을 더 돌려준다."""
     W, H = image.size
     k = min(1.0, WORK_MAX / max(W, H))
     sw, sh = max(1, round(W * k)), max(1, round(H * k))
@@ -253,6 +236,12 @@ def room_region(image: Image.Image, box) -> tuple[list[int], Image.Image | None,
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     seeds = [(cx, y1 + 3), (cx, y0 - 3), (x0 - 3, cy), (x1 + 3, cy), (cx, cy)]
     fallback = _around_label(box, (W, H))
+    poly = _outline_mask(outline, k, (sw, sh)) if outline else None
+    parea = poly.histogram()[255] if poly is not None else 0
+    if not parea:
+        poly = None
+    else:                                          # 경계 안의 시작점부터(이름이 벽에 붙어 있으면 옆 방에서 시작했다)
+        seeds.sort(key=lambda q: not (0 <= q[0] < sw and 0 <= q[1] < sh and poly.getpixel((int(q[0]), int(q[1]))) == 255))
     for sx, sy in seeds:
         p = (int(round(sx)), int(round(sy)))
         if not (0 <= p[0] < sw and 0 <= p[1] < sh) or bw.getpixel(p) != 255:
@@ -263,10 +252,119 @@ def room_region(image: Image.Image, box) -> tuple[list[int], Image.Image | None,
         area = mask.histogram()[255]
         bb = mask.getbbox()
         edges = sum((bb[0] <= 0, bb[1] <= 0, bb[2] >= sw, bb[3] >= sh)) if bb else 0   # 바깥(도면 둘레 여백)으로 샜다
-        if area > LEAK_FRAC * sw * sh or area < 4 or edges >= 3:
+        leaked = area > LEAK_FRAC * sw * sh or edges >= 3
+        if leaked or area < 4:                         # 바깥으로 샜다(벽이 열린 방): 다음 시작점, 끝내 없으면 받은 경계 안(아래)
             continue
-        return [round(bb[0] / k), round(bb[1] / k), round(bb[2] / k), round(bb[3] / k)], mask, k
-    return fallback, None, k
+        if poly is not None:
+            if area > 2 * parea:                       # 벽 틈(문, 끊긴 선)으로 옆 방까지 샜다: 받은 경계(조금 넓혀)로 자른다
+                from PIL import ImageChops
+                mask = ImageChops.darker(mask, _grow(poly, outline, k))
+                area, bb = mask.histogram()[255], mask.getbbox()
+            if area < max(4, 0.2 * parea):             # 경계에 비해 너무 작다(글자 속의 빈 곳 등)
+                continue
+        return [round(bb[0] / k), round(bb[1] / k), round(bb[2] / k), round(bb[3] / k)], mask, k, "fill"
+    if poly is not None:                           # 채우지 못했다(벽이 열린 방): 받은 경계 안의 밝은 곳을 방으로 본다
+        from PIL import ImageChops
+        mask = ImageChops.darker(poly, bw)
+        bb = mask.getbbox()
+        if bb:
+            return [round(bb[0] / k), round(bb[1] / k), round(bb[2] / k), round(bb[3] / k)], mask, k, "outline"
+    return fallback, None, k, None
+
+
+def _outline_mask(outline, k: float, size: tuple[int, int]) -> Image.Image:
+    """받은 방 경계(원래 좌표)를 줄인 그림 크기의 마스크(안 255)로."""
+    m = Image.new("L", size, 0)
+    ImageDraw.Draw(m).polygon([(x * k, y * k) for x, y in outline], fill=255)
+    return m
+
+
+def _grow(poly: Image.Image, outline, k: float) -> Image.Image:
+    """받은 경계를 조금 넓힌 마스크: 모델이 적은 꼭짓점은 벽과 몇 화소 어긋날 수 있어, 채운 영역을 자를 때 벽 안쪽을 깎지 않게 한다."""
+    m = poly.copy()
+    w = 2 * max(2, round(0.01 * max(poly.size))) + 1
+    pts = [(x * k, y * k) for x, y in outline]
+    ImageDraw.Draw(m).line(pts + pts[:1], fill=255, width=w, joint="curve")
+    return m
+
+
+def room_shape(image: Image.Image, box, outline=None) -> list[list[int]]:
+    """방 모양: 방 영역의 바깥 둘레 꼭짓점(원래 좌표). 설비 정보 창이 이 다각형으로 설치 위치 경계를 그린다(2026-12-02 사용자 지시:
+    방은 사각형이 아니다. 경계 상자로 그려 ㄱ자 방이 안쪽의 다른 방까지 덮었다). 채우기로 찾은 방은 둘레를 따라가 꼭짓점을 줄이고,
+    받은 경계만 있으면 그 경계, 둘 다 없으면 이름 둘레 사각형이다."""
+    room, mask, k, how = _room_mask(image, box, outline)
+    if how == "fill":
+        pts = _simplify(_trace(mask), 1.0)
+        if len(pts) >= 3:
+            return [[round(x / k), round(y / k)] for x, y in pts]
+    if outline:
+        return [list(p) for p in outline]
+    x0, y0, x1, y1 = room
+    return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]
+
+
+_DIRS = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))   # 동·남동·남·남서·서·북서·북·북동(화면에서 시계 방향)
+
+
+def _trace(mask: Image.Image) -> list[tuple[float, float]]:
+    """마스크(255)에서 가장 위·왼쪽 점이 있는 덩어리의 바깥 둘레 화소 가운데를 시계 방향으로(무어 이웃 따라가기). 안의 구멍(글자)은 보지 않는다."""
+    bb = mask.getbbox()
+    if not bb:
+        return []
+    px, (w, h) = mask.load(), mask.size
+    y0 = bb[1]
+    x0 = next(x for x in range(bb[0], bb[2]) if px[x, y0] == 255)
+
+    def on(x: int, y: int) -> bool:
+        return 0 <= x < w and 0 <= y < h and px[x, y] == 255
+
+    start, first = (x0, y0), 4                     # 왼쪽(서)은 비어 있다: 거기서 들어온 것으로 본다
+    cur, back, out = start, first, [(x0 + 0.5, y0 + 0.5)]
+    for _ in range(4 * mask.histogram()[255] + 8):
+        for i in range(1, 9):
+            d = (back + i) % 8
+            nx, ny = cur[0] + _DIRS[d][0], cur[1] + _DIRS[d][1]
+            if on(nx, ny):
+                break
+        else:
+            return out                             # 외딴 한 점
+        bx, by = cur[0] + _DIRS[(d + 7) % 8][0], cur[1] + _DIRS[(d + 7) % 8][1]   # 직전에 본 빈 칸이 새 점의 되돌아갈 곳
+        cur, back = (nx, ny), _DIRS.index((bx - nx, by - ny))
+        if cur == start and back == first:
+            break
+        out.append((nx + 0.5, ny + 0.5))
+    return out
+
+
+def _simplify(pts: list[tuple[float, float]], eps: float) -> list[tuple[float, float]]:
+    """닫힌 다각형의 꼭짓점을 줄인다(더글러스-포이커, 허용 거리 eps). 시작점과 가장 먼 점으로 둘로 나눠 각각 줄인다."""
+    if len(pts) < 4:
+        return pts
+    far = max(range(len(pts)), key=lambda i: (pts[i][0] - pts[0][0]) ** 2 + (pts[i][1] - pts[0][1]) ** 2)
+    return _dp(pts[:far + 1], eps)[:-1] + _dp(pts[far:] + pts[:1], eps)[:-1]
+
+
+def _dp(pts: list[tuple[float, float]], eps: float) -> list[tuple[float, float]]:
+    keep = [False] * len(pts)
+    keep[0] = keep[-1] = True
+    todo = [(0, len(pts) - 1)]
+    while todo:
+        i, j = todo.pop()
+        if j <= i + 1:
+            continue
+        (ax, ay), (bx, by) = pts[i], pts[j]
+        dx, dy = bx - ax, by - ay
+        n = math.hypot(dx, dy)
+        best, at = -1.0, -1
+        for m in range(i + 1, j):
+            qx, qy = pts[m]
+            dist = abs(dy * (qx - ax) - dx * (qy - ay)) / n if n else math.hypot(qx - ax, qy - ay)
+            if dist > best:
+                best, at = dist, m
+        if best > eps:
+            keep[at] = True
+            todo += [(i, at), (at, j)]
+    return [q for q, kq in zip(pts, keep) if kq]
 
 
 def _around_label(box, size) -> list[int]:
@@ -278,7 +376,7 @@ def _around_label(box, size) -> list[int]:
 
 def room_points(image: Image.Image, box, count: int, step: float, min_gap: float | None = None,
                 taken: list | None = None, avoid=(), report: dict | None = None, strict: bool = False,
-                square: bool = False) -> tuple[list[tuple[int, int]], bool]:
+                square: bool = False, outline=None) -> tuple[list[tuple[int, int]], bool]:
     """방 안에 표시를 놓을 자리 count 개(원래 좌표)와 방을 찾았는지. 격자 간격 step 에서 시작해 자리가 모자라면 간격을 줄이되
     min_gap(표시 지름, 없으면 step 의 0.8배)보다는 줄이지 않는다. 벽과 장소 이름을 피하고, 장소 이름에서 벽을 지나지 않고 보이는
     자리만 쓰며, 이름에 가까운 자리부터 고른다. taken: 이미 쓴 자리(다른 설치 위치가 같은 방을 쓸 때 등). 고른 자리를 더한다.
@@ -288,10 +386,11 @@ def room_points(image: Image.Image, box, count: int, step: float, min_gap: float
     [x0, y0, x1, y1](도면 위 색 설명 상자 등 도면 요소). 2026-11-27 2027 양식 시험에서 번호가 색 설명 상자 밑과 도면 글자 위에 놓였다.
     report 를 주면 끝내 겹쳐 둔 수를 report["crowded"]에, 글자를 덮지 않고는 놓지 못한 수를 report["short"]에 넣는다(부르는 쪽이 알린다).
     strict: 글자를 덮거나 겹치는 단계로 넘어가지 않는다(방 크기에 맞는 표시 크기를 찾을 때, room_fit).
-    square: 표시가 네모(사진 방식의 사진 카드)다. 빈 자리 판정에서 원 대신 네모 전체를 본다(2026-11-27: 카드 모서리가 장소 이름에 걸쳤다)."""
+    square: 표시가 네모(사진 방식의 사진 카드)다. 빈 자리 판정에서 원 대신 네모 전체를 본다(2026-11-27: 카드 모서리가 장소 이름에 걸쳤다).
+    outline: Claude 가 준 방 경계(room_region 참고)."""
     if count <= 0:
         return [], True
-    room, mask, k = room_region(image, box)
+    room, mask, k = room_region(image, box, outline)
     lx, ly = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     from card_arrange import walls_of
     wl = walls_of(image)
@@ -454,8 +553,8 @@ def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict
         if i is None or not (0 <= i < len(rooms)):
             notes.append(f"도면에서 '{loc}'을(를) 찾지 못해 그 위치의 설비를 놓지 않았습니다")
             continue
-        box = rooms[i]["box"]
-        room, _, _ = room_region(image, box)
+        box, outline = rooms[i]["box"], rooms[i].get("outline")
+        room, _, _ = room_region(image, box, outline)
         need = []
         for e, kind, n in want:
             inside = sum(1 for it in items if it.get("eq") == e.id and it.get("kind") == kind
@@ -467,7 +566,7 @@ def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict
         if not need:
             continue
         rep: dict = {}
-        pts, found = room_points(image, box, len(need), step, gap, taken, avoid, rep, square=style_of(layout) == "photo")
+        pts, found = room_points(image, box, len(need), step, gap, taken, avoid, rep, square=style_of(layout) == "photo", outline=outline)
         if not found:
             notes.append(f"'{loc}'의 방 경계를 찾지 못해 장소 이름 둘레에 놓았습니다")
         if rep.get("crowded"):
@@ -517,7 +616,7 @@ def replace_placements(prj: Project, layout: dict, rooms: list[dict], mapping: d
         need = [(e, kind) for e, kind, n in want for _ in range(n)]
         rep: dict = {}
         pts, found = room_points(image, rooms[i]["box"], len(need), step, point_gap(layout, card), taken, avoid, rep,
-                                 square=style_of(layout) == "photo")
+                                 square=style_of(layout) == "photo", outline=rooms[i].get("outline"))
         if not found:
             notes.append(f"'{loc}'의 방 경계를 찾지 못해 장소 이름 둘레에 놓았습니다")
         if rep.get("crowded"):
@@ -625,22 +724,22 @@ def room_fit(prj: Project, layout: dict, rooms: list[dict], mapping: dict[str, i
     best = marker_size(style, base_card(image.size[0]))
     floor = marker_size(style, CARD_MIN) * 0.5             # 이보다 작게 찾지 않는다(크기는 CARD_MIN 에서 멈춘다)
 
-    def fits(box, n: int, m: float) -> bool:
+    def fits(rm: dict, n: int, m: float) -> bool:
         rep: dict = {}
-        room_points(image, box, n, 1.35 * m, m * 1.15, [], avoid, rep, strict=True, square=style == "photo")
+        room_points(image, rm["box"], n, 1.35 * m, m * 1.15, [], avoid, rep, strict=True, square=style == "photo", outline=rm.get("outline"))
         return rep.get("short", n) == 0
 
     for i, n in sorted(need.items(), key=lambda kv: -kv[1]):
-        box = rooms[i]["box"]
-        if fits(box, n, best):
+        rm = rooms[i]
+        if fits(rm, n, best):
             continue
         lo, hi = floor, best
-        if not fits(box, n, lo):
+        if not fits(rm, n, lo):
             best = lo
             continue
         for _ in range(6):
             mid = (lo + hi) / 2
-            lo, hi = (mid, hi) if fits(box, n, mid) else (lo, mid)
+            lo, hi = (mid, hi) if fits(rm, n, mid) else (lo, mid)
         best = lo
     return round(best, 1)
 

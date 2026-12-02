@@ -627,7 +627,7 @@ class TestRequestOrigin(unittest.TestCase):
         self.assertNotEqual(self.status("GET", "/api/workspace", {"Host": f"localhost:{self.port}"}), 403)
         self.assertEqual(self.status("GET", "/api/workspace", {"Host": "evil.example"}), 403)          # DNS 재바인딩
         self.assertEqual(self.status("GET", "/api/workspace", {"Host": "127.0.0.1:1"}), 403)           # 다른 포트
-        post = "/api/rooms/spot"
+        post = "/api/none"                  # 쓰기 요청의 출처는 주소를 찾기 전에 본다(없는 주소도 같다)
         self.assertNotEqual(self.status("POST", post, {"Host": me}), 403)                               # 출처 없는 도구·시험
         self.assertNotEqual(self.status("POST", post, {"Host": me, "Origin": "http://" + me}), 403)     # 화면(같은 출처)
         self.assertEqual(self.status("POST", post, {"Host": me, "Origin": "http://evil.example"}), 403)

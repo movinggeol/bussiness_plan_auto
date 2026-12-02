@@ -60,138 +60,104 @@ async function placeSaved(eqId) {
 }
 // "자세히"(2026-11-26 사용자 요청: "넓게"를 창 띄우기로 바꾼다): 설비 표 전체를 창에 그린다. 고치면 load 가 두 표를 함께 다시 그린다
 function openEqFull() {
+  eqFullPage = 0;
   $("eqFullDlg").showModal();
   drawFullTable($("eqFull"), false);
-  lpArm = null; $("lpMsg").textContent = "";
+  $("lpMsg").textContent = "";
   drawLocPane();
 }
-// ---- 자세히 창의 도면(2026-11-27 시연 회의): 도면을 누르면 그 자리에 설치 위치를 더하고, 위치를 고른 뒤 누르면 그 위치의 자리를 옮긴다.
-// 자리는 도면 그림 좌표로 서버에 둔다(POST /api/rooms/spot, room_find.set_spot). 자동 배치는 그 자리의 방 안에 놓는다(Claude 로 읽지 않아도 된다)
-let lpArm = null, lpRooms = null;                  // 자리를 정할 설치 위치, 장소 상태(GET /api/rooms)
-async function drawLocPane() {
+// ---- 자세히 창의 도면(2026-11-27 시연 회의): 놓인 설비를 점으로 보이고, '자동 배치'는 도면을 읽어 찾은 방 안에 놓는다(placeRooms).
+// 도면을 눌러 설치 위치를 더하거나 그 자리를 옮기는 기능(고른 자리, /api/rooms/spot)은 2026-12-02 사용자 지시로 뺐다(쓸모가 없다)
+function drawLocPane() {
   const has = !!(S && S.drawing);
   $("eqFullWrap").classList.toggle("noMap", !has);
+  $("lpPlace").hidden = !has;                       // 자동 배치는 도면이 있을 때만(아래 단추 줄)
   if (!has) return;
   $("lpDrawing").textContent = S.drawing_name || "";
   const img = $("lpImg"), src = imgUrl.drawing || "/img/drawing";
   if (img.getAttribute("src") !== src) img.src = src;
-  const r = await api("/api/rooms", undefined, true);
-  lpRooms = r.ok ? r : null;
-  drawLpSpots();
+  drawLpDots();
+  lpLoadRooms();
 }
-function lpSpots() { return (lpRooms && lpRooms.found && lpRooms.found.spots) || {}; }
-function drawLpSpots() {
+// 도면을 읽어 둔 방(2026-12-02 사용자 요청: 도면에 마우스를 대면 표의 그 설치 위치 열을, 열에 대면 도면의 그 방을 강조한다). 방 모양은 설비 정보
+// 창과 같다(/api/rooms/regions 의 outlines, room_find.room_shape). 도면을 읽지 않았으면 그리지 않는다. 도면 위에 글씨는 두지 않는다
+let lpRegions = null;
+async function lpLoadRooms() {
+  lpRegions = null; drawLpRooms();
+  const did = S && S.drawing_id;
+  if (!did) return;
+  const r = await api("/api/rooms/regions?drawing=" + encodeURIComponent(did), undefined, true);
+  if (!r.ok || !r.read || !S || S.drawing_id !== did || !$("eqFullDlg").open) return;
+  lpRegions = r.outlines || {};
+  drawLpRooms();
+}
+function drawLpRooms() {
+  const sv = $("lpRooms");
+  sv.innerHTML = "";
+  if (!lpRegions || !S || !S.drawing) return;
+  sv.setAttribute("viewBox", "0 0 " + S.drawing.w + " " + S.drawing.h);
+  for (const [loc, sh] of Object.entries(lpRegions))
+    if (sh && sh.length >= 3) el("polygon", { points: sh.map((p) => p.join(",")).join(" "), class: "rg", "data-loc": loc }, sv);
+}
+function lpHot(loc) {                               // 표를 다시 그린 뒤에도 다시 칠하도록 늘 고친다
+  for (const p of $("lpRooms").querySelectorAll(".rg")) p.classList.toggle("hot", p.dataset.loc === loc);
+  for (const c of $("eqFull").querySelectorAll("[data-loc]")) c.classList.toggle("colHot", c.dataset.loc === loc);
+}
+$("lpRooms").addEventListener("pointerover", (ev) => { if (ev.target.dataset && ev.target.dataset.loc) lpHot(ev.target.dataset.loc); });
+$("lpRooms").addEventListener("pointerout", (ev) => { if (ev.target.dataset && ev.target.dataset.loc) lpHot(null); });
+$("eqFull").addEventListener("pointerover", (ev) => { const c = ev.target.closest && ev.target.closest("[data-loc]"); lpHot(c ? c.dataset.loc : null); });
+$("eqFull").addEventListener("pointerleave", () => lpHot(null));
+function drawLpDots() {                             // 놓인 설비(작은 점): 자동 배치 결과를 이 창에서 바로 본다
   if (!$("eqFullDlg").open || !S || !S.drawing) return;
-  const W = S.drawing.w, H = S.drawing.h, cols = S.columns || S.processes || [], spots = lpSpots();
-  const pct = (x, y, el) => { el.style.left = (x / W * 100) + "%"; el.style.top = (y / H * 100) + "%"; };
-  const box = $("lpSpots"), dots = $("lpDots"), ih = $("lpImg").offsetHeight;
-  box.style.height = dots.style.height = ih + "px";
-  box.innerHTML = ""; dots.innerHTML = "";
-  for (const it of S.layout.items) {                // 놓인 설비(작은 점): 자동 배치 결과를 이 창에서 바로 본다
+  eqFullFit();
+  const W = S.drawing.w, H = S.drawing.h, dots = $("lpDots");
+  dots.innerHTML = "";
+  for (const it of S.layout.items) {
     const d = document.createElement("i");
     d.style.background = colorOf(it.kind);
-    pct(it.x, it.y, d);
+    d.style.left = (it.x / W * 100) + "%"; d.style.top = (it.y / H * 100) + "%";
     dots.append(d);
   }
-  for (const loc of cols) {
-    const s = spots[loc];
-    if (!s) continue;
-    const m = document.createElement("div");
-    m.className = "lpSpot" + (lpArm === loc ? " armed" : "");
-    m.textContent = loc;
-    pct(s[0], s[1], m);
-    box.append(m);
-  }
-  const chips = $("lpChips");
-  chips.innerHTML = "";
-  for (const loc of cols) {
-    const c = document.createElement("span"), dot = document.createElement("span"), t = document.createElement("span"), x = document.createElement("button");
-    c.className = "lc" + (spots[loc] ? " has" : "") + (lpArm === loc ? " armed" : "");
-    c.dataset.loc = loc;
-    c.title = spots[loc] ? "누른 뒤 도면을 누르면 자리를 옮깁니다" : "누른 뒤 도면에서 자리를 누릅니다";
-    dot.className = "dot"; t.textContent = loc;
-    x.className = "x"; x.type = "button"; x.textContent = "×"; x.title = "이 위치를 삭제합니다";
-    x.addEventListener("click", (ev) => { ev.stopPropagation(); lpRemove(loc); });
-    c.addEventListener("click", () => { lpArm = lpArm === loc ? null : loc; closeLpAdd(); drawLpSpots(); });
-    c.append(dot, t, x);
-    chips.append(c);
-  }
-  const hint = $("lpHint");
-  hint.classList.toggle("armed", !!lpArm);
-  hint.textContent = lpArm ? "'" + lpArm + "'의 자리를 도면에서 누르십시오." : cols.length ? "도면을 누르면 그 자리에 위치를 추가합니다. 위치를 누른 뒤 도면을 누르면 자리를 옮깁니다."
-    : "도면에서 설치 위치(방)를 누르고 이름을 입력하십시오.";
 }
-$("lpImg").addEventListener("load", drawLpSpots);
-$("lpMap").addEventListener("click", (ev) => {
-  if (ev.target.closest("#lpAddBox")) return;
-  const r = $("lpImg").getBoundingClientRect();
-  const x = (ev.clientX - r.left) / r.width * S.drawing.w, y = (ev.clientY - r.top) / r.height * S.drawing.h;
-  if (x < 0 || y < 0 || x > S.drawing.w || y > S.drawing.h) return;
-  if (lpArm) { lpSetSpot(lpArm, x, y); return; }
-  openLpAdd(ev, x, y);
-});
-function closeLpAdd() { const b = $("lpAddBox"); if (b) b.remove(); }
-function openLpAdd(ev, x, y) {
-  closeLpAdd();
-  const map = $("lpMap"), mr = map.getBoundingClientRect(), box = document.createElement("div"), inp = document.createElement("input"), ok = document.createElement("button");
-  box.id = "lpAddBox";
-  inp.placeholder = "위치 이름"; inp.maxLength = 30;
-  // 도면을 읽어 둔 장소가 있으면 누른 곳에서 가장 가까운 장소 이름을 미리 넣는다
-  const cols = S.columns || S.processes || [], read = ((lpRooms && lpRooms.found && lpRooms.found.rooms) || []).filter((rm) => !rm.spot && !cols.includes(rm.text));
-  let best = null, bd = Infinity;
-  for (const rm of read) { const cx = (rm.box[0] + rm.box[2]) / 2, cy = (rm.box[1] + rm.box[3]) / 2, d = Math.hypot(cx - x, cy - y); if (d < bd) { bd = d; best = rm; } }
-  if (best && bd < 0.12 * Math.hypot(S.drawing.w, S.drawing.h)) inp.value = best.text;
-  ok.textContent = "추가"; ok.className = "primary"; ok.type = "button";
-  const go = () => lpAdd(inp.value, x, y);
-  ok.addEventListener("click", go);
-  inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeLpAdd(); } });
-  box.append(inp, ok);
-  box.style.left = Math.min(ev.clientX - mr.left + map.scrollLeft, map.scrollWidth - 230) + "px";
-  box.style.top = (ev.clientY - mr.top + map.scrollTop + 6) + "px";
-  map.append(box);
-  inp.focus(); inp.select();
+$("lpImg").addEventListener("load", drawLpDots);
+// 쪽 넘기기와 크기(2026-12-02 사용자 요청: 기본 크기는 도면이나 설비 중 긴 쪽, 최대 높이는 설비 15개 정도, 그 뒤는 쪽을 넘긴다).
+// 표의 행은 모두 만들고(합계·칸 이동은 그대로) 지금 쪽 밖의 행만 숨긴다. 도면은 설비 15개 표의 높이를 넘지 않게 줄인다
+let EQ_PAGE = 15;                                   // 한 쪽의 설비 수(브라우저 점검이 줄여 시험한다)
+let eqFullPage = 0, eqFullCap = 0;                  // 지금 쪽(0부터), 설비 15개 표의 높이(px)
+function eqFullRows() { const t = $("eqFull").querySelector("table"); return t ? [...t.tBodies[0].rows] : []; }
+function eqFullPaging(table) {                      // drawFullTable 이 자세히 창의 표를 다시 그린 뒤 부른다(행을 숨기기 전에 잰다)
+  const rows = [...table.tBodies[0].rows], rowH = rows.length ? rows[0].getBoundingClientRect().height : 33;
+  eqFullCap = table.tHead.getBoundingClientRect().height + EQ_PAGE * rowH + table.tFoot.getBoundingClientRect().height;
+  eqFullShow(eqFullPage);
 }
-async function lpSetSpot(loc, x, y) {
-  const r = await postJson("/api/rooms/spot", { location: loc, x: Math.round(x), y: Math.round(y) });
-  if (!r.ok) { $("lpMsg").textContent = errorText(r); return; }
-  lpArm = null;
-  if (lpRooms && lpRooms.found) lpRooms.found.spots = r.spots; else await drawLocPane();
-  drawLpSpots();
-  $("lpMsg").textContent = "'" + loc + "'의 자리를 정했습니다.";
+function eqFullShow(page) {
+  const rows = eqFullRows(), pages = Math.max(1, Math.ceil(rows.length / EQ_PAGE));
+  eqFullPage = Math.max(0, Math.min(page, pages - 1));
+  rows.forEach((r, i) => { r.hidden = Math.floor(i / EQ_PAGE) !== eqFullPage; });
+  $("eqFullPager").hidden = pages < 2;
+  $("eqFullPageNo").textContent = (eqFullPage + 1) + " / " + pages + "쪽";
+  $("eqFullPrev").disabled = eqFullPage === 0;
+  $("eqFullNext").disabled = eqFullPage >= pages - 1;
+  eqFullFit();
 }
-async function lpAdd(name, x, y) {
-  name = String(name || "").trim();
-  if (!name) return;
-  const cols = S.columns || S.processes || [], same = cols.find((c) => normFind(c) === normFind(name));
-  closeLpAdd();
-  if (!same) {                                      // 새 위치: 설비 표의 열을 더한 뒤 자리를 정한다
-    if (!(await flushSave())) { $("lpMsg").textContent = saveFailText(); return; }
-    const r = await postJson("/api/locations", { locations: cols.concat(name), renamed: {} });
-    if (!r.ok) { $("lpMsg").textContent = errorText(r); return; }
-    await load(false);
-  }
-  const loc = same || name;
-  const s = await postJson("/api/rooms/spot", { location: loc, x: Math.round(x), y: Math.round(y) });
-  if (!s.ok) { $("lpMsg").textContent = errorText(s); return; }
-  await drawLocPane();
-  $("lpMsg").textContent = same ? "'" + loc + "'의 자리를 옮겼습니다." : "'" + loc + "' 위치를 추가했습니다. 표의 그 열에 수량을 나누십시오.";
+$("eqFullPrev").addEventListener("click", () => eqFullShow(eqFullPage - 1));
+$("eqFullNext").addEventListener("click", () => eqFullShow(eqFullPage + 1));
+function eqFullFit() {                              // 도면: 칸 너비 안에서, 오른쪽(안내 + 설비 15개 표) 높이를 넘지 않게
+  const img = $("lpImg");
+  if (!$("eqFullDlg").open || !S || !S.drawing || !img.naturalWidth || !eqFullCap) return;
+  const W = S.drawing.w, H = S.drawing.h, map = $("lpMap");
+  const cap = eqFullCap + $("eqFullRight").querySelector(".sub").offsetHeight - document.querySelector("#locPane .lpHead").offsetHeight;
+  const w = Math.max(80, Math.round(W * Math.min(map.clientWidth / W, Math.max(120, cap) / H))) + "px";
+  if (img.style.width !== w) img.style.width = w;
+  $("lpDots").style.width = $("lpRooms").style.width = w;
+  $("lpDots").style.height = $("lpRooms").style.height = img.offsetHeight + "px";
 }
-async function lpRemove(loc) {
-  const n = qtyAt(loc);
-  if (!confirm("'" + loc + "' 위치를 삭제합니다." + (n ? " 이 위치에 나눈 수량 " + n + "대는 '미정'으로 돌아갑니다." : "") + " 계속하시겠습니까?")) return;
-  if (!(await flushSave())) { $("lpMsg").textContent = saveFailText(); return; }
-  const r = await postJson("/api/locations", { locations: (S.columns || []).filter((c) => c !== loc), renamed: {} });
-  if (!r.ok) { $("lpMsg").textContent = errorText(r); return; }
-  if (lpArm === loc) lpArm = null;
-  await load(false);
-  await drawLocPane();
-  $("lpMsg").textContent = "'" + loc + "' 위치를 삭제했습니다." + (n ? " 수량 " + n + "대는 '미정'으로 돌렸습니다." : "");
-}
+new ResizeObserver(() => eqFullFit()).observe($("lpMap"));
 $("lpPlace").addEventListener("click", async () => {
   if (sbOn()) setBoard("layout");                   // 도면에 놓으므로 설치 위치도 작업판으로
   const r = await placeRooms(null, $("lpMsg"));
   if (!r) return;
-  drawLpSpots();
+  drawLpDots();
   $("lpMsg").textContent = r.said + (r.notes.length ? " " + r.notes.join(" ") : "") + " 실행 취소로 되돌릴 수 있습니다.";
 });
 $("wideBtn").addEventListener("click", openEqFull);

@@ -764,7 +764,7 @@ async function main() {
     await evaluate("S.layout.items = []; selected = null; changed(); 0");
     if (await evaluate("!!document.getElementById('roomDlg') || !!document.getElementById('roomBtn')")) throw new Error("'장소별 배치' 창이 남아 있습니다");
     await evaluate("openEqFull(); 0");
-    await until("document.getElementById('eqFullDlg').open && document.getElementById('lpImg').naturalWidth > 0 && !!(lpRooms && lpRooms.found)", "자세히 창의 도면과 읽어 둔 장소");
+    await until("document.getElementById('eqFullDlg').open && document.getElementById('lpImg').naturalWidth > 0 && !document.getElementById('lpPlace').hidden", "자세히 창의 도면");
     const want = await evaluate("S.equipment.filter((e) => !e.nw && e.in_legend).reduce((n, e) => n + (e.by_process.new['침지'] || 0) + (e.by_process.existing['침지'] || 0), 0)");
     await evaluate("document.getElementById('lpPlace').click(); 0");
     await until(`S.layout.items.length === ${want}`, "자동 배치");
@@ -3258,48 +3258,95 @@ async function main() {
     await until("S.funding && !S.funding.hw", "모두 비우면 지움");
     await evaluate("document.getElementById('syncClose').click(); 0");
   });
+  // 설비 표(자세히) 창의 도면: 놓인 설비를 점으로 보이고 '자동 배치'를 한다. 도면을 눌러 위치를 더하거나 자리를 옮기는 기능은
+  // 2026-12-02 사용자 지시로 뺐다(쓸모가 없다): 눌러도 위치 이름 칸이 뜨지 않고 설치 위치가 늘지 않으며, 위치 칩·도면 위 이름표가 없다
   await check("equipment_full_map_locations", async () => {
     const cols0 = await evaluate("JSON.stringify(S.columns)"), items0 = await evaluate("JSON.stringify(S.layout.items)");
     await evaluate("openEqFull(); 0");
-    await until("document.getElementById('eqFullDlg').open && document.getElementById('lpImg').naturalWidth > 0 && document.querySelectorAll('#lpChips .lc').length === S.columns.length", "자세히 창의 도면");
-    const clickAt = (fx, fy) => evaluate(`(() => { const im = document.getElementById("lpImg"), r = im.getBoundingClientRect();
-      im.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: r.left + r.width * ${fx}, clientY: r.top + r.height * ${fy} })); return 0; })()`);
-    const spot = (loc) => evaluate(`JSON.stringify(((lpRooms && lpRooms.found && lpRooms.found.spots) || {})[${JSON.stringify(loc)}] || null)`);
-    await clickAt(0.3, 0.6);
-    await until("!!document.querySelector('#lpAddBox input')", "위치 이름 칸");
-    await evaluate(`(() => { const i = document.querySelector("#lpAddBox input"); i.value = "시험방";
-      i.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); return 0; })()`);
-    await until(`S.columns.includes("시험방") && document.querySelector('#lpChips .lc[data-loc="시험방"].has') && [...document.querySelectorAll("#eqFull thead th.loc")].some((t) => t.textContent === "시험방")`, "도면을 눌러 위치 더하기");
-    const first = await spot("시험방");
-    await evaluate(`document.querySelector('#lpChips .lc[data-loc="시험방"]').click(); 0`);
-    if (!(await evaluate("document.getElementById('lpHint').classList.contains('armed')"))) throw new Error("위치를 고른 안내");
-    await clickAt(0.7, 0.3);
-    await until(`JSON.stringify(((lpRooms && lpRooms.found && lpRooms.found.spots) || {})["시험방"] || null) !== ${JSON.stringify(first)}`, "자리 옮기기");
-    // 자동 배치: 자리를 고른 위치에 수량을 나눈 설비가 없으면 그렇다고 알린다
-    await evaluate("document.getElementById('lpPlace').click(); 0");
-    await until("document.getElementById('lpMsg').textContent.includes('놓았습니다') || document.getElementById('lpMsg').textContent.includes('나눈 수량이 없습니다')", "자동 배치");
-    await evaluate(`document.querySelector('#lpChips .lc[data-loc="시험방"] .x').click(); 0`);
-    await until(`!S.columns.includes("시험방") && !document.querySelector('#lpChips .lc[data-loc="시험방"]')`, "위치 빼기");
-    await until(`!((lpRooms && lpRooms.found && lpRooms.found.spots) || {})["시험방"]`, "뺀 위치의 자리 지우기");
+    await until("document.getElementById('eqFullDlg').open && document.getElementById('lpImg').naturalWidth > 0", "자세히 창의 도면");
+    const p = await evaluate(`(() => { const r = document.getElementById("lpImg").getBoundingClientRect(); return [r.left + r.width * 0.3, r.top + r.height * 0.6]; })()`);
+    await mouse("mousePressed", p[0], p[1]); await mouse("mouseReleased", p[0], p[1], { buttons: 0 });
+    await sleep(300);
+    const st = await evaluate(`[!!document.getElementById("lpAddBox"), !!document.getElementById("lpChips"), !!document.getElementById("lpSpots"),
+      !!document.getElementById("lpHint"), document.querySelectorAll("#lpDots i").length, S.layout.items.length, JSON.stringify(S.columns)]`);
+    if (st[0] || st[1] || st[2] || st[3]) throw new Error("도면을 눌러 위치를 넣는 기능이 남아 있습니다: " + JSON.stringify(st.slice(0, 4)));
+    if (st[4] !== st[5]) throw new Error("놓인 설비 점: " + JSON.stringify(st.slice(4, 6)));
+    if (st[6] !== cols0) throw new Error("도면을 눌러 설치 위치가 바뀌었습니다: " + st[6]);
+    // 도면을 읽어 둔 방과 표의 설치 위치 열은 서로 강조한다(2026-12-02 사용자 요청): 방에 마우스를 대면 그 열의 칸을, 열에 대면 그 방을
+    await until("document.querySelectorAll('#lpRooms .rg').length > 0", "도면의 방");
+    const room = await evaluate(`(() => { const g = document.querySelector('#lpRooms .rg'), r = g.getBoundingClientRect(); return [g.dataset.loc, r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    const L = JSON.stringify(room[0]);
+    await mouse("mouseMoved", room[1], room[2], { button: "none", buttons: 0 });
+    await until(`!!document.querySelector('#lpRooms .rg.hot') && document.querySelector('#lpRooms .rg.hot').dataset.loc === ${L}
+      && document.querySelectorAll('#eqFull [data-loc].colHot').length >= 3 && [...document.querySelectorAll('#eqFull .colHot')].every((c) => c.dataset.loc === ${L})`, "방에 대면 그 열 강조");
+    await mouse("mouseMoved", 5, 5, { button: "none", buttons: 0 });
+    await until("!document.querySelector('#lpRooms .rg.hot') && !document.querySelector('#eqFull .colHot')", "강조 풀림");
+    const hc = await evaluate(`(() => { const c = document.querySelector('#eqFull thead th[data-loc="' + CSS.escape(${L}) + '"]'); c.scrollIntoView({ block: "nearest", inline: "center" });
+      const r = c.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    await mouse("mouseMoved", hc[0], hc[1], { button: "none", buttons: 0 });
+    await until(`!!document.querySelector('#lpRooms .rg.hot') && document.querySelector('#lpRooms .rg.hot').dataset.loc === ${L}`, "열에 대면 그 방 강조");
+    await shot("_eqfull_hot");
+    await mouse("mouseMoved", 5, 5, { button: "none", buttons: 0 });
+    await evaluate("document.getElementById('lpPlace').click(); 0");                 // 자동 배치는 그대로
+    await until("document.getElementById('lpMsg').textContent.length > 0", "자동 배치");
     await evaluate("document.getElementById('eqFullClose').click(); 0");
-    if ((await evaluate("JSON.stringify(S.columns)")) !== cols0) throw new Error("위치 목록을 되돌리지 못했습니다");
     if ((await evaluate("JSON.stringify(S.layout.items)")) !== items0) {
       await evaluate("undo(); 0");
       await until(`JSON.stringify(S.layout.items) === ${JSON.stringify(items0)}`, "배치 되돌리기");
     }
     await until("!unsaved", "저장");
   });
-  // 설비 정보 창의 도면(2026-12-02 사용자 요청: 설치 위치가 표로만 있어 도면의 어디인지 모호했다): 왼쪽에 도면, 찾아 둔 장소(여기서는
-  // 도면에서 고른 자리)를 설치 위치 경계로 그린다. 줄에 커서를 두면 경계를, 수량을 넣으면 그 경계를 진하게, 경계를 누르면 그 줄의 칸으로 간다
+  // 설비 표 창의 크기와 쪽 넘기기(2026-12-02 사용자 요청): 높이는 도면과 설비 표 중 긴 쪽(늘린 높이는 기억하지 않는다), 도면은 설비 15개 표의
+  // 높이를 넘지 않는다. 설비가 한 쪽(EQ_PAGE, 시험에서는 2개로 줄인다)을 넘으면 쪽을 넘긴다. '자동 배치'는 아래 단추 줄의 '설비 추가' 왼쪽
+  await check("equipment_full_size_paging", async () => {
+    await evaluate(`(() => { const m = JSON.parse(localStorage.getItem("bpa.dlgSize") || "{}"); window.__dlgSize = localStorage.getItem("bpa.dlgSize");
+      m.eqFullDlg = { w: 1500, h: 860 }; localStorage.setItem("bpa.dlgSize", JSON.stringify(m)); EQ_PAGE = 2; openEqFull(); return 0; })()`);
+    try {
+      await until("document.getElementById('eqFullDlg').open && document.getElementById('lpImg').naturalWidth > 0 && parseFloat(document.getElementById('lpImg').style.width) > 0", "설비 표 창");
+      const st = await evaluate(`(() => { const d = document.getElementById("eqFullDlg"), b = document.getElementById("lpPlace");
+        return [d.style.height, d.style.width, b.closest(".foot") ? 1 : 0, b.nextElementSibling && b.nextElementSibling.id, !!document.querySelector("#locPane #lpPlace")]; })()`);
+      if (st[0] !== "" || st[1] !== "1500px") throw new Error("기억한 크기(높이는 쓰지 않고 너비만): " + JSON.stringify(st));
+      if (!st[2] || st[3] !== "eqFullAdd" || st[4]) throw new Error("'자동 배치' 단추 자리: " + JSON.stringify(st));
+      const n = await evaluate("eqFullRows().length"), pages = Math.ceil(n / 2);
+      const pg = () => evaluate(`[eqFullRows().filter((r) => !r.hidden).map((r) => r.dataset.eq), document.getElementById("eqFullPager").hidden, document.getElementById("eqFullPageNo").textContent,
+        document.getElementById("eqFullPrev").disabled, document.getElementById("eqFullNext").disabled]`);
+      let p = await pg();
+      if (p[0].length !== 2 || p[1] || p[2] !== "1 / " + pages + "쪽" || !p[3] || p[4]) throw new Error("첫 쪽: " + JSON.stringify(p));
+      const ids = await evaluate("eqFullRows().map((r) => r.dataset.eq)");
+      await evaluate("document.getElementById('eqFullNext').click(); 0");
+      p = await pg();
+      if (JSON.stringify(p[0]) !== JSON.stringify(ids.slice(2, 4)) || p[2] !== "2 / " + pages + "쪽" || p[3]) throw new Error("다음 쪽: " + JSON.stringify(p));
+      // 둘째 쪽 마지막 설비의 합계 칸에서 아래 화살표를 누르면 셋째 쪽으로 넘어가 그 칸에 들어간다
+      await evaluate(`document.querySelector('#eqFull tr.eq[data-eq="${ids[3]}"] input.q').focus(); 0`);
+      await key("ArrowDown", "ArrowDown", 40);
+      p = await pg();
+      if (p[2] !== "3 / " + pages + "쪽" || (await evaluate("document.activeElement.closest('tr').dataset.eq")) !== ids[4]) throw new Error("화살표로 다음 쪽: " + JSON.stringify(p));
+      // 도면은 한 쪽(설비 EQ_PAGE 개) 표 높이 안: 오른쪽(안내 + 표) 높이를 넘지 않는다
+      const h = await evaluate(`[document.getElementById("lpMap").getBoundingClientRect().height, document.querySelector("#locPane .lpHead").offsetHeight,
+        eqFullCap + document.querySelector("#eqFullRight .sub").offsetHeight]`);
+      if (h[0] + h[1] > h[2] + 8) throw new Error("도면 높이가 설비 15개 높이를 넘습니다: " + JSON.stringify(h));
+      await shot("_eqfull");
+      return n + "개 " + pages + "쪽";
+    } finally {
+      await evaluate(`EQ_PAGE = 15; if (window.__dlgSize) localStorage.setItem("bpa.dlgSize", window.__dlgSize); else localStorage.removeItem("bpa.dlgSize");
+        document.getElementById('eqFullDlg').open && document.getElementById('eqFullClose').click(); 0`);
+    }
+  });
+  // 설비 정보 창의 도면(2026-12-02 사용자 요청: 설치 위치가 표로만 있어 도면의 어디인지 모호했다): 왼쪽에 도면, 읽어 둔 장소(test_ui 가
+  // rooms.json 을 미리 넣는다)를 설치 위치 경계로 그린다. 줄에 커서를 두면 경계를, 수량을 넣으면 그 경계를 진하게, 경계를 누르면 그 줄의 칸으로 간다.
+  // 경계는 방 모양 다각형이고 도면 위에 글씨(위치 이름, 마우스를 대면 뜨는 이름)를 띄우지 않는다(같은 날 사용자 지시)
   await check("equipment_dialog_location_map", async () => {
-    const loc = await evaluate("S.columns[0]"), id = await evaluate("S.equipment.find((e) => !e.nw).id");
-    const spot = (x) => evaluate(`postJson("/api/rooms/spot", { location: ${JSON.stringify(loc)}, x: ${x}, y: ${x} }).then((r) => r.ok)`);
-    if (!(await spot(40))) throw new Error("도면 자리 정하기");
+    const id = await evaluate("S.equipment.find((e) => !e.nw).id");
     try {
       await evaluate(`openEquipment(${JSON.stringify(id)}); 0`);
-      const L = JSON.stringify(loc), rect = `[...document.querySelectorAll('#eqMapSvg .rg')].find((r) => r.dataset.loc === ${L})`;
       await until(`document.getElementById('eqDlg').classList.contains('withMap') && !document.getElementById('eqMapBox').hidden
-        && document.getElementById('eqMapImg').naturalWidth > 0 && !!${rect}`, "설비 정보 창의 도면과 경계", 15000);
+        && document.getElementById('eqMapImg').naturalWidth > 0 && !!document.querySelector('#eqMapSvg .rg')`, "설비 정보 창의 도면과 경계", 15000);
+      await sleep(300);                                                   // 창을 여는 동안 경계를 한 번 더 그릴 수 있다
+      const svg = await evaluate(`(() => { const r = document.querySelector('#eqMapSvg .rg');
+        return [r && r.tagName, document.querySelectorAll('#eqMapSvg text, #eqMapSvg title').length, r && r.dataset.loc]; })()`);
+      if (svg[0] !== "polygon" || svg[1] !== 0) throw new Error("경계(방 모양 다각형, 글씨 없음): " + JSON.stringify(svg));
+      const loc = svg[2];
+      const L = JSON.stringify(loc), rect = `[...document.querySelectorAll('#eqMapSvg .rg')].find((r) => r.dataset.loc === ${L})`;
       await evaluate(`(() => { const tr = [...document.querySelectorAll('#eqQty tbody tr')].find((t) => t.dataset.loc === ${L}); tr.dispatchEvent(new MouseEvent("mouseenter")); return 0; })()`);
       if (!(await evaluate(`${rect}.classList.contains('hot')`))) throw new Error("줄에 커서를 두어도 경계가 강조되지 않습니다");
       await evaluate(`(() => { const i = [...document.querySelectorAll('#eqQty input[data-kind="new"]')].find((x) => x.dataset.proc === ${L});
@@ -3311,7 +3358,6 @@ async function main() {
       if ((await evaluate("document.activeElement && document.activeElement.dataset.proc")) !== loc) throw new Error("경계를 눌러도 그 줄의 칸으로 가지 않습니다");
     } finally {
       await evaluate("document.getElementById('eqDlg').open && document.getElementById('eqClose').click(); 0");   // 저장하지 않고 닫는다
-      await spot("null");
     }
   });
   // 고친 뒤 HW 구성도 그림은 한 번만 받는다(2026-12-02 전사 점검: load() 가 부른 loadHw 를 기다리지 않고 hwRun 등이 곧바로 다시 불러

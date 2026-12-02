@@ -32,6 +32,7 @@ CHECKS = ["drag_does_not_reload_images", "old_anchor_data_upgraded", "undo_redo_
           "equipment_number_edit", "upload_size_limit", "equipment_presets_pick", "equipment_library_pick",
           "leader_merge", "leader_click_selects_item", "dwell_snap_align", "leader_shape_select", "stage_centered", "dialog_drag_by_header", "plan_review_dialog", "ppt_export", "ppt_reimport_and_versions", "plan_import_dialog", "program_exit", "claude_login",
           "dialog_escape_close_confirm", "buttons_after_empty_or_failure",          # 2026-12-02 전사 점검 3단계(화면 결함)
+          "equipment_full_size_paging",                                               # 2026-12-02 설비 표 창 크기·쪽 넘기기
           # 점검 목록에서 빠져 있던 셋(2026-12-02 전사 점검: 11-27·11-30 에 생긴 뒤 판정되지 않아 실패해도 통과했다)
           "std_dialog", "slanted_leader_reroutes", "office_attach"]
 DOC = "plan_v5.hwpx"            # 문서 반영 점검에 쓰는 문서(없으면 그 점검은 안내 문구만 확인한다)
@@ -91,22 +92,26 @@ def make_project(pdir: Path, with_doc: bool = True) -> Path:
     (pdir / "layout.json").write_text(json.dumps(LAYOUT, ensure_ascii=False), encoding="utf-8")
     if with_doc and (SAMPLE / DOC).exists():
         seed_review(pdir)
-    seed_rooms(pdir)
+    seed_rooms(pdir, fx)
     return fx
 
 
 ROOM_LABELS = ([150, 300, 220, 320], [520, 290, 600, 310])   # 시험 도면의 두 사각형(방) 안의 장소 이름 자리
 
 
-def seed_rooms(pdir: Path) -> None:
-    """장소로 놓기 점검용: 시험 도면을 Claude 로 읽은 결과(rooms.json)를 미리 넣는다. 점검은 실제 Claude 를 부르지 않는다."""
+def seed_rooms(pdir: Path, fx: Path | None = None) -> None:
+    """장소로 놓기 점검용: 시험 도면을 Claude 로 읽은 결과(rooms.json)를 미리 넣는다. 점검은 실제 Claude 를 부르지 않는다.
+    fx 를 주면 그 안의 2배 도면(drawing2.png, drawing_replace_rescale 점검이 올린다)에도 같은 장소(좌표 2배)를 넣는다. rooms.json 은 그림
+    내용별이라, 도면을 바꾼 뒤의 점검(설비 정보 창의 경계)이 장소를 찾지 못했다(2026-12-02, 전에는 그 점검이 도면에서 고른 자리를 썼다)."""
     from equipment import Project
     from room_find import ROOMS_FILE, drawing_key
     cols = Project.load(pdir / "project.json").columns
     names = [c for c in ("침지", "포장") if c in cols] or cols[:2]      # 고정본의 수량은 침지에 있다
-    rooms = [{"text": name, "box": box, "match": name} for name, box in zip(names, ROOM_LABELS)]
-    entry = {"size": list(DRAWING_SIZE), "rooms": rooms, "names": cols, "at": "2026-11-25 00:00:00"}
-    (pdir / ROOMS_FILE).write_text(json.dumps({drawing_key(pdir / "drawing.png"): entry}, ensure_ascii=False), encoding="utf-8")
+    out = {}
+    for path, k in [(pdir / "drawing.png", 1)] + ([(fx / "drawing2.png", 2)] if fx and (fx / "drawing2.png").exists() else []):
+        rooms = [{"text": name, "box": [v * k for v in box], "match": name} for name, box in zip(names, ROOM_LABELS)]
+        out[drawing_key(path)] = {"size": [DRAWING_SIZE[0] * k, DRAWING_SIZE[1] * k], "rooms": rooms, "names": cols, "at": "2026-11-25 00:00:00"}
+    (pdir / ROOMS_FILE).write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
 
 
 def _quote_fixtures(fx: Path) -> None:

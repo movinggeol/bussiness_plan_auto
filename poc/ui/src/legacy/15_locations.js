@@ -41,7 +41,7 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
   return li;
 }
 // 설치 위치 창의 도면 읽기(2026-11-30 사용자 요청: 위치를 하나하나 적지 않고 Claude 로 도면을 읽은 뒤 골라 넣는다. 직접 적어도 된다).
-// 장소로 놓기와 같은 읽기와 결과(/api/rooms, room_find.py)를 쓴다. 도면에서 고른 자리(spot)는 빼고 Claude 가 읽은 장소 이름만 고르게 한다
+// 장소로 놓기와 같은 읽기와 결과(/api/rooms, room_find.py)를 쓴다. Claude 가 읽은 장소 이름을 고르게 한다
 let locRoomNames = [], locRoomMatch = {}, locTimer = null;
 // 행 이름과 읽은 장소 맞추기(2026-12-02 사용자 요청): 띄어쓰기만 다르면 같은 장소로 보고 자동으로 맞춘다(이름 칸의 글은 그대로 둔다).
 // 완전히 같지 않고 비슷하면 행 오른쪽에 '도면: <장소>'를 작게 보이고, 누르면 그 이름으로 바꾼다(이름 칸에서 직접 고쳐도 된다).
@@ -104,7 +104,7 @@ async function locLoadRooms() {
   clearTimeout(locTimer);
   const r = await api("/api/rooms", undefined, true);
   if (!r.ok) { $("locReadStep").textContent = errorText(r); return; }
-  const rooms = r.found ? r.found.rooms.filter((rm) => !rm.spot) : [];
+  const rooms = r.found ? r.found.rooms : [];
   locRoomNames = [...new Set(rooms.map((rm) => String(rm.text || "").trim()).filter(Boolean))];
   locRoomMatch = Object.fromEntries(rooms.filter((rm) => rm.match).map((rm) => [String(rm.text || "").trim(), rm.match]));   // Claude 가 맞춘 위치
   $("locReadStep").textContent = r.state === "running" ? "읽는 중: " + r.step : r.state === "error" ? "실패했습니다. " + r.error

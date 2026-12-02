@@ -57,7 +57,8 @@ function dialogDrag(dlg) {
   new MutationObserver(() => {
     if (!dlg.open) { d = null; rs = null; for (const k of DLG_STYLE) dlg.style[k] = ""; return; }
     const s = dlgSizes()[dlg.id];
-    if (s) Object.assign(dlg.style, { width: Math.min(s.w, innerWidth - 24) + "px", height: Math.min(s.h, innerHeight - 24) + "px" });
+    // data-auto-height 인 창은 높이를 내용에 맞추므로 기억한 너비만 쓴다(설비 표 창, 2026-12-02 사용자 요청: 기본 높이는 도면·설비 중 긴 쪽)
+    if (s) Object.assign(dlg.style, { width: Math.min(s.w, innerWidth - 24) + "px", height: "autoHeight" in dlg.dataset ? "" : Math.min(s.h, innerHeight - 24) + "px" });
   }).observe(dlg, { attributes: true, attributeFilter: ["open"] });
 }
 const DLG_STYLE = ["margin", "left", "top", "right", "bottom", "width", "height"];

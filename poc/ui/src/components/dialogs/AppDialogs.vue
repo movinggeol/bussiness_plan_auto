@@ -341,7 +341,6 @@ import EqDialog from "./EqDialog.vue";
   #eqMapSvg .rg { fill:rgba(127,127,127,0.04); stroke:#7f7f7f; stroke-width:1.5; stroke-dasharray:6 4; vector-effect:non-scaling-stroke; cursor:pointer; }
   #eqMapSvg .rg.has { fill:rgba(46,117,182,0.12); stroke:var(--accent); stroke-dasharray:none; stroke-width:2; }
   #eqMapSvg .rg.hot { fill:rgba(46,117,182,0.26); stroke:var(--accent2); stroke-width:3; stroke-dasharray:none; }
-  #eqMapSvg .lb { fill:var(--ink); paint-order:stroke; stroke:#fff; stroke-width:3px; pointer-events:none; }
   #eqMapNote { margin:var(--sp-2) 0 0; font-size:var(--fs-sm); color:var(--sub); }
   #eqQty tr.hot td { background:var(--accent-bg); }
   .epic { width:118px; flex:none; display:flex; flex-direction:column; gap:var(--sp-2); align-items:stretch; }
@@ -387,32 +386,23 @@ import EqDialog from "./EqDialog.vue";
   #locPane { display:flex; flex-direction:column; gap:var(--sp-3); min-width:0; }
   #locPane .lpHead { display:flex; align-items:baseline; gap:var(--sp-3); flex-wrap:wrap; }
   #locPane .lpHead small { color:var(--sub); }
-  #lpHint { flex-basis:100%; color:var(--sub); font-size:var(--fs-sm); }
-  #lpHint.armed { color:var(--accent2); font-weight:600; }
-  #lpMap { position:relative; border:1px solid var(--line2); border-radius:var(--r); overflow:auto; max-height:calc(100vh - 340px); background:var(--paper); cursor:crosshair; }
-  #lpMap img { display:block; width:100%; height:auto; user-select:none; }
-  #lpDots, #lpSpots { position:absolute; left:0; top:0; width:100%; pointer-events:none; }
+  #lpMap { position:relative; border:1px solid var(--line2); border-radius:var(--r); overflow:auto; max-height:calc(100vh - 340px); background:var(--paper); }
+  #lpMap img { display:block; width:100%; height:auto; user-select:none; }   /* 크기는 eqFullFit 이 설비 15개 높이에 맞춰 정한다 */
+  #lpDots { position:absolute; left:0; top:0; width:100%; pointer-events:none; }
+  /* 도면을 읽어 둔 방(투명, 글씨 없음): 마우스를 대면 그 방과 표의 그 설치 위치 열을 함께 강조한다(2026-12-02 사용자 요청) */
+  #lpRooms { position:absolute; left:0; top:0; overflow:visible; pointer-events:none; }
+  #lpRooms .rg { fill:transparent; stroke:none; pointer-events:all; }
+  #lpRooms .rg.hot { fill:rgba(46,117,182,0.22); stroke:var(--accent2); stroke-width:2; vector-effect:non-scaling-stroke; }
+  #eqFull .eqTable [data-loc].colHot { background:rgba(46,117,182,0.14); }
+  #eqFull .eqTable th[data-loc].colHot { color:var(--accent2); }
   #lpDots i { position:absolute; width:7px; height:7px; margin:-3.5px 0 0 -3.5px; border-radius:50%; opacity:0.75; }
-  .lpSpot { position:absolute; transform:translate(-50%, -100%); padding:1px var(--sp-3); border-radius:var(--r-sm); background:var(--accent); color:var(--on-accent);
-    font-size:var(--fs-xs); font-weight:600; white-space:nowrap; box-shadow:var(--sh-1); }
-  .lpSpot::after { content:""; position:absolute; left:50%; bottom:-4px; margin-left:-4px; border:4px solid transparent; border-bottom:0; border-top-color:var(--accent); }
-  .lpSpot.armed { background:var(--accent2); outline:2px solid var(--accent-bg); }
-  #lpAddBox { position:absolute; z-index:5; display:flex; gap:var(--sp-2); padding:var(--sp-3); background:var(--panel); border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--sh-2); cursor:default; }
-  #lpAddBox input { width:140px; height:var(--h-sm); }
-  #lpAddBox button { height:var(--h-sm); padding:0 var(--sp-4); }
-  #lpChips { display:flex; flex-wrap:wrap; gap:var(--sp-2); }
-  #lpChips .lc { display:inline-flex; align-items:center; gap:var(--sp-2); height:20px; padding:0 var(--sp-2) 0 var(--sp-4); border:1px solid var(--line2); border-radius:var(--r-pill);
-    background:var(--panel); font-size:var(--fs-sm); cursor:pointer; }
-  #lpChips .lc:hover { border-color:var(--accent); }
-  #lpChips .lc.armed { border-color:var(--accent); background:var(--accent-bg); color:var(--accent2); font-weight:600; }
-  #lpChips .lc .dot { width:7px; height:7px; border-radius:50%; border:1.5px solid var(--mute); }
-  #lpChips .lc.has .dot { border-color:var(--accent); background:var(--accent); }
-  #lpChips .lc .x { border:0; background:none; height:18px; padding:0 3px; color:var(--mute); font-size:var(--fs-sm); }
-  #lpChips .lc .x:hover { color:var(--bad); background:none; }
-  #locPane .lpFoot { display:flex; align-items:center; gap:var(--sp-4); }
   #lpMsg { color:var(--sub); font-size:var(--fs-sm); }
   @media (max-width:1100px) { #eqFullWrap { grid-template-columns:minmax(0, 1fr); } }
   #eqFull { overflow:auto; max-height:calc(100vh - 220px); border:1px solid var(--line2); border-radius:var(--r-sm); }
+  #eqFull tr[hidden] { display:none; }                              /* 쪽 넘기기: 지금 쪽 밖의 설비 행 */
+  #eqFullPager { display:flex; align-items:center; justify-content:flex-end; gap:var(--sp-4); margin-top:var(--sp-3); font-size:var(--fs-sm); }
+  #eqFullPager[hidden] { display:none; }
+  #eqFullPager button { height:var(--h-sm); padding:0 var(--sp-4); }
   #eqFull .eqTable { width:100%; }
   #eqFull .eqTable thead tr:first-child th:last-child, #eqFull .eqTable tbody td:last-child, #eqFull .eqTable tfoot td:last-child { display:none; }   /* 놓기는 오른쪽 표에서 */
   #eqFull .eq .nmc { white-space:nowrap; }                           /* 설비 이름은 한 줄로(왼쪽에 붙인 열이 높아지지 않게) */

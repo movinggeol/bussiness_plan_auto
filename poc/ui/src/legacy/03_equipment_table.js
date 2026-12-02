@@ -151,7 +151,7 @@ function drawCompactList() {
   box.append(table);
 }
 function drawList() {
-  if ($("eqFullDlg").open) { drawFullTable($("eqFull"), false); drawLpSpots(); }   // 자세히 창이 열려 있으면 그 표와 도면도 다시 그린다
+  if ($("eqFullDlg").open) { drawFullTable($("eqFull"), false); drawLpDots(); }   // 자세히 창이 열려 있으면 그 표와 도면도 다시 그린다
   if (sbOn()) { drawCompactList(); return; }
   drawFullTable($("eqList"), true);
 }
@@ -169,13 +169,15 @@ function drawFullTable(box, slim) {
   // 열 순서(2026-11-27 사용자 요청): 합계·미정을 설비 바로 옆에 두어 남은 수량을 보면서 위치 칸에 나눈다. 단가·금액은 끝에 둔다
   th(h1, "No.", 0, 2); th(h1, "설비", 0, 2);
   th(h1, "합계", 2).className = "g"; th(h1, "미정", 2).className = "g";
-  for (const k of keys) th(h1, k, 2).className = "loc g";
+  // data-loc: 설치 위치 열의 칸(머리·신규·기존·계). 자세히 창은 도면의 방과 서로 강조한다(2026-12-02 사용자 요청, lpHot)
+  for (const k of keys) { const c = th(h1, k, 2); c.className = "loc g"; c.dataset.loc = k; }
   th(h1, "단가(만원)", 0, 2).className = "g"; th(h1, "금액(만원)", 0, 2); th(h1, "배치", 0, 2);
   for (let i = 0; i < keys.length + 2; i++)
     for (const kind of ["new", "existing"]) {         // 신규·기존 칸은 도면의 신규·기존 색으로 구분한다
       const c = th(h2, kind === "new" ? "신규" : "기존");
       c.className = "kd" + (kind === "new" ? " g" : "");
       c.style.setProperty("--k", colorOf(kind));
+      if (i >= 2) c.dataset.loc = keys[i - 2];       // 앞의 두 쌍은 합계·미정
     }
   const body = table.createTBody();
   const sum = { price: 0, amount: 0, new: {}, existing: {}, tn: 0, te: 0, un: { new: 0, existing: 0 }, over: { new: 0, existing: 0 } };
@@ -245,6 +247,7 @@ function drawFullTable(box, slim) {
       const c = row.insertCell();
       c.append(inp);
       if (kind === "new") c.className = "g";
+      if (k !== TOTAL_COL) c.dataset.loc = k;
       return inp;
     };
     // 합계 칸은 사용자가 정한 수량(계획)이다. 위치 칸의 합이 그보다 많아지면 막지 않고 합계를 빨간 글씨로, 미정 칸에 "+n 초과"를 보인다.
@@ -314,13 +317,13 @@ function drawFullTable(box, slim) {
     place.append(chips);
   }
   const foot = table.createTFoot().insertRow();      // 계: 2.2 의 계 행과 같은 합(N/W 항목은 뺀다)
-  const fc = (text, cls, span) => { const c = foot.insertCell(); c.textContent = text; if (cls) c.className = cls; if (span) c.colSpan = span; };
+  const fc = (text, cls, span) => { const c = foot.insertCell(); c.textContent = text; if (cls) c.className = cls; if (span) c.colSpan = span; return c; };
   fc("계", "", 2); fc(sum.tn - sum.over.new, "num g"); fc(sum.te - sum.over.existing, "num");
   fc(sum.un.new || "", "num un g" + (sum.un.new ? " todo" : "")); fc(sum.un.existing || "", "num un" + (sum.un.existing ? " todo" : ""));
-  for (const k of keys) { fc(sum.new[k] || 0, "num g"); fc(sum.existing[k] || 0, "num"); }
+  for (const k of keys) { fc(sum.new[k] || 0, "num g").dataset.loc = k; fc(sum.existing[k] || 0, "num").dataset.loc = k; }
   fc(fmtMan(sum.price), "num g"); fc(fmtMan(sum.amount), "num"); fc("");
   box.append(table);
-  if (!slim) freezeLeft(table);
+  if (!slim) { freezeLeft(table); eqFullPaging(table); }   // 왼쪽 고정 열은 모든 행이 보일 때 잰다
   if (!(S.columns || S.processes || []).length) {
     const p = document.createElement("p");
     p.className = "hint";
@@ -375,7 +378,10 @@ function qtyKey(ev, inp) {
   ev.preventDefault();
   const cells = [...inp.closest("table").querySelectorAll(`input.q[data-col="${CSS.escape(inp.dataset.col)}"][data-kind="${inp.dataset.kind}"]:not(:disabled)`)];
   const next = cells[cells.indexOf(inp) + dir];
-  if (next) { next.focus(); next.select(); }
+  if (!next) return;
+  const tr = next.closest("tr");                     // 자세히 창에서 다른 쪽의 설비로 넘어가면 그 쪽을 보인다
+  if (tr.hidden && $("eqFull").contains(tr)) eqFullShow(Math.floor(eqFullRows().indexOf(tr) / EQ_PAGE));
+  next.focus(); next.select();
 }
 // 숫자 칸에 초점이 있을 때 휠을 굴리면 브라우저가 값을 바꾼다(설비 표에서는 그 값이 저장되기까지 했다, 2026-11-25).
 // 값은 그대로 두고 그 칸이 든 목록을 대신 내린다
