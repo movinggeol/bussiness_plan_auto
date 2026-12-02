@@ -58,7 +58,20 @@ Haiku 를 하나 더 돌리는 교차검증은 더하는 것이 이것뿐이고 
 
 ## 5. 지침(`poc/review_prompt.md`)
 
-코드와 따로 둔 시스템 지침이다. 양식이 바뀌거나 결과가 마음에 들지 않으면 이 파일만 고친다. 내용은 다음과 같다.
+코드와 따로 둔 시스템 지침과 요청문이다. 양식이 바뀌거나 결과가 마음에 들지 않으면 이 파일만 고친다. 누를 때마다 다시 읽는다.
+
+파일은 `## 영문 키` 줄로 절을 나눈다(2026-12-02 사용자 요청, `room_prompt.md`·`ppt_prompt.md`와 같은 형식, `plan_review.prompt_parts`).
+키는 코드가 쓰므로 바꾸지 않는다. 지침 안의 한글 제목(`## 할 일` 등)은 절이 아니라 보내는 글의 일부다. 맨 위 `<!-- -->` 설명 상자는 보내지 않는다.
+`$이름`은 코드가 채우는 값이고(`fill_prompt`), 글자 `$`는 `$$`로 적는다.
+
+| 절 | 쓰는 곳 | 채우는 값 |
+|---|---|---|
+| `system` | 시스템 지침(두 방식 모두, `system_prompt`) | 없음 |
+| `cli` | CLI 방식의 요청문(`_cli_prompt`) | `$total`(쪽 수), `$pages`(`CLI_PAGES`), `$parts`(나눈 파일 목록), `$summary`(기준정보 JSON) |
+| `cli.part` | 나눈 파일 한 줄 | `$name`, `$first`, `$last` |
+| `api.summary`, `api.ask` | API 방식에서 PDF 다음에 보내는 두 글(`api_texts`) | `$summary` |
+
+`system` 절의 내용은 다음과 같다.
 
 - 설비 관련 부분의 범위(표, 그림, 문장, 양식 예시)와 담당 경계(설비 담당이 만드는 곳, 다른 담당 영역에서 설비 값만 고치는 규칙)
 - 도구가 고치는 항목과 그 값(`tool_item`)
@@ -84,7 +97,7 @@ CLI 방식(`plan_review.call_claude_cli`):
 
 | 항목 | 값 | 이유 |
 |---|---|---|
-| 명령 | `claude -p --output-format stream-json --verbose --model <모델> --tools Read --allowedTools Read --no-session-persistence --append-system-prompt-file review_prompt.md --json-schema <SCHEMA> [--effort high]` | 마지막 `result` 줄의 결과 형식은 API 방식과 같다(`structured_output`). 그래서 캡처·미리 보기·등록은 그대로 쓴다 |
+| 명령 | `claude -p --output-format stream-json --verbose --model <모델> --tools Read --allowedTools Read --no-session-persistence --append-system-prompt-file <지침 파일> --json-schema <SCHEMA> [--effort high]` | 마지막 `result` 줄의 결과 형식은 API 방식과 같다(`structured_output`). 그래서 캡처·미리 보기·등록은 그대로 쓴다. 지침 파일은 `review_prompt.md`의 `system` 절을 작업 폴더 밖의 다른 임시 폴더(`bpa_guide_*`)에 쓴 것이고 끝나면 지운다 |
 | 작업 폴더 | 저장소 밖 임시 폴더(`bpa_review_*`)에 나눈 PDF만 둔다. 끝나면 지운다 | 읽기 도구가 그 PDF만 읽게 하고, 저장소 `CLAUDE.md`를 읽지 않게 한다 |
 | 대화 기록 | 남기지 않는다(`--no-session-persistence`) | 고객사 문서 내용이 `~/.claude/projects`에 쌓이지 않게 한다 |
 | 환경변수 | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, 이 도구를 띄운 Claude Code 세션의 변수(`CLAUDECODE`, `CLAUDE_CODE_*` 등)를 빼고 넘긴다. 구독 토큰 `CLAUDE_CODE_OAUTH_TOKEN`은 넘긴다(`CLI_KEEP_ENV`) | API 키가 넘어가면 CLI 도 API 로 과금된다. 서버는 구독 토큰으로 로그인한다 |

@@ -290,15 +290,24 @@ def split_pdf(pdf: Path, folder: Path) -> list[tuple[str, int, int]]:
     return out
 
 
+def system_prompt() -> str:
+    """시스템 지침(PROMPT_FILE 의 system 절)."""
+    return fill_prompt(prompt_parts(PROMPT_FILE)["system"])
+
+
+def api_texts(summary: dict) -> list[str]:
+    """API 방식에서 PDF 다음에 보내는 두 글(기준정보, 요청). 글은 PROMPT_FILE 의 api.summary·api.ask 절."""
+    part = prompt_parts(PROMPT_FILE)
+    return [fill_prompt(part["api.summary"], summary=json.dumps(summary, ensure_ascii=False, indent=1)),
+            fill_prompt(part["api.ask"])]
+
+
 def _cli_prompt(parts: list[tuple[str, int, int]], summary: dict) -> str:
-    total = parts[-1][2] if parts else 0
-    lines = "\n".join(f"- {n}: 원본 {a}~{b}쪽" for n, a, b in parts)
-    return (f"사업계획서 PDF(모두 {total}쪽)를 {CLI_PAGES}쪽씩 나눈 파일이 현재 폴더에 있습니다.\n{lines}\n\n"
-            "Read 도구로 각 파일을 pages 인자 없이 통째로, 위 순서대로 빠짐없이 읽으십시오(글자와 그림 모두). "
-            "파일 안의 n번째 쪽은 원본의 (시작 쪽 + n - 1)쪽입니다. page 는 원본 PDF의 쪽 번호로 적습니다. "
-            "읽지 못한 파일이 있으면 summary 에 그 파일을 적으십시오.\n\n"
-            "설비 기준정보(JSON):\n" + json.dumps(summary, ensure_ascii=False, indent=1) +
-            "\n\n지침대로 이 사업계획서에서 설비 관련 부분을 모두 찾아, 정해진 JSON 형식으로 답하십시오.")
+    """CLI 방식의 요청문. 글은 PROMPT_FILE 의 cli·cli.part 절."""
+    part = prompt_parts(PROMPT_FILE)
+    lines = "\n".join(fill_prompt(part["cli.part"], name=n, first=a, last=b) for n, a, b in parts)
+    return fill_prompt(part["cli"], total=parts[-1][2] if parts else 0, pages=CLI_PAGES, parts=lines,
+                       summary=json.dumps(summary, ensure_ascii=False, indent=1))
 
 
 def _cli_error(text: str) -> str:
@@ -333,11 +342,11 @@ def cli_step(ev: dict, parts: list[tuple[str, int, int]], seen: set) -> str | No
 
 
 PROMPT_NOTE_RE = re.compile(r"<!--.*?-->", re.S)
-PROMPT_HEAD_RE = re.compile(r"^## ([\w.]+)[ \t]*$", re.M)
+PROMPT_HEAD_RE = re.compile(r"^## ([A-Za-z][A-Za-z0-9_.]*)[ \t]*$", re.M)   # 키는 영문. '## 할 일' 같은 한글 제목은 글의 일부
 
 
 def prompt_parts(path: Path) -> dict[str, str]:
-    """요청문 파일(room_prompt.md, ppt_prompt.md)을 '## 키' 절로 나눠 {키: 글}로 돌려준다.
+    """요청문 파일(review_prompt.md, room_prompt.md, ppt_prompt.md)을 '## 키' 절로 나눠 {키: 글}로 돌려준다.
     <!-- --> 설명은 빼고, 절 앞뒤의 빈 줄은 지운다. 누를 때마다 읽으므로 파일을 고치면 서버를 다시 띄우지 않아도 된다."""
     text = PROMPT_NOTE_RE.sub("", Path(path).read_text(encoding="utf-8"))
     bits = PROMPT_HEAD_RE.split(text)
@@ -396,12 +405,16 @@ def call_claude_cli(pdf: Path, summary: dict, model: str | None = None, popen=No
     popen: subprocess.Popen 과 같은 함수(시험에서 바꿔 끼운다)."""
     model = model or model_name()
     say = progress or (lambda text: None)
-    cmd = [find_cli(), "-p", "--output-format", "stream-json", "--verbose", "--model", model, "--tools", "Read",
-           "--allowedTools", "Read", "--no-session-persistence", "--append-system-prompt-file", str(PROMPT_FILE),
-           "--json-schema", json.dumps(SCHEMA)]
-    if MODELS.get(model, {}).get("effort", True):
-        cmd += ["--effort", EFFORT]
-    with tempfile.TemporaryDirectory(prefix="bpa_review_") as tmp:
+    # 지침(PROMPT_FILE 의 system 절)은 PDF 를 둔 작업 폴더 밖의 다른 임시 폴더에 써서 넘긴다
+    with tempfile.TemporaryDirectory(prefix="bpa_review_") as tmp, \
+            tempfile.TemporaryDirectory(prefix="bpa_guide_") as guide_dir:
+        guide = Path(guide_dir) / "system.md"
+        guide.write_text(system_prompt(), encoding="utf-8")
+        cmd = [find_cli(), "-p", "--output-format", "stream-json", "--verbose", "--model", model, "--tools", "Read",
+               "--allowedTools", "Read", "--no-session-persistence", "--append-system-prompt-file", str(guide),
+               "--json-schema", json.dumps(SCHEMA)]
+        if MODELS.get(model, {}).get("effort", True):
+            cmd += ["--effort", EFFORT]
         parts = split_pdf(pdf, Path(tmp))
         seen: set = set()
         last = [""]
@@ -466,14 +479,13 @@ def call_claude(pdf: Path, summary: dict, client=None, model: str | None = None)
     content = [
         {"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
                                         "data": base64.standard_b64encode(data).decode("ascii")}, "title": pdf.name},
-        {"type": "text", "text": "설비 기준정보(JSON):\n" + json.dumps(summary, ensure_ascii=False, indent=1)},
-        {"type": "text", "text": "지침대로 이 사업계획서에서 설비 관련 부분을 모두 찾아 주십시오."},
+        *({"type": "text", "text": t} for t in api_texts(summary)),
     ]
     try:
         with client.beta.messages.stream(
             **request_args(model),
             cache_control={"type": "ephemeral"},
-            system=PROMPT_FILE.read_text(encoding="utf-8"),
+            system=system_prompt(),
             messages=[{"role": "user", "content": content}],
         ) as stream:
             msg = stream.get_final_message()

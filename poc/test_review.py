@@ -379,6 +379,8 @@ class FakePopen:
         import threading
         self.cmd, self.kw = cmd, kw
         self.files = sorted(p.name for p in Path(kw["cwd"]).iterdir())     # 실행할 때 작업 폴더에 있던 파일
+        if "--append-system-prompt-file" in cmd:                            # 실행할 때 넘긴 지침 파일의 글
+            self.system = Path(cmd[cmd.index("--append-system-prompt-file") + 1]).read_text(encoding="utf-8")
         self.killed = threading.Event()
         fake = self
 
@@ -430,7 +432,7 @@ class TestReviewCli(unittest.TestCase):
 
     def test_cli_command_env_and_saved_result(self):
         import sys
-        from plan_review import PROMPT_FILE, SCHEMA, load_review
+        from plan_review import SCHEMA, load_review
         part = f"{self.pid}_p001-003.pdf"
         r = self.analyze(FakePopen([tool_event("Read", file_path=f"C:/임시/{part}"), tool_event("StructuredOutput"), cli_output()]))
         cmd, kw, sent = self.run.cmd, self.run.kw, self.run.input
@@ -444,7 +446,13 @@ class TestReviewCli(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--tools") + 1], "Read")
         self.assertEqual(cmd[cmd.index("--effort") + 1], "high")
         self.assertEqual(json.loads(cmd[cmd.index("--json-schema") + 1]), SCHEMA)
-        self.assertEqual(cmd[cmd.index("--append-system-prompt-file") + 1], str(PROMPT_FILE))
+        # 지침은 review_prompt.md 의 system 절만, PDF 를 읽는 작업 폴더 밖의 임시 파일로 넘기고 끝나면 지운다
+        guide = Path(cmd[cmd.index("--append-system-prompt-file") + 1])
+        self.assertNotEqual(guide.parent, Path(kw["cwd"]))
+        self.assertFalse(guide.exists())
+        self.assertIn("담당 경계", self.run.system)
+        self.assertNotIn("<!--", self.run.system)
+        self.assertNotIn("## cli", self.run.system)
         self.assertIn("--no-session-persistence", cmd)
         # API 키가 넘어가면 CLI 도 API 로 과금된다. 이 도구를 띄운 Claude Code 세션 정보도 넘기지 않는다
         for k in ("ANTHROPIC_API_KEY", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"):
@@ -664,6 +672,19 @@ class TestPromptFiles(unittest.TestCase):
         self.assertEqual(fill_prompt(part["prompt"], a="A", b="", c="$c 그대로"), "가 A\n$c 그대로\n값 $5")
         with self.assertRaises(KeyError):
             fill_prompt(part["row"])
+
+    def test_review_prompt(self):
+        import plan_review as pr
+        self.assertEqual(set(pr.prompt_parts(pr.PROMPT_FILE)), {"system", "cli", "cli.part", "api.summary", "api.ask"})
+        system = pr.system_prompt()
+        self.assertTrue(system.startswith("# 사업계획서 설비 관련 부분 찾기 지침"))
+        self.assertIn("\n## 담당 경계\n", system)                              # 한글 제목은 절이 아니라 지침의 일부
+        self.assertTrue(system.endswith("두세 문장으로 적는다."))
+        text = pr._cli_prompt([("a_p001-010.pdf", 1, 10), ("a_p011-012.pdf", 11, 12)], {"x": "$1"})
+        self.assertTrue(text.startswith(f"사업계획서 PDF(모두 12쪽)를 {pr.CLI_PAGES}쪽씩 나눈 파일이"))
+        self.assertIn("\n- a_p001-010.pdf: 원본 1~10쪽\n- a_p011-012.pdf: 원본 11~12쪽\n\nRead 도구로", text)
+        self.assertIn('"x": "$1"', text)
+        self.assertEqual(pr.api_texts({})[1], "지침대로 이 사업계획서에서 설비 관련 부분을 모두 찾아 주십시오.")
 
     def test_room_prompt(self):
         from room_find import _prompt

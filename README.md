@@ -221,7 +221,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
   고친 값을 구분한다. 견적서에서 온 설비의 단가·규격은 가져오지 않고 견적서를 고치라고 알린다([docs/doc_import.md](docs/doc_import.md)).
 - **설비 부분 찾기**: 사업계획서 버전의 "설비 찾기"를 누르면 Claude가 문서 전체에서 설비 관련 부분(표, 그림, 문장)을 찾아 쪽, 캡처,
   기준정보와의 차이를 보여 준다. 고칠 곳을 고르고 "수정 결과 보기"로 전후 그림을 본 뒤 새 버전으로 등록한다. 양식과 목차가 달라도 찾도록
-  지침을 `poc/review_prompt.md`에 따로 두었다([docs/plan_review.md](docs/plan_review.md)). 기본은 Claude Code 구독으로 처리해 추가 비용이 없고,
+  지침과 요청문을 `poc/review_prompt.md`에 따로 두었다([docs/plan_review.md](docs/plan_review.md)). 기본은 Claude Code 구독으로 처리해 추가 비용이 없고,
   83쪽 문서에 Opus 5.5로 약 4분, Sonnet 5.5로 약 6분, Haiku 5.5로 약 8분 걸렸다. 창 아래 "도구 대조"에는 `bpa.py check`와 같은
   표 대조 결과(1.6·2.2·4.3·4.4)를 찾기 전에도 보이고, Claude가 짚지 않은 차이는 "도구 대조만"으로 표시한다. 묶음을 골라 함께 고칠 수 있다.
 - **PPT 다운로드**: 설치 위치도·HW 구성도 도구 줄의 "PPT 다운로드"로 모든 도면의 설치 위치도, 범례, 데이터 집계 포인트, HW 구성도를
