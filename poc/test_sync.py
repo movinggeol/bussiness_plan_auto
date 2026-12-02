@@ -63,6 +63,17 @@ class TestRowKeysModel(unittest.TestCase):
         key = rk.doc_keyer()
         self.assertEqual([key("PLC", "- 모델명: XGB-10"), key("PLC", "- 모델명: XGB-1" + chr(10) + "- 제조사: LS")], [rk.of(b), rk.of(a)])
 
+    def test_model_after_maker_or_before_word_is_matched(self):
+        """회귀(2026-12-02 점검): 모델명 경계를 띄어쓰기를 지운 글자에서 보아 'LG 32MP60'(제조사 뒤)과 '32MP60 IPS'(뒤에 낱말)를 놓쳐
+        기준정보 순서로 짝지었다(4.3 두 행의 규격·단가가 서로 바뀌었다). 붙여 쓴 'LG32MP60' 은 이전처럼 포함 여부로 맞춘다."""
+        from equipment import Equipment, RowKeys
+        a, b = Equipment("a", "모니터", model="27MP400"), Equipment("b", "모니터", model="32MP60")
+        rk = RowKeys([a, b])
+        for rows in (["- 모델명: LG 32MP60", "- 모델명: LG 27MP400"], ["- 모델명: 32MP60 IPS", "- 모델명: 27MP400 IPS"],
+                     ["- 모델명: LG32MP60", "- 모델명: LG27MP400"]):
+            key = rk.doc_keyer()
+            self.assertEqual([key("모니터", s) for s in rows], [rk.of(b), rk.of(a)], rows)
+
 
 class TestSpecForDoc(unittest.TestCase):
     def test_adds_model_and_maker_for_q_code(self):
@@ -404,6 +415,39 @@ class TestSyncPulip(unittest.TestCase):
             self.assertEqual(sum(1 for c in t16.cells() if c.text.replace(" ", "") == "데이터수집장치" and c.col == 1), 1)
             removed = {c.section[:3] for c in changes if c.item.replace(" ", "") == "데이터수집장치" and "행 삭제" in str(c)}
             self.assertEqual(removed, {"1.6", "2.2", "4.3"})
+
+    def test_removing_one_of_same_name_equipment_with_deletable_names(self):
+        """회귀(2026-12-02 점검): 화면의 반영은 1.6 에서 지워도 되는 행을 지운 설비의 이름으로 준다(sync_run._deletable_16). 같은 명칭
+        둘째 행의 열쇠("명칭#+1")를 그 이름과 견주어 지운 설비의 1.6 행이 남고 '확인 필요'만 났다. 또 그 열쇠가 없어진 것을 지운 설비로
+        보아, 기준정보에 남은 설비를 본문 설치 하드웨어 목록에서 빼고 '삭제된 설비'로 알렸다."""
+        import copy as _copy
+        import tempfile
+        from hwpx_doc import HwpxDoc, norm, para_text
+        from form_config import find_table
+        from sync import sync_all
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        base = prj.find("데이터 수집장치")
+        twin = _copy.deepcopy(base)
+        twin.id, twin.model, twin.spec, twin.unit_price, twin.maker = "eq_twin", "TWIN-100", "- 통신: LTE", 777_000, "다른제조사"
+        twin.qty_new, twin.qty_existing = {prj.columns[0]: 1}, {}
+        prj.equipment.insert(prj.equipment.index(base) + 1, twin)
+        _, _, _, d = self._run(prj)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "twins.hwpx"
+            d.save(str(out))
+            d2 = HwpxDoc(str(out))
+            _, p = d2.find_paragraph("설치 하드웨어")
+            for t in p.findall(".//hp:t", NS):               # 본문 목록에 남는 설비(데이터 수집장치)를 적어 둔다
+                if t.text and "콩 자동 투입기" in t.text:
+                    t.text = t.text.replace("콩 자동 투입기", "콩 자동 투입기, 데이터 수집장치")
+            self.assertIn("데이터 수집장치", para_text(p))
+            prj.equipment.remove(twin)
+            changes, notes = sync_all(d2, prj, deletable_16={norm(twin.name)})
+            t16 = find_table(d2, "t16")
+            self.assertEqual(sum(1 for c in t16.cells() if c.text.replace(" ", "") == "데이터수집장치" and c.col == 1), 1)
+            self.assertIn("1.6", {c.section[:3] for c in changes if c.item.replace(" ", "") == "데이터수집장치" and "행 삭제" in str(c)})
+            self.assertFalse([n for n in notes if "데이터 수집장치" in n and ("삭제하지 않았습니다" in n or "삭제된 설비" in n)])
+            self.assertIn("데이터 수집장치", para_text(d2.find_paragraph("설치 하드웨어")[1]))
 
     def test_scenario_b(self):
         from p1_sync_demo import scenario

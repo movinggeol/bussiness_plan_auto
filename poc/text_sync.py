@@ -28,12 +28,13 @@ MAX_NOTES_PER_ITEM = 8
 _WORD = "0-9A-Za-z가-힣"
 
 
-def name_pattern(name: str) -> str:
+def name_pattern(name: str, tail: bool = True) -> str:
     """설비명을 띄어쓰기와 관계없이 찾는 정규식 조각. 앞에 글자가 붙은 일치('관제모니터'의 '모니터')와, 영문·숫자로 끝나는 명칭에
-    영문·숫자가 이어 붙은 일치('PCB'의 'PC')는 뺀다(2026-12-02 전사 점검). 한글로 끝나면 조사가 붙으므로 뒤는 보지 않는다."""
+    영문·숫자가 이어 붙은 일치('PCB'의 'PC')는 뺀다(2026-12-02 전사 점검). 한글로 끝나면 조사가 붙으므로 뒤는 보지 않는다.
+    tail 이 거짓이면 뒤는 보지 않는다(수량 표기는 뒤에 붙는 글자를 qty_pattern 이 따로 정한다)."""
     n = norm(name)
     core = r"\s*".join(re.escape(ch) for ch in n)
-    tail = r"(?![0-9A-Za-z])" if n and re.match(r"[0-9A-Za-z]", n[-1]) else ""
+    tail = r"(?![0-9A-Za-z])" if tail and n and re.match(r"[0-9A-Za-z]", n[-1]) else ""
     return f"(?<![{_WORD}]){core}{tail}"
 
 
@@ -62,8 +63,9 @@ QTY_SEP = r"(?:\(|:|：|총|x|X|×)?"     # 설비명과 수량 사이 표기: "
 
 
 def qty_pattern(name: str, old_q: str) -> re.Pattern:
-    """문장 속 수량: 설비명 뒤에 (띄어쓰기, 괄호·'총'·콜론·곱셈 표기 하나) 이전 수량과 단위가 붙은 곳. 그룹 1은 수량 앞, 2는 단위."""
-    return re.compile(f"({name_pattern(name)}\\s*{QTY_SEP}\\s*){re.escape(old_q)}(\\s*{QTY_UNITS})")
+    """문장 속 수량: 설비명 뒤에 (띄어쓰기, 괄호·'총'·콜론·곱셈 표기 하나) 이전 수량과 단위가 붙은 곳. 그룹 1은 수량 앞, 2는 단위.
+    설비명 뒤의 경계는 보지 않는다: 뒤에 올 수 있는 것은 구분 표기와 수량뿐이다('CCTV2대', 'PLCx1EA'도 고친다, 2026-12-02 점검)."""
+    return re.compile(f"({name_pattern(name, tail=False)}\\s*{QTY_SEP}\\s*){re.escape(old_q)}(\\s*{QTY_UNITS})")
 
 
 def scan_paragraphs(doc: HwpxDoc):
@@ -95,8 +97,11 @@ def mention_index(doc: HwpxDoc, names: list[str]) -> dict[str, dict[str, int]]:
 
 
 def build_delta(old22: dict, new22: dict, total_new_col, old43: dict, new43: dict) -> dict:
-    """표 동기화의 이전·이후 행으로 '무엇이 바뀌었는지'를 뽑는다."""
-    delta = {"removed": [old22[k]["_name"] for k in old22 if k not in new22],
+    """표 동기화의 이전·이후 행으로 '무엇이 바뀌었는지'를 뽑는다.
+    지운 설비는 같은 명칭의 행이 반영 뒤 표에 하나도 남지 않은 것만 본다. 같은 명칭 설비 둘 중 하나를 지우면 지운 행의 열쇠("명칭#+1")만
+    없어지는데, 이를 지운 설비로 보아 남아 있는 설비를 본문 목록에서 빼고 '삭제된 설비'로 알렸다(2026-12-02 점검)."""
+    kept = {norm(v["_name"]) for v in new22.values()}
+    delta = {"removed": [old22[k]["_name"] for k in old22 if k not in new22 and norm(old22[k]["_name"]) not in kept],
              "added": [new22[k]["_name"] for k in new22 if k not in old22],
              "qty": {}, "tokens": {}}
     for k in new22:
@@ -135,7 +140,7 @@ def sync_text(doc: HwpxDoc, prj: Project, delta: dict, changes: list, notes: lis
         longer = longer_names(name, all_names)
 
         def repl(m):                              # 다른(더 긴) 설비명 안의 일치는 그대로 둔다('태블릿 PC 1대'의 'PC')
-            end = m.start() + re.match(name_pattern(name), m.group(1)).end()
+            end = m.start() + re.match(name_pattern(name, tail=False), m.group(1)).end()
             return m.group() if inside_other(m.string, m.start(), end, longer) else f"{m.group(1)}{new_q}{m.group(2)}"
         for p in paras:
             for before, after in replace_in_paragraph(p, pat, repl):

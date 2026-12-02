@@ -254,8 +254,10 @@ UNIT_DIV = {"원": 1, "천원": 1_000, "만원": 10_000, "백만원": 1_000_000}
 
 
 def _model_in(model: str, text: str) -> bool:
-    """text 에 model 이 앞뒤로 영문·숫자가 붙지 않은 채 들어 있는가(대소문자 무시). 'XGB-1' 은 'XGB-10' 안에서 맞지 않는다."""
-    return re.search(rf"(?<![0-9A-Za-z]){re.escape(model)}(?![0-9A-Za-z])", text, re.I) is not None
+    """text 에 model 이 앞뒤로 영문·숫자가 붙지 않은 채 들어 있는가(대소문자·띄어쓰기 무시). 'XGB-1' 은 'XGB-10' 안에서 맞지 않는다.
+    경계는 띄어쓰기를 지우기 전 글자에서 본다: 'LG 32MP60' 의 '32MP60' 은 맞는다(2026-12-02 점검: 공백을 지운 'LG32MP60' 에서 보아 놓쳤다)."""
+    core = r"\s*".join(re.escape(ch) for ch in norm(model))
+    return bool(core) and re.search(rf"(?<![0-9A-Za-z]){core}(?![0-9A-Za-z])", text, re.I) is not None
 
 
 class RowKeys:
@@ -304,7 +306,9 @@ class RowKeys:
             h = norm(hint)
             # 모델명은 앞뒤에 영문·숫자가 붙지 않은 곳만 보고, 여럿이 맞으면 긴 것을 고른다(2026-12-02 전사 점검: 부분 문자열로 견주어
             # 'XGB-10' 행이 'XGB-1' 설비와 짝지어졌다)
-            hit = [e for e in same if h and e.model.strip() and _model_in(norm(e.model), h)]
+            hit = [e for e in same if h and e.model.strip() and _model_in(e.model, hint)]
+            if not hit:          # 앞뒤가 붙어 경계로 맞는 것이 없으면('LG32MP60') 이전처럼 포함 여부로 본다(긴 모델명을 고른다)
+                hit = [e for e in same if h and norm(e.model) and norm(e.model).lower() in h.lower()]
             pick = max(hit, key=lambda e: len(norm(e.model)), default=None) or (same[0] if same else None)
             if pick is None:
                 extra[k] = extra.get(k, 0) + 1

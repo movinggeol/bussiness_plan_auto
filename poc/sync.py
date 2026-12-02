@@ -742,7 +742,9 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
                 setv(r, new_col, "", name, "신규 도입")
                 setv(r, no_col, "√", name, "미도입")
                 setv(r, amt_col, "", name, "추정금액(백만원)")
-            elif deletable is not None and k not in deletable:
+            elif deletable is not None and amap.get(norm(name), norm(name)) not in deletable:
+                # 지운 설비인지는 설비명으로 본다. 열쇠(k)는 같은 명칭의 둘째 행부터 "명칭#+순번"이라 지운 설비 목록(설비명)과
+                # 맞지 않아, 같은 명칭 설비 둘 중 하나를 지우면 그 행이 남았다(2026-12-02 점검)
                 notes.append(f"[확인 필요] 1.6 표의 '{name}' 행은 기준정보에 없지만 이 도구가 넣은 행인지 알 수 없어 삭제하지 않았습니다")
                 loose[name] = cell_number(t.cell(r, amt_col).text)
             else:

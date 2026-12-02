@@ -78,6 +78,13 @@ class TestQtyPattern(unittest.TestCase):
         self.assertEqual(self.fix("데이터 수집장치 2.5초 주기"), "데이터 수집장치 2.5초 주기")
         self.assertEqual(self.fix("데이터 수집장치로 2개 공정"), "데이터 수집장치로 2개 공정")  # 조사가 끼면 다른 문장
 
+    def test_latin_name_followed_by_qty_without_space(self):
+        """회귀(2026-12-02 점검): 영문으로 끝나는 명칭 뒤의 경계('PCB'의 'PC'를 빼는 것)를 수량 표기에도 적용해 'CCTV2대', 'PLCx2EA'를
+        고치지 않았다. 수량 표기는 뒤에 올 수 있는 글자(구분 표기와 수량)를 따로 정하므로 경계를 보지 않는다."""
+        self.assertEqual(self.fix("CCTV2대 설치", name="CCTV"), "CCTV3대 설치")
+        self.assertEqual(self.fix("PLCx2EA", name="PLC"), "PLCx3EA")
+        self.assertEqual(self.fix("PCB 2대", name="PC"), "PCB 2대")               # 다른 낱말 안의 명칭은 그대로
+
 
 class TestDelta(unittest.TestCase):
     def test_removed_added_qty_and_model_token(self):
@@ -89,6 +96,14 @@ class TestDelta(unittest.TestCase):
         self.assertEqual((d["removed"], d["added"]), (["관제모니터"], ["Edge PC"]))
         self.assertEqual(d["qty"], {"데이터 수집장치": ("2", "3")})
         self.assertEqual(d["tokens"], {"cMT-FHDX-820": ("cMT-G02X", "데이터 수집장치")})
+
+    def test_same_name_row_removed_but_name_kept(self):
+        """회귀(2026-12-02 점검): 같은 명칭 설비 둘 중 하나를 지우면 둘째 행의 열쇠("명칭#+1")만 없어진다. 이를 지운 설비로 보아 기준정보에
+        남은 설비를 본문 설치 하드웨어 목록에서 빼고 '삭제된 설비'로 알렸다. 같은 명칭의 행이 남아 있으면 지운 설비가 아니다."""
+        old22 = {"데이터수집장치": {"_name": "데이터 수집장치", 16: "2"}, "데이터수집장치#+1": {"_name": "데이터 수집장치", 16: "1"},
+                 "관제모니터": {"_name": "관제모니터", 16: "1"}}
+        new22 = {"데이터수집장치": {"_name": "데이터수집장치", 16: "2"}}
+        self.assertEqual(build_delta(old22, new22, 16, {}, {})["removed"], ["관제모니터"])
 
 
 class TestChangeTable(unittest.TestCase):
@@ -368,6 +383,23 @@ class TestPulipText(unittest.TestCase):
         sync_text(d, prj, delta, changes, notes, Change)
         self.assertEqual(para_text(p), "PC 2대와 태블릿 PC 1대, 관제모니터 1대, 모델 XGB-2 과 XGB-10")
         self.assertEqual(sorted(c.field for c in changes if c.before.startswith(("PC", "XGB"))), ["모델 표기(본문)", "수량(본문)"])
+
+    def test_body_qty_right_after_latin_name(self):
+        """회귀(2026-12-02 점검): 영문으로 끝나는 설비명 바로 뒤에 수량·곱셈 표기가 붙은 'CCTV2대', 'PLCx1EA'를 고치지 않았다."""
+        from hwpx_doc import HwpxDoc
+        from sync import Change
+        from text_sync import sync_text
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        _, p = d.find_paragraph("설치 하드웨어")
+        ts_ = p.findall(".//hp:t", NS)
+        ts_[0].text = "CCTV2대, PLCx1EA, PCB 1대"
+        for t in ts_[1:]:
+            t.text = ""
+        delta = {"removed": [], "added": [], "qty": {"CCTV": ("2", "4"), "PLC": ("1", "2"), "PC": ("1", "5")}, "tokens": {}}
+        changes, notes = [], []
+        sync_text(d, prj, delta, changes, notes, Change)
+        self.assertEqual(para_text(p), "CCTV4대, PLCx2EA, PCB 1대")
 
     def test_text_change_sections_get_page_headings(self):
         """대비표 쪽 번호: 본문 문장을 고친 절(예: □ 유지관리 및 하자보수 대상)도 찾을 제목에 들어간다."""
