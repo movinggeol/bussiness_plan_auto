@@ -742,6 +742,41 @@ class App:
         return {"ok": True, **self._job_view(self._rooms), "has_drawing": drawing is not None and drawing.exists(), "found": found,
                 "names": names, "mapping": match_rooms(names, found["rooms"]) if found else {}}
 
+    def rooms_regions(self, did: str | None = None) -> dict:
+        """설비 정보 창의 도면에 그릴 설치 위치 경계(2026-12-02 사용자 요청: 설치 위치가 표로만 있어 도면의 어디인지 모호했다).
+        도면 did(없으면 지금 도면)에서 Claude 로 찾아 둔 장소(rooms.json, 고른 자리 포함)를 설치 위치에 맞추고, 그 장소의 방 영역
+        경계 상자를 돌려준다. {"drawing_id", "name", "size", "read", "regions": {설치 위치: [x0, y0, x1, y1]}, "drawings": [{id, name}]}.
+        도면을 읽지 않았으면 regions 는 비고 read 는 False. 경계는 방 영역(채우기)의 상자, 찾지 못하면 이름 둘레 사각형이다."""
+        from PIL import Image
+        from room_find import cached_rooms, match_rooms, room_region, with_spots
+        drawings = [{"id": d["id"], "name": d["name"]} for d in list_drawings(self.dir)]
+        meta = find_drawing(self.dir, did) if did else self.meta()
+        if meta is None:
+            return {"ok": True, "drawing_id": None, "drawings": drawings, "regions": {}, "read": False}
+        lay = load_layout(self.dir, meta["layout"])
+        drawing = self.dir / lay["drawing"] if lay.get("drawing") else None
+        out = {"ok": True, "drawing_id": meta["id"], "name": meta["name"], "drawings": drawings, "regions": {}, "read": False}
+        if drawing is None or not drawing.exists():
+            return out
+        with Image.open(drawing) as im:
+            out["size"] = list(im.size)
+            entry = cached_rooms(self.dir, drawing)
+            rooms = with_spots(entry) if entry else []
+            if not rooms:
+                return out
+            out["read"] = True
+            key = (str(drawing), drawing.stat().st_mtime, json.dumps(rooms, sort_keys=True, ensure_ascii=False))
+            cache = getattr(self, "_regions_cache", {})
+            if key not in cache:
+                names = self.project().columns
+                regions = {}
+                for loc, i in match_rooms(names, rooms).items():
+                    regions[loc] = room_region(im, rooms[i]["box"])[0]
+                cache = {key: regions}                  # 도면·장소가 바뀌지 않으면 다시 채우지 않는다(채우기는 장소마다 수십 ms)
+                self._regions_cache = cache
+            out["regions"] = cache[key]
+        return out
+
     def rooms_spot(self, data: dict) -> dict:
         """도면에서 고른 설치 위치의 자리 {"location", "x", "y"}(도면 그림 좌표). x 가 없으면 지운다(room_find.set_spot)."""
         from room_find import RoomError, set_spot
@@ -1404,8 +1439,11 @@ class App:
         return {"ok": True, "old": before, "new": new}
 
     def image_path(self, kind: str, key: str) -> Path | None:
-        if kind == "drawing":
-            return self.drawing_file()
+        if kind == "drawing":                    # /img/drawing/<도면 id>: 그 도면 그림(설비 정보 창, 2026-12-02). id 가 없으면 지금 도면
+            meta = find_drawing(self.dir, key) if key else None
+            if key and meta is None:
+                return None
+            return self.drawing_file(load_layout(self.dir, meta["layout"]) if meta else None)
         if kind == "layout":
             return self.dir / self.out_name()
         if kind == "free":                       # 자유 글자 설비의 그림(collection.json 의 pictures)
@@ -1686,6 +1724,8 @@ def make_handler(studio: Studio):
                     self._json(app.sync_status())
                 elif path == "/api/rooms":                # 도면에서 장소 찾기의 상태와 찾아 둔 장소(room_find.py)
                     self._json(app.rooms_status())
+                elif path == "/api/rooms/regions":        # 설비 정보 창의 도면: 설치 위치별 방 경계 ?drawing=<id>(2026-12-02)
+                    self._json(app.rooms_regions((parse_qs(url.query).get("drawing") or [""])[0] or None))
                 elif path == "/api/pptx/status":          # 새 도형 Claude 로 읽기의 상태와 제안(ppt_import.py)
                     self._json(app.pptx_status((parse_qs(url.query).get("import") or [""])[0]))
                 elif path == "/api/versions":             # 그림 버전 목록 ?key=layout:<도면 id>|collect:<도면 id>|hw

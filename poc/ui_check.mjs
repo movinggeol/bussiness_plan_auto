@@ -2731,6 +2731,31 @@ async function main() {
     }
     await until("!unsaved", "저장");
   });
+  // 설비 정보 창의 도면(2026-12-02 사용자 요청: 설치 위치가 표로만 있어 도면의 어디인지 모호했다): 왼쪽에 도면, 찾아 둔 장소(여기서는
+  // 도면에서 고른 자리)를 설치 위치 경계로 그린다. 줄에 커서를 두면 경계를, 수량을 넣으면 그 경계를 진하게, 경계를 누르면 그 줄의 칸으로 간다
+  await check("equipment_dialog_location_map", async () => {
+    const loc = await evaluate("S.columns[0]"), id = await evaluate("S.equipment.find((e) => !e.nw).id");
+    const spot = (x) => evaluate(`postJson("/api/rooms/spot", { location: ${JSON.stringify(loc)}, x: ${x}, y: ${x} }).then((r) => r.ok)`);
+    if (!(await spot(40))) throw new Error("도면 자리 정하기");
+    try {
+      await evaluate(`openEquipment(${JSON.stringify(id)}); 0`);
+      const L = JSON.stringify(loc), rect = `[...document.querySelectorAll('#eqMapSvg .rg')].find((r) => r.dataset.loc === ${L})`;
+      await until(`document.getElementById('eqDlg').classList.contains('withMap') && !document.getElementById('eqMapBox').hidden
+        && document.getElementById('eqMapImg').naturalWidth > 0 && !!${rect}`, "설비 정보 창의 도면과 경계", 15000);
+      await evaluate(`(() => { const tr = [...document.querySelectorAll('#eqQty tbody tr')].find((t) => t.dataset.loc === ${L}); tr.dispatchEvent(new MouseEvent("mouseenter")); return 0; })()`);
+      if (!(await evaluate(`${rect}.classList.contains('hot')`))) throw new Error("줄에 커서를 두어도 경계가 강조되지 않습니다");
+      await evaluate(`(() => { const i = [...document.querySelectorAll('#eqQty input[data-kind="new"]')].find((x) => x.dataset.proc === ${L});
+        i.value = "1"; i.dispatchEvent(new Event("input", { bubbles: true })); return 0; })()`);
+      if (!(await evaluate(`${rect}.classList.contains('has')`))) throw new Error("수량이 있는 위치가 진하지 않습니다");
+      await shot("_eqmap");
+      const c = await evaluate(`(() => { const r = ${rect}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      await mouse("mousePressed", c[0], c[1]); await mouse("mouseReleased", c[0], c[1], { buttons: 0 });
+      if ((await evaluate("document.activeElement && document.activeElement.dataset.proc")) !== loc) throw new Error("경계를 눌러도 그 줄의 칸으로 가지 않습니다");
+    } finally {
+      await evaluate("document.getElementById('eqDlg').open && document.getElementById('eqClose').click(); 0");   // 저장하지 않고 닫는다
+      await spot("null");
+    }
+  });
   // 설치 위치도와 데이터 집계 포인트는 도면마다 한 작업판(2026-11-30 사용자 결정): 왼쪽 '결과물'(이전 이름 '작성 그림')은 도면마다 한 줄, 작업판의 단계 탭
   // ① 설치 위치 → ② 집계 포인트. 보기 필터: ① 에서 집계 원을 흐리게 겹쳐 보기(눌리지 않음), ② 에서 설비 표시 끄기. 미리 보기는 그림별로 나눈다
   await check("drawing_views_in_tree", async () => {

@@ -879,6 +879,26 @@
   #eqQuote { margin:0 var(--sp-6) var(--sp-3); font-size:var(--fs-md); color:var(--sub); }
   #eqQuote.bad { color:var(--warn); font-weight:bold; }
   .ebody { display:flex; gap:var(--sp-6); padding:var(--sp-4) var(--sp-6); }
+  /* 도면의 설치 위치 경계(2026-12-02): 도면이 있으면 창을 넓혀 왼쪽에 도면, 오른쪽에 지금 내용 */
+  #eqDlg.withMap { width:min(1180px, calc(100vw - 24px)); }
+  .eqWrap { display:flex; min-height:0; }
+  .eqMain { flex:1 1 560px; min-width:0; }
+  #eqMapBox { flex:1 1 46%; min-width:0; display:flex; flex-direction:column; padding:var(--sp-4) var(--sp-4) var(--sp-3) var(--sp-6); border-right:1px solid var(--line2); }
+  #eqMapBox[hidden] { display:none; }
+  #eqMapBox .mapBar { display:flex; gap:var(--sp-3); align-items:center; font-size:var(--fs-md); margin-bottom:var(--sp-2); min-height:var(--h-sm); }
+  #eqMapBox .mapBar select { height:var(--h-sm); }
+  #eqMapName { color:var(--sub); font-size:var(--fs-sm); }
+  #eqMap { position:relative; flex:1 1 auto; min-height:340px; overflow:hidden; border:1px solid var(--line2); border-radius:var(--r); background:var(--paper); cursor:grab; touch-action:none; }
+  #eqMap.pan { cursor:grabbing; }
+  #eqMapIn { position:absolute; left:0; top:0; transform-origin:0 0; }
+  #eqMapIn img { display:block; user-select:none; }
+  #eqMapSvg { position:absolute; left:0; top:0; overflow:visible; }
+  #eqMapSvg .rg { fill:rgba(127,127,127,0.04); stroke:#7f7f7f; stroke-width:1.5; stroke-dasharray:6 4; vector-effect:non-scaling-stroke; cursor:pointer; }
+  #eqMapSvg .rg.has { fill:rgba(46,117,182,0.12); stroke:var(--accent); stroke-dasharray:none; stroke-width:2; }
+  #eqMapSvg .rg.hot { fill:rgba(46,117,182,0.26); stroke:var(--accent2); stroke-width:3; stroke-dasharray:none; }
+  #eqMapSvg .lb { fill:var(--ink); paint-order:stroke; stroke:#fff; stroke-width:3px; pointer-events:none; }
+  #eqMapNote { margin:var(--sp-2) 0 0; font-size:var(--fs-sm); color:var(--sub); }
+  #eqQty tr.hot td { background:var(--accent-bg); }
   .epic { width:118px; flex:none; display:flex; flex-direction:column; gap:var(--sp-2); align-items:stretch; }
   .epic .btn, .epic button { height:var(--h-sm); font-size:var(--fs-md); }
   #eqPic { width:118px; height:104px; border:1px solid var(--line2); border-radius:var(--r); display:flex; align-items:center; justify-content:center; color:var(--sub); font-size:var(--fs-sm); background:var(--panel2); }
@@ -1725,7 +1745,14 @@
 </dialog>
 <dialog id="eqDlg">
   <h2 id="eqTitle">설비 정보</h2>
-  <div class="dbody">
+  <div class="dbody eqWrap">
+  <!-- 도면의 설치 위치 경계(2026-12-02 사용자 요청): 설치 위치가 표로만 있어 도면의 어디인지 모호했다. Claude 로 읽어 둔 장소를 그린다 -->
+  <div id="eqMapBox" hidden>
+    <div class="mapBar"><b>도면</b><select id="eqMapPick" title="경계를 볼 도면"></select><span id="eqMapName"></span></div>
+    <div id="eqMap"><div id="eqMapIn"><img id="eqMapImg" alt="도면" draggable="false"><svg id="eqMapSvg" xmlns="http://www.w3.org/2000/svg"></svg></div></div>
+    <p id="eqMapNote"></p>
+  </div>
+  <div class="eqMain">
   <div class="ebody">
     <div class="epic">
       <div id="eqPic"></div>
@@ -1756,6 +1783,7 @@
     <tfoot><tr><th>합계</th><th id="eqSumNew">0</th><th id="eqSumOld">0</th></tr></tfoot>
   </table>
   <p id="eqQuote"></p>
+  </div>
   </div>
   <div class="foot"><span id="eqMsg"></span><button id="eqDelete" class="danger" title="기준정보에서 설비를 삭제합니다">삭제</button><button id="eqSave" class="primary">저장</button><button id="eqClose">닫기</button></div>
 </dialog>
@@ -3907,6 +3935,9 @@ function openEquipment(id) {
   $("eqQtyHead").textContent = byLoc ? "설치 위치" : "공정";
   for (const p of (S.columns || S.processes).concat(NO_PROCESS)) {
     const tr = body.insertRow();
+    tr.dataset.loc = p;
+    for (const ev of ["mouseenter", "focusin"]) tr.addEventListener(ev, () => eqMapHot(p));
+    for (const ev of ["mouseleave", "focusout"]) tr.addEventListener(ev, () => eqMapHot(null));
     tr.insertCell().textContent = p === NO_PROCESS ? (byLoc ? "미정" : "공정 없음(사무실 등)") : p;
     for (const kind of ["new", "existing"]) {
       const inp = document.createElement("input");
@@ -3919,6 +3950,7 @@ function openEquipment(id) {
     }
   }
   sumEquipmentQty();
+  eqMapLoad(eqMap.did && (S.drawings || []).some((d) => d.id === eqMap.did) ? eqMap.did : S.drawing_id);
   const pic = $("eqPic");
   pic.innerHTML = "";
   if (e && e.has_image) {
@@ -3943,6 +3975,93 @@ function openEquipment(id) {
   else { $("eqName").setAttribute("list", "eqPresets"); loadPresets(); }
   if (!$("eqDlg").open) $("eqDlg").showModal();
 }
+// 설비 정보 창의 도면(2026-12-02 사용자 요청: 설치 위치가 표로만 있어 도면의 어디인지 모호했다). Claude 로 읽어 둔 장소를 설치 위치에
+// 맞춰 방 경계를 그린다(/api/rooms/regions, room_find.room_region). 이 설비의 수량이 있는 위치는 진하게, 줄이나 경계에 커서를 두면 서로
+// 강조하고, 경계를 누르면 그 줄의 신규 수량 칸으로 간다. 휠로 확대·축소하고 끌어 옮긴다(그림 화면 공통 규칙). 도면이 여럿이면 위에서 고른다
+let eqMap = { did: null, size: null, regions: {}, k: 1, tx: 0, ty: 0, seq: 0 };
+async function eqMapLoad(did) {
+  const box = $("eqMapBox"), dlg = $("eqDlg");
+  const seq = ++eqMap.seq;
+  if (S.locations == null) { box.hidden = true; dlg.classList.remove("withMap"); return; }   // 설치 위치를 정하지 않은 고객사(공정 열)
+  const r = await api("/api/rooms/regions" + (did ? "?drawing=" + encodeURIComponent(did) : ""), {}, true);
+  if (seq !== eqMap.seq) return;
+  if (!r || r.ok === false || !r.drawing_id || !r.size) { box.hidden = true; dlg.classList.remove("withMap"); return; }
+  eqMap = { ...eqMap, did: r.drawing_id, size: r.size, regions: r.regions || {} };
+  box.hidden = false; dlg.classList.add("withMap");
+  const pick = $("eqMapPick");
+  pick.innerHTML = "";
+  for (const d of r.drawings) pick.add(new Option(d.name, d.id));
+  pick.value = r.drawing_id;
+  pick.hidden = r.drawings.length < 2;
+  $("eqMapName").textContent = r.drawings.length < 2 ? r.name : "";
+  const img = $("eqMapImg"), [W, H] = r.size;
+  img.width = W; img.height = H;
+  img.src = "/img/drawing/" + encodeURIComponent(r.drawing_id) + "?t=" + Date.now();
+  const sv = $("eqMapSvg");
+  sv.setAttribute("width", W); sv.setAttribute("height", H); sv.setAttribute("viewBox", "0 0 " + W + " " + H);
+  sv.innerHTML = "";
+  const fs = Math.max(10, Math.round(Math.max(W, H) / 60));
+  for (const [loc, b] of Object.entries(eqMap.regions)) {
+    const rc = el("rect", { x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1], class: "rg", "data-loc": loc }, sv);
+    const t = document.createElementNS(NS, "title"); t.textContent = loc; rc.append(t);
+    const lb = el("text", { x: b[0] + 4, y: b[1] + fs + 2, class: "lb", "font-size": fs }, sv);
+    lb.textContent = loc;
+  }
+  const names = S.columns || [];
+  const miss = names.filter((n) => !eqMap.regions[n]);
+  $("eqMapNote").textContent = !r.read ? "도면을 읽지 않아 경계가 없습니다. '설치 위치' 창의 '도면 읽기'로 읽으면 보입니다."
+    : miss.length ? "도면에서 찾지 못한 위치: " + miss.join(", ") : "";
+  eqMapFit();
+  eqMapMark();
+}
+function eqMapFit() {                                // 도면 전체가 칸에 들어가게
+  const m = $("eqMap"), [W, H] = eqMap.size || [1, 1];
+  const k = Math.min(m.clientWidth / W, m.clientHeight / H) || 1;
+  eqMap.k = k; eqMap.tx = (m.clientWidth - W * k) / 2; eqMap.ty = (m.clientHeight - H * k) / 2;
+  eqMapApply();
+}
+function eqMapApply() { $("eqMapIn").style.transform = "translate(" + eqMap.tx + "px," + eqMap.ty + "px) scale(" + eqMap.k + ")"; }
+function eqMapMark() {                               // 이 설비의 수량이 있는 위치(신규·기존)를 진하게
+  if ($("eqMapBox").hidden) return;
+  const has = new Set();
+  for (const inp of $("eqQty").querySelectorAll("input")) if (+inp.value > 0) has.add(inp.dataset.proc);
+  for (const rc of $("eqMapSvg").querySelectorAll(".rg")) rc.classList.toggle("has", has.has(rc.dataset.loc));
+}
+function eqMapHot(loc) {
+  for (const rc of $("eqMapSvg").querySelectorAll(".rg")) rc.classList.toggle("hot", rc.dataset.loc === loc);
+  for (const tr of $("eqQty").tBodies[0].rows) tr.classList.toggle("hot", tr.dataset.loc === loc);
+}
+$("eqMapPick").addEventListener("change", () => eqMapLoad($("eqMapPick").value));
+$("eqMap").addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  const r = $("eqMap").getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+  const k = Math.min(8, Math.max(0.1, eqMap.k * Math.exp(-(ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaY) * 0.0015)));
+  eqMap.tx = px - (px - eqMap.tx) * k / eqMap.k; eqMap.ty = py - (py - eqMap.ty) * k / eqMap.k; eqMap.k = k;
+  eqMapApply();
+}, { passive: false });
+$("eqMap").addEventListener("pointerdown", (ev) => {
+  if (ev.button !== 0 && ev.button !== 1) return;
+  ev.preventDefault();
+  const m = $("eqMap"), x0 = ev.clientX, y0 = ev.clientY, tx = eqMap.tx, ty = eqMap.ty, loc = ev.target.dataset && ev.target.dataset.loc;
+  let moved = false;
+  m.setPointerCapture(ev.pointerId);
+  const move = (e) => {
+    if (!moved && Math.hypot(e.clientX - x0, e.clientY - y0) < 4) return;
+    moved = true; m.classList.add("pan");
+    eqMap.tx = tx + e.clientX - x0; eqMap.ty = ty + e.clientY - y0; eqMapApply();
+  };
+  const up = () => {
+    m.removeEventListener("pointermove", move); m.removeEventListener("pointerup", up); m.classList.remove("pan");
+    if (!moved && loc) {                             // 경계를 누르면 그 줄의 신규 수량 칸
+      const inp = $("eqQty").querySelector('input[data-kind="new"][data-proc="' + CSS.escape(loc) + '"]');
+      if (inp) { inp.focus(); inp.select(); }
+    }
+  };
+  m.addEventListener("pointermove", move); m.addEventListener("pointerup", up);
+});
+$("eqMap").addEventListener("pointerover", (ev) => { const l = ev.target.dataset && ev.target.dataset.loc; if (l) eqMapHot(l); });
+$("eqMap").addEventListener("pointerout", (ev) => { if (ev.target.dataset && ev.target.dataset.loc) eqMapHot(null); });
+new ResizeObserver(() => { if (!$("eqMapBox").hidden && eqMap.size) eqMapFit(); }).observe($("eqMap"));
 // 자주 쓰는 설비(library.equipment_presets): 명칭 ▼ 에서 고르면 다른 고객사에서 쓴 값(구분·모델명·단가·제조사·규격)과 라이브러리 사진을
 // 한 번에 채운다. 사진은 이름이 같은 것 중 고객사마다 무작위로 하나(같은 고객사에서는 늘 같은 것). 저장을 눌러야 추가된다
 let eqPresets = [];
@@ -3985,6 +4104,7 @@ function equipmentQty(kind) {
 }
 // 수량 합계와 견적서 수량 비교. 신규 수량의 합은 견적서 수량과 같아야 한다(2.2·4.3 이 견적서와 일치해야 하므로).
 function sumEquipmentQty() {
+  eqMapMark();
   const sum = (kind) => Object.values(equipmentQty(kind)).reduce((a, b) => a + b, 0);
   $("eqSumNew").textContent = sum("new");
   $("eqSumOld").textContent = sum("existing");
