@@ -2,7 +2,7 @@
 <template>
   <div id="side">
     <section id="listBox">
-      <h2><span class="ttl">설비 표</span><small id="eqCount"></small><span class="hbtns"><span class="mnu"><button class="mbtn" title="설비를 직접 또는 견적서로 넣습니다" aria-haspopup="true" aria-expanded="false">설비 추가 ▾</button><div class="mpop" hidden><button id="eqAdd" title="기준정보에 설비를 추가합니다">직접 추가</button><button id="qtBtn" title="견적서로 기준정보를 다시 만듭니다">견적서로 추가·갱신</button></div></span><button id="lgBtn" title="번호 순서와 범례 모양을 정합니다">범례</button><button id="wideBtn" title="단가·위치별 수량 표를 크게 봅니다">자세히</button></span></h2>
+      <h2><span class="ttl">설비 표</span><span class="hbtns"><span class="mnu"><button class="mbtn" title="설비를 직접 또는 견적서로 넣습니다" aria-haspopup="true" aria-expanded="false">설비 추가 ▾</button><div class="mpop" hidden><button id="eqAdd" title="기준정보에 설비를 추가합니다">직접 추가</button><button id="qtBtn" title="견적서로 기준정보를 다시 만듭니다">견적서로 추가·갱신</button></div></span><button id="lgBtn" title="번호 순서와 범례 모양을 정합니다">범례</button><button id="wideBtn" title="단가·위치별 수량 표를 크게 봅니다">자세히</button></span></h2>
       <div id="eqList"></div>
       <div class="hint">배치 칸을 누른 뒤 도면을 누릅니다.</div>
     </section>
@@ -23,7 +23,6 @@
   #listBox h2 { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-2); padding:var(--sp-1) var(--sp-3) var(--sp-1) var(--sp-5); min-height:30px; }
   #listBox h2 .ttl { margin-right:var(--sp-2); }
   #listBox h2 small { color:var(--sub); font-size:var(--fs-sm); font-weight:normal; }
-  body:not(.wideList) #listBox h2 small { display:none; }            /* 좁게 볼 때는 요약 줄의 "설비 n종"으로 충분하다 */
   #listBox h2 .hbtns { display:inline-flex; gap:var(--sp-2); margin-left:auto; }
   #listBox h2 button { height:var(--h-sm); padding:0 var(--sp-3); font-size:var(--fs-md); font-weight:normal; }
   #wideBtn { margin-left:var(--sp-3); }                              /* 보기 전환은 표를 다루는 단추와 조금 띄운다 */
@@ -89,13 +88,8 @@
   .eqTable tbody td:nth-child(1), .eqTable tbody td:nth-child(2), .eqTable tbody td:last-child { z-index:1; }
   .eqTable thead tr:first-child th:nth-child(1), .eqTable thead tr:first-child th:nth-child(2), .eqTable thead tr:first-child th:last-child,
   .eqTable tfoot td:first-child, .eqTable tfoot td:last-child { z-index:3; }
-  body:not(.wideList) .eq .nmc { white-space:normal; min-width:96px; }   /* 좁게: 설비 이름은 줄을 바꿔 옆으로 미는 열에 자리를 남긴다 */
+  .eq .nmc { white-space:normal; min-width:96px; }   /* 좁게: 설비 이름은 줄을 바꿔 옆으로 미는 열에 자리를 남긴다 */
   /* 넓게: 가로 스크롤 없이 칸 너비에 맞춘다(2026-11-26 사용자 요청). 칸이 모자라면 수량 칸(최대 34px)과 설비 이름 줄이 줄어든다 */
-  body.wideList .eqTable { width:100%; }
-  body.wideList .eqTable th, body.wideList .eqTable td { padding-left:var(--sp-1); padding-right:var(--sp-1); }
-  body.wideList .eqTable input.q { width:34px; max-width:100%; min-width:0; }
-  body.wideList .eq .nmc { white-space:normal; }
-  body.wideList .eqTable thead th[rowspan] { white-space:normal; }   /* 두 줄 높이인 머리글(단가(만원), 금액(만원) 등)은 줄을 바꿔 칸을 줄인다 */
   /* 선택 항목 */
   #sel { flex:none; min-height:30px; padding:var(--sp-2) var(--sp-5); border-bottom:1px solid var(--line2); display:flex; gap:var(--sp-3); flex-wrap:wrap; align-items:center; }
   #sel span { flex:1 1 auto; min-width:96px; color:var(--sub); font-size:var(--fs-md); }   /* 글자와 단추를 한 줄에 둔다(고를 때 높이가 덜 바뀐다) */
@@ -116,8 +110,6 @@
   #checkBody { flex:1 1 auto; min-height:0; overflow:auto; }
   #checks { display:flex; flex-direction:column; }
   #checks li { flex:none; }
-  #infoBox.cfold #checkBody { display:none; }                        /* 접으면 머리글의 건수와 종류별 건수만 남는다 */
-  #infoBox.cfold #checkCats { border-bottom:0; }
   ul.msg { list-style:none; margin:0; padding:0; }
   ul.msg li { padding:var(--sp-2) var(--sp-5); border-bottom:1px solid var(--line2); font-size:var(--fs-md); line-height:1.4; overflow-wrap:anywhere; }
   ul.msg li.ok { color:var(--ok); }

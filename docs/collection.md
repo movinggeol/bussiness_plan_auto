@@ -120,7 +120,8 @@
 ## 3. 화면
 
 - 왼쪽 패널 고객사 아래의 **HW 구성도 (2.1)** 를 누르면 가운데가 HW 구성도 작업판이 된다(도면을 누르면 설치 위치도로 돌아간다).
-- 작업판: 서버가 그린 그림(`/img/hw`) 위에 상자마다 투명한 손잡이를 겹친다. 도구 줄의 **구성 · 위치 다듬기** 로 두 모드를 바꾼다
+- 작업판: 서버가 그린 그림(`/img/hw`) 위에 상자마다 투명한 손잡이를 겹친다. (2026-11-27 전) 도구 줄의 **구성 · 위치 다듬기** 로 두 모드를 바꿨다.
+  작업판의 '구성' 모드와 그 탭·끌어 놓기 코드는 2026-11-27 부터 늘 꺼져 있어 2026-12-02 전사 점검 4단계에서 지웠다. 빈 자리·도구줄·고치기는 '수정' 창에서 한다
   (처음은 구성, 마지막에 고른 모드를 브라우저가 기억한다, 2026-11-25 사용자 요청. 설계와 시안 비교는 [diagram_editor_design.md](diagram_editor_design.md)).
 - 오른쪽 설비 목록(2026-11-26 사용자 요청: 간단하고 직관적으로): HW 구성도·데이터 집계 포인트 작업판에서는 2.2 수량 표 대신 번호·설비·구분만 있는
   좁은 목록을 쓰고 그림 영역을 넓힌다("넓게"·"설치 위치" 단추는 숨긴다). HW 구성도에서는 행 전체를 끌어 점선 자리에 놓거나 행을 누른 뒤 자리를 누른다
@@ -232,7 +233,7 @@
     시작한다(2026-11-26 사용자 요청: 전에는 그림 영역 안에서만 시작했다).
   - 그룹 영역(틀)을 옮기면 틀 안의 상자가 따라간다. 틀과 안쪽 상자를 함께 골라 끌어도 틀의 이동만 기록한다(2026-11-26: 전에는 안쪽 상자에도
     같은 거리를 따로 기록해 안쪽만 두 번 옮겨져 겉과 속이 갈라졌다). 화면은 상자의 틀을 `/api/hw` 의 `frame` 으로 안다.
-  - "실행 취소"·"다시 실행"(Ctrl+Z·Y), "선택 자동 정렬"(고른 상자를 자동 자리로), "전체 자동 정렬"(확인 후 모두), −·+ 배율,
+  - "실행 취소"·"다시 실행"(Ctrl+Z·Y), (2026-12-02 지움: 늘 숨어 있던 "선택 자동 정렬"·"전체 자동 정렬" 메뉴. 되돌리기는 '수정' 창의 "원복 선택"), −·+ 배율,
     "이미지 생성"(고객사 폴더에 `hw.png`).
   - 사진·명칭·설명은 개별 요소다(2026-11-24 사용자 요청). 한 번 누르면 상자 전체를 고르고, 같은 요소를 빠르게 두 번 누르면 그 요소만 골라
     따로 옮긴다(디자인 도구와 같다). 상자를 옮기면 요소가 따라간다. 그림과 PPT 내보내기가 같은 자리를 쓴다.
@@ -314,7 +315,7 @@
   - 창 배치(2026-11-24 사용자 요청: 창이 불편하다): 화면 너비만큼 넓게 열고 왼쪽에 입력, 오른쪽에 HW 구성도 미리 보기를 둔다.
     2026-11-27 사용자 요청(실제로는 오른쪽 미리 보기를 봐야 하는데 작다)으로 왼쪽을 이전의 절반 정도(1 : 3, 최소 340px)로 줄이고, 왼쪽의
     이름표 폭·글자·여백·단추를 같은 비율로 줄였다(그룹 카드는 한 줄에 하나).
-    미리 보기는 입력이 멈추고 0.6초 뒤 저장 전 내용으로 다시 그린다(`/api/hw/preview`). 상위 시스템 항목은 끌어 놓아 순서(위에서 아래)를 바꾼다.
+    미리 보기는 입력이 멈추고 0.6초 뒤 저장 전 내용으로 다시 그린다(`/api/hw/preview/pack`: 그림과 상자를 배치 한 번으로 함께 받는다, 2026-12-02). 상위 시스템 항목은 끌어 놓아 순서(위에서 아래)를 바꾼다.
     상위 시스템 항목을 누르면 "상위 시스템" 창(명칭·사진)이 열린다(2026-11-27 사용자 요청, HW 구성도 작업판과 같은 창). 이 창에서 연 경우 명칭은
     수집 구성 창의 목록만 고치고 "저장" 때 반영한다. 사진은 바로 올리고, 명칭을 바꾸면 올려 둔 사진도 새 명칭으로 옮긴다(`openUpperFromCol`, `upOkCol`).
     수집 그룹은 카드로 보인다(신규·기존 표시, 공정·대상 ← 집계 장치, 요약 한 줄, 입력 장치, 데이터 항목 8개까지). 2026-11-27 사용자 요청(그룹 상자가
@@ -526,7 +527,8 @@ python bpa.py sync <고객사 폴더> <문서.hwpx> -o <결과.hwpx> [--no-colle
 | POST | `/api/collection/edit` | `{op, ...}` | 구성 모드의 고치기 하나(`collection.apply_edit`의 `EDIT_OPS`: add_upper, move_upper, remove_upper, add_group, remove_group, move_group, set_collector, add_target, remove_target, move_target, set_plc, set_port, set_data, add_input, remove_group_input, add_office, remove_office, move_office, set_link, set_count, set_space_process, attach_input, set_input_under, set_host, set_place, set_office_at, set_office_place, set_office_side, merge_groups, unmerge_line, add_zone, remove_zone, set_zone_host, add_zone_item, set_zone_item, remove_zone_item, move_zone_item). 저장 전 사본을 남기고 위치 조정을 새 순번으로 옮긴다(다른 틀로 간 상자의 위치 조정은 버린다, `carry_offsets`). `{ok, collection}` |
 | POST | `/api/hw/render` | | `hw.png` 생성 |
 | POST | `/api/collect/preview` | 데이터 수집 구성(저장 전) | 창의 데이터 집계 포인트 모양 미리 보기(지금 도면의 2.7.1, PNG 너비 1600). 도면 그림이 없거나 입력이 틀리면 400과 오류 |
-| POST | `/api/hw/preview` | 데이터 수집 구성(저장 전) | 데이터 수집 구성 창의 미리 보기(PNG, 너비 1600). 파일은 바꾸지 않는다. 입력이 틀리면 400과 오류 |
+| POST | `/api/hw/preview/pack` | 데이터 수집 구성(저장 전) | 데이터 수집 구성 창의 미리 보기 그림과 상자 `{ok, w, h, boxes, png(base64)}`. 배치를 한 번만 계산하고 그림은 줄이지 않는다(2026-12-02 전사 점검 4단계: 그림과 상자를 따로 물어 같은 배치를 두세 번 계산했고, 1600 으로 줄이는 데만 0.2초가 들었다. 풀잎라인 자료로 303 → 229 ms, PNG 515 → 423 KB). 파일은 바꾸지 않는다. 입력이 틀리면 400과 오류 |
+| POST | `/api/hw/preview` | 데이터 수집 구성(저장 전) | 미리 보기 그림만(PNG, 너비 1600). 창은 `/api/hw/preview/pack` 을 쓴다 |
 | POST | `/api/hw/preview/geo`, `/api/collect/preview/geo` | 데이터 수집 구성(저장 전) | 미리 보기 그림의 상자 `{ok, w, h, boxes[{id, kind, x, y, w, h, sig, label}]}`(그림 좌표). 창이 바뀌는 상자를 찾는 데 쓴다 |
 | POST | `/api/hw/drop` | `{id, dx, dy, figure}` | 위치 탭에서 끌어 놓은 상자 하나로 구성도 바꾼다(공정, 붙일 곳, 틀 안·아래, 3장 "끌어 놓아 구성 바꾸기"). 바꿀 것이 없으면 `{ok, changed: false}`, 바꾸면 구성을 저장하고(백업) 위치 조정을 옮겨 `{ok, changed: true, message}`(2026-11-30, 판 번호 38. 틀 아래 테두리에 걸쳐 놓으면 틀 안, `set_office_side`·`office_side`·라인 `box`·`band` 를 더해 판 번호 40) |
 | POST | `/api/hw/route` | `{boxes: {식별자: {dx, dy}}, figure, ids, tol?}` | 끄는 동안 선의 예상 경로: 그 위치 조정으로 다시 계산한 선 중 저장한 위치의 선과 다르고 끄는 상자(`ids`)에 이어지는 것 `{ok, lines[{pts, dash}]}`(그림 좌표, 2026-11-30, 판 번호 35). 파일은 바꾸지 않는다. `tol`(그림 좌표)을 주면 선을 곧게 하는 옮김 `straight: {x, y}`(각 `{d, at}` 또는 null)도 돌려준다(2026-11-30) |
@@ -710,3 +712,5 @@ python -m unittest test_collection test_hw_diagram     # 전체 명령은 README
 | 2026-12-02 | 사용자 지적·코드 정리(HW 구성도가 예상대로 움직이지 않음): 붙인 연결 기기를 옮겨도 가운데 맞춤 기준을 유지(놓으면 튀던 것), 끄는 중 맞춤의 기준에서 선 표기·그림 조각·선 손잡이·안쪽 틀을 뺌, 붙인 기기는 그 틀 가운데로 맞춤, 선을 곧게 하는 맞춤이 이웃 기기 선에 맞추지 않음, 범위로 고른 상자의 '그룹'(조각·선 표기가 섞여도 뜸). 3장 |
 | 2026-12-02 | 전사 점검 3단계(화면 결함): 표준연계 창은 자동 구성 고객사에서 고친 것도 닫기·Esc 전에 묻고, '추가…' 팝업의 Esc 는 팝업만 닫음. '수정' 창의 연달아 누른 Esc 도 되돌리기를 물음(`dialogEsc`). 브라우저 점검 `dialog_escape_close_confirm` |
 | 2026-12-02 | 전사 점검 4단계(성능): 그림 글꼴을 (경로, 크기)마다 스레드별로 한 번만 연다(`diagrams._font`, 배치 계산 시간의 약 30%가 글꼴 열기였다. 시험 자료에서 HW 구성도 배치 10회 0.060초 → 0.021초). 시험 `test_collect_diagram.TestFontCache` |
+| 2026-12-02 | 전사 점검 4단계(성능): 데이터 수집 구성 창의 미리 보기를 한 요청으로(`/api/hw/preview/pack`, `App._hw_draft`·`_preview_boxes` 로 그림·상자 계산을 함께 씀, `hw_diagram.geometry_for_screen(geo=)`). 반영 전 상자도 고치는 그림(그룹별·공정별)으로 견준다. 실행되지 않던 집계 포인트 분기(후보 원 `drawCandidates`)를 지움. 시험 `test_collect_diagram.TestHwPreviewPack` |
+| 2026-12-02 | 전사 점검 4단계(쓰이지 않는 코드): 작업판의 옛 '구성' 모드(`hwMode`·`hwBuild`·`setHwMode`, 탭 `#hwModes`, 빈 자리 끌어 놓기 `hwEqTarget`·`hwBuildDown`·`hwStructDrop`·`hwDragStart`, `hwArmToggle`)와 늘 숨어 있던 '자동 정렬' 메뉴(`hwAutoSel`·`hwAutoAll`)를 지움. 창 도구줄이 쓰는 `hwSlotClick`·`hwPutOn`·`hwRun` 은 남김. 브라우저 점검은 위치 조정 지우기를 `saveHw({})` 로 |

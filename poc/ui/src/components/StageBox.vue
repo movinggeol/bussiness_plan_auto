@@ -12,13 +12,10 @@
            설치 위치도의 표시 방식·지시선·크기는 "표시 ▾" 안에, HW 구성도의 자동 정렬은 "자동 정렬 ▾" 안에 둔다. 장소로 놓기는 설비 표 아래(수량을 넣은 다음 단계)로 옮겼다 -->
       <span id="hwTools" class="tgrp" hidden>
       <span class="grp edit"><button id="hwUndo" title="실행 취소 (Ctrl+Z)" disabled>↶ 실행 취소</button><button id="hwRedo" title="다시 실행 (Ctrl+Y)" disabled>↷ 다시 실행</button></span>
-      <span id="hwModes" class="tabs"><button id="hwModeBuild" title="자리에 설비를 배치해 구성을 바꿉니다">구성</button><button id="hwModeMove" title="상자 위치만 옮깁니다">위치 다듬기</button></span>
       <!-- "공정" 단추는 '수정' 창의 "공정 목록"으로 옮겼다(2026-12-01 사용자 요청) -->
       <!-- 2.8 표준연계는 HW 구성도 제목 옆 단추로 연다(2026-12-01 사용자 요청: 왼쪽 목록에 따로 두지 않는다) -->
       <button id="stdBtn" title="2.8 표준연계 그림을 수정합니다">표준연계</button>
       <button id="colBtn" title="수집 그룹과 그림 구성을 수정합니다">수정</button>   <!-- 이름 "수정"(2026-11-26 사용자 요청: "데이터 수집 구성"은 창 이름이라 단추에 맞지 않는다) -->
-      <span class="mnu"><button class="mbtn" title="상자를 자동 자리로 되돌립니다" aria-haspopup="true" aria-expanded="false">자동 정렬 ▾</button><div class="mpop" hidden>
-        <button id="hwAutoSel" title="선택한 상자를 자동 자리로">선택한 상자만</button><button id="hwAutoAll" title="모든 상자를 자동 자리로">모든 상자</button></div></span>
       <span class="mnu files"><button class="mbtn" title="그림 보기·버전, PPT 주고받기" aria-haspopup="true" aria-expanded="false">그림·PPT ▾</button><div class="mpop" hidden>
         <div class="msec">그림</div><button id="hwRenderLay" title="설치 위치도를 새 창에 엽니다" hidden>새 창으로 띄우기 · 설치 위치도</button><button id="hwRender" title="그림을 만들어 새 창에 엽니다">새 창으로 띄우기</button><button class="verBtn" title="이 그림의 버전을 봅니다">버전</button>
         <div class="msec">PPT</div><button class="pptBtn" title="이 그림을 PPT로 받습니다">다운로드</button><button class="pptInBtn" title="수정한 PPT를 업로드합니다">업로드</button></div></span>
@@ -174,22 +171,6 @@
   #hwSvg .hb.ilk:hover, #hwSvg .hb.ilk.on { fill:rgba(46,117,182,0.25); stroke:#2e75b6; stroke-width:2; }                                                                       /* 누르면 고치는 통신 표기 */
   #hwSvg .hb.lk:hover { stroke:#2e75b6; stroke-dasharray:none; stroke-width:3; }
   #hwEmpty { padding:var(--sp-7); color:var(--sub); }
-  /* HW 구성도 "구성" 모드(2026-11-25, docs/diagram_editor_design.md): 양식의 빈 자리(점선), 끌어 놓기, 고른 상자 위의 작은 도구줄 */
-  #hwSvg.build .hb { cursor:pointer; }
-  #hwSvg .slot { cursor:pointer; }
-  #hwSvg .slot rect { fill:rgba(250,251,252,0.92); stroke:#aab1bd; stroke-width:3; stroke-dasharray:12 8; }
-  #hwSvg .slot text { fill:#6b7382; font-weight:bold; pointer-events:none; }
-  #hwSvg .slot:hover rect, #hwSvg .slot.can rect { stroke:#2e75b6; fill:#eef4fb; }
-  #hwSvg .slot.hit rect { stroke:#2e7d32; stroke-width:6; stroke-dasharray:none; fill:#e3f3e4; }
-  #hwSvg .slot.hit text { fill:#2e7d32; }
-  /* 수정 창 미리 보기에서 구성 고치기(2026-11-27): 빈 자리(작업판의 구성 모드와 같은 모양)와 누를 수 있는 상자 */
-  #colPrevMark .slot { pointer-events:auto; cursor:pointer; }
-  #colPrevMark .slot rect { fill:rgba(250,251,252,0.92); stroke:#aab1bd; stroke-width:3; stroke-dasharray:12 8; vector-effect:non-scaling-stroke; }
-  #colPrevMark .slot text { fill:#6b7382; font-weight:bold; pointer-events:none; }
-  #colPrevMark .slot:hover rect { stroke:#2e75b6; fill:#eef4fb; }
-  #colPrevMark rect.ph { fill:transparent; stroke:transparent; stroke-width:3; vector-effect:non-scaling-stroke; pointer-events:auto; cursor:pointer; }
-  #colPrevMark rect.ph:hover { stroke:#9aa0aa; stroke-dasharray:8 6; }
-  #colPrevMark rect.ph.on { stroke:#2e75b6; stroke-dasharray:none; }
   #colDlg .colRight h3 { flex-wrap:wrap; white-space:nowrap; }
   #colDlg .colRight h3 .acts { margin-left:auto; display:flex; gap:var(--sp-2); }
   #colDlg .colRight h3 .acts button { height:var(--h-xs); padding:0 var(--sp-3); font-size:var(--fs-sm); font-weight:normal; }
@@ -218,15 +199,9 @@
   #colDlg .colRight > #colMoveBox { flex:1 1 auto; min-height:360px; display:flex; }
   #colDlg .colRight > #colMoveBox[hidden] { display:none; }
   #colDlg #colMoveBox #hwStage { position:relative; flex:1 1 auto; height:auto; min-height:0; border:1px solid var(--line2); background:var(--panel); }   /* 작업판 그림을 창 안에 옮겨 와서 다듬는다(남은 높이를 다 쓴다) */
-  #hwSvg .hb.drop { stroke:#2e7d32; stroke-width:6; stroke-dasharray:none; fill:rgba(46,125,50,0.08); }
-  #hwGhost { position:fixed; z-index:50; pointer-events:none; padding:var(--sp-2) var(--sp-4); border:1.5px solid var(--accent); border-radius:var(--r); background:rgba(255,255,255,0.96);
-             box-shadow:var(--sh-2); font-size:var(--fs-md); font-weight:bold; white-space:nowrap; transform:translate(12px, 12px); }
-  #hwGhost small { display:block; font-weight:normal; color:var(--accent2); }
-  #hwGhost.no small { color:var(--sub); }
   #hwMini { position:fixed; z-index:30; display:flex; gap:var(--sp-1); padding:var(--sp-1); background:var(--ink); border-radius:var(--r); box-shadow:var(--sh-2); }
   #hwMini button { height:var(--h-sm); padding:0 var(--sp-4); border:0; border-radius:var(--r-sm); background:transparent; color:var(--on-ink); font-size:var(--fs-md); white-space:nowrap; }
   #hwMini button:hover { background:var(--ink2); }
-  #hwMini .lbl { align-self:center; padding:0 var(--sp-3); color:var(--on-ink); opacity:0.75; font-size:var(--fs-sm); white-space:nowrap; }
   .eqTable.compact { width:100%; }
   .eqTable.compact .nmc { white-space:normal; width:99%; }
   .eqTable.compact .use { display:block; color:var(--sub); font-size:var(--fs-xs, 11px); font-weight:normal; }

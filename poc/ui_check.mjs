@@ -17,6 +17,7 @@ const [url, browserPath] = args.filter((a) => !a.startsWith("--"));
 const option = (name) => { const hit = args.find((a) => a.startsWith("--" + name + "=")); return hit ? hit.slice(name.length + 3) : null; };
 const shotPath = option("shot");          // 눈으로 확인할 화면 그림을 저장할 경로
 const fixtures = option("fixtures");      // 시험 자료 폴더(drawing2.png: 지금 도면의 2배 크기 그림)
+const only = option("only") ? new Set(option("only").split(",")) : null;   // 고른 점검만(쉼표로 이름, 고칠 때 빨리 다시 보기. 앞 점검이 만든 상태가 필요한 점검은 실패할 수 있다)
 if (!url || !browserPath) { console.error("usage: node ui_check.mjs <url> <browser>"); process.exit(2); }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -95,6 +96,7 @@ const savedAs = async (expected, what) => {
 
 const results = {};
 async function check(name, fn) {
+  if (only && !only.has(name)) return;
   try { results[name] = { ok: true, detail: String((await fn()) ?? "") }; }
   catch (e) { results[name] = { ok: false, detail: e.message }; }
   // 점검이 끝난 뒤 열린 창(모달)이 남으면 뒤 점검의 마우스 입력을 모두 막는다. 어느 점검이 남겼는지 결과에 적는다(2026-11-30)
@@ -417,13 +419,12 @@ async function main() {
     if (JSON.stringify(setup) !== JSON.stringify(["PLC 제외", "대상 설비 추가", "통신 방식", "집계 장치 바꾸기"])) throw new Error("구성 ▾ 안: " + JSON.stringify(setup));
     // 실제 단추 목록(2026-12-02 사용자 지시): 상위 시스템 메모의 왼쪽·오른쪽은 '형태' 창 안, 사람 입력 그룹의 붙일 곳·틀 안·아래는 '연결 설정' 창 하나.
     // 시험용 메모·붙일 곳은 화면 자료에만 잠시 넣고 바로 되돌린다(서버에 보내지 않는다)
-    const lists = await evaluate(`(() => { const ctx = hwCtx, c = S.collection, notes = c.upper_notes, g = c.groups.find((x) => x.manual), host0 = g && g.host;
-      hwCtx = null;
+    const lists = await evaluate(`(() => { const c = S.collection, notes = c.upper_notes, g = c.groups.find((x) => x.manual), host0 = g && g.host;
       try {
         c.upper_notes = (notes || []).concat([{ lines: ["시험"], side: "right", style: "memo" }]);
         if (g) g.host = (c.groups.find((x) => !x.manual) || {}).id;
         return { unote: hwMiniButtons("unote:" + (c.upper_notes.length - 1)).map((a) => a[0]), manual: g ? hwMiniButtons("manual:" + g.id).map((a) => a[0]) : null };
-      } finally { hwCtx = ctx; if (notes) c.upper_notes = notes; else delete c.upper_notes; if (g) { if (host0) g.host = host0; else delete g.host; } } })()`);
+      } finally { if (notes) c.upper_notes = notes; else delete c.upper_notes; if (g) { if (host0) g.host = host0; else delete g.host; } } })()`);
     if (!lists.unote.includes("형태") || lists.unote.some((t) => /쪽으로$/.test(t))) throw new Error("상위 시스템 메모 도구줄: " + JSON.stringify(lists.unote));
     if (lists.manual && (!lists.manual.includes("연결 설정") || lists.manual.some((t) => t.startsWith("붙일 곳") || /^틀 (안|아래)로$/.test(t))))
       throw new Error("사람 입력 그룹 도구줄: " + JSON.stringify(lists.manual));
@@ -1845,7 +1846,7 @@ async function main() {
     // 표준 연계(2.8)는 2026-11-26 부터 이 모양에서 고른다(데이터 집계 포인트 모양에는 수집 그룹 칸이 없다)
     // 라인 묶음 칸은 2026-11-30 부터 보이지 않는다(사용자 지시: 그룹 합치기는 구성 탭의 그림에서)
     const shown = () => evaluate(`["cgLink", "cgStandard", "cgType", "cgCycle", "cgProcess", "cgLocation", "cgPort", "cgPortDown", "colLines"]
-      .map((id) => id === "colLines" ? !document.getElementById("colLineBox").hidden : !document.getElementById(id).closest(".cgrid > *").hidden)`);
+      .map((id) => id === "colLines" ? !!document.getElementById("colLineBox") : !document.getElementById(id).closest(".cgrid > *").hidden)`);
     const cols0 = await evaluate("document.getElementById('colColumns').value");   // 새 고객사는 공정별로 시작한다
     await val("colColumns", "group");
     let vis = await shown();
@@ -1889,7 +1890,7 @@ async function main() {
     const cols1 = await evaluate("document.getElementById('colColumns').value");
     await val("colColumns", "process");
     const pv = await evaluate(`[[...document.querySelectorAll('#colGroups li.phd')].map((li) => li.firstChild.textContent).join(), !document.getElementById('colProcEdit').hidden,
-      document.getElementById('colLineBox').hidden, document.getElementById('colGroupsHead').textContent]`);
+      !document.getElementById('colLineBox'), document.getElementById('colGroupsHead').textContent]`);
     if (!pv[0].includes("침지") || !pv[1] || !pv[2] || pv[3] !== "공정별 수집 그룹") throw new Error("공정별 묶음: " + JSON.stringify(pv));
     // 공정별 그림에는 그 그림에 나오는 그룹만 보인다(2026-12-01 사용자 지시: 그룹별 그림의 그룹이 '나오지 않는 그룹'으로 함께 떴다).
     // 공간에 없는 공정의 그룹을 하나 더해 보고, 목록에 나오지 않는지 본다
@@ -1900,7 +1901,7 @@ async function main() {
       colEdit.groups.pop(); drawColGroups(); return r; })()`);
     if (pv2[0] !== pv2[1] || pv2[2]) throw new Error("공정별 그림의 그룹 목록: " + JSON.stringify(pv2));
     await val("colColumns", "group");
-    const gv = await evaluate(`[document.querySelectorAll('#colGroups li.phd').length, document.getElementById('colProcEdit').hidden, document.getElementById('colLineBox').hidden]`);
+    const gv = await evaluate(`[document.querySelectorAll('#colGroups li.phd').length, document.getElementById('colProcEdit').hidden, !document.getElementById('colLineBox')]`);
     if (JSON.stringify(gv) !== "[0,false,true]") throw new Error("수집 그룹별 묶음: " + JSON.stringify(gv));   // 공정 목록 단추는 그룹별 그림에서도(12-01)
     await val("colColumns", cols1);
     if (await evaluate("!!document.querySelector('#colDlg .qbody #colPics')")) throw new Error("그림 목록이 수정 창 안에 있습니다");
@@ -1968,7 +1969,7 @@ async function main() {
     // 데이터 집계 포인트 탭 밖에서 열면 HW 구성도 모양: 2.1 그림에 쓰는 칸과 표준 연계(2026-11-26 부터)만 보인다(데이터 유형은 없고, 라인 묶음은 수집 그룹별 열에서만)
     if (!(await evaluate(`document.getElementById("colTitle").textContent === "HW 구성도 수정" && document.getElementById("cgType").closest(".cgrid > *").hidden
       && !document.getElementById("cgStandard").closest(".cgrid > *").hidden
-      && document.getElementById("colLineBox").hidden`)))
+      && !document.getElementById("colLineBox")`)))
       throw new Error("HW 구성도 모양의 수집 구성 창");
     const opts = await evaluate("[...document.getElementById('colUpperLinkPick').options].map((o) => o.textContent)");
     if (JSON.stringify(opts) !== '["OPC-UA","TCP-IP","직접 입력…"]') throw new Error("집계 선 표기 선택지: " + JSON.stringify(opts));
@@ -2030,7 +2031,7 @@ async function main() {
       const c0 = await center('#hwSvg rect[data-hw="group:g1/collector"]');
       await dragMouse(c0, [c0[0] + 60, c0[1] + 40]);
       await sleep(300);
-      if (await evaluate("!!HW.boxes.find((b) => b.id === 'group:g1/collector').offset || !document.getElementById('hwAutoAll').closest('.mnu').hidden"))
+      if (await evaluate("!!HW.boxes.find((b) => b.id === 'group:g1/collector').offset || !!document.getElementById('hwAutoAll')"))
         throw new Error("기본 작업판에서 위치가 바뀌었거나 자동 정렬이 보입니다");
       // 보기 전용 작업판은 배경(상자 위 포함)을 끌면 화면이 움직인다(2026-11-27 사용자 요청: 휠 = 확대·축소, 끌기 = 이동)
       await evaluate("setHwZoom(2); const s = document.getElementById('hwStage'); s.scrollLeft = 200; s.scrollTop = 100; 0");
@@ -2205,8 +2206,8 @@ async function main() {
     const lk = await center('#hwSvg rect[data-hw="link:upper"]');
     await dragMouse(lk, [lk[0] + 40, lk[1] - 15]);
     await until("(HW.boxes.find((b) => b.id === 'link:upper').offset || {}).dx > 0", "집계 선 표기 옮기기 저장");
-    await evaluate("document.getElementById('hwAutoAll').click(); 0");
-    await until("HW.boxes.every((b) => !b.offset)", "전체 자동 정렬");
+    await evaluate("saveHw({}); 0");                                    // 위치 조정을 모두 지운다('자동 정렬' 메뉴는 늘 숨어 있어 2026-12-02 지웠다)
+    await until("HW.boxes.every((b) => !b.offset)", "위치 조정 지우기");
     // 그림 바깥의 빈 작업판에서도 범위 선택을 시작한다. 틀과 안쪽 상자를 함께 골라 끌면 틀만 기록하고 안쪽은 틀을 따라간다
     // (2026-11-26 사용자 요청: 그림 밖에서는 끌리지 않았고, 함께 끌면 안쪽만 두 번 옮겨져 겉과 속이 갈라졌다)
     await evaluate("setHwZoom(0.5); 0");
@@ -2222,7 +2223,7 @@ async function main() {
     await until(`(HW.boxes.find((b) => b.id === ${JSON.stringify(fid)}).offset || {}).dx > 0`, "틀 옮기기 저장");
     if (await evaluate(`HW.boxes.some((b) => b.id !== ${JSON.stringify(fid)} && !!b.offset)`))
       throw new Error("틀 안의 상자가 따로 옮겨졌습니다: " + await evaluate("JSON.stringify(HW.boxes.filter((b) => b.offset).map((b) => b.id))"));
-    await evaluate("document.getElementById('hwAutoAll').click(); setHwZoom(1); 0");
+    await evaluate("saveHw({}); setHwZoom(1); 0");
     await until("HW.boxes.every((b) => !b.offset)", "전체 자동 정렬");
     // 상위 시스템 상자를 두 번 누르면 이름·사진 창이 열린다. 이름을 바꾸고 사진을 올리면 데이터 수집 구성에 남고, 이름을 되돌려도 사진이 따라간다
     if (fixtures) {
@@ -2256,8 +2257,9 @@ async function main() {
   await check("hw_build_mode_slots", async () => {
     await evaluate(`document.querySelector('#hwList li').click(); 0`);
     await until("board === 'hw' && !!HW && document.getElementById('hwImg').naturalWidth > 0", "HW 구성도 작업판");
-    if (!(await evaluate("hwMode === 'move' && document.getElementById('hwModes').hidden && HW.slots === false && !HW.boxes.some((b) => b.kind === 'slot') && !document.getElementById('hwAutoAll').hidden")))
-      throw new Error("작업판은 위치 다듬기만: " + await evaluate("JSON.stringify({ hwMode, tabs: document.getElementById('hwModes').hidden, slots: HW.slots })"));
+    // 옛 '구성' 모드의 탭·빈 자리는 없다(2026-12-02 전사 점검 4단계에서 지웠다)
+    if (!(await evaluate("!document.getElementById('hwModes') && typeof hwBuild === 'undefined' && HW.slots === false && !HW.boxes.some((b) => b.kind === 'slot')")))
+      throw new Error("작업판은 위치 다듬기만: " + await evaluate("JSON.stringify({ tabs: !!document.getElementById('hwModes'), slots: HW.slots })"));
     await evaluate("document.getElementById('colBtn').click(); 0");
     try {
     await until("document.getElementById('colDlg').open && colTab === 'move' && hwInDialog()", "창(탭 없는 한 화면)", 20000);
@@ -2307,7 +2309,7 @@ async function main() {
     try { await until(miniHas("대상 설비 추가") + " && " + miniHas("데이터 항목"), "집계 장치 도구줄"); }
     catch (e) {
       throw new Error(e.message + " " + await evaluate(`JSON.stringify({ sel: hwSel, mini: [...document.querySelectorAll('#hwMini button')].map((b) => b.textContent),
-        ctx: !!hwCtx, dlg: hwInDialog(), tab: colTab, edit: hwEditing(), mode: HW && HW.mode, gid: ${JSON.stringify(gid)} })`) + " " + await diag());
+        dlg: hwInDialog(), tab: colTab, edit: hwEditing(), mode: HW && HW.mode, gid: ${JSON.stringify(gid)} })`) + " " + await diag());
     }
     const nt = await evaluate(`S.collection.groups.find((g) => g.id === '${gid}').targets.length`);
     await mini("대상 설비 추가");
@@ -2610,7 +2612,7 @@ async function main() {
       await evaluate("openCollection(); 0");
       await until("document.getElementById('colDlg').open && document.querySelectorAll('#colOfficeChips .tag').length > 0", "다시 연 수정 창");
       // 저장하고 다시 연 창(작업판이 창 안에 있을 때) 붙인 기기의 도구줄을 본다(창 칸만 고친 직후는 저장 전 미리 보기라 도구줄이 다르다).
-      await until("hwInDialog() && !hwCtx", "창 안 작업판", 20000);
+      await until("hwInDialog()", "창 안 작업판", 20000);
       // 붙인 기기의 도구줄: '연결 설정' 하나(2026-12-01 사용자 요청: '붙일 곳: 그룹 N' 이름을 바꾸고, 팝업과 겹치는 '틀 아래로'를 뺐다)
       const tb = await evaluate(`hwMiniButtons("office:" + readColForm().office.indexOf(${JSON.stringify(ref)})).map((b) => b[0])`);
       // 메모는 설비에 붙이지 않고 도면에서 추가한다(2026-12-02 사용자 지시, docs/hw_notes.md): 연결 기기 도구줄에 '메모 추가'가 없다
@@ -2671,7 +2673,7 @@ async function main() {
       // 왼쪽 행을 눌러도 미리 보기 도구줄과 같은 단추가 모두 있다(2026-12-01 사용자 요청: 왼쪽은 미리 보기에서 할 수 있는 것을 다 포함한다).
       // 연결 기기 행: 연결 팝업 끝 "수정"에 도구줄 단추('연결 설정'·'제외' 빼고), 상위 시스템 행: 같은 단추 팝업
       for (const [rowSel, boxId, skip] of [[`#colOfficeChips .tag`, `office:${oi}`, ["연결 설정", "제외"]], [`#colUpperChips .tag`, "upper:0", ["제외"]]]) {
-        await until("hwInDialog() && !hwCtx", "작업판 그림");
+        await until("hwInDialog()", "작업판 그림");
         const want = await evaluate(`hwBoxActions(${JSON.stringify(boxId)}).map((a) => a[0]).filter((t) => !${JSON.stringify(skip)}.includes(t))`);
         const rc = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(rowSel)}).getBoundingClientRect(); return [r.x + 60, r.y + r.height / 2]; })()`);
         await mouse("mousePressed", rc[0], rc[1]); await mouse("mouseReleased", rc[0], rc[1], { buttons: 0 });
@@ -2929,7 +2931,7 @@ async function main() {
     await evaluate("document.querySelector('#eqList tbody tr').click(); 0");                // 설비 표의 행을 눌러도 고르지 않는다
     if (await evaluate("cSel !== null")) throw new Error("설비 표의 행이 작업판의 설비를 골랐습니다");
     // 도구 줄의 자동 정렬도 보이지 않는다(2026-11-30: 전에는 보기 전용 작업판에서 "모든 상자"로 위치 조정이 모두 지워졌다)
-    if (!(await evaluate("document.getElementById('hwAutoAll').closest('.mnu').hidden"))) throw new Error("보기 전용 작업판에 자동 정렬이 보입니다");
+    if (await evaluate("!!document.getElementById('hwAutoAll')")) throw new Error("'자동 정렬' 메뉴가 남아 있습니다");
     // '데이터 집계 포인트 수정' 창(작업판 그림을 창 안으로 옮겨 온다)에서 설비 둘을 눌러 고르고 원을 만든다. 고치면 바로 저장된다
     await evaluate("document.getElementById('colBtn').click(); 0");
     await until("document.getElementById('colDlg').open && hwInDialog() && !document.getElementById('colZoneBox').hidden && document.querySelectorAll('#hwSvg .hi[data-part=\"item\"]').length === 2", "수정 창의 설비 손잡이", 20000);

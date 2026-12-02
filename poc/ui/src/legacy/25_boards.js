@@ -13,9 +13,9 @@ function hwPartGroup(id) {
 let HW = null, hwSel = [], hwDrag = null, hwZoom = 1, hwUndoStack = [], hwRedoStack = [];
 let cSel = null;                                   // 데이터 집계 포인트 탭에서 고른 설비 표시(S.layout.items 의 번호)
 // 작업판은 늘 위치 다듬기(2026-11-27 사용자 요청: 기본은 위치 다듬기로 보이고, '구성'의 기능과 모습은 '수정' 창의 미리 보기에서).
-// build 경로의 코드는 창 미리 보기가 함께 쓰는 도우미(hwSlotClick, hwMiniButtons 등) 때문에 남아 있다
-let hwMode = "move";                                 // move(위치 다듬기). 이전 build(구성)는 쓰지 않는다
-let hwArm = null;                                  // 구성 모드: 점선 자리에 놓으려고 고른 설비 {eq, kind}
+// 옛 '구성' 모드(작업판에서 빈 자리에 설비 놓기, 끌어 구성 바꾸기)는 2026-12-02 전사 점검 4단계에서 지웠다(늘 꺼져 있었다).
+// 창 도구줄이 함께 쓰는 도우미(hwSlotClick, hwPutOn, hwMiniButtons 등)는 남겼다
+let hwArm = null;                                  // 빈 자리에 놓으려고 고른 설비 {eq, kind}
 function setBoard(b) {
   if (b !== board && (b === "hw" || b === "collect")) { HW = null; hwSel = []; hwUndoStack = []; hwRedoStack = []; hwZoom = 1; }
   board = b;
@@ -29,11 +29,7 @@ function applyBoard() {
   $("hwStage").hidden = !sb; $("stage").hidden = sb;
   $("checkHint").hidden = sb;
   $("drTabs").hidden = hw;
-  $("hwModes").hidden = true;                        // 구성·위치 다듬기 탭은 '수정' 창의 미리 보기 위에 있다(2026-11-27)
-  $("hwAutoSel").closest(".mnu").hidden = sb;        // 자동 정렬도 창의 위치 다듬기에서(기본 작업판은 보기만. 2026-11-30: 집계 포인트도)
-  $("hwModeBuild").classList.toggle("on", hwMode === "build"); $("hwModeMove").classList.toggle("on", hwMode !== "build");
-  $("hwAutoSel").hidden = $("hwAutoAll").hidden = hw && hwMode === "build";     // 자동 정렬은 위치 다듬기에서만
-  if (!hw || hwMode !== "build") { hwArmSet(null); hwCloseMini(); }
+  hwArmSet(null); hwCloseMini();
   $("tabLayout").classList.toggle("on", board === "layout"); $("tabCollect").classList.toggle("on", board === "collect");
   // 보기 필터: ① 설치 위치에서만 집계 보기. ② 집계 포인트는 설비를 늘 보인다(2026-11-30 사용자 요청: '설비 보기' 체크는 없앤다)
   $("viewOpts").hidden = board !== "layout";
@@ -84,7 +80,7 @@ function drawOverlay() {
 // 부른 loadHw 를 기다리지 않고 호출한 쪽(hwRun 등)이 곧바로 다시 불러, 고칠 때마다 /api/hw 와 /img/hw 가 두 번 나갔다)
 let hwLoading = null, apiPosts = 0;
 function loadHw() {
-  const q = (hwBuild(board) ? "slots=1&" : "") + hwFigQ(board);   // 그림 종류(그룹별·공정별)가 바뀌었으면 새로 받는다(2026-12-02 점검)
+  const q = hwFigQ(board);   // 그림 종류(그룹별·공정별)가 바뀌었으면 새로 받는다(2026-12-02 점검)
   if (hwLoading && hwLoading.S === S && hwLoading.board === board && hwLoading.q === q && hwLoading.posts === apiPosts) return hwLoading.p;
   const me = { S, board, q, posts: apiPosts };
   me.p = loadHwNow().finally(() => { if (hwLoading === me) hwLoading = null; });
@@ -96,7 +92,7 @@ async function loadHwNow() {
   // 도면 작업판에서도 불린다('수정' 창의 저장·동기화 colSyncSaved 등). 그림 작업판이 아니면 받을 것이 없다
   // (2026-12-01 브라우저 점검: SB[b] 가 없어 'reading api' 오류가 잡히지 않은 채 남았다)
   if (!SB[b]) return;
-  const q = [hwBuild(b) ? "slots=1" : "", hwFigQ(b)].filter(Boolean).join("&");
+  const q = hwFigQ(b);
   const r = await api(SB[b].api + (q ? "?" + q : ""), undefined, true);
   if (board !== b) return;                           // 받는 사이 작업판을 바꿨다
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
@@ -108,7 +104,7 @@ async function loadHwNow() {
   const noProc = b === "hw" && HW.mode === "process" && !HW.boxes.some((x) => x.kind === "frame");
   const empty = b === "collect" && !HW.has_drawing ? "도면 그림이 없습니다. 도면 그림을 업로드하십시오."
     : noProc ? "공정별 그림에 나오는 그룹이 없습니다. '수정'에서 그룹을 추가하고 공정을 선택하십시오."
-    : HW.has_groups || hwBuild(b) || b === "collect" ? "" : "수집 그룹이 없습니다. '수정' 창 왼쪽의 '그룹 추가'로 만드십시오.";   // 집계 탭은 원을 바로 만든다(빈 자리는 2026-11-30 부터 없다)
+    : HW.has_groups || b === "collect" ? "" : "수집 그룹이 없습니다. '수정' 창 왼쪽의 '그룹 추가'로 만드십시오.";   // 집계 탭은 원을 바로 만든다(빈 자리는 2026-11-30 부터 없다)
   $("hwEmpty").hidden = !empty;
   $("hwEmpty").textContent = empty;
   if (b === "collect" && !HW.has_drawing) $("hwImg").removeAttribute("src");
@@ -153,9 +149,7 @@ function drawHw() {
   }
   sv.setAttribute("viewBox", -P + " " + -P + " " + (HW.w + 2 * P) + " " + (HW.h + 2 * P));
   sv.innerHTML = "";
-  sv.classList.toggle("build", hwBuild(board));
   for (const b of HW.boxes) {                        // 집계 영역은 타원 손잡이, 그 밖에는 사각형
-    if (b.kind === "slot") { hwDrawSlot(sv, b); continue; }   // 구성 모드의 빈 자리(점선)
     const cls = "hb" + (hwSel.includes(b.id) || (cEditing() && cZone && b.id === cAreaId(cZone)) ? " on" : "");
     const r = b.kind === "area" ? el("ellipse", { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rx: b.w / 2, ry: b.h / 2, class: cls, "data-hw": b.id }, sv)
       : el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: cls + (b.parent ? " part" : "") + (b.kind === "link" ? " lk" : "") + (b.kind === "ilink" ? " ilk" : "") + (b.kind === "wire" ? " wr ax-" + b.axis : ""), "data-hw": b.id, "data-parent": b.parent || "" }, sv);
@@ -307,9 +301,6 @@ function hwDrawSelection() {
   info.textContent = picked.length ? picked.map((b) => b.label).join(", ") + " 선택"
     : hwReadOnly() ? "보기 전용입니다. " + (board === "collect" ? "집계 포인트와 위치" : "구성과 위치") + "는 도구 줄의 '수정'에서 수정합니다."
     : board === "collect" ? "집계 포인트·설비·상위 시스템을 끌어 옮깁니다. 선 위의 통신 표기는 눌러서 수정합니다."
-    : hwBuild(board) ? (hwArm ? "배치할 점선 자리를 누르십시오. Esc로 그만둡니다."
-      : "설비 목록의 신규·기존 표를 끌어 점선 자리에 놓습니다. 상자를 누르면 수정 단추가 나옵니다.")
-    : hwReadOnly() ? "보기 전용입니다. 구성과 위치는 도구 줄의 '수정'에서 수정합니다."
     : where + "에서 상자를 선택하십시오. 끌어서 옮깁니다. 이미지·명칭·설명은 두 번 눌러 따로 옮깁니다.";
   if (!hwReadOnly()) box.append(info);              // 보기 전용 작업판에는 고를 것이 없어 칸을 숨긴다(아래 알림만, 2026-12-01)
   const notes = [];

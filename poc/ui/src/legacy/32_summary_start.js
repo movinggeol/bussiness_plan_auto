@@ -16,14 +16,9 @@
     if (/^도면( 그림)?이 없습니다/.test(text)) return "draw";
     return "etc";
   }
-  const FOLD = "bpa.checkFold";
+  // 검증 결과 접기(#checkFold, #infoBox 의 cfold)는 검증 결과를 따로 띄우는 창(#checkPop)으로 옮긴 뒤 단추가 늘 숨어 있어
+  // 2026-12-02 전사 점검 4단계에서 지웠다. 종류 단추는 그 종류만 보기를 켜고 끈다
   let checkOnly = "", checkErr = false, catsSig = "";
-  function setCheckFold(on, keep) {
-    $("infoBox").classList.toggle("cfold", on);
-    $("checkFold").textContent = on ? "펴기" : "접기";
-    $("checkFold").setAttribute("aria-expanded", String(!on));
-    if (!keep) try { localStorage.setItem(FOLD, on ? "1" : "0"); } catch (e) { /* 기억하지 못해도 화면은 그대로 쓴다 */ }
-  }
   const checkUpdate = safe(() => {
     const ul = $("checks"), items = [...ul.querySelectorAll("li.err")];
     // 요청을 처리하지 못해 보인 목록(showChecks 의 isError)은 상태 글자가 오류로 바뀐 직후에 그려진다
@@ -55,10 +50,8 @@
         b.setAttribute("aria-pressed", String(checkOnly === key));
         n.textContent = count[key];
         b.append(dot, label + " ", n);
-        b.addEventListener("click", () => {               // 접혀 있으면 펴서 그 종류만 보이고, 펴져 있으면 그 종류만 보기를 켜고 끈다
-          const folded = $("infoBox").classList.contains("cfold");
-          checkOnly = !folded && checkOnly === key ? "" : key;
-          if (folded) setCheckFold(false);
+        b.addEventListener("click", () => {               // 그 종류만 보기를 켜고 끈다
+          checkOnly = checkOnly === key ? "" : key;
           checkUpdate();
         });
         box.append(b);
@@ -68,11 +61,6 @@
     if (checkErr && $("checkPop").hidden) openCheckPop();             // 처리하지 못한 오류는 스스로 연다
     sumUpdate();
   });
-  $("checkFold").addEventListener("click", () => setCheckFold(!$("infoBox").classList.contains("cfold")));
-  // 처음에는 접어 둔다(건수와 종류별 건수는 늘 보인다). 펴거나 접은 것은 이 브라우저에 기억한다
-  let foldSavedValue = null;
-  try { foldSavedValue = localStorage.getItem(FOLD); } catch (e) { /* 기억이 없으면 접은 채로 시작한다 */ }
-  setCheckFold(foldSavedValue !== "0", true);
 
   // 화면 개편(2026-11-25): 요약 줄(고객사, 설비, 도면 배치, 수집 그룹, 사업계획서, 확인 필요). 값이 없는 칸은 감춘다
   function setStat(id, value, detail, st) {
@@ -87,12 +75,11 @@
   const sumUpdate = safe(() => {
     const has = !!S && !document.body.classList.contains("empty");
     $("sumCo").hidden = !has;
-    if (!has) { for (const id of ["sumEq", "sumCheck"]) $(id).hidden = true; $("eqCount").textContent = ""; return; }
+    if (!has) { for (const id of ["sumEq", "sumCheck"]) $(id).hidden = true; return; }
     $("sumName").textContent = S.company || "";
     $("sumBiz").textContent = S.business || "";
-    const hw = S.equipment.filter((e) => !e.nw), nw = S.equipment.length - hw.length;
+    const hw = S.equipment.filter((e) => !e.nw);
     setStat("sumEq", hw.length + "종", "신규 " + sum(hw, (e) => e.qty_new) + "대 · 기존 " + sum(hw, (e) => e.qty_existing) + "대", hw.length ? "" : "off");
-    $("eqCount").textContent = S.equipment.length ? hw.length + "종" + (nw ? " · N/W " + nw + "종" : "") : "";
     // 도면 배치: 도면에 놓는 설비(범례에 넣은 설비)의 놓은 수/수량. 수량은 모든 도면을 합쳐 본다(placedCount)
     const can = S.equipment.filter((e) => e.in_legend);
     const want = sum(can, (e) => e.qty_new + e.qty_existing), got = sum(can, (e) => placedCount(e.id, "new") + placedCount(e.id, "existing"));

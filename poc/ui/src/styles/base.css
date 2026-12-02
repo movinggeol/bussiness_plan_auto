@@ -120,9 +120,6 @@
 
   /* ---- 화면 틀: 왼쪽(고객사·사업계획서·도면), 가운데(작업판), 오른쪽(설비 표·선택 항목·검증 결과) ---- */
   main { flex:1; min-height:0; display:grid; grid-template-columns:var(--w-left) minmax(0, 1fr) var(--w-side); gap:var(--sp-4); padding:var(--sp-4); }
-  /* "넓게": 설비 표가 가로 스크롤 없이 들어가는 너비(--w-side-need, fitWide 가 잰다)를 주되 작업판은 360px 남긴다(2026-11-26 사용자 요청).
-     모자라면 표의 칸이 줄어든다(아래 body.wideList .eqTable) */
-  body.wideList main { grid-template-columns:var(--w-left) minmax(0, 1fr) max(var(--w-side), min(var(--w-side-need, 1060px), calc(100vw - var(--w-left) - 360px - 4 * var(--sp-4)))); }
   /* HW 구성도·데이터 집계 포인트 작업판(2026-11-26 사용자 요청: 간단하고 직관적으로): 수량 표가 필요 없으므로 오른쪽은 좁은 설비 목록으로 두고
      그림 영역을 넓힌다. 설비 목록은 번호·설비·놓기만 보인다(drawList 의 compact) */
   body.sbBoard main { grid-template-columns:var(--w-left) minmax(0, 1fr) var(--w-side); }

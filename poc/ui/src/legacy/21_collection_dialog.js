@@ -91,13 +91,11 @@ function drawColGroups() {          // 수집 그룹을 카드로 보인다(2026
   else if (proc && !order.length) manageRow(ul, spaces.length ? "공정별 그림에 나오는 그룹이 없습니다. \"그룹 추가\"로 만들고 공정을 정합니다."
     : "공정을 정한 그룹이 없습니다. \"그룹 추가\"에서 공정을 선택하면 그 공정의 공간이 생깁니다.");
   $("colGroupsHead").textContent = proc ? "공정별 수집 그룹" : "수집 그룹";
-  if (colEdit.lines) drawLines();                 // 그룹이 바뀌면 라인 묶음의 고를 수 있는 그룹도 바뀐다
   previewSoon();
 }
 function openGroupForm(i) {
   // 탭은 저절로 바꾸지 않는다(2026-11-27 사용자 요청: 수정·추가를 누르면 구성 탭으로 바뀌었다). 바뀌는 곳 강조는 구성 탭에서 보인다
   cgIndex = i;
-  cgPick = null;
   const g = i == null ? { id: "", collector: S.equipment[0] ? S.equipment[0].id : "", kind: "new", link: "유선", process: "", location: "", targets: [],
     plc: true, port: "", port_down: "", inputs: [], standard: "", manual: false, data: [], data_type: "", cycle: "" } : colEdit.groups[i];
   const sel = $("cgCollector");
@@ -129,7 +127,7 @@ function openGroupForm(i) {
   cgOpenSig = i == null ? JSON.stringify(readGroupForm().g || null) : null;
   previewSoon();                                     // 고친 새 그룹·고치는 그룹은 미리 보기에 강조된다
 }
-$("cgCancel").addEventListener("click", () => { cgShow(false); cgPick = null; previewSoon(); });
+$("cgCancel").addEventListener("click", () => { cgShow(false); previewSoon(); });
 // 그룹 칸은 별도 창(cgDlg)에 있다. 칸이 보이는지(colForm.hidden)는 지금처럼 "그룹을 고치는 중"의 표시로 쓰고, 창을 함께 열고 닫는다
 function cgShow(on) {
   $("colForm").hidden = !on;
@@ -138,21 +136,7 @@ function cgShow(on) {
 }
 $("cgDlg").addEventListener("close", () => { if (!$("colForm").hidden) $("cgCancel").click(); });   // Esc 로 닫으면 취소
 for (const ev of ["input", "change"]) $("cgDlg").addEventListener(ev, () => previewSoon());
-// 집계 장치 고르기(2026-11-26 사용자 요청: 종류만 고르면 도면의 그 설비 중 아무 것이나 되는 것 같다): 데이터 집계 포인트 모양에서
-// 미리 보기에 도면의 그 설비 후보를 원으로 보이고, 누른 것을 이 그룹의 집계 장치로 정한다(도면 배치 items[].area, collect_diagram.assign).
-// 고른 것은 "그룹 반영"으로 colPins 에 모으고 "저장" 때 배치에 적는다. 미리 보기는 저장 전 선택(_area_pins)으로 그린다
-let cgPick = null, colPins = {};
-function draftPins(g) {
-  const out = {};
-  if (colMode !== "collect" || !g || cgPick == null || !S.layout) return out;
-  S.layout.items.forEach((it, i) => {
-    if (it.eq !== g.collector) return;
-    if (i === cgPick) out[i] = g.id;
-    else if ((colPins[i] ?? it.area) === g.id) out[i] = "";        // 같은 그룹으로 골라 둔 다른 대는 푼다
-  });
-  return out;
-}
-$("cgCollector").addEventListener("change", () => { cgPick = null; drawTargetChips(); });   // 고치던 그룹을 버리고 강조를 푼다(집계 장치는 대상 후보에서 뺀다)
+$("cgCollector").addEventListener("change", () => { drawTargetChips(); });   // 고치던 그룹을 버리고 강조를 푼다(집계 장치는 대상 후보에서 뺀다)
 // 대상 설비(2026-11-27 사용자 요청: 기준정보 설비를 체크 상자로 모두 늘어놓지 않는다). 연결 기기와 같은 방식: 고른 것만 항목 단추(× 빼기,
 // 끌어 순서 바꾸기), "추가…"에서 기준정보 설비와 기준정보 밖 설비를 고르거나 직접 적는다. 값은 #cgTargets(체크)와 #cgFree(쉼표)에 두고
 // 순서는 cgTargetOrder 에 둔다(이전 "그 밖의 대상" 칸은 여기에 합쳤다)
@@ -266,8 +250,6 @@ $("cgApply").addEventListener("click", () => {
   const { g, err } = readGroupForm();
   if (err) { $("cgMsg").textContent = err; return; }
   if (cgIndex == null) colEdit.groups.push(g); else colEdit.groups[cgIndex] = g;
-  Object.assign(colPins, draftPins(g));              // 미리 보기에서 고른 집계 장치는 "저장" 때 배치에 적는다
-  cgPick = null;
   cgShow(false);
   drawColGroups();                                   // 미리 보기를 반영한 구성으로 다시 그리고 강조를 푼다
   $("colMsg").textContent = "\"저장\"을 눌러야 반영됩니다.";
@@ -410,7 +392,7 @@ async function officePlacePick(i, ref, rect, more) {   // more: 왼쪽 행에서
 // 사람 입력 그룹의 연결 설정(2026-12-02 사용자 지시: 도구줄 항목 4개 이하). 전에는 도구줄에 '붙일 곳: 그룹 N'과 '틀 아래로'를 따로 두었다.
 // 연결 기기의 '연결 설정'과 같이 한 줄의 선택 상자 두 칸(붙일 곳, 배치할 자리). 붙이지 않았으면 배치할 자리는 고를 수 없다
 async function manualPlacePick(m, rect) {
-  const groups = (hwCtx ? colEdit : S.collection).groups, no = (g) => "그룹 " + (groups.indexOf(g) + 1);
+  const groups = S.collection.groups, no = (g) => "그룹 " + (groups.indexOf(g) + 1);
   const now = (m.host || "") + "|" + (m.under || ""), below = m.place === "below";
   const v = await hwPop(rect, (box, close) => {
     const o = (value, label, cur) => "<option value=\"" + hwEsc(value) + "\"" + (value === cur ? " selected" : "") + ">" + hwEsc(label) + "</option>";
@@ -435,7 +417,7 @@ async function manualPlacePick(m, rect) {
   hwRun({ op: "set_host", id: m.id, host, under }, host ? "붙일 곳을 정했습니다" : "붙일 곳을 해제했습니다");
 }
 // 창의 고치기 하나: 구성 탭(미리 보기)이나 위치 탭이 아닌 때는 저장 전 구성에, 위치 탭이면 바로 저장(hwRun, 2026-11-30)
-const colOp = (op, msg) => (!hwCtx && board === "hw" && hwInDialog() ? hwRun(op, msg) : colApplyOp(op, msg));
+const colOp = (op, msg) => (board === "hw" && hwInDialog() ? hwRun(op, msg) : colApplyOp(op, msg));
 function drawOfficeChips() {
   const wrap = $("colOfficeChips"), ticks = [...$("colOffice").querySelectorAll("input")], free = splitList($("colOfficeFree").value);
   const list = officeList();
@@ -599,38 +581,4 @@ function syncFields() {
   for (const id of Object.keys(CHIPS)) drawChips(id);
   drawOfficeChips();
 }
-// 라인 묶음: 라인 이름과 그 라인에 넣을 수집 그룹(체크). 한 그룹은 한 라인에만 둔다.
-function drawLines() {
-  const box = $("colLines");
-  box.innerHTML = "";
-  const hint = document.createElement("p");
-  hint.className = "hint";
-  hint.textContent = "여러 수집 그룹을 한 생산 라인으로 묶으면 HW 구성도에서 라인 이름 띠 아래에 나란히 배치됩니다.";
-  box.append(hint);
-  (colEdit.lines || []).forEach((ln, i) => {
-    const row = document.createElement("div"), name = document.createElement("input"), del = document.createElement("button");
-    row.className = "lrow";
-    name.type = "text"; name.value = ln.name; name.maxLength = 60; name.placeholder = "라인 이름 (예: 두부라인_제조실)";
-    name.addEventListener("input", () => { ln.name = name.value; });
-    row.append(name);
-    for (const g of colEdit.groups) {
-      const lb = document.createElement("label"), cb = document.createElement("input");
-      cb.type = "checkbox"; cb.checked = ln.groups.includes(g.id);
-      cb.addEventListener("change", () => {
-        for (const other of colEdit.lines) other.groups = other.groups.filter((x) => x !== g.id);
-        if (cb.checked) ln.groups.push(g.id);
-        ln.groups.sort((a, b) => colEdit.groups.findIndex((x) => x.id === a) - colEdit.groups.findIndex((x) => x.id === b));
-        drawLines();
-      });
-      lb.append(cb, " " + groupText(g));
-      row.append(lb);
-    }
-    if (!colEdit.groups.length) row.append("수집 그룹을 먼저 만드십시오.");
-    del.textContent = "삭제"; del.className = "danger"; del.title = "이 라인을 삭제합니다"; del.type = "button";
-    del.addEventListener("click", () => { colEdit.lines.splice(i, 1); drawLines(); previewSoon(); });
-    row.append(del);
-    box.append(row);
-  });
-}
-$("colLineAdd").addEventListener("click", () => { (colEdit.lines = colEdit.lines || []).push({ name: "", groups: [] }); drawLines(); });
 setupFields();

@@ -156,8 +156,9 @@ def seed_review(pdir: Path, pid: str = "p1") -> None:
     (pdir / "review" / f"{pid}.json").write_text(json.dumps(rev, ensure_ascii=False), encoding="utf-8")
 
 
-def run_checks(browser: str, tmp: Path, shot: str | None = None) -> dict:
-    """임시 프로젝트로 서버를 띄우고 브라우저 점검을 실행한다. {점검 이름: {"ok", "detail"}} 를 돌려준다."""
+def run_checks(browser: str, tmp: Path, shot: str | None = None, only: str | None = None) -> dict:
+    """임시 프로젝트로 서버를 띄우고 브라우저 점검을 실행한다. {점검 이름: {"ok", "detail"}} 를 돌려준다.
+    only: 쉼표로 이은 점검 이름(그 점검만, 고칠 때 빨리 다시 본다)."""
     pdir = tmp / "pulip"
     fx = make_project(pdir)
     lib = tmp / "library"                                 # 라이브러리 사진 고르기 점검용(library.py, BPA_LIBRARY_DIR)
@@ -184,7 +185,7 @@ def run_checks(browser: str, tmp: Path, shot: str | None = None) -> dict:
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         cmd = [shutil.which("node"), str(HERE / "ui_check.mjs"), f"http://127.0.0.1:{srv.server_address[1]}/", browser,
-               f"--fixtures={fx}"] + ([f"--shot={shot}"] if shot else [])
+               f"--fixtures={fx}"] + ([f"--shot={shot}"] if shot else []) + ([f"--only={only}"] if only else [])
         run = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=600)
         lines = run.stdout.strip().splitlines()
         return json.loads(lines[-1]) if lines else {"__run": {"ok": False, "detail": run.stderr[-500:]}}

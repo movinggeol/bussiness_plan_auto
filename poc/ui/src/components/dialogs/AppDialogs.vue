@@ -79,7 +79,7 @@ import EqDialog from "./EqDialog.vue";
   .qbody ul { border:1px solid var(--line2); border-radius:var(--r-sm); max-height:260px; overflow:auto; margin-bottom:var(--sp-4); }
   .qbody ul li:last-child { border-bottom:0; }
   .qbody ul li.held { color:var(--sub); }
-  #qtyWarn, #fitWarn { color:var(--warn); font-weight:bold; }
+  #fitWarn { color:var(--warn); font-weight:bold; }
   .qbody .row { display:flex; align-items:center; gap:var(--sp-4); margin-bottom:var(--sp-4); }
   .qbody .row select { flex:1; min-width:0; }
   .qbody .row input { flex:1; min-width:0; height:var(--h-sm); padding:0 var(--sp-4); }
@@ -87,9 +87,6 @@ import EqDialog from "./EqDialog.vue";
   .qbody label.chk input { margin-top:var(--sp-2); flex:none; }
   .qbody h3 { font-size:var(--fs-md); margin:var(--sp-4) 0 var(--sp-2); }
   .qbody h3:first-child { margin-top:0; }
-  .mgrid { display:grid; grid-template-columns:repeat(2, 1fr); gap:var(--sp-4) var(--sp-6); }
-  .mgrid label { display:flex; align-items:center; gap:var(--sp-4); }
-  .mgrid input { flex:1; min-width:0; height:var(--h-sm); padding:0 var(--sp-3); text-align:right; }
   .mgrid1 { display:grid; gap:var(--sp-3); }
   .mgrid1 label { display:grid; grid-template-columns:64px 1fr; align-items:center; gap:var(--sp-4); color:var(--sub); font-size:var(--fs-md); }
   .mgrid1 input { height:var(--h-sm); padding:0 var(--sp-4); min-width:0; color:var(--ink); font-size:var(--fs); }
@@ -536,8 +533,6 @@ import EqDialog from "./EqDialog.vue";
   #colGroups.cards li .gn { font-size:var(--fs-xs); padding:0 var(--sp-3); border-radius:var(--r-lg); background:var(--ink); color:var(--on-ink); font-weight:700; white-space:nowrap; }
   #colGroups.cards li .gk { font-size:var(--fs-xs); padding:0 var(--sp-3); border-radius:var(--r-lg); color:var(--on-accent); }
   #colGroups.cards li .gl { font-size:var(--fs-xs); color:var(--sub); margin:var(--sp-1) 0 0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  #colGroups.cards li .gd { display:flex; flex-wrap:wrap; gap:var(--sp-1); margin:var(--sp-2) 0; }
-  #colGroups.cards li .gd span { font-size:var(--fs-xs); padding:0 var(--sp-3); border-radius:var(--r-lg); background:var(--panel2); border:1px solid var(--line2); }
   #colGroups.cards li .ga { display:flex; gap:0; margin-left:auto; flex:none; }
   #colGroups.cards li .ga button { height:var(--h-xs); padding:0 var(--sp-3); border:0; background:none; color:var(--accent); font-size:var(--fs-sm); font-weight:normal; }
   #colGroups.cards li .ga button.danger { color:var(--bad, #b42318); }
@@ -559,7 +554,7 @@ import EqDialog from "./EqDialog.vue";
   .cgrid textarea { height:130px; padding:var(--sp-3); resize:vertical; }
   .cgrid .ticks { display:flex; flex-wrap:wrap; gap:var(--sp-2) var(--sp-5); }
   .cgrid .ticks label { display:inline-flex; align-items:center; gap:var(--sp-2); font-size:var(--fs-md); }
-  /* 선택 상자 + 직접 입력(combo), 골라서 더하는 목록(chips), 라인 묶음 편집(2026-11-24 사용자 요청) */
+  /* 선택 상자 + 직접 입력(combo), 골라서 더하는 목록(chips)(2026-11-24 사용자 요청) */
   .cgrid .combo { display:flex; gap:var(--sp-3); }
   .cgrid .combo select { width:auto; min-width:140px; flex:0 0 auto; }
   .cgrid .chips { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-2) var(--sp-3); }
@@ -567,11 +562,6 @@ import EqDialog from "./EqDialog.vue";
   .cgrid .chips .tag { flex:0 0 auto; }
   .cgrid .chips .tag button { border:0; background:none; padding:0 var(--sp-2); height:20px; min-width:0; width:auto; cursor:pointer; color:var(--sub); }
   .cgrid .chips select, .cgrid .chips input { width:auto; min-width:120px; }
-  #colLines .lrow { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sp-2) var(--sp-5); padding:var(--sp-2) 0; border-bottom:1px solid var(--line2); }
-  #colLines .lrow input[type=text] { width:200px; }
-  #colLines .lrow label { display:inline-flex; align-items:center; gap:var(--sp-2); font-size:var(--fs-md); }
-  #colLines .lrow input[type=checkbox] { width:auto; height:auto; }
-  #colLines .hint { font-size:var(--fs-sm); color:var(--sub); margin:var(--sp-1) 0 var(--sp-3); padding:0; }
   .cgrid .ticks input { width:auto; height:auto; }
   #colForm { border:1px solid var(--line2); border-radius:var(--r); padding:var(--sp-4); margin:var(--sp-4) 0; background:var(--panel2); }
   #cgDlg { width:min(600px, calc(100vw - 24px)); margin:auto auto auto 32px; }      /* 왼쪽에 띄워 오른쪽 미리 보기가 보이게 */

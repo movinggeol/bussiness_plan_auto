@@ -17,9 +17,8 @@ const COL_FIELDS = {                                 // 칸 식별자: (hw 모�
 };
 function applyColFields() {
   const hw = colMode !== "collect";
-  // 라인 묶음 칸은 보이지 않는다(2026-11-30 사용자 지시: "라인 추가 같은 것은 만들지 말고 지워라". 여러 그룹을 큰 틀 하나로 합치는 것은
-  // 구성 탭에서 그룹 틀을 골라 "한 틀로 묶기"·"모든 그룹 한 틀로"로 한다). 저장된 라인 묶음(이름 띠)은 그대로 그린다
-  $("colLineBox").hidden = true;
+  // 라인 묶음 칸은 없다(2026-11-30 사용자 지시: "라인 추가 같은 것은 만들지 말고 지워라". 숨기기만 했던 칸과 처리기는 2026-12-02 지웠다.
+  // 여러 그룹을 큰 틀 하나로 합치는 것은 그룹 틀을 골라 "한 틀로 묶기"로 한다). 저장된 라인 묶음(이름 띠)은 그대로 그린다
   $("colProcEdit").hidden = !hw;                     // 공정 목록을 고치는 단추(2026-12-01 작업판의 "공정" 단추를 옮겨 와 그룹별 그림에서도 보인다)
   for (const [id, show] of Object.entries(COL_FIELDS)) {   // 칸과 그 앞의 이름표(격자의 한 쌍)를 함께 숨긴다
     const cell = $(id) && $(id).closest(".cgrid > *");
@@ -88,8 +87,7 @@ function openCollection() {
   if (!$("colDlg").open) colTakeSnap();              // 열었을 때 상태(수정 전·후 비교, 2026-12-02)
   colMode = board === "collect" ? "collect" : "hw";
   applyColMode();
-  colPins = {}; cgPick = null;
-  hwCtx = null; colUndo = []; hwCloseMini();
+  colUndo = []; hwCloseMini();
   hwFig = colMode === "collect" ? null : (S.collection.columns === "process" ? "process" : "group");   // 처음 고칠 그림: 문서에 넣는 그림
   colZoom = 1;                                       // 창을 열면 그림 전체가 보이는 크기(그림을 받으면 applyColZoom)
   setColForm(JSON.parse(JSON.stringify(S.collection)));
@@ -117,7 +115,6 @@ function setColForm(col) {
   colOfficeOrder = colEdit.office.map((t) => masterRef(t) || t);   // 저장된 순서(그림 오른쪽 열의 위에서 아래)
   $("colOfficeFree").value = colEdit.office.filter((t) => !masterRef(t)).join(", ");
   colEdit.lines = colEdit.lines || [];
-  drawLines();
   syncFields();
   $("colColumns").value = hwFig || (colEdit.columns === "process" ? "process" : "group");   // 고치는 그림(창을 열면 문서에 넣는 그림)
   colPerRowShow();
@@ -146,33 +143,6 @@ $("colUndo").addEventListener("click", () => {
   hwClosePop(); hwCloseMini();
   setColForm(colUndo.pop());
   $("colMsg").textContent = "실행 취소했습니다. \"저장\"을 눌러야 저장됩니다.";
-});
-const COL_PICK = ["collector", "plc", "target", "input", "office", "upper", "frame", "phead", "link", "unote"];   // 누를 수 있는 상자
-function colDrawEdit(geo) {
-  hwCtx = { geo };
-  const sv = $("colPrevMark");
-  for (const b of geo.boxes) if (b.kind === "slot" && b.label) hwDrawSlot(sv, b);
-  for (const b of geo.boxes) {
-    if (!COL_PICK.includes(b.kind) || b.kind === "slot") continue;
-    const id = b.kind === "phead" ? b.id.replace(/\/head$/, "") : b.id;
-    const h = el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: "ph", "data-hw": id }, sv);
-    const t = document.createElementNS(NS, "title");
-    t.textContent = (b.label || id) + " · 눌러서 수정합니다";
-    h.append(t);
-  }
-  // 틀(frame)은 안쪽 상자보다 먼저 그려 안쪽을 누르면 안쪽 상자가 잡히게 한다
-  for (const f of [...sv.querySelectorAll("rect.ph")].filter((x) => /^(p?frame):/.test(x.dataset.hw))) sv.insertBefore(f, sv.firstChild);
-}
-$("colPrevMark").addEventListener("click", (ev) => {
-  if (colMode === "collect" || !hwCtx || !$("colForm").hidden) return;
-  const s = ev.target.closest("[data-slot]");
-  if (s) { hwCloseMini(); hwSlotClick(s.dataset.slot, s.getBoundingClientRect()); return; }
-  const h = ev.target.closest("rect.ph");
-  for (const x of $("colPrevMark").querySelectorAll("rect.ph.on")) x.classList.remove("on");
-  if (!h) { hwCloseMini(); return; }
-  h.classList.add("on");
-  const btn = hwMiniButtons(h.dataset.hw);
-  if (btn.length) hwMiniBar(h, btn); else hwCloseMini();
 });
 $("colPrevBox").addEventListener("scroll", () => hwCloseMini());
 // 미리 보기 확대·이동(2026-11-27 사용자 요청, 모든 그림 화면 공통: 휠 = 확대·축소, 배경 끌기 또는 휠 클릭 끌기 = 이동).
@@ -225,7 +195,7 @@ $("colPrevBox").addEventListener("pointermove", (ev) => {
 for (const t of ["pointerup", "pointercancel"]) $("colPrevBox").addEventListener(t, () => { if (colPan) { colPan = null; $("colPrevBox").style.cursor = ""; } });
 $("colPrevBox").addEventListener("click", (ev) => { if (colPanned) { colPanned = false; ev.stopPropagation(); ev.preventDefault(); } }, true);   // 끌어 옮긴 뒤의 누름은 무시
 $("colDlg").addEventListener("close", () => {
-  hwCtx = null; hwCloseMini(); hwClosePop();
+  hwCloseMini(); hwClosePop();
   if (colRevertMode) colRevertSet(false);
   if (colNotePlace) colNotePlaceSet(false);
   if (hwLinkFrom) hwLinkEnd();
@@ -347,7 +317,6 @@ $("colImport").addEventListener("click", async () => {
       "개로 바꾸고 라인 묶음을 비웁니다. 저장하기 전에는 파일이 바뀌지 않습니다. 계속하시겠습니까?")) return;
   colEdit.groups = r.groups;
   colEdit.lines = [];
-  drawLines();
   drawColGroups();
   $("colMsg").textContent = "수집 그룹 " + r.groups.length + "개를 가져왔습니다. 확인한 뒤 저장하십시오." +
     (r.notes.length ? " 알림 " + r.notes.length + "건: " + r.notes.join(" / ") : "");
@@ -529,9 +498,8 @@ function readColForm() {
 // 그룹을 고치는 동안(2026-11-26 사용자 요청): 고치는 그룹을 넣어 그리고, 반영 전 구성과 견주어 바뀌는 상자를 파란 테두리로 강조한다.
 // 상자 비교는 서버가 주는 상자의 내용 요약값(sig)으로 한다(자리만 밀린 상자는 강조하지 않는다). "그룹 반영"·"취소"를 누르면 강조가 없어진다.
 let colPrevTimer = null, colPrevUrl = null, colPrevSeq = 0, colBaseGeo = { key: "", geo: null };
-async function previewGeo(data) {
-  const r = await api(colMode === "collect" ? "/api/collect/preview/geo" : "/api/hw/preview/geo",
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }, true);
+async function previewGeo(data) {                    // 반영 전 구성의 상자(바뀌는 곳 견주기)
+  const r = await api("/api/hw/preview/geo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }, true);
   return r.ok ? r : null;
 }
 // 바뀌는 상자: 새로 생긴 상자, 내용(sig)이 바뀐 상자, 없어진 상자가 있던 그룹의 틀. 겹치면 새로 생긴 큰 상자(새 그룹의 틀)는 큰 것만,
@@ -563,24 +531,6 @@ function drawPrevMark(geo, boxes) {
     n.append(t);
   }
 }
-// 집계 장치 후보: 도면에 놓인 그 설비마다 원과 번호. 지금 이 그룹의 집계 장치인 것은 진하게. 누르면 고른다
-function drawCandidates(geo, g) {
-  if (!geo || !geo.map || !g || !S.layout) return 0;
-  const sv = $("colPrevMark"), m = geo.map, r = 36;
-  let n = 0;
-  S.layout.items.forEach((it, i) => {
-    if (it.eq !== g.collector) return;
-    n += 1;
-    const x = (it.x - m.x0) * m.f, y = (it.y - m.y0) * m.f + m.band;
-    const c = el("circle", { cx: x, cy: y, r, class: "cand" + ((geo.item_group || {})[i] === g.id ? " cur" : "") }, sv);
-    const t = document.createElementNS(NS, "title");
-    t.textContent = eqName(g.collector) + " " + n + "번째 대: 눌러서 이 그룹의 집계 장치로 정합니다";
-    c.append(t);
-    c.addEventListener("click", () => { cgPick = i; previewSoon(); });
-    el("text", { x: x + r + 4, y: y - r + 6, "font-size": 30, class: "candNo" }, sv).textContent = n;
-  });
-  return n;
-}
 function previewSoon() {
   if (!$("colDlg").open || !colEdit) return;
   // 위치 탭에서 구성을 고치면 저장 전 미리 보기로 바꾼다(되돌려 같아지면 작업판 그림). 저장은 미리 보기를 누르거나 위치 탭을 누를 때(setColTab)
@@ -590,53 +540,43 @@ function previewSoon() {
   clearTimeout(colPrevTimer);
   colPrevTimer = setTimeout(async () => {
     // 작업판 그림을 보이는 동안은 숨은 미리 보기를 그리지 않는다(2026-11-30: 뒤늦게 끝난 그리기가 누른 상자의 도구줄을 닫았다)
-    if (colMode !== "collect" && colMoveShown) return;
+    if (colMoveShown) return;
     const seq = ++colPrevSeq;
     const base = readColForm();
     base.lines = base.lines.filter((ln) => ln.name);
-    if (colMode === "collect" && Object.keys(colPins).length) base._area_pins = { ...colPins };
-    const dr = draftGroups(), dg = dr && dr.groups.find((x) => x.id === dr.id);
+    base._figure = $("colColumns").value;            // 고치는 그림(그룹별·공정별, 2026-11-30). 반영 전 상자도 같은 그림으로 견준다
+    const dr = draftGroups();
     const data = dr ? { ...base, groups: dr.groups } : base;
-    // 구성 탭도 저장 전 미리 보기는 빈 자리 없이 그린다(2026-11-30 사용자 결정: 구성 탭은 작업판 그림 위의 구역 편집. 전에는 빈 자리를 비운 그림)
-    if (colMode !== "collect") data._figure = $("colColumns").value;            // 고치는 그림(그룹별·공정별, 2026-11-30)
-    if (dr && colMode === "collect") data._area_pins = { ...colPins, ...draftPins(dg) };
-    let res;
-    try {
-      res = await fetch(colMode === "collect" ? "/api/collect/preview" : "/api/hw/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
-    } catch (e) { $("colPrevNote").textContent = OFFLINE; return; }
-    if (!res.ok || !(res.headers.get("content-type") || "").startsWith("image/")) {
-      const r = await res.json().catch(() => ({}));
-      if (seq !== colPrevSeq) return;
-      $("colPrevNote").textContent = "그릴 수 없습니다: " + errorText(r);
+    // 그림과 상자를 한 요청으로 받는다(2026-12-02 전사 점검 4단계: 그림·상자를 따로 물어 서버가 같은 배치를 두세 번 계산했다)
+    const r = await api("/api/hw/preview/pack", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }, true);
+    if (seq !== colPrevSeq) return;
+    if (!r.ok) {
+      $("colPrevNote").textContent = r.offline ? OFFLINE : "그릴 수 없습니다: " + errorText(r);
       $("colPrevNote").classList.remove("mark");
       return;
     }
-    const blob = await res.blob();
-    let mark = null, geo = null;
-    if (!dr) geo = await previewGeo(data);           // 집계 원 손잡이(설비·원 자리), HW 구성도는 그룹 번호 자리
+    const geo = { w: r.w, h: r.h, boxes: r.boxes };
+    let mark = null;
     if (dr) {                                        // 반영 전 구성의 상자는 그 구성이 바뀔 때만 다시 받는다
-      const key = colMode + JSON.stringify(base);
+      const key = JSON.stringify(base);
       if (colBaseGeo.key !== key) colBaseGeo = { key, geo: await previewGeo(base) };
-      geo = await previewGeo(data);
-      if (geo && colBaseGeo.geo) mark = changedBoxes(colBaseGeo.geo, geo, dr.id);
+      if (seq !== colPrevSeq) return;                // 그사이 더 고쳤다
+      if (colBaseGeo.geo) mark = changedBoxes(colBaseGeo.geo, geo, dr.id);
     }
-    if (seq !== colPrevSeq) return;                  // 그사이 더 고쳤다
+    const bin = atob(r.png), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     if (colPrevUrl) URL.revokeObjectURL(colPrevUrl);
-    colPrevUrl = URL.createObjectURL(blob);
+    colPrevUrl = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
     $("colPrev").src = colPrevUrl;
     drawPrevMark(geo, mark || []);
-    hwCtx = null; hwCloseMini();
-    // 빈 자리·누를 수 있는 상자(colDrawEdit)는 그리지 않는다(구성 탭도 작업판 그림에서 고친다, 2026-11-30)
-    if (colMode !== "collect" && geo) groupBadges($("colPrevMark"), geo.boxes, data.groups);   // 카드와 같은 그룹 번호
-    const nc = dr && colMode === "collect" ? drawCandidates(geo, dg) : 0;
-    $("colPrevNote").classList.toggle("mark", !!(mark && mark.length) || nc > 1);
-    if (!dr && colMode !== "collect") {               // 그룹 칸을 닫은 뒤: setColTab 과 같은 안내(그룹 반영 시 바뀌는 곳 안내를 지운다)
+    hwCloseMini();
+    groupBadges($("colPrevMark"), geo.boxes, data.groups);   // 카드와 같은 그룹 번호
+    $("colPrevNote").classList.toggle("mark", !!(mark && mark.length));
+    if (!dr) {                                       // 그룹 칸을 닫은 뒤: setColTab 과 같은 안내(그룹 반영 시 바뀌는 곳 안내를 지운다)
       $("colPrevNote").textContent = "저장 전 내용입니다. 누르면 저장하고 그림에서 수정합니다";
       return;
     }
-    $("colPrevNote").textContent = (!dr ? "저장 전 내용으로 그립니다"
-      : mark && mark.length ? "파란 테두리: 그룹 적용 시 바뀌는 곳 " + mark.length + "곳" : "이 그룹을 수정해도 그림은 같습니다")
-      + (nc > 1 ? " · 원을 눌러 집계 장치를 선택합니다(" + nc + "대)" : "");
+    $("colPrevNote").textContent = mark && mark.length ? "파란 테두리: 그룹 적용 시 바뀌는 곳 " + mark.length + "곳" : "이 그룹을 수정해도 그림은 같습니다";
   }, dr0() ? 350 : 600);
 }
 const dr0 = () => !$("colForm").hidden;              // 그룹을 고치는 중이면 조금 더 빨리 그린다
@@ -658,13 +598,6 @@ async function colSaveNow() {
   const data = await api("/api/collection", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(colEdit) }, true);
   if (!data.ok) { $("colMsg").textContent = errorText(data); return false; }
   await load(false);
-  const pins = Object.entries(colPins);              // 미리 보기에서 고른 집계 장치를 도면 배치에 적는다(items[].area)
-  if (pins.length && S.layout) {
-    for (const [i, gid] of pins) { const it = S.layout.items[+i]; if (!it) continue; if (gid) it.area = gid; else delete it.area; }
-    changed();
-    await flushSave();
-    colPins = {};
-  }
   return true;
 }
 $("colPicFile").addEventListener("change", async () => {

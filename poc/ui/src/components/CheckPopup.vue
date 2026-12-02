@@ -3,7 +3,7 @@
      처리를 하지 못한 오류(저장 실패 등)는 스스로 연다 -->
 <template>
 <div id="checkPop" role="dialog" aria-label="검증 결과" hidden>
-  <h2 id="checkHead"><span class="ttl">검증 결과</span><span id="checkBadge" class="badge" hidden></span><button id="checkFold" type="button" aria-expanded="true" aria-controls="checkBody" hidden>접기</button><button id="checkClose" type="button" title="검증 결과를 닫습니다">닫기</button></h2>
+  <h2 id="checkHead"><span class="ttl">검증 결과</span><span id="checkBadge" class="badge" hidden></span><button id="checkClose" type="button" title="검증 결과를 닫습니다">닫기</button></h2>
   <div id="checkCats" role="group" aria-label="검증 결과의 종류" hidden></div>
   <div id="checkBody"><ul id="checks" class="msg"></ul>
   <div class="hint" id="checkHint">수량은 설비 표에서 정합니다.</div></div>

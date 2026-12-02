@@ -10,7 +10,7 @@ function hwMiniButtons(id) {
     btn.push(["삭제", "이 선을 삭제합니다", () => { hwSel = []; hwRun({ op: "remove_inner_link", index: k }, "선을 삭제했습니다"); }, true]);
     return btn;
   }
-  if (/^zone:z\d+$/.test(id)) return hwCtx ? [] : hwZoneButtons(id);   // 구역(2026-11-30)
+  if (/^zone:z\d+$/.test(id)) return hwZoneButtons(id);   // 구역(2026-11-30)
   const zm = /^zone:(z\d+)\/item:(\d+)$/.exec(id);
   if (zm) {                                          // 구역의 요소: 글 고치기, 앞·뒤로, 빼기
     const z = (S.collection.zones || []).find((x) => x.id === zm[1]), k = +zm[2], it = z && z.items[k];
@@ -35,7 +35,7 @@ function hwMiniButtons(id) {
     }]);
   }
   // PLC 그림(2026-11-30 시연 회의 조치: PLC 는 그림을 첨부할 수 있게). 모든 PLC 상자에 같은 그림을 쓴다(수집 구성의 pictures["PLC"])
-  if (/\/plc$/.test(id) && (hwCtx || hwInDialog())) btn.push(["PLC 이미지", "PLC 이미지를 업로드합니다", () => { picName = "PLC"; $("colPicFile").click(); }]);
+  if (/\/plc$/.test(id) && hwInDialog()) btn.push(["PLC 이미지", "PLC 이미지를 업로드합니다", () => { picName = "PLC"; $("colPicFile").click(); }]);
   // 대상 설비 아래에 기기 붙이기(1:N, 2026-11-30 시연 회의 조치: 포장기 하나에 태블릿·스캐너·프린터, 청소기 바로 아래 태블릿)
   if (cm && g) btn.push(["기기 붙이기", "이 설비 바로 아래에 기기를 붙입니다", async (r) => {
     const items = S.equipment.filter((e) => !e.nw && e.id !== g.collector).map((e) => ({ value: e.id, label: e.name, img: e.has_image ? imgUrl["eq/" + e.id] : null }));
@@ -57,13 +57,13 @@ function hwMiniButtons(id) {
     }]);
   }
   const om = /^office:(\d+)$/.exec(id);
-  if (om && (hwCtx || hwInDialog())) {               // 연결 기기: 연결 설정(붙일 곳, 배치할 자리, 선 붙는 쪽. 2026-11-30 사용자 요청)
+  if (om && hwInDialog()) {               // 연결 기기: 연결 설정(붙일 곳, 배치할 자리, 선 붙는 쪽. 2026-11-30 사용자 요청)
     const i = +om[1], ref = readColForm().office[i];
     // 단추 하나로 연결 팝업을 연다(2026-12-01 사용자 요청: '붙일 곳: 그룹 2' 대신 설정 이름으로, 팝업의 '배치할 자리'와 겹치는 '틀 아래로' 단추는 뺐다)
     if (ref != null) btn.push(["연결 설정", "붙일 곳·자리·선·수량을 정합니다", (r) => officePlacePick(i, ref, r)]);
     // 메모는 설비에 붙이지 않고 미리 보기 머리의 '메모 ▾ › 메모 추가'로 도면에 둔다(2026-12-02 사용자 지시, docs/hw_notes.md)
     // 이미지만 골라 상자 안에서 옮긴다(2026-12-01 사용자 요청. 사진을 한 번 더 눌러도 되지만 알기 어려웠다). 선은 이미지에 닿는다
-    if (!hwCtx && HW && HW.boxes.some((b) => b.id === id + "#pic")) btn.push(["이미지 선택", "이미지와 명칭을 함께 옮깁니다", () => { hwSel = hwPartGroup(id + "#pic"); drawHw(); }]);
+    if (HW && HW.boxes.some((b) => b.id === id + "#pic")) btn.push(["이미지 선택", "이미지와 명칭을 함께 옮깁니다", () => { hwSel = hwPartGroup(id + "#pic"); drawHw(); }]);
   }
   // 연결 기기 수량(2026-12-01 사용자 요청: 여러 대인 기기는 몇 대인지 적는다)은 '연결 설정' 창의 한 칸이다(2026-12-02, officePlacePick)
   if (/\/target:\d+$/.test(id) || /\/input:\d+$/.test(id) || /^office:\d+$/.test(id)) btn.push(["제외", "그림에서 제외합니다", () => hwRemove(id), true]);
@@ -77,13 +77,13 @@ function hwMiniButtons(id) {
   }
   else if (/^upper:\d+$/.test(id)) {
     const i = +id.split(":")[1];                     // 창 미리 보기에서는 창의 상위 시스템 목록을 고친다(칩을 누른 것과 같다)
-    btn.push(["이름·이미지", "이름과 이미지를 수정합니다", () => (hwCtx ? openUpperFromCol(i, splitList($("colUpper").value)) : openUpper(i))]);
+    btn.push(["이름·이미지", "이름과 이미지를 수정합니다", () => openUpper(i)]);
     // 옆 상자·메모는 도면에서 추가하는 메모가 대신한다(2026-12-02 사용자 지시: 메모가 옆 상자 기능을 흡수, docs/hw_notes.md)
     btn.push(["제외", "이 상위 시스템을 제외합니다", () => hwRemove(id), true]);
   }
   else if (/^link:/.test(id)) btn.push(["표기 바꾸기", "선 위에 적을 통신 방식", (r) => hwEditLink(id, r)]);
   else if (/^unote:\d+$/.test(id)) {                // 상위 시스템 옆 상자·메모
-    const k = +id.split(":")[1], nt = ((hwCtx ? colEdit : S.collection).upper_notes || [])[k];
+    const k = +id.split(":")[1], nt = (S.collection.upper_notes || [])[k];
     if (nt) {
       btn.push(["글 수정", "메모에서 바로 수정합니다", () => hwNoteInline(id, "upper", k, nt)]);
       btn.push(["형태", "자리·배경·외곽선·글자를 정합니다", (r) => hwNoteShape("upper", k, nt, r)]);   // 왼쪽·오른쪽 자리도 형태 창에서(2026-12-02)
@@ -91,7 +91,7 @@ function hwMiniButtons(id) {
     }
   }
   else if (/^onote:\d+$/.test(id)) {                // 연결 기기 메모(2026-12-01)
-    const k = +id.split(":")[1], nt = ((hwCtx ? colEdit : S.collection).office_notes || [])[k];
+    const k = +id.split(":")[1], nt = (S.collection.office_notes || [])[k];
     if (nt) {
       btn.push(["글 수정", "메모에서 바로 수정합니다", () => hwNoteInline(id, "office", k, nt)]);
       btn.push(["형태", "배경·외곽선·글자를 정합니다", (r) => hwNoteShape("office", k, nt, r)]);
@@ -124,7 +124,7 @@ function hwMiniButtons(id) {
     btn.push(["데이터 항목", "수집하는 데이터 항목을 수정합니다", (r) => hwEditData(id, r)]);
     btn.push([g.plc ? "PLC 제외" : "PLC 추가", "PLC를 거쳐 수집하는지 정합니다", () => hwRun({ op: "set_plc", id: gid, on: !g.plc }, g.plc ? "PLC를 제외했습니다" : "PLC를 추가했습니다")]);
     // 빈 자리("+ 대상 설비") 대신(2026-11-30 구성 탭을 위치 탭으로 합침)
-    if (!hwCtx) btn.push(["대상 설비 추가", "이 그룹에 대상 설비를 추가합니다", (r) => hwSlotClick("slot:target:" + gid, r, { accept: "eq", group: gid })]);
+    btn.push(["대상 설비 추가", "이 그룹에 대상 설비를 추가합니다", (r) => hwSlotClick("slot:target:" + gid, r, { accept: "eq", group: gid })]);
     if (g.plc) btn.push(["통신 방식", "집계 장치와 PLC 사이", (r) => hwEditPort(gid, r)]);
     btn.push(["집계 장치 바꾸기", "이 열의 집계 장치를 바꿉니다", async (r) => {
       const items = S.equipment.filter((e) => !e.nw && e.id !== g.collector).map((e) => ({ value: e.id, label: e.name, img: e.has_image ? imgUrl["eq/" + e.id] : null }));

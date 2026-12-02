@@ -100,7 +100,7 @@ function hwZoneMini() {                            // 고른 틀의 도구줄: �
 async function saveHw(offsets, undoable = true) {
   const b = board;
   const before = hwOffsets();
-  const r = await postJson(SB[b].save, { boxes: offsets, slots: hwBuild(b), ...(b === "hw" && HW && HW.mode ? { figure: HW.mode } : {}) });   // 그 그림의 위치 조정
+  const r = await postJson(SB[b].save, { boxes: offsets, ...(b === "hw" && HW && HW.mode ? { figure: HW.mode } : {}) });   // 그 그림의 위치 조정
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); drawHw(); return false; }
   if (board !== b) return false;
   if (undoable) { hwUndoStack.push(before); hwRedoStack = []; }
@@ -140,7 +140,6 @@ function hwPointerDown(ev) {
   if (ev.button !== 0 || !HW || spaceDown) return;          // 가운데 단추·Space 끌기는 화면 이동(hwStage)
   if (hwReadOnly()) return;                                // 기본 작업판: 보기만
   ev.preventDefault();
-  if (hwBuild(board)) { hwBuildDown(ev); return; }          // 구성 모드: 자리에 놓기·고르기(위치는 옮기지 않는다)
   if (hwNudge) hwNudgeFlush();                             // 방향키로 옮기던 것을 먼저 저장한다
   hwCloseMini(); hwMiniFor = null; hwZoneMiniFor = null;   // 도구줄은 다른 곳을 누르면 닫는다
   if (colNotePlace && hwInDialog()) {                  // 메모 추가(2026-12-02, docs/hw_notes.md): 누른 자리(그림 맞춤 전 좌표)에 둔다
@@ -461,7 +460,7 @@ function hwBackMini(id) {
   const node = $("hwSvg").querySelector('.hb[data-hw="' + id + '"]');
   if (!node) return;
   const btn = hwBackActs(id).filter((a) => a[0] === "원래 위치로");
-  if (/^upper:\d+$/.test(id)) { const i = +id.split(":")[1]; btn.push(["이름·이미지", "이름과 이미지를 수정합니다", () => (hwCtx ? openUpperFromCol(i, splitList($("colUpper").value)) : openUpper(i))]); }
+  if (/^upper:\d+$/.test(id)) { const i = +id.split(":")[1]; btn.push(["이름·이미지", "이름과 이미지를 수정합니다", () => openUpper(i)]); }
   if (btn.length) hwMiniBar(node, btn);
 }
 // 끌어 놓은 자리가 구성을 바꿀 수 있는가(서버 hw_drop 과 같은 판단): 다른 틀 안, 또는 기기를 제 틀 안 ↔ 틀 아래로. 아니면 위치만 저장한다
@@ -536,10 +535,3 @@ async function hwEndDrag() {
 }
 $("hwSvg").addEventListener("pointerup", hwEndDrag);
 $("hwSvg").addEventListener("pointercancel", hwEndDrag);
-$("hwAutoSel").addEventListener("click", () => {
-  if (!hwSel.length) { setStatus("자동 자리로 되돌릴 상자를 선택하십시오", "guide"); return; }
-  const o = hwOffsets();
-  for (const id of hwSel) delete o[id];
-  saveHw(o);
-});
-$("hwAutoAll").addEventListener("click", () => { if (confirm("모든 상자를 자동 정렬 자리로 되돌리시겠습니까?")) saveHw({}); });

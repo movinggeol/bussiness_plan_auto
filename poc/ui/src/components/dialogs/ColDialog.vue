@@ -53,10 +53,6 @@
         <div class="csh"><h4 id="colGroupsHead">수집 그룹</h4><span class="acts" id="colGroupRow"><button id="colProcEdit" title="공정 목록을 수정합니다" hidden>공정 목록</button><select id="colImportDoc" title="수집 표를 읽을 사업계획서 버전"></select><button id="colImport" title="수집 표에서 그룹 초안을 만듭니다">사업계획서에서 가져오기</button><button id="colAdd">그룹 추가</button></span></div>
         <ul id="colGroups" class="msg rows"></ul>
       </div>
-      <div class="csub" id="colLineBox">
-        <div class="csh"><h4>라인 묶음</h4><span class="acts"><button id="colLineAdd" title="수집 그룹 여럿을 한 라인으로 묶습니다">라인 추가</button></span></div>
-        <div id="colLines"></div>
-      </div>
     </section>
   </div>
   <aside class="colRight"><h3>미리 보기 <small id="colPrevNote">저장 전 내용으로 그립니다</small><span class="acts"><span class="mnu" id="colNoteMnu" hidden><button class="mbtn" id="colNoteBtn" title="메모를 추가하거나 관리합니다" aria-haspopup="true" aria-expanded="false">메모 ▾</button><div class="mpop" hidden><button id="colNoteAdd" type="button" title="도면을 눌러 그 자리에 둡니다">메모 추가</button><button id="colNoteMgr" type="button" title="모든 메모의 글·지시선을 봅니다">메모 관리</button></div></span><button id="colBeforeBtn" title="열었을 때 그림을 왼쪽에 보입니다" aria-pressed="false" hidden>수정 전</button><button id="colPicBtn" title="기준정보에 없는 설비의 이미지">설비 이미지</button><button id="colUndo" title="미리 보기의 수정을 되돌립니다" disabled>↶ 실행 취소</button><button id="colAutoAll" title="누르면 원복할 상자를 선택합니다" aria-pressed="false" hidden>원복 선택</button></span></h3>

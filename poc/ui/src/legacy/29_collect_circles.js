@@ -406,7 +406,7 @@ function hwLinkHome(b) {                             // 상자가 든 그룹 틀
   return null;
 }
 function hwLinkPair() {
-  if (!(board === "hw" && hwInDialog() && !hwCtx) || hwSel.length !== 2) return null;
+  if (!(board === "hw" && hwInDialog()) || hwSel.length !== 2) return null;
   const [a, b] = hwSel.map((id) => HW.boxes.find((x) => x.id === id));
   if (!a || !b || !a.key || !b.key || !hwLinkHome(a) || hwLinkHome(a) !== hwLinkHome(b)) return null;
   return [a, b];
@@ -645,8 +645,8 @@ function drawNoteMgr() {
       del.addEventListener("click", async () => {
         // 창에 저장하지 않은 수정이 있으면 먼저 저장한다(그때 선 목록이 정리되어 순번이 바뀔 수 있다). 지울 선은 그 뒤 고치는 구성에서
         // 같은 끝과 그림으로 다시 찾는다(2026-12-02 점검: 순번으로 가리켜 다른 선이 지워질 수 있었다)
-        if (!hwCtx && board === "hw" && hwInDialog() && $("colDlg").open && colDirty() && !(await colSyncSaved())) return;
-        const j = (((hwCtx ? colEdit : S.collection) || {}).inner_links || []).findIndex((y) => y.from === x.from && y.to === x.to && y.fig === x.fig);
+        if (board === "hw" && hwInDialog() && $("colDlg").open && colDirty() && !(await colSyncSaved())) return;
+        const j = ((S.collection || {}).inner_links || []).findIndex((y) => y.from === x.from && y.to === x.to && y.fig === x.fig);
         if (j < 0) { drawNoteMgr(); return; }
         if (await hwRun({ op: "remove_inner_link", index: j }, "지시선을 삭제했습니다")) drawNoteMgr();
       });
@@ -682,9 +682,4 @@ function hwShowMini() {
     if (hwMiniFor && !hwMoving && hwSel.length === 1 && hwSel[0] === hwMiniFor) hwDialogMini(hwMiniFor);
     return;
   }
-  if (!hwBuild(board) || hwMoving || hwSel.length !== 1 || !HW) return;
-  const id = hwSel[0], node = $("hwSvg").querySelector('.hb[data-hw="' + id + '"]');
-  if (!node) return;
-  const btn = hwMiniButtons(id);
-  if (btn.length) hwMiniBar(node, btn);
 }

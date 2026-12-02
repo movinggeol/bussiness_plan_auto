@@ -282,26 +282,46 @@ class App:
             out.pop(key, None)
         return {"ok": True, "collection": out}
 
-    def hw_preview(self, data: dict) -> bytes:
-        """데이터 수집 구성 창의 미리 보기: 저장하지 않은 구성으로 2.1 HW 구성도를 그린다(PNG, 파일은 바꾸지 않는다).
-        창이 보내지 않는 값(pictures, headings, renamed)은 파일의 값을 쓴다. 입력이 틀리면 CollectionError."""
+    def _hw_draft(self, data: dict):
+        """저장하지 않은 수집 구성(데이터 수집 구성 창이 보낸 값)으로 HW 구성도를 그릴 값: (prj, 구성, 그림 종류 fig, 빈 자리 slots, 그림 mode,
+        위치 조정). 창이 보내지 않는 값(pictures, headings, renamed)은 파일의 값을 쓴다. 위치 조정은 저장하면 쓸 것(순번 옮기기, 다른 틀로 간
+        상자는 버림)이다. 입력이 틀리면 CollectionError."""
         from collection import check_input
+        from hw_diagram import carry_offsets, figure_mode, load_offsets
         cur = load_collection(self.dir)
-        data = dict(data)
-        data.pop("_area_pins", None)                      # 집계 장치 선택은 2.1 그림과 관계없다
+        data = {k: v for k, v in data.items() if k not in ("_area_pins", "_zones")}   # 집계 장치·집계 원은 2.1 그림과 관계없다
         slots = bool(data.pop("_slots", False))           # 빈 자리만큼 비운 그림(창 미리 보기에서 구성을 고칠 때, 2026-11-27)
         fig = data.pop("_figure", None)                   # 그릴 그림(group | process, 없으면 사업계획서에 넣는 그림, 2026-11-30)
         for key in ("pictures", "headings", "renamed"):
             if key not in data and key in cur:
                 data[key] = cur[key]
         prj = self.project()
-        buf = io.BytesIO()
-        from hw_diagram import carry_offsets, figure_mode, load_offsets, render
         col = check_input(data, prj)
-        mode = figure_mode(col, fig)                       # 저장하면 쓸 위치 조정(순번 옮기기, 다른 틀로 간 상자는 버림)으로 그린다
-        offsets = carry_offsets(prj, cur, col, load_offsets(self.dir, mode), mode)
+        mode = figure_mode(col, fig)
+        return prj, col, fig, slots, mode, carry_offsets(prj, cur, col, load_offsets(self.dir, mode), mode)
+
+    def hw_preview(self, data: dict) -> bytes:
+        """데이터 수집 구성 창의 미리 보기: 저장하지 않은 구성으로 2.1 HW 구성도를 그린다(PNG, 너비 1600, 파일은 바꾸지 않는다).
+        입력이 틀리면 CollectionError. 창은 그림과 상자를 함께 받는 hw_preview_pack 을 쓴다."""
+        from hw_diagram import render
+        prj, col, fig, slots, mode, offsets = self._hw_draft(data)
+        buf = io.BytesIO()
         render(prj, col, width=1600, slots=slots, mode=fig, offsets=offsets).save(buf, "PNG")
         return buf.getvalue()
+
+    def hw_preview_pack(self, data: dict) -> dict:
+        """미리 보기 그림과 상자를 배치 한 번으로 함께 돌려준다: {"ok", "w", "h", "boxes", "png": base64}(2026-12-02 전사 점검 4단계:
+        창이 그림(/api/hw/preview)과 상자(/api/hw/preview/geo)를 따로 물어 같은 배치를 두세 번 계산했고, 그린 그림을 너비 1600 으로
+        다시 줄이는 데만 0.2초가 들었다). 그림은 줄이지 않는다(창이 칸에 맞춰 줄인다. 줄인 것보다 PNG 도 작다). 상자는 preview_geometry 와 같다."""
+        import base64
+        from hw_diagram import draw_hw, geometry_for_screen, layout_hw
+        prj, col, fig, slots, mode, offsets = self._hw_draft(data)
+        geo = layout_hw(prj, col, 1.0, offsets, slots, mode)
+        out = self._preview_boxes(geometry_for_screen(prj, col, slots, fig, offsets, geo=geo), slots)
+        buf = io.BytesIO()
+        draw_hw(prj, col, geo).save(buf, "PNG")
+        out["png"] = base64.b64encode(buf.getvalue()).decode("ascii")
+        return out
 
     def _pinned_layout(self, pins) -> dict:
         """지금 도면의 배치에 저장하지 않은 집계 장치 선택(_area_pins: {표시 번호: 그룹 id, "" 는 지움})을 얹은 사본.
@@ -347,41 +367,45 @@ class App:
         """데이터 수집 구성 창의 미리 보기 상자(저장하지 않은 구성): {"w", "h", "boxes": [{id, kind, x, y, w, h, sig}]}.
         화면이 저장된 구성과 고치는 그룹을 넣은 구성의 상자를 견주어 바뀌는 상자를 미리 보기에서 강조한다(2026-11-26 사용자 요청).
         좌표는 그림 좌표(미리 보기 PNG 는 이 그림을 줄인 것)다. which: hw | collect. 입력이 틀리면 CollectionError."""
+        if which == "hw":
+            from hw_diagram import geometry_for_screen
+            prj, col, fig, slots, mode, offsets = self._hw_draft(data)   # 미리 보기 그림과 같은 위치 조정(hw_preview)
+            return self._preview_boxes(geometry_for_screen(prj, col, slots, fig, offsets), slots)
         from collection import check_input
         cur = load_collection(self.dir)
         data = dict(data)
         pins = data.pop("_area_pins", None)
         draft = data.pop("_zones", None)                   # 저장하지 않은 집계 원(_zoned)
-        slots = bool(data.pop("_slots", False))            # HW 구성도: 빈 자리도 준다(창 미리 보기에서 구성을 고칠 때, 2026-11-27)
-        fig = data.pop("_figure", None)                    # HW 구성도: 그릴 그림(2026-11-30)
+        data.pop("_slots", None)
+        data.pop("_figure", None)
         for key in ("pictures", "headings", "renamed"):
             if key not in data and key in cur:
                 data[key] = cur[key]
         prj = self.project()
         col = check_input(data, prj)
-        if which == "hw":
-            from hw_diagram import carry_offsets, figure_mode, geometry_for_screen, load_offsets
-            mode = figure_mode(col, fig)                   # 미리 보기 그림과 같은 위치 조정(hw_preview)
-            geo = geometry_for_screen(prj, col, slots, fig, carry_offsets(prj, cur, col, load_offsets(self.dir, mode), mode))
-        else:
-            from collect_diagram import geometry_for_screen, groups_elsewhere
-            meta, lay = self.meta(), self._pinned_layout(pins)
-            f = self.drawing_file(lay)
-            if meta is None or f is None or not f.exists():
-                raise CollectionError("도면 그림이 없어 데이터 집계 포인트를 그릴 수 없습니다.")
-            others = [ly for m, ly in layouts(self.dir) if m["id"] != meta["id"]]
-            skip = groups_elsewhere(prj, col, lay, others)
-            lay, zones = self._zoned(lay, draft)
-            geo = geometry_for_screen(prj, col, lay, self.dir, meta["id"], skip, zones)
+        from collect_diagram import geometry_for_screen, groups_elsewhere
+        meta, lay = self.meta(), self._pinned_layout(pins)
+        f = self.drawing_file(lay)
+        if meta is None or f is None or not f.exists():
+            raise CollectionError("도면 그림이 없어 데이터 집계 포인트를 그릴 수 없습니다.")
+        others = [ly for m, ly in layouts(self.dir) if m["id"] != meta["id"]]
+        skip = groups_elsewhere(prj, col, lay, others)
+        lay, zones = self._zoned(lay, draft)
+        geo = geometry_for_screen(prj, col, lay, self.dir, meta["id"], skip, zones)
+        out = self._preview_boxes(geo, False)
+        # 미리 보기에 설비·원 손잡이를 겹치는 데 쓴다(도면 좌표 -> 그림 좌표, 표시마다 든 그룹·원)
+        out["map"], out["item_group"] = geo["map"], geo["item_group"]
+        out["zones"], out["auto_zones"] = geo["zones"], geo["auto_zones"]
+        return out
+
+    @staticmethod
+    def _preview_boxes(geo: dict, slots: bool) -> dict:
+        """미리 보기 상자: {"ok", "w", "h", "boxes": [{id, kind, x, y, w, h, sig, label, process}]}. 빈 자리는 slots 일 때만, 받는 것·속한 그룹과 함께."""
         boxes = [{k: b.get(k) for k in ("id", "kind", "x", "y", "w", "h", "sig", "label", "process")} for b in geo["boxes"]
                  if b["kind"] != "part" and (b["kind"] != "slot" or slots)]
         for b, src in ((b, s) for b in boxes for s in geo["boxes"] if b["kind"] == "slot" and s["id"] == b["id"]):
             b.update(accept=src.get("accept"), group=src.get("group"))   # 빈 자리: 받는 것과 속한 그룹(창이 누르기에 쓴다)
-        out = {"ok": True, "w": geo["w"], "h": geo["h"], "boxes": boxes}
-        if which != "hw":                              # 미리 보기에 설비·원 손잡이를 겹치는 데 쓴다(도면 좌표 -> 그림 좌표, 표시마다 든 그룹·원)
-            out["map"], out["item_group"] = geo["map"], geo["item_group"]
-            out["zones"], out["auto_zones"] = geo["zones"], geo["auto_zones"]
-        return out
+        return {"ok": True, "w": geo["w"], "h": geo["h"], "boxes": boxes}
 
     def collect_preview(self, data: dict) -> bytes:
         """데이터 수집 구성 창(데이터 집계 포인트 모양)의 미리 보기: 저장하지 않은 구성으로 지금 도면의 2.7.1 그림(PNG, 너비 1600).
@@ -2082,6 +2106,11 @@ def make_handler(studio: Studio):
                 elif path in ("/api/hw/preview", "/api/collect/preview"):   # 데이터 수집 구성 창의 미리 보기(저장하지 않은 구성)
                     try:
                         self._send(200, app.hw_preview(data) if path == "/api/hw/preview" else app.collect_preview(data), "image/png")
+                    except CollectionError as e:
+                        self._json({"ok": False, "errors": [str(e)]}, 400)
+                elif path == "/api/hw/preview/pack":      # 미리 보기 그림과 상자를 함께(배치 한 번, 2026-12-02 전사 점검 4단계)
+                    try:
+                        self._json(app.hw_preview_pack(data))
                     except CollectionError as e:
                         self._json({"ok": False, "errors": [str(e)]}, 400)
                 elif path in ("/api/hw/preview/geo", "/api/collect/preview/geo"):   # 미리 보기의 상자(바뀌는 곳 강조)

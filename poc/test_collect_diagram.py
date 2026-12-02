@@ -554,6 +554,43 @@ class TestZones(Base):
             app.preview_geometry("collect", {**_collection(), "_zones": {"zones": [{"id": "x"}], "items": {}}})
 
 
+class TestHwPreviewPack(unittest.TestCase):
+    def test_pack_gives_same_boxes_with_one_layout(self):
+        """2026-12-02 전사 점검 4단계: 데이터 수집 구성 창이 미리 보기 그림(/api/hw/preview)과 상자(/api/hw/preview/geo)를 따로 물어
+        서버가 같은 배치를 두세 번 계산했다. hw_preview_pack 은 배치 한 번으로 그림(줄이지 않음)과 같은 상자를 함께 준다. 파일은 바꾸지 않는다."""
+        import base64
+        import io
+        import json
+        import tempfile
+        from unittest import mock
+        import hw_diagram
+        from collection import CollectionError
+        from layout_server import App
+        from test_hw_diagram import _collection as hw_collection, _project as hw_project
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            hw_project().save(pdir / "project.json")
+            (pdir / "collection.json").write_text(json.dumps(hw_collection(), ensure_ascii=False), encoding="utf-8")
+            app = App(pdir)
+            before = (pdir / "collection.json").read_bytes()
+            draft = {**hw_collection(), "upper": ["MES"], "_figure": "group"}
+            with mock.patch.object(hw_diagram, "layout_hw", wraps=hw_diagram.layout_hw) as lay:
+                r = app.hw_preview_pack(dict(draft))
+                packed = lay.call_count
+                lay.reset_mock()
+                app.hw_preview(dict(draft)); geo = app.preview_geometry("hw", dict(draft))
+                apart = lay.call_count
+            self.assertTrue(r["ok"])
+            self.assertEqual((r["w"], r["h"], r["boxes"]), (geo["w"], geo["h"], geo["boxes"]))
+            self.assertLess(packed, apart)
+            with Image.open(io.BytesIO(base64.b64decode(r["png"]))) as im:
+                self.assertEqual((im.format, im.width), ("PNG", round(r["w"])))   # 줄이지 않는다(창이 맞춰 줄인다)
+            self.assertEqual((pdir / "collection.json").read_bytes(), before)
+            draft["groups"][0]["collector"] = "없는 설비"
+            with self.assertRaises(CollectionError):
+                app.hw_preview_pack(draft)
+
+
 class TestFontCache(unittest.TestCase):
     def test_font_is_opened_once_per_size_and_thread(self):
         """2026-12-02 전사 점검 4단계: 배치 계산 시간의 약 30%가 글꼴 열기였다. (경로, 크기)마다 스레드별로 한 번만 연다.

@@ -138,14 +138,9 @@ function drawCompactList() {
       const last = row.insertCell();
       const n = S.layout.items.filter((it) => it.eq === e.id).length;
       last.className = "num"; last.textContent = n + "대";
-      row.title = "";                                // 보기 전용 작업판: 눌러도 고르지 않는다(2026-11-27 사용자 요청)
-      row.addEventListener("click", () => {
-        if (hwReadOnly()) return;
-        const i = S.layout.items.findIndex((it, k) => it.eq === e.id && k > (cSel != null && S.layout.items[cSel] && S.layout.items[cSel].eq === e.id ? cSel : -1));
-        const j = i >= 0 ? i : S.layout.items.findIndex((it) => it.eq === e.id);   // 같은 설비를 다시 누르면 다음 대를 고른다
-        if (j < 0) { notice("이 도면에 배치하지 않은 설비입니다. '설치 위치도'에서 배치하십시오."); return; }
-        cSel = j; hwSel = []; drawHw();
-      });
+      // 보기 전용 작업판: 눌러도 고르지 않는다(2026-11-27 사용자 요청). '수정' 창이 열리면 모달이라 이 목록을 누를 수 없어, 누르면 고르던
+      // 처리기는 실행되지 않았다(2026-12-02 전사 점검 4단계에서 지웠다)
+      row.title = "";
     }
   }
   box.append(table);
@@ -303,7 +298,6 @@ function drawFullTable(box, slim) {
       chip.addEventListener("dragstart", (ev) => ev.dataTransfer.setData("text/plain", JSON.stringify({ eq: e.id, kind })));
       chip.addEventListener("click", (ev) => {        // 설비 정보 창은 열지 않는다
         ev.stopPropagation();
-        if (board === "hw") { hwArmToggle({ eq: e.id, kind }); return; }   // HW 구성도: 누른 뒤 점선 자리를 누르면 놓인다
         // 도면이 없으면 놓을 곳이 없다(전에는 배치 안내만 뜨고 눌러도 놓이지 않았다, 2026-11-25)
         if (!S.drawing) { notice("도면이 없습니다. 왼쪽 '도면'에서 추가하십시오."); return; }
         const same = !!placing && placing.eq === e.id && placing.kind === kind;

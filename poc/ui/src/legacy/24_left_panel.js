@@ -316,7 +316,7 @@ function renderWorkspace() {
   const hw = $("hwList");
   hw.innerHTML = "";
   const groups = S.collection.groups;
-  const hli = rowItem(hw, board === "hw", "HW 구성도", groups.length ? "수집 그룹 " + groups.length + "개 · 라인 " + (S.collection.lines || []).length + "개" : "구성 없음",
+  const hli = rowItem(hw, board === "hw", "HW 구성도", groups.length ? "수집 그룹 " + groups.length + "개" : "구성 없음",
     () => setBoard("hw"));
   hli.dataset.hw = "1";
   // 2.8 표준연계는 왼쪽 목록에 따로 두지 않고 HW 구성도 도구 줄의 '표준연계' 단추로 연다(2026-12-01 사용자 요청)
