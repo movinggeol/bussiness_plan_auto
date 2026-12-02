@@ -349,6 +349,26 @@ class TestPulipText(unittest.TestCase):
         self.assertTrue(para_text(d.find_paragraph("설치 하드웨어")[1]).strip().endswith(
             "설치 하드웨어 : 콩 자동 투입기, 식품 물성 측정기, 시험 설비 외"))
 
+    def test_body_fixes_skip_other_names_and_longer_models(self):
+        """회귀(2026-12-02 전사 점검): 본문 수량·모델 수정이 설비명·모델 앞뒤 경계를 보지 않아 'PC' 수량을 고치면 '태블릿 PC 1대',
+        '모니터'는 '관제모니터 1대'까지 바뀌었고, 모델 XGB-1 을 바꾸면 XGB-10 도 XGB-20 이 되었다."""
+        from hwpx_doc import HwpxDoc
+        from sync import Change
+        from text_sync import sync_text
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        d = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        _, p = d.find_paragraph("설치 하드웨어")
+        ts_ = p.findall(".//hp:t", NS)
+        ts_[0].text = "PC 1대와 태블릿 PC 1대, 관제모니터 1대, 모델 XGB-1 과 XGB-10"
+        for t in ts_[1:]:
+            t.text = ""
+        delta = {"removed": [], "added": [], "qty": {"PC": ("1", "2"), "모니터": ("1", "3")},
+                 "tokens": {"XGB-1": ("XGB-2", "PLC")}}
+        changes, notes = [], []
+        sync_text(d, prj, delta, changes, notes, Change)
+        self.assertEqual(para_text(p), "PC 2대와 태블릿 PC 1대, 관제모니터 1대, 모델 XGB-2 과 XGB-10")
+        self.assertEqual(sorted(c.field for c in changes if c.before.startswith(("PC", "XGB"))), ["모델 표기(본문)", "수량(본문)"])
+
     def test_text_change_sections_get_page_headings(self):
         """대비표 쪽 번호: 본문 문장을 고친 절(예: □ 유지관리 및 하자보수 대상)도 찾을 제목에 들어간다."""
         from hwpx_doc import HwpxDoc

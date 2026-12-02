@@ -23,9 +23,37 @@ QTY_UNITS = r"(?:대|개|set|SET|EA|ea|식)"
 MAX_NOTES_PER_ITEM = 8
 
 
+_WORD = "0-9A-Za-z가-힣"
+
+
 def name_pattern(name: str) -> str:
-    """설비명을 띄어쓰기와 관계없이 찾는 정규식 조각."""
-    return r"\s*".join(re.escape(ch) for ch in norm(name))
+    """설비명을 띄어쓰기와 관계없이 찾는 정규식 조각. 앞에 글자가 붙은 일치('관제모니터'의 '모니터')와, 영문·숫자로 끝나는 명칭에
+    영문·숫자가 이어 붙은 일치('PCB'의 'PC')는 뺀다(2026-12-02 전사 점검). 한글로 끝나면 조사가 붙으므로 뒤는 보지 않는다."""
+    n = norm(name)
+    core = r"\s*".join(re.escape(ch) for ch in n)
+    tail = r"(?![0-9A-Za-z])" if n and re.match(r"[0-9A-Za-z]", n[-1]) else ""
+    return f"(?<![{_WORD}]){core}{tail}"
+
+
+def model_pattern(token: str) -> re.Pattern:
+    """모델 표기 하나. 더 긴 표기 안의 일치('XGB-10' 안의 'XGB-1')는 뺀다(2026-12-02 전사 점검)."""
+    return re.compile(rf"(?<![0-9A-Za-z\-]){re.escape(token)}(?![0-9A-Za-z\-])")
+
+
+def longer_names(name: str, names) -> list[re.Pattern]:
+    """이 설비명을 품은 다른(더 긴) 설비명들의 정규식. '태블릿 PC' 안의 'PC' 처럼 다른 설비를 가리키는 일치를 가려낸다."""
+    k = norm(name)
+    return [re.compile(name_pattern(n)) for n in dict.fromkeys(names) if k and k in norm(n) and norm(n) != k]
+
+
+def inside_other(text: str, start: int, end: int, longer: list[re.Pattern]) -> bool:
+    """text[start:end] 가 더 긴 다른 설비명의 일치 안에 들어 있는가."""
+    return any(m.start() <= start and end <= m.end() for pat in longer for m in pat.finditer(text))
+
+
+def mentions(name: str, text: str, longer: list[re.Pattern]) -> re.Match | None:
+    """다른 설비명 안이 아닌 첫 언급."""
+    return next((m for m in re.finditer(name_pattern(name), text) if not inside_other(text, m.start(), m.end(), longer)), None)
 
 
 QTY_SEP = r"(?:\(|:|：|총|x|X|×)?"     # 설비명과 수량 사이 표기: "설비(2대)", "설비 총 2대", "설비: 2식", "설비 x 2EA"
@@ -90,9 +118,11 @@ def sync_text(doc: HwpxDoc, prj: Project, delta: dict, changes: list, notes: lis
     def where(p):
         return heads.get(p) or "문서 앞부분"
 
+    all_names = [e.name for e in prj.equipment] + delta["removed"] + delta["added"]
+
     # 1) 모델 표기: 이전 모델 코드가 본문에 남아 있으면 새 코드로 바꾼다
     for old_tok, (new_tok, item) in delta["tokens"].items():
-        pat = re.compile(re.escape(old_tok))
+        pat = model_pattern(old_tok)
         for p in paras:
             for before, after in replace_in_paragraph(p, pat, new_tok):
                 changes.append(Change(where(p), item, "모델 표기(본문)", before, after))
@@ -100,8 +130,13 @@ def sync_text(doc: HwpxDoc, prj: Project, delta: dict, changes: list, notes: lis
     # 2) 문장 속 수량: '설비명 2대', '설비명(2대)', '설비명 총 2대' 처럼 이전 수량이 붙어 있으면 새 수량으로 바꾼다
     for name, (old_q, new_q) in delta["qty"].items():
         pat = qty_pattern(name, old_q)
+        longer = longer_names(name, all_names)
+
+        def repl(m):                              # 다른(더 긴) 설비명 안의 일치는 그대로 둔다('태블릿 PC 1대'의 'PC')
+            end = m.start() + re.match(name_pattern(name), m.group(1)).end()
+            return m.group() if inside_other(m.string, m.start(), end, longer) else f"{m.group(1)}{new_q}{m.group(2)}"
         for p in paras:
-            for before, after in replace_in_paragraph(p, pat, lambda m: f"{m.group(1)}{new_q}{m.group(2)}"):
+            for before, after in replace_in_paragraph(p, pat, repl):
                 changes.append(Change(where(p), name, "수량(본문)", before, after))
 
     # 3) 설비 목록 줄: '설치 하드웨어 : A, B 외' 는 자동화 설비 목록에서 나오는 값이므로 맞춘다
@@ -122,7 +157,7 @@ def sync_text(doc: HwpxDoc, prj: Project, delta: dict, changes: list, notes: lis
             line = m.group(2)
             tail = re.search(r"\s*외$", line)
             parts = [x.strip() for x in re.split(r"\s*,\s*|\s+및\s+", line[:tail.start()] if tail else line) if x.strip()]
-            kept = [x for x in parts if not any(re.search(name_pattern(n), x) for n in delta["removed"])]
+            kept = [x for x in parts if not any(mentions(n, x, longer_names(n, all_names)) for n in delta["removed"])]
             more = [n for n in added_auto if not any(re.search(name_pattern(n), x) for x in kept)]
             if len(kept) == len(parts):           # 뺀 것이 없으면 사람이 쓴 문장("A 및 B")을 그대로 두고 뒤에만 붙인다
                 want = (line[:tail.start()] if tail else line) + "".join(f", {n}" for n in more) + (" 외" if tail else "")
@@ -136,10 +171,10 @@ def sync_text(doc: HwpxDoc, prj: Project, delta: dict, changes: list, notes: lis
 
     # 4) 삭제된 설비가 본문에 남아 있는 곳: 고치지 않고 알린다
     for name in delta["removed"]:
-        pat = re.compile(name_pattern(name))
-        hits = [(where(p), para_text(p).strip()) for p in paras if pat.search(para_text(p))]
+        longer = longer_names(name, all_names)
+        hits = [(where(p), para_text(p).strip()) for p in paras if mentions(name, para_text(p), longer)]
         for sec, txt in hits[:MAX_NOTES_PER_ITEM]:
-            m = pat.search(txt)
+            m = mentions(name, txt, longer)
             a = max(0, m.start() - 18)
             notes.append(f"[확인 필요] 삭제된 설비 '{name}' 언급: {sec} / …{txt[a:m.end() + 18]}…")
         if len(hits) > MAX_NOTES_PER_ITEM:
