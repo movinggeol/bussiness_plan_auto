@@ -439,6 +439,11 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 (쓴 고객사 수가 많은 것 먼저)와 라이브러리 사진 이름이다. 고르면 다른 고객사에서 쓴 값(구분, 모델명, 단가, 제조사, 규격. 여러 곳이면 가장 최근에
 고친 고객사)을 채우고, 이름이 같은 라이브러리 사진 중 하나를 골라 둔다. 사진은 고객사마다 무작위지만 같은 고객사에서는 늘 같은 사진이다
 (고객사 폴더 이름과 설비 이름으로 정한다, "한 사업에서는 같은 그림"). 손수 고른 그림이 있으면 바꾸지 않는다. 수량을 넣고 "저장"을 누르면 추가된다.
+2026-12-02 사용자 점검(모델명이 'Q-EC-OP-0025Q-EC-OP-0025'처럼 두 번 들어간 것처럼 보였다. 전에는 명칭 글자를 칠 때마다 모든 칸을 다시 채웠다):
+빈 칸(단가는 0)과 자동으로 채운 그대로인 칸만 채우고, 이미 입력한 값과 다르면 그 칸은 두고 "이미 입력한 칸(모델명)은 그대로 두었습니다"로 알린다.
+같은 설비로는 한 번만 채운다. 값이 서로 다른 고객사가 여럿이면 명칭 아래 "값 출처"(최근에 고친 고객사 먼저, 응답의 `sources`)에서 고르고,
+고르면 같은 규칙으로 그 고객사의 값을 채운다. 추가 저장도 수정처럼 창을 닫고 도면 아래에 알린다(같은 날 사용자 점검: 추가 뒤 같은 창이 '설비 정보'로
+다시 열려 첫 저장이 무시된 것처럼 보였다). 저장 중에는 "저장" 단추를 막는다.
 라이브러리에 닿지 못해도 다른 고객사에서 쓴 설비는 나온다. 고칠 때(설비 정보)는 목록을 붙이지 않는다.
 
 | 항목 | 견적서에서 온 설비 | 화면에서 추가한 설비 |
@@ -828,7 +833,7 @@ backup/
 | GET | `/api/rooms` | | 장소별 자동 배치(4.15): 도면 읽기 상태 `state`·`step`·`error`, 지금 도면에서 찾아 둔 장소 `found`, 설치 위치 `names`, 자동 맞춤 `mapping` |
 | POST | `/api/rooms/find` | `{"auto": true}`(선택) | 지금 도면을 Claude 로 읽는다(누를 때, 따로 실행. [location_table.md](location_table.md) 8.3). `auto`: 도면을 올린 뒤 화면이 부른다. 이미 읽은 그림·읽는 중·로그인 전이면 넘어간다(`started: false`) |
 | POST | `/api/rooms/place` | `{"mapping": {설치 위치: 장소 번호 또는 null}, "only": [설비 식별자](선택)}` | 남은 수량을 놓을 자리 `placements`(화면이 배치에 더한다), `notes`, `counts`. `only` 를 주면 그 설비만 남은 수량을 놓고 놓인 표시는 옮기지 않는다(설비 정보 저장 뒤 자동 배치, 2026-11-30) |
-| GET | `/api/equipment/presets` | | 설비 추가 창의 자주 쓰는 설비 `items`(`name`, `count`, `values`, `pick`, `pictures`), `library_error`(2026-11-30, 4.8) |
+| GET | `/api/equipment/presets` | | 설비 추가 창의 자주 쓰는 설비 `items`(`name`, `count`, `values`, `sources`, `pick`, `pictures`), `library_error`(2026-11-30, 4.8. `sources` 는 값을 가져올 고객사 `[{company, values}]`, 2026-12-02) |
 | POST | `/api/funding` | `{"funding": {"hw"\|"nw": {"gov", "cash", "kind"}}(원, 천원 단위) 또는 null}` | 4.1 H/W·N/W 행의 재원 금액(2026-11-30, 같은 날 사용자 요청으로 비율 대신 금액). 행마다 합이 지금 그 합계를 천원 단위로 사사오입한 금액과 같아야 한다(`master_edit.funding_total`, 화면 `Math.round`·반영 `sync_41` 과 같은 기준. 2026-12-02 전사 점검: 저장은 은행가 반올림이라 끝자리가 500원인 합계를 거부했고, 반영은 천원 미만까지 견주어 늘 알렸다). 반영 창 3단계 "4.1 재원"이 쓰고, 지금 금액과 문서의 이전 값은 `/api/sync/plan` 의 `funding`(`sync.funding_view`)으로 받는다. null 이면 문서의 현금·현물을 그대로 두는 방식. `/api/state` 의 `funding` |
 | GET | `/api/rooms/regions?drawing=<id>` | | 설비 정보 창의 도면(2026-12-02): 도면 `drawing_id`·`name`·`size`, 도면 목록 `drawings`, 읽었는지 `read`, 설치 위치별 방 모양 `outlines` {위치: [[x, y], ...]}(찾아 둔 장소를 위치에 맞추고 `room_find.room_shape` 로 방 영역의 둘레를 따라간 다각형, 2026-12-02)와 그 상자 `regions` {위치: [x0, y0, x1, y1]}. 도면 그림은 `/img/drawing/<id>` |
 | POST | `/api/pptx/read` | 고친 PPT(본문, `X-Filename`) | 내보낸 기록과 비교한 그림별 바꿀 것·알림·새 도형(`import_id`, [ppt_roundtrip.md](ppt_roundtrip.md)) |

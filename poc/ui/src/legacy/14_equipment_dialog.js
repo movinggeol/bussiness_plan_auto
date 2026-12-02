@@ -66,6 +66,7 @@ function openEquipment(id) {
   } else pic.textContent = "이미지 없음";
   // 새 설비도 저장 전에 그림을 고른다(2026-11-24 사용자 요청). 고른 것은 eqPending 에 두고 "저장"할 때 추가한 뒤 바로 올린다
   eqPending = null;
+  eqAuto = {}; eqPresetKey = ""; presetFrom(null);   // 자주 쓰는 설비로 채운 칸의 기록(applyPreset)
   $("eqUp").hidden = false;
   $("eqLibBtn").hidden = false;
   $("eqLib").hidden = true;
@@ -168,8 +169,12 @@ $("eqMap").addEventListener("pointerover", (ev) => { const l = ev.target.dataset
 $("eqMap").addEventListener("pointerout", (ev) => { if (ev.target.dataset && ev.target.dataset.loc) eqMapHot(null); });
 new ResizeObserver(() => { if (!$("eqMapBox").hidden && eqMap.size) eqMapFit(); }).observe($("eqMap"));
 // 자주 쓰는 설비(library.equipment_presets): 명칭 ▼ 에서 고르면 다른 고객사에서 쓴 값(구분·모델명·단가·제조사·규격)과 라이브러리 사진을
-// 한 번에 채운다. 사진은 이름이 같은 것 중 고객사마다 무작위로 하나(같은 고객사에서는 늘 같은 것). 저장을 눌러야 추가된다
+// 한 번에 채운다. 사진은 이름이 같은 것 중 고객사마다 무작위로 하나(같은 고객사에서는 늘 같은 것). 저장을 눌러야 추가된다.
+// 2026-12-02 사용자 점검(모델명이 두 번 들어간 것처럼 보였다): 빈 칸과 자동으로 채운 그대로인 칸만 채우고, 이미 입력한 값과 다르면 두고 알린다.
+// 명칭 글자를 칠 때마다 다시 채우지 않는다(같은 설비면 한 번). 값이 다른 고객사가 여럿이면 '값 출처'에서 고른다(sources, 최근 고객사 먼저)
 let eqPresets = [];
+let eqAuto = {}, eqPresetKey = "";                 // 자동으로 채운 칸의 값 {칸 id: 값}, 지금 채운 설비(명칭 키)
+const EQ_FILL = [["eqModel", "model", "모델명"], ["eqPrice", "unit_price", "단가"], ["eqMaker", "maker", "제조사"], ["eqSpec", "spec", "규격"]];
 async function loadPresets() {
   const r = await api("/api/equipment/presets", undefined, true);
   if (!r.ok) return;
@@ -186,13 +191,35 @@ async function loadPresets() {
 function applyPreset() {
   if (eqEdit) return;
   const key = normFind($("eqName").value), it = eqPresets.find((x) => normFind(x.name) === key);
-  if (!key || !it) return;
-  const v = it.values, said = [];
+  if (!key || !it) { eqPresetKey = ""; presetFrom(null); return; }
+  if (key === eqPresetKey) return;                  // 같은 설비로 이미 채웠다
+  eqPresetKey = key;
+  presetFrom(it);
+  fillPreset(it, 0);
+}
+function presetFrom(it) {                           // 값 출처 고르기: 값이 서로 다른 고객사가 둘 이상일 때만 보인다
+  const sel = $("eqPresetFrom"), src = (it && it.sources) || [];
+  sel.innerHTML = "";
+  src.forEach((s, i) => sel.add(new Option(s.company + (i ? "" : " (최근)"), i)));
+  sel.hidden = $("eqPresetLbl").hidden = src.length < 2;
+}
+$("eqPresetFrom").addEventListener("change", () => {
+  const it = eqPresets.find((x) => normFind(x.name) === eqPresetKey);
+  if (it) fillPreset(it, +$("eqPresetFrom").value);
+});
+function fillPreset(it, i) {
+  const src = (it.sources || [])[i], v = src ? src.values : it.values, said = [], kept = [];
   if (v) {
-    const g = v.group + "|" + v.subgroup;
-    if ([...$("eqGroup").options].some((o) => o.value === g)) $("eqGroup").value = g;
-    $("eqModel").value = v.model; $("eqPrice").value = v.unit_price; $("eqMaker").value = v.maker; $("eqSpec").value = v.spec;
-    said.push(it.count + "곳에서 쓴 값을 채웠습니다");
+    const g = v.group + "|" + v.subgroup, gs = $("eqGroup");
+    const groupFree = eqAuto.eqGroup === gs.value || gs.value === S.groups[0].join("|");   // 처음 값이거나 자동으로 채운 그대로
+    if (groupFree && [...gs.options].some((o) => o.value === g)) { gs.value = g; eqAuto.eqGroup = g; }
+    for (const [id, f, label] of EQ_FILL) {
+      const box = $(id), cur = box.value.trim(), val = String(v[f] == null ? "" : v[f]);
+      if (cur === "" || (id === "eqPrice" && +cur === 0) || eqAuto[id] === box.value) { box.value = val; eqAuto[id] = box.value; }
+      else if (cur !== val.trim()) kept.push(label);
+    }
+    said.push((src && (it.sources || []).length > 1 ? src.company + "의 값" : it.count + "곳에서 쓴 값") + "으로 빈 칸을 채웠습니다");
+    if (kept.length) said.push("이미 입력한 칸(" + kept.join("·") + ")은 그대로 두었습니다");
   }
   if (it.pick && (!eqPending || eqPending.auto)) {
     eqPending = { lib: it.pick, auto: true };

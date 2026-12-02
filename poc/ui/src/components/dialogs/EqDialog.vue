@@ -20,10 +20,12 @@
     </div>
     <div class="eform">
       <label for="eqName">명칭</label><input id="eqName" maxlength="60" autocomplete="off"><datalist id="eqPresets"></datalist>
+      <!-- 자주 쓰는 설비의 값이 고객사마다 다르면 어느 고객사 값으로 빈 칸을 채울지 고른다(2026-12-02 사용자 점검) -->
+      <label for="eqPresetFrom" id="eqPresetLbl" hidden>값 출처</label><select id="eqPresetFrom" title="빈 칸을 채울 고객사의 값" hidden></select>
       <label for="eqGroup">구분</label><select id="eqGroup"></select>
-      <label for="eqModel">모델명</label><input id="eqModel" maxlength="60">
+      <label for="eqModel">모델명</label><input id="eqModel" maxlength="60" autocomplete="off">
       <label for="eqPrice">단가(원)</label><input id="eqPrice" type="number" min="0" step="1">
-      <label for="eqMaker">제조사</label><input id="eqMaker" maxlength="60">
+      <label for="eqMaker">제조사</label><input id="eqMaker" maxlength="60" autocomplete="off">
       <label for="eqSpec">규격</label><textarea id="eqSpec"></textarea>
       <p id="eqSrc"></p>
     </div>

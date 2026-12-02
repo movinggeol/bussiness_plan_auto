@@ -166,7 +166,14 @@ $("eqFullLoc").addEventListener("click", openLocDlg);
 // 자세히 창에서도 설비를 추가한다(2026-11-27 시연 회의: 오른쪽 표 머리에도 있고 창에도 있으면 된다). 설비 정보 창이 이 창 위에 뜬다
 $("eqFullAdd").addEventListener("click", () => $("eqAdd").click());
 $("eqClose").addEventListener("click", () => $("eqDlg").close());
+// 저장 중에는 단추를 막는다(2026-12-02 사용자 점검: 저장이 끝나기 전에 다시 누를 수 있었다)
 $("eqSave").addEventListener("click", async () => {
+  const btn = $("eqSave");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try { await saveEquipment(); } finally { btn.disabled = false; }
+});
+async function saveEquipment() {
   const [group, subgroup] = $("eqGroup").value.split("|");
   const body = { name: $("eqName").value, group, subgroup, model: $("eqModel").value, unit_price: Math.round(+$("eqPrice").value || 0),
     maker: $("eqMaker").value, spec: $("eqSpec").value, qty_new: equipmentQty("new"), qty_existing: equipmentQty("existing") };
@@ -186,15 +193,17 @@ $("eqSave").addEventListener("click", async () => {
   }
   await load(false);
   const placed = await placeSaved(data.id);         // 설치 위치에 나눈 수량을 도면에도 놓는다(2026-11-30 사용자 요청)
-  if (adding) { openEquipment(data.id); $("eqMsg").textContent = "추가했습니다." + picMsg + placed; setStatus("설비를 추가했습니다" + placed); }
-  else { $("eqDlg").close(); setStatus("설비 정보를 저장했습니다" + placed); if (data.removed_items) notice("수량이 0이 되어 도면에서 " + data.removed_items + "개를 삭제했습니다."); }
-});
+  // 추가도 수정처럼 창을 닫고 알린다(2026-12-02 사용자 점검: 추가한 뒤 같은 창을 '설비 정보'로 다시 열어 첫 저장이 무시된 것처럼 보였다)
+  $("eqDlg").close();
+  if (adding) { const said = "'" + body.name.trim() + "'을(를) 추가했습니다." + picMsg + placed; notice(said); setStatus(said); }
+  else { setStatus("설비 정보를 저장했습니다" + placed); if (data.removed_items) notice("수량이 0이 되어 도면에서 " + data.removed_items + "개를 삭제했습니다."); }
+}
 $("eqDelete").addEventListener("click", async () => {
   const e = S.equipment.find((x) => x.id === eqEdit);
   if (!e) return;
   const placed = S.layout.items.filter((it) => it.eq === e.id).length;
-  if (!confirm('"' + e.name + '" 설비를 기준정보에서 삭제합니다.' + (placed ? " 도면에 배치한 표시 " + placed + "개도 함께 삭제합니다." : "") +
-    ' 삭제한 설비는 "데이터 관리"에서 복원할 수 있습니다. 계속하시겠습니까?')) return;
+  if (!(await ask('"' + e.name + '" 설비를 기준정보에서 삭제합니다.' + (placed ? " 도면에 배치한 표시 " + placed + "개도 함께 삭제합니다." : "") +
+    ' 삭제한 설비는 "데이터 관리"에서 복원할 수 있습니다. 계속하시겠습니까?'))) return;
   if (!(await flushSave())) { $("eqMsg").textContent = saveFailText(); return; }
   const data = await equipmentCall("/api/equipment/" + encodeURIComponent(e.id) + "/delete", { method: "POST" });
   if (!data.ok) return;

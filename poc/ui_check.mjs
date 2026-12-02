@@ -1385,6 +1385,28 @@ async function main() {
     await evaluate(`(() => { const i = document.getElementById("eqName"); i.value = "데이터 수집장치"; i.dispatchEvent(new Event("input", { bubbles: true })); return 0; })()`);
     const got = await evaluate("[eqPending && eqPending.lib, !!document.querySelector('#eqPic img'), document.getElementById('eqMsg').textContent]");
     if (got[0] !== "데이터 수집장치/1.png" || !got[1] || !got[2].includes("이미지를 선택했습니다")) throw new Error("고른 설비의 그림: " + JSON.stringify(got));
+    // 빈 칸과 자동으로 채운 그대로인 칸만 채운다(2026-12-02 사용자 점검: 모델명이 두 번 들어간 것처럼 보였다). 이미 입력한 칸은 두고 알리며, 명칭 글자를
+    // 칠 때마다 다시 채우지 않는다. 값이 다른 고객사가 여럿이면 '값 출처'에서 고른다(시험 작업 폴더에는 다른 고객사가 없어 목록을 바꿔 넣는다)
+    await evaluate(`(() => { const v = (m, p, k, s) => ({ group: S.groups[0][0], subgroup: S.groups[0][1], model: m, unit_price: p, maker: k, spec: s });
+      eqPresets = [{ name: "시험 프리셋", count: 2, pick: null, values: v("M-1", 100, "가사", "규격1"),
+        sources: [{ company: "가", values: v("M-1", 100, "가사", "규격1") }, { company: "나", values: v("M-2", 200, "나사", "규격2") }] }];
+      eqAuto = {}; eqPresetKey = "";
+      for (const id of ["eqMaker", "eqSpec"]) document.getElementById(id).value = "";
+      document.getElementById("eqPrice").value = 0; document.getElementById("eqModel").value = "MINE";
+      const i = document.getElementById("eqName");
+      for (const x of ["시험 프리셋", "시험 프리셋 "]) { i.value = x; i.dispatchEvent(new Event("input", { bubbles: true })); } return 0; })()`);
+    const fields = () => evaluate(`["eqModel", "eqPrice", "eqMaker", "eqSpec"].map((id) => document.getElementById(id).value)
+      .concat([String(document.getElementById("eqPresetFrom").hidden), String(document.getElementById("eqPresetFrom").options.length), document.getElementById("eqMsg").textContent])`);
+    const from = (i) => evaluate(`(() => { const s = document.getElementById("eqPresetFrom"); s.value = "${i}"; s.dispatchEvent(new Event("change")); return 0; })()`);
+    let f = await fields();
+    if (f.slice(0, 6).join("|") !== "MINE|100|가사|규격1|false|2" || !f[6].includes("이미 입력한 칸(모델명)")) throw new Error("빈 칸만 채우기: " + JSON.stringify(f));
+    await from(1);
+    f = await fields();
+    if (f.slice(0, 4).join("|") !== "MINE|200|나사|규격2" || !f[6].includes("나의 값")) throw new Error("값 출처 바꾸기: " + JSON.stringify(f));
+    await evaluate(`document.getElementById("eqMaker").value = "직접"; 0`);
+    await from(0);
+    f = await fields();
+    if (f.slice(0, 4).join("|") !== "MINE|100|직접|규격1" || !f[6].includes("이미 입력한 칸(모델명·제조사)")) throw new Error("손으로 고친 칸 두기: " + JSON.stringify(f));
     await evaluate("document.getElementById('eqClose').click(); 0");
     await evaluate("openEquipment(S.equipment[0].id); 0");                       // 고칠 때는 목록을 붙이지 않는다
     if (await evaluate("document.getElementById('eqName').hasAttribute('list')")) throw new Error("설비 정보 창에 자주 쓰는 설비 목록이 붙었습니다");
@@ -1424,11 +1446,17 @@ async function main() {
     await setVal("#eqPrice", "1500000");
     await setVal('#eqQty input[data-kind="new"]', "2");
     if (await evaluate("document.getElementById('eqSumNew').textContent") !== "2") throw new Error("수량 합계가 맞지 않습니다");
-    await click("#eqSave");
-    await until("S.equipment.length === " + (n0 + 1) + " && document.getElementById('eqTitle').textContent === '설비 정보'", "설비 추가");
-    const id = await evaluate("eqEdit");
+    // 저장 중에는 단추를 막아 연달아 눌러도 한 번만 추가한다. 추가하면 수정처럼 창을 닫고 알린다(2026-12-02 사용자 점검: 추가 뒤 같은 창이
+    // '설비 정보'로 다시 열려 첫 저장이 무시된 것처럼 보였다)
+    await evaluate("document.getElementById('eqSave').click(); document.getElementById('eqSave').click(); 0");
+    await until("S.equipment.length === " + (n0 + 1) + " && !document.getElementById('eqDlg').open && document.getElementById('notice').textContent.includes('시험 설비')", "설비 추가");
+    await sleep(500);
+    if ((await evaluate("S.equipment.length")) !== n0 + 1) throw new Error("저장을 연달아 눌러 두 번 추가했습니다");
+    const id = await evaluate(`S.equipment.find((e) => e.name === "시험 설비").id`);
     const row = await evaluate(`document.querySelector('#eqList .eq[data-eq="${id}"]').textContent`);
     if (!row.includes("시험 설비") || !row.includes("신규 0/2")) throw new Error("목록 표시: " + row);
+    await evaluate(`openEquipment(${JSON.stringify(id)}); 0`);
+    await until("document.getElementById('eqDlg').open && document.getElementById('eqTitle').textContent === '설비 정보'", "추가한 설비 열기");
     // 그림 올리기
     const png = join(profile, "eq.png");
     writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
@@ -1480,9 +1508,11 @@ async function main() {
     await until("!!document.querySelector('#eqPic img') && eqPending && !!eqPending.file", "저장 전 그림 고르기");
     if (await evaluate("S.equipment.length") !== n0) throw new Error("저장 전에 설비가 생겼습니다");
     await click("#eqSave");
-    await until(`S.equipment.some((e) => e.name === "그림 먼저 설비" && e.has_image) && document.getElementById("eqMsg").textContent.includes("이미지도 업로드했습니다")`, "추가와 그림 한 번에");
+    await until(`S.equipment.some((e) => e.name === "그림 먼저 설비" && e.has_image) && !document.getElementById("eqDlg").open
+      && document.getElementById("notice").textContent.includes("이미지도 업로드했습니다")`, "추가와 그림 한 번에");
     if (await evaluate(`S.equipment.find((e) => e.name === "그림 먼저 설비").by_process.existing["-"]`) !== 2) throw new Error("공정 없음 수량");
     const id2 = await evaluate(`S.equipment.find((e) => e.name === "그림 먼저 설비").id`);
+    await evaluate(`openEquipment(${JSON.stringify(id2)}); 0`);
     await click("#eqDelete");
     await until(`S.equipment.length === ${n0} && !S.equipment.some((e) => e.id === "${id2}")`, "시험 설비 지우기");
   });

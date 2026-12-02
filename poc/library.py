@@ -476,6 +476,8 @@ def equipment_presets(pdir, root: Path | None = None) -> dict:
 
     - 이름: 같은 작업 폴더의 다른 고객사에서 쓴 H/W 설비(쓴 고객사 수가 많은 것 먼저)와 라이브러리 사진의 이름.
     - values: 다른 고객사에서 쓴 값(구분, 모델명, 단가, 제조사, 규격). 여러 곳에서 썼으면 가장 최근에 고친 고객사의 값. 라이브러리에만 있으면 None.
+    - sources: 값을 가져올 수 있는 고객사 [{"company": 업체명, "values"}] (최근에 고친 고객사 먼저, 값이 같은 고객사는 앞의 것 하나만).
+      값이 서로 다른 고객사가 여럿이면 화면이 어느 고객사의 값을 쓸지 고르게 한다(2026-12-02 사용자 요청). 라이브러리에만 있으면 [].
     - pick: 이름이 같은 라이브러리 사진 중 하나. 고객사마다 무작위로 고르되 같은 고객사에서는 늘 같은 사진이다(고객사 폴더 이름과 설비 이름으로 정한다,
       "한 사업에서는 같은 그림, 처음 고를 때는 무작위"). 이름이 같은 사진이 없으면 None.
     돌려주는 값: {"items": [{"name", "count", "values", "pick", "pictures"}], "library_error": 라이브러리에 닿지 못한 이유 또는 ""}.
@@ -495,12 +497,12 @@ def equipment_presets(pdir, root: Path | None = None) -> dict:
             k = norm(e.name).casefold()
             if not k:
                 continue
-            u = used.setdefault(k, {"name": e.name, "companies": set(), "when": -1.0, "values": None})
+            u = used.setdefault(k, {"name": e.name, "companies": set(), "when": -1.0, "values": None, "all": []})
             u["companies"].add(d.name)
+            values = {"group": e.group, "subgroup": e.subgroup, "model": e.model, "unit_price": e.unit_price, "maker": e.maker, "spec": e.spec}
+            u["all"].append((when, prj.company or d.name, values))
             if when > u["when"]:
-                u["when"], u["name"] = when, e.name
-                u["values"] = {"group": e.group, "subgroup": e.subgroup, "model": e.model, "unit_price": e.unit_price,
-                               "maker": e.maker, "spec": e.spec}
+                u["when"], u["name"], u["values"] = when, e.name, values
     pics: dict[str, dict] = {}
     error = ""
     try:
@@ -515,7 +517,11 @@ def equipment_presets(pdir, root: Path | None = None) -> dict:
         u, p = used.get(k), pics.get(k)
         paths = p["paths"] if p else []
         pick = paths[zlib.crc32((pdir.name + "|" + k).encode("utf-8")) % len(paths)] if paths else None
+        sources = []
+        for _, company, values in sorted(u["all"], key=lambda x: -x[0]) if u else []:   # sorted 는 안정 정렬: 같은 시각이면 폴더 순서
+            if all(s["values"] != values for s in sources):
+                sources.append({"company": company, "values": values})
         items.append({"name": u["name"] if u else p["name"], "count": len(u["companies"]) if u else 0,
-                      "values": u["values"] if u else None, "pick": pick, "pictures": len(paths)})
+                      "values": u["values"] if u else None, "sources": sources, "pick": pick, "pictures": len(paths)})
     items.sort(key=lambda x: -x["count"])                       # 쓴 고객사가 많은 것 먼저(같으면 위의 순서: 쓴 설비, 라이브러리)
     return {"items": items, "library_error": error}

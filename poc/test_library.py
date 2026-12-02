@@ -323,6 +323,20 @@ class TestPresets(unittest.TestCase):
         picks = {equipment_presets(self.ws / c, self.lib)["items"][0]["pick"] for c in ("다", "가", "나")}
         self.assertTrue(picks <= {"데이터 수집장치/1.png", "데이터 수집장치/2.png", "데이터 수집장치/3.png"})
 
+    def test_sources_by_company_newest_first(self):
+        """값이 서로 다른 고객사가 여럿이면 sources 로 모두 준다(최근 고객사 먼저, 값이 같은 고객사는 하나만). 화면이 '값 출처'에서 고른다
+        (2026-12-02 사용자 점검)."""
+        from library import equipment_presets
+        (self.ws / "라").mkdir()
+        Project("라", "사업", [], [Equipment("x", "데이터 수집장치", model="Q-2", unit_price=600000, qty_new={"-": 1})]).save(self.ws / "라" / "project.json")
+        os.utime(self.ws / "라" / "project.json", (2, 2))
+        r = equipment_presets(self.ws / "다", self.lib)
+        by = {i["name"]: i for i in r["items"]}
+        top = r["items"][0]
+        self.assertEqual(([(s["company"], s["values"]["model"]) for s in top["sources"]], top["count"]), ([("나", "Q-2"), ("가", "Q-1")], 3))
+        self.assertEqual(top["values"], top["sources"][0]["values"])
+        self.assertEqual((len(by["청소기"]["sources"]), by["PLC"]["sources"]), (1, []))
+
     def test_library_unreachable_still_lists_used(self):
         from library import equipment_presets
         old = os.environ.get("BPA_ICON_DECK")
