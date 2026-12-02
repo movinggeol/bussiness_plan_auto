@@ -2968,8 +2968,11 @@ async function main() {
     }
     await evaluate("setZoom(3); stage.scrollLeft = 0; stage.scrollTop = 0; 0");
     const big = await geo();
-    if (Math.abs(big.left) > 1 || Math.abs(big.top) > 1) throw new Error("확대했을 때 위·왼쪽이 잘립니다: " + JSON.stringify(big));
-    if (big.sw < big.vw || big.sh < big.vh) throw new Error("확대했을 때 끝까지 스크롤되지 않습니다: " + JSON.stringify(big));
+    // 확대해 커지면 둘레에 여백(작업판의 1/4)이 있어 그림 끝도 화면 안쪽으로 끌어 올 수 있다(2026-12-01 사용자 요청: 그림 끝까지만 이동되었다)
+    const pad = await evaluate("[parseFloat(getComputedStyle(stage).paddingLeft), parseFloat(getComputedStyle(stage).paddingTop)]");
+    if (pad[0] < 20 || pad[1] < 20) throw new Error("확대했을 때 둘레 여백이 없습니다: " + JSON.stringify(pad));
+    if (Math.abs(big.left - pad[0]) > 1 || Math.abs(big.top - pad[1]) > 1) throw new Error("확대했을 때 위·왼쪽 여백: " + JSON.stringify([big, pad]));
+    if (big.sw < big.vw + 2 * pad[0] - 2 || big.sh < big.vh + 2 * pad[1] - 2) throw new Error("확대했을 때 끝 여백까지 스크롤되지 않습니다: " + JSON.stringify([big, pad]));
     await evaluate(`setZoom(${zoom0}); 0`);
   });
 

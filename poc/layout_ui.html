@@ -1898,6 +1898,11 @@ function sizeSvg() {
   const s = wsSize(), f = fitScale();
   svg.style.width = Math.floor(s.w * f * zoom) + "px";
   svg.style.height = Math.floor(s.h * f * zoom) + "px";
+  // 확대해 그림이 작업판보다 커진 쪽에는 둘레에 여백(작업판의 1/4)을 둔다(2026-12-01 사용자 요청: 확대하면 그림 끝까지만 이동되어 불편했다.
+  // 배율이 작을 때처럼 그림 둘레가 보이게. HW 작업판의 hwPad 와 같은 뜻). 들어맞는 쪽은 여백 없이 가운데
+  const wv = $("stageWrap").clientWidth - 2, hv = $("stageWrap").clientHeight - 2;   // 여백을 뺀 바깥 크기(fitScale 과 같은 기준)
+  const px = s.w * f * zoom > wv + 1 ? Math.round(wv / 4) : 0, py = s.h * f * zoom > hv + 1 ? Math.round(hv / 4) : 0;
+  stage.style.padding = py + "px " + px + "px";
   $("zoomReset").textContent = Math.round(zoom * 100) + "%";
   $("zoomOut").disabled = zoom <= ZOOM_MIN;
   $("zoomIn").disabled = zoom >= ZOOM_MAX;
