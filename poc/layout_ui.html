@@ -304,7 +304,7 @@
   /* 등록 고르기 창 */
   #memNameRow { margin-bottom:var(--sp-5); }
   #coList > li.empty.inGroup { padding:var(--sp-2) var(--sp-4) var(--sp-3) calc(var(--sp-4) + var(--fold-w) * 2); font-size:var(--fs-xs); }
-  /* 고객사 아래 두 단(2026-11-30): 입력 자료(사업계획서, 도면), 결과물(설치 위치도·집계 포인트, HW 구성도, 표준연계). 단 이름은 그룹 머리 줄과 같은 모양 */
+  /* 고객사 아래 두 단(2026-11-30): 입력 자료(사업계획서, 도면), 결과물(설치 위치도·집계 포인트, HW 구성도. 2.8 표준연계는 HW 구성도 도구 줄의 단추, 2026-12-01). 단 이름은 그룹 머리 줄과 같은 모양 */
   #coBox .coSec { padding:var(--sp-2) var(--sp-3) 0; color:var(--mute); font-size:var(--fs-xs); font-weight:600; letter-spacing:0.02em; cursor:pointer; user-select:none; }
   #coBox .coSec::before { content:"▾"; display:inline-block; width:var(--fold-w); font-weight:normal; }
   #coBox .coSec.shut::before { content:"▸"; }
@@ -366,7 +366,7 @@
   #tools label.rng { display:inline-flex; align-items:center; gap:var(--sp-3); color:var(--sub); font-size:var(--fs-md); }
   #tools label.rng input { width:84px; accent-color:var(--accent); }
   #cardAuto { padding:0 var(--sp-4); }
-  #style, #addEl, #colBtn { margin-left:var(--sp-3); }                               /* 도구 묶음 사이를 조금 띄운다 */
+  #style, #addEl, #stdBtn { margin-left:var(--sp-3); }                               /* 도구 묶음 사이를 조금 띄운다(HW 는 제목 옆 '표준연계'부터) */
   .tgrp:not([hidden]) { display:contents; }
   #boardName { font-weight:bold; font-size:var(--fs); margin-right:var(--sp-2); }
   /* 작업판의 탭(설치 위치도 | 데이터 집계 포인트, 구성 | 위치 다듬기): 붙은 단추 두 개, 고른 탭은 on */
@@ -1172,7 +1172,7 @@
     #tools { column-gap:var(--sp-2); }
     #tools button { padding:0 var(--sp-3); }
     #tools label.rng input { width:72px; }
-    #style, #addEl, #colBtn { margin-left:0; }
+    #style, #addEl, #stdBtn { margin-left:0; }
   }
   @media (max-width:1200px) {
     .sumCo span, .stat svg { display:none; }
@@ -1211,7 +1211,7 @@
     <!-- 고객사 찾기(2026-11-27 사용자 요청): 고객사명·사업명으로 거른다(띄어쓰기·대소문자 무시) -->
     <div id="coFindBox"><input id="coFind" type="search" placeholder="고객사·사업명 찾기" aria-label="고객사 찾기" autocomplete="off"></div>
     <ul id="coList" class="rows2"></ul>
-    <div id="coBox">                                   <!-- 고른 고객사 아래: 입력 자료(사업계획서, 도면)와 결과물(설치 위치도·집계 포인트, HW 구성도, 표준연계) -->
+    <div id="coBox">                                   <!-- 고른 고객사 아래: 입력 자료(사업계획서, 도면)와 결과물(설치 위치도·집계 포인트, HW 구성도. 2.8 표준연계는 HW 구성도 도구 줄의 단추, 2026-12-01) -->
       <!-- 2026-11-30 사용자 요청: 고객사마다 '입력'(사업계획서 양식·수정 전, 도면)과 '결과물'(설치 위치도, 데이터 집계 포인트, HW 구성도)로 나눈다.
            전에는 도면 아래에 설치 위치도·데이터 집계 포인트가 들어 있었다 -->
       <div class="coSec" data-sec="in" role="button" tabindex="0" title="누르면 접거나 폅니다">입력 자료</div>
@@ -1247,6 +1247,8 @@
       <span class="grp edit"><button id="hwUndo" title="실행 취소 (Ctrl+Z)" disabled>↶ 실행 취소</button><button id="hwRedo" title="다시 실행 (Ctrl+Y)" disabled>↷ 다시 실행</button></span>
       <span id="hwModes" class="tabs"><button id="hwModeBuild" title="자리에 설비를 배치해 구성을 바꿉니다">구성</button><button id="hwModeMove" title="상자 위치만 옮깁니다">위치 다듬기</button></span>
       <button id="procBtn" title="HW 구성도의 공정 열을 정합니다">공정</button>
+      <!-- 2.8 표준연계는 HW 구성도 제목 옆 단추로 연다(2026-12-01 사용자 요청: 왼쪽 목록에 따로 두지 않는다) -->
+      <button id="stdBtn" title="2.8 표준연계 그림을 수정합니다">표준연계</button>
       <button id="colBtn" title="수집 그룹과 그림 구성을 수정합니다">수정</button>   <!-- 이름 "수정"(2026-11-26 사용자 요청: "데이터 수집 구성"은 창 이름이라 단추에 맞지 않는다) -->
       <span class="mnu"><button class="mbtn" title="상자를 자동 자리로 되돌립니다" aria-haspopup="true" aria-expanded="false">자동 정렬 ▾</button><div class="mpop" hidden>
         <button id="hwAutoSel" title="선택한 상자를 자동 자리로">선택한 상자만</button><button id="hwAutoAll" title="모든 상자를 자동 자리로">모든 상자</button></div></span>
@@ -6234,6 +6236,7 @@ function openCollection() {
   setColTab("move");                                 // 처음에는 위치 다듬기(작업판과 같은 깨끗한 그림). 데이터 집계 포인트는 탭 없이 이 화면
 }
 $("colBtn").addEventListener("click", openCollection);
+$("stdBtn").addEventListener("click", () => openStd());
 // 구성 값을 창에 채운다(창을 열 때, 미리 보기에서 고친 뒤, 실행 취소). 그룹 카드와 미리 보기도 다시 그린다
 function setColForm(col) {
   colEdit = col;
@@ -7286,11 +7289,7 @@ function renderWorkspace() {
   const hli = rowItem(hw, board === "hw", "HW 구성도", groups.length ? "수집 그룹 " + groups.length + "개 · 라인 " + (S.collection.lines || []).length + "개" : "구성 없음",
     () => setBoard("hw"));
   hli.dataset.hw = "1";
-  // 2.8 표준연계(2026-11-30 사용자 요청): 줄을 누르면 표준연계 창이 열린다(그림 하나라 작업판 없이 창의 미리 보기로 본다)
-  const std = S.collection.std, stdAuto = groups.filter((g) => g.standard === "OPC-UA");
-  const sli = rowItem(hw, false, "표준연계", std ? "시스템 " + std.chain.length + "개 · 설비 " + std.targets.length + "개"
-    : stdAuto.length ? "자동(표준연계 그룹 " + stdAuto.length + "개)" : "구성 없음", () => openStd());
-  sli.dataset.std = "1";
+  // 2.8 표준연계는 왼쪽 목록에 따로 두지 않고 HW 구성도 도구 줄의 '표준연계' 단추로 연다(2026-12-01 사용자 요청)
   // "⋯" 메뉴는 두지 않는다(2026-11-27 사용자 요청: 메뉴에 '수정'뿐이고, 줄을 눌러 연 작업판의 도구 줄에 같은 '수정'이 있다)
   for (const li of dr.children) if (board === "hw") li.classList.remove("on");
   clearTimeout(planPoll);

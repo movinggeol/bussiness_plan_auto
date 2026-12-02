@@ -387,10 +387,16 @@ async function main() {
     }
     await until("!document.getElementById('colDlg').open", "창 닫기");
   });
-  // 2.8 표준연계 창(2026-11-30 사용자 요청): 왼쪽 '표준연계' 줄로 열고, 시스템(한 행에 하나, 표시 방식)과 설비를 고쳐 저장한다.
+  // 2.8 표준연계 창(2026-11-30 사용자 요청): HW 구성도 도구 줄의 '표준연계' 단추로 열고(2026-12-01, 전에는 왼쪽 목록 줄), 시스템(한 행에 하나, 표시 방식)과 설비를 고쳐 저장한다.
   // 미리 보기는 휠로 확대·축소, 끌어 이동. '자동 구성으로'는 저장한 값을 지운다
   await check("std_dialog", async () => {
-    await evaluate("document.querySelector('#hwList li[data-std]').click(); 0");
+    // 2026-12-01 사용자 요청: 왼쪽 목록에 따로 두지 않고 HW 구성도 도구 줄의 제목 오른쪽, '수정' 왼쪽 단추로 연다
+    const prevBoard = await evaluate("board");
+    await evaluate("setBoard('hw'); 0");
+    const pos = await evaluate(`(() => { const t = document.getElementById("boardName").getBoundingClientRect(), b = document.getElementById("stdBtn").getBoundingClientRect(),
+      c = document.getElementById("colBtn").getBoundingClientRect(); return [!!document.querySelector("#hwList li[data-std]"), b.width > 0, t.right <= b.left, b.right <= c.left, Math.abs(b.top - c.top) < 4]; })()`);
+    if (JSON.stringify(pos) !== "[false,true,true,true,true]") throw new Error("표준연계 단추 자리(목록 줄 없음, 보임, 제목 오른쪽, 수정 왼쪽, 같은 줄): " + JSON.stringify(pos));
+    await evaluate("document.getElementById('stdBtn').click(); 0");
     await until("document.getElementById('stdDlg').open && document.querySelectorAll('#stdChain li[data-i]').length >= 2 && document.getElementById('stdPrev').naturalWidth > 0", "표준연계 창");
     try {
       const st = await evaluate(`[stdDraft.chain.map((c) => c.name + ":" + c.style).join("|"), document.querySelectorAll('#stdChain li select').length, document.getElementById("stdState").textContent]`);
@@ -416,9 +422,9 @@ async function main() {
       await dragMouse(pb, [pb[0] - 40, pb[1] - 30]);
       const s1 = await evaluate("[document.getElementById('stdPrevBox').scrollLeft, document.getElementById('stdPrevBox').scrollTop]");
       if (!(s1[0] > s0[0] + 20 || s1[1] > s0[1] + 15)) throw new Error("끌어 이동: " + JSON.stringify([s0, s1]));
-      // 저장하면 collection.json 의 std 에 적히고 왼쪽 줄 설명이 바뀐다
+      // 저장하면 collection.json 의 std 에 적힌다
       await evaluate("document.getElementById('stdSave').click(); 0");
-      await until("S.collection.std && S.collection.std.chain[0].name === 'NAVER CLOUD PLATFORM' && S.collection.std.chain[0].style !== 'pic' && /시스템 [0-9]+개/.test(document.querySelector('#hwList li[data-std] small').textContent)", "표준연계 저장");
+      await until("S.collection.std && S.collection.std.chain[0].name === 'NAVER CLOUD PLATFORM' && S.collection.std.chain[0].style !== 'pic'", "표준연계 저장");
       if (!(await evaluate("document.getElementById('stdSave').disabled"))) throw new Error("저장 뒤 저장 단추");
       // 자동 구성으로
       await evaluate("window.confirm = () => true; document.getElementById('stdAuto').click(); 0");
@@ -427,6 +433,7 @@ async function main() {
       await evaluate("document.getElementById('upDlg').open && document.getElementById('upDlg').close(); if (typeof hwClosePop === 'function') hwClosePop(); stdSaved = ''; document.getElementById('stdDlg').close(); 0");
     }
     await until("!document.getElementById('stdDlg').open", "창 닫기");
+    if (prevBoard !== "hw") await evaluate(`setBoard(${JSON.stringify(prevBoard)}); 0`);
   });
   // 확인 필요 항목을 누르면 고칠 곳으로 간다(2026-11-27 사용자 요청): 문구에서 대상을 읽고(배치 수, 단가 0원, 빠진 것 N열, 수집 구성, 도면),
   // 배치 수가 모자라면 그 설비를 놓을 준비를, 단가는 설비 정보 창을, 빠진 것은 수정 창의 그 그룹 입력 칸을 연다
