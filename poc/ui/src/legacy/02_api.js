@@ -101,6 +101,17 @@ async function load(resetHistory) {
   if (S.drawing) fetchImage("drawing", "/img/drawing");
   api("/api/quote-qty", undefined, true).then((q) => { if (q.ok) quoteQty = q.quote_qty; });   // 견적서를 읽느라 늦을 수 있어 따로 받는다
   if (resetHistory) { undoStack = []; redoStack = []; selected = null; }
+  // 서버의 배치가 바뀌었으면(다른 창에서 저장, 설비 수량을 줄여 지운 표시 등) 없는 번호의 선택을 버린다. 두면 고른 표시를 그리다 멈춘다
+  // (2026-12-02: flushSave 가 바뀐 배치가 있을 때만 저장하면서, 화면이 서버의 배치를 덮어쓰지 않아 드러났다)
+  if (selected && S.layout) {
+    const n = S.layout.items.length, m = S.layout.elements.length;
+    if (selected.type === "el") { if (selected.index >= m) selected = null; }
+    else {
+      selected.items = (selected.items || []).filter((i) => i < n);
+      selected.els = (selected.els || []).filter((i) => i < m);
+      if (!selected.items.length && !selected.els.length) selected = null;
+    }
+  }
   lastSnap = snap();
   buildControls();
   draw();

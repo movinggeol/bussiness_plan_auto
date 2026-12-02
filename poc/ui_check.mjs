@@ -1442,6 +1442,88 @@ async function main() {
     await until("document.getElementById('offline').hidden && document.getElementById('status').textContent === '저장됨'", "다시 저장", 12000);
     await savedAs(await evaluate("JSON.parse(JSON.stringify(S.layout.items))"), "연결된 뒤의 배치");
   });
+  // 저장 단추 앞의 배치 저장(flushSave)은 바뀐 배치가 있을 때만 한다(2026-12-02 반응 지연 점검). 저장 요청이 가는 사이에 또 바꾸면
+  // 앞선 응답이 '저장할 것 없음'으로 덮지 않아, 400ms 타이머 전에 부른 flushSave 도 마지막 변경을 저장한다(saveSeq)
+  await check("flush_save_only_when_changed", async () => {
+    await until("!unsaved", "앞선 저장");
+    const r = await evaluate(`(async () => {
+      const f0 = window.fetch, posts = []; let gate = null;
+      window.fetch = (u, o) => {
+        if (String(u).startsWith("/api/layout") && o && o.method === "POST") {
+          posts.push(JSON.parse(o.body).items[1].x);
+          if (posts.length === 1) return new Promise((res) => { gate = () => res(f0(u, o)); });
+        }
+        return f0(u, o);
+      };
+      const x0 = S.layout.items[1].x, out = {};
+      try {
+        await flushSave(); out.idle = posts.length;                 // 바뀐 것이 없으면 보내지 않는다
+        S.layout.items[1].x = x0 + 3; changed(); const first = save();   // 저장 요청이 가는 중에
+        S.layout.items[1].x = x0 + 6; changed(); clearTimeout(saveTimer);   // 또 바꾼다(400ms 타이머가 돌기 전에 부른 것과 같게 타이머는 끈다)
+        while (!gate) await new Promise((res) => setTimeout(res, 5));
+        gate(); await first;                                        // 앞선 응답이 온다
+        out.after = unsaved;
+        await flushSave(); out.posts = posts.slice(); out.left = unsaved;
+      } finally {
+        window.fetch = f0;
+        S.layout.items[1].x = x0; changed(); await flushSave();
+      }
+      out.x0 = x0;
+      return out; })()`);
+    const want = { idle: 0, after: true, posts: [r.x0 + 3, r.x0 + 6], left: false, x0: r.x0 };
+    if (JSON.stringify(r) !== JSON.stringify(want)) throw new Error("flushSave: " + JSON.stringify([r, want]));
+    await until("!unsaved", "되돌린 배치 저장");
+  });
+  // 서버의 배치가 바뀐 뒤 다시 불러오면 없는 번호의 선택을 버린다(2026-12-02: flushSave 가 바뀐 배치가 있을 때만 저장하면서 드러났다.
+  // 다른 창이 저장했거나 서버가 표시를 지우면 고른 표시를 그리다 멈춰 수정 창 '저장'이 닫히지 않았다)
+  await check("load_drops_missing_selection", async () => {
+    await until("!unsaved", "앞선 저장");
+    const keep = await evaluate(`JSON.stringify({ zones: S.layout.zones, items: S.layout.items, card: S.layout.card || null, fit: S.layout.fit || null,
+      style: styleOf(), leader: leaderOf(), elements: S.layout.elements, margin: margin() })`);
+    const post = async (body) => (await (await fetch(new URL("/api/layout", url), { method: "POST", headers: { "Content-Type": "application/json" }, body })).json()).ok;
+    try {
+      await evaluate("selectItems(S.layout.items.map((it, i) => i)); 0");
+      const one = JSON.parse(keep);
+      one.items = one.items.slice(0, 1);
+      if (!(await post(JSON.stringify(one)))) throw new Error("서버 배치 바꾸기");
+      const got = await evaluate("(async () => { await load(false); return JSON.stringify([S.layout.items.length, selItems()]); })()");
+      if (got !== "[1,[0]]") throw new Error("다시 불러온 뒤 배치·선택: " + got);
+    } finally {
+      await post(keep);
+      await evaluate("(async () => { await load(false); select(null); return 0; })()");
+    }
+  });
+  // 저장류 단추(주 실행 단추)의 처리 중 표시(2026-12-02 사용자 점검: 첫 클릭이 무시된 것처럼 보여 두 번 눌렀다): 누르면 바로 막고,
+  // 0.2초가 넘으면 '저장 중…', 다시 눌러도 요청을 또 보내지 않으며, 요청이 끝나면 원래 이름으로 푼다
+  // (스스로 막는 처리가 없는 범례 창 '저장'으로 본다)
+  await check("save_button_busy", async () => {
+    await evaluate("document.getElementById('lgBtn').click(); 0");
+    await until("document.getElementById('legendDlg').open", "범례 창");
+    await new Promise((r) => setTimeout(r, 500));                         // 창을 열며 보낸 요청(미리 보기)이 끝나게
+    await evaluate(`(() => { const f0 = window.fetch; window.__f0 = f0; window.__lgPosts = 0; window.__gate = null;
+      window.fetch = (u, o) => {
+        if (String(u).split("?")[0] === "/api/legend" && o && o.method === "POST") {
+          window.__lgPosts++;
+          return new Promise((res) => { window.__gate = () => res(f0(u, o)); });
+        }
+        return f0(u, o);
+      }; return 0; })()`);
+    try {
+      const [x, y] = await center("#lgSave");
+      await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y, { buttons: 0 });
+      if ((await evaluate("document.getElementById('lgSave').getAttribute('aria-busy')")) !== "true") throw new Error("누른 즉시 막지 않았습니다");
+      await until("document.getElementById('lgSave').textContent === '저장 중…'", "0.2초 뒤 '저장 중…'");
+      await evaluate("document.getElementById('lgSave').click(); 0");          // 처리 중에 다시 누름(키보드 Enter 와 같은 click)
+      await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y, { buttons: 0 });
+      await new Promise((r) => setTimeout(r, 200));
+      if ((await evaluate("window.__lgPosts")) !== 1) throw new Error("처리 중에 다시 눌러 요청을 또 보냈습니다: " + (await evaluate("window.__lgPosts")));
+      await evaluate("window.__gate(); 0");
+      await until("!document.getElementById('legendDlg').open", "저장하고 닫힘", 20000);
+      await until("!document.getElementById('lgSave').hasAttribute('aria-busy') && document.getElementById('lgSave').textContent === '저장'", "처리 중 표시 풀기", 20000);
+    } finally {
+      await evaluate("window.fetch = window.__f0; if (window.__gate) window.__gate(); if (document.getElementById('legendDlg').open) document.getElementById('legendDlg').close(); 0");
+    }
+  });
 
   // 설비 정보 창: 신규 수량 합계가 견적서 수량과 다르면 합계 옆에 주황 '!'를 두고, 마우스를 대면 견적서·도면의 신규·기존을 두 칸으로 보인다
   // (2026-12-02 사용자 요청: 전에는 표 아래 문구 줄 "견적서 수량 N대 / 신규 수량 합계 M대"). 같으면 표시가 없다

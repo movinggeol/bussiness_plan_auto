@@ -48,6 +48,8 @@
   button:hover, label.btn:hover, a.btn:hover { background:var(--hover); }
   button.on, button.on:hover { background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
   button:disabled, button:disabled:hover { color:var(--mute); cursor:default; border-color:var(--line2); background:var(--panel2); }
+  /* 처리 중인 단추(누른 단추의 처리가 끝날 때까지, src/busy_buttons.js): 다시 누를 수 없고 0.2초가 넘으면 '저장 중…'으로 보인다 */
+  button[aria-busy="true"] { pointer-events:none; cursor:progress; opacity:0.8; }
   /* 창의 주 실행 단추(저장·적용·반영 실행)는 primary, 지우는 단추는 danger. 그 밖의 단추는 기본 모양을 쓴다 */
   button.primary { background:var(--accent); color:var(--on-accent); border-color:var(--accent); font-weight:bold; }
   button.primary:hover { background:var(--accent2); border-color:var(--accent2); }

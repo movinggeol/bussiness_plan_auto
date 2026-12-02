@@ -590,7 +590,7 @@ const dr0 = () => !$("colForm").hidden;              // 그룹을 고치는 중�
 for (const ev of ["input", "change"]) $("colDlg").addEventListener(ev, () => previewSoon());
 $("colForm").addEventListener("click", (e) => { if (e.target.closest(".chip, button:not(#cgApply):not(#cgCancel)")) previewSoon(); });   // 항목 단추(×, 추가)
 $("colSave").addEventListener("click", async () => {
-  if (!(await colSaveNow())) return;
+  if (!(await colSaveNow(true))) return;
   // 저장한 창의 방식으로 그린다: '수정2'면 좌표 배치를 켜고, 기존 '수정'이면 끈다(고친 그림과 지금 그림, 33_hw_canvas.js)
   if (colOpenSnap && colOpenSnap.b === "hw") await (hwCanvas ? hwCanvasSaved(colOpenSnap) : hwLegacySaved(colOpenSnap));
   $("colDlg").close();
@@ -598,7 +598,7 @@ $("colSave").addEventListener("click", async () => {
   setStatus("데이터 수집 구성을 저장했습니다");
 });
 // 창의 구성을 저장한다(창은 닫지 않는다). 저장 버튼과 위치 다듬기 탭의 "저장하고 위치 다듬기"가 쓴다
-async function colSaveNow() {
+async function colSaveNow(closing) {
   if (!$("colForm").hidden) { $("colMsg").textContent = "수정 중인 그룹을 먼저 \"그룹 적용\" 또는 \"취소\"하십시오."; return false; }
   const form = readColForm();
   if (form.lines.some((ln) => !ln.name)) { $("colMsg").textContent = "라인 이름을 입력하십시오."; return false; }
@@ -606,6 +606,9 @@ async function colSaveNow() {
   if (!(await flushSave())) { $("colMsg").textContent = saveFailText(); return false; }
   const data = await api("/api/collection", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(colEdit) }, true);
   if (!data.ok) { $("colMsg").textContent = errorText(data); return false; }
+  // 저장하고 창을 닫을 때는 처음부터 작업판의 그림으로 받는다(2026-12-02 반응 지연 점검: 창의 그림 종류로 받은 뒤 창을 닫으며 작업판 그림을 또 받아
+  // HW 그림을 두 번 그렸다. 서버는 요청을 하나씩 처리하므로 그만큼 늦게 보였다)
+  if (closing) hwFig = null;
   await load(false);
   return true;
 }

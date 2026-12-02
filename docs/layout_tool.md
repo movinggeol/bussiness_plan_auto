@@ -541,7 +541,8 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 
 - 배치를 바꾸면 0.4초 뒤 자동으로 `layout.json`에 저장한다. 머리줄 오른쪽에 "저장 중…", "저장됨"이 보인다.
 - 서버가 배치를 다시 읽는 작업(그림 생성, 설비 저장·삭제, 그림 올리기, 도면 올리기, 문서 반영, 관리 창의 작업, 업체·도면 바꾸기)
-  앞에는 화면의 배치를 먼저 저장한다. 이 저장이 실패하면 그 작업을 하지 않는다.
+  앞에는 화면의 배치를 먼저 저장한다. 이 저장이 실패하면 그 작업을 하지 않는다. 바뀐 배치가 없으면 저장하지 않는다(2026-12-02 반응 지연
+  점검: 저장 단추마다 요청 하나만큼 늦었다). 저장 요청이 가는 사이에 또 바꾸면 앞선 응답으로 '저장됨'이 되지 않는다(바꾼 번호 `saveSeq`).
 - 서버는 저장 전에 형식을 확인한다(마스터에 없는 설비, 공정 목록에 없는 공정, 잘못된 좌표·표시 크기·표시 방식·요소·여백은 거부).
 - **서버에 연결하지 못한 경우**(서버가 꺼졌거나 PC가 절전 뒤 깨어난 경우)
   - 머리줄 아래에 붉은 안내 띠("서버에 연결하지 못해 변경 내용을 저장하지 못했습니다 …")가 나오고 상태가 붉은 글씨
@@ -965,7 +966,7 @@ backup/
 | `moveItem()`, `alignItems()`, `spreadItems()`, `copySelected()`, `pasteItems()` | 옮기기, 맞춤, 간격, 복사, 붙여넣기 |
 | `changed(key)` | 이력에 기록하고 다시 그린 뒤 자동 저장을 예약한다. `key`가 같고 0.8초 안이면 한 단계로 묶는다 |
 | `restore()`, `undo()`, `redo()` | 이력에서 배치를 되돌린다 |
-| `save()`, `flushSave()` | 배치 저장. 연결 실패 시 안내 띠를 띄우고 5초 뒤 다시 시도한다 |
+| `save()`, `flushSave()` | 배치 저장. 연결 실패 시 안내 띠를 띄우고 5초 뒤 다시 시도한다. `flushSave` 는 바뀐 배치(`unsaved`)가 있을 때만 저장한다 |
 | `setZoom(z, cx, cy)` | 배율을 바꾸고 `(cx, cy)` 지점이 움직이지 않게 스크롤을 맞춘다 |
 | `openEquipment(id)`, `sumEquipmentQty()` | 설비 정보 창. `id`가 없으면 추가. 수량 합계와 견적서 수량 비교(다르면 합계 옆 '!', 툴팁 `richTip`) |
 | `file` 입력의 처리, `fitOk` | 도면 올리기 → 크기가 다르면 확인 창(`fitDlg`) → 좌표에 배율 곱하기 |
@@ -1246,3 +1247,4 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | 2026-12-02 | 사용자 점검(d2 세션 전달): 범례 창 번호 순서가 앱에 내장된 브라우저에서 끌리지 않음. 끌어서 순서 바꾸기를 HTML5 끌어 놓기에서 포인터 이벤트 공용 함수(`dragReorder`)로 바꿈: 설비 표·설치 위치·공정·범례 창의 줄, 수정 창의 대상 설비·연결 기기·상위 시스템 칩, 표준연계 시스템 줄([ui_guide.md](ui_guide.md) 3장). 브라우저 점검 `drag_reorder_by_grip`·`legend_numbering_dialog`·상위 시스템 순서를 실제 마우스 끌기로 바꿈(전에는 DragEvent 를 직접 보내 통과했다) |
 | 2026-12-02 | 사용자 점검(d2 세션 전달) 4건: 자주 쓰는 설비는 빈 칸만 채우고 값이 다른 고객사가 여럿이면 '값 출처'로 고름(`sources`), 설비 추가 저장은 창을 닫고 알리며 저장 중 단추를 막음, 라이브러리 창에 다른 고객사의 설비 그림(4.8), 설치 위치 이름 바꾸기 확인([location_table.md](location_table.md)). 회귀 시험 `test_library.TestPresets`(`test_sources_by_company_newest_first`, `test_other_company_pictures`), `test_master_edit.TestLocations.test_rename_reports_moved_and_merged`, 브라우저 점검 `equipment_presets_pick`·`equipment_add_edit_image_delete`·`equipment_table_locations` |
 | 2026-12-02 | 사용자 점검: 창 두 개가 서로 다른 고객사를 열면 저장이 거부되거나 '기준정보에 없는 설비' 오류가 남. 모든 요청에 이 창의 고객사·도면을 붙이고(`view`, 그림 주소는 `viewUrl`의 `co`·`dr`) 서버가 그 고객사로 처리(`Studio.bind`, `Studio.stale` 없앰). 6장 "요청마다 고객사·도면 지정", 회귀 시험 `test_each_window_saves_to_its_own_company` |
+| 2026-12-02 | 반응 지연 점검(사용자 점검, d2 세션 전달. 일반 Chrome·pulip 사본 측정: 수정 창 '저장'부터 창이 닫히기까지 0.34초, 그 뒤 HW 그림을 두 번 받아 약 1초): 주 실행 단추의 공용 처리 중 표시([ui_guide.md](ui_guide.md) 3장 '처리 중'), `flushSave` 는 바뀐 배치가 있을 때만(4.10, `saveSeq`), 수정 창 '저장'은 처음부터 작업판 그림으로 다시 받음(`colSaveNow(closing)`), 다시 불러올 때 없는 번호의 선택을 버림(`load`). 브라우저 점검 `flush_save_only_when_changed`, `load_drops_missing_selection`, `save_button_busy` |

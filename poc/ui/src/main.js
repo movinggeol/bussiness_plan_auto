@@ -1,5 +1,6 @@
 // 사업계획서 설비 편집 화면의 진입점. 구성과 단계는 docs/vue_ui.md.
 import "./styles/base.css";
+import "./busy_buttons.js";   // 주 실행 단추의 처리 중 표시. 단추의 처리기를 감싸므로 기존 화면 스크립트보다 먼저 읽는다
 import { createApp } from "vue";
 import App from "./App.vue";
 

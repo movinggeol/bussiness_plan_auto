@@ -30,6 +30,7 @@ poc/ui/                          설비 편집 화면(Vite 프로젝트)
   legacy-scripts.js                기존 스크립트 묶음 플러그인(3장, 두 설정이 함께 쓴다)
   index.html                       진입 HTML(빈 틀. 제목과 main.js 만)
   src/main.js                      Vue 앱을 body 에 붙이고, 그 뒤 기존 스크립트 묶음을 읽는다
+  src/busy_buttons.js              주 실행 단추의 처리 중 표시(단추의 click 처리기를 감싸므로 묶음보다 먼저 읽는다, ui_guide.md 3장 '처리 중')
   src/App.vue                      화면 틀: 머리줄, 안내 띠, main(왼쪽·가운데·오른쪽), 검증 결과 팝업, 창 모음
   src/styles/base.css              공용 양식(색·간격 변수, 단추, 머리줄, 화면 틀)
   src/components/AppHeader.vue     머리줄

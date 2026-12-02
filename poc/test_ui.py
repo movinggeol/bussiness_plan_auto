@@ -25,7 +25,7 @@ CHECKS = ["drag_does_not_reload_images", "old_anchor_data_upgraded", "undo_redo_
           "location_names_from_drawing", "popup_drag_by_header", "dialog_resize_remember", "col_before_after", "note_free_memo", "hw_canvas_edit", "place_by_room_names", "drop_from_list",
           "click_to_place_from_list", "real_mouse_drag_from_list", "selected_equipment_marked_in_list", "zoom_wheel_and_buttons",
           "pan_by_dragging_empty_area", "band_select_items_and_elements", "multi_select_copy_paste_nudge_align", "photo_style_cards_at_position", "number_dots_only_and_size", "place_on_background", "place_outside_drawing", "card_style_anchor_and_bends",
-          "save_failure_notice_and_retry", "equipment_quote_quantity", "equipment_add_edit_image_delete",
+          "save_failure_notice_and_retry", "flush_save_only_when_changed", "load_drops_missing_selection", "save_button_busy", "equipment_quote_quantity", "equipment_add_edit_image_delete",
           "manage_restore_equipment_and_backup", "color_dialog", "elements_and_margin_wysiwyg", "drawing_replace_rescale",
           "sync_document", "collection_dialog_without_collect_view", "collection_dialog_pickers", "hw_board_drag_undo_auto", "hw_parts_separate", "hw_build_mode_slots", "collect_tab_drag_undo_render", "collect_tab_moves_equipment", "collect_tab_zone_circle", "collection_dialog_highlight", "company_business_forms", "legend_numbering_dialog", "workspace_companies_plans_drawings",
           "workspace_fold_sections", "company_find_and_groups", "sync_funding", "equipment_full_map_locations", "equipment_dialog_location_map", "hw_reload_once", "hw_qty_left_upper_rename", "drawing_views_in_tree", "file_drag_and_drop", "quote_upload_rebuild",

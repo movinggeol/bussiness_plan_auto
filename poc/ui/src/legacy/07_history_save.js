@@ -3,8 +3,11 @@ function snap() {
   return JSON.stringify({ zones: S.layout.zones, items: S.layout.items, card: S.layout.card || null, fit: S.layout.fit || null, style: styleOf(),
     leader: leaderOf(), elements: S.layout.elements, margin: margin() });
 }
+// 바꾼 번호: 바꿀 때마다 늘린다. 저장 응답이 왔을 때 보낸 뒤에 또 바꿨으면 unsaved 를 끄지 않는다(flushSave 가 그 변경을 건너뛰지 않게)
+let saveSeq = 0;
 function queueSave() {
   unsaved = true;
+  saveSeq++;
   if (!retryTimer) setStatus("저장 중…");
   clearTimeout(saveTimer);
   saveTimer = setTimeout(save, 400);
@@ -49,6 +52,7 @@ function redo() { restore(redoStack, undoStack); }
 async function save() {
   clearTimeout(saveTimer); clearTimeout(retryTimer);
   retryTimer = null;
+  const seq = saveSeq;
   const data = await api("/api/layout", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ zones: S.layout.zones, items: S.layout.items, card: S.layout.card || null, fit: S.layout.fit || null, style: styleOf(), leader: leaderOf(),
       elements: S.layout.elements, margin: margin() }) }, true);
@@ -57,10 +61,9 @@ async function save() {
     const before = shape();
     S.element_boxes = data.element_boxes;            // 요소의 크기와 그림 식별 값은 서버가 계산한다
     if (!drag && shape() !== before) { drawStage(); markSelection(); }
-    unsaved = false;
     $("offline").hidden = true;
     showChecks(data.checks);
-    setStatus("저장됨");
+    if (seq === saveSeq) { unsaved = false; setStatus("저장됨"); }   // 보낸 뒤에 또 바꿨으면 그 변경은 아직 저장하지 않았다
   } else if (data.offline) {
     $("offline").hidden = false;
     setStatus("저장하지 못했습니다", true);
@@ -78,6 +81,9 @@ function saveFailText() {
 }
 async function flushSave() {                        // 서버가 배치를 다시 읽기 전에 화면의 배치를 먼저 저장한다
   if (!S || !S.drawing) return true;               // 도면(그림)이 없으면 저장할 배치가 없다
+  // 바뀐 배치가 없으면 서버가 이미 같은 배치를 가지고 있다(2026-12-02 반응 지연 점검: 저장 단추마다 배치를 다시 저장해 요청 하나만큼 늦었다).
+  // 배치를 바꾸는 곳은 모두 changed()·restore() 로 queueSave 를 거친다
+  if (!unsaved) return true;
   return save();
 }
 window.addEventListener("beforeunload", (ev) => { if (unsaved) { ev.preventDefault(); ev.returnValue = ""; } });
