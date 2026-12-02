@@ -24,7 +24,7 @@ PULIP = SAMPLES / "pulip"
 def form_copy(name: str, root: Path = FORMS) -> Path:
     """공고 양식 사본 경로(없으면 없는 경로). 폴더 이름 앞에 번호가 붙어도(2026-11-25 "26 충남소기업형_2026"처럼 정리), 연도 폴더 아래에
     있어도(2026-11-27 forms/2026/ 으로 옮김) 찾는다. 회귀(2026-11-30 전 영역 기능 시험): 바로 아래 폴더만 찾아, 옮긴 뒤 양식 초안
-    테스트 등 28개가 실패 없이 건너뛰어졌다. test_exchange, test_table_layout, test_form_setup 도 이 함수로 찾는다."""
+    테스트 등 28개가 실패 없이 건너뛰어졌다. test_exchange, test_table_layout, test_form_setup, test_form_config 도 이 함수로 찾는다."""
     hits = sorted(p for p in root.rglob("form.hwpx") if p.parent.name.endswith(name))
     return hits[0] if hits else root / name / "form.hwpx"
 

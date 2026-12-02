@@ -1,7 +1,8 @@
 """양식 설정(form_config) 테스트: 설정 읽기, 표 찾기, 다른 사업 문서(정부일반형)에서 설정만으로 표를 찾는지.
 
 실행: python -m unittest test_form_config   (poc 폴더에서)
-통합 테스트는 samples/dulpul/plan_v4.hwpx(정부일반형 2026 문서 사본)가 있을 때만 실행된다.
+통합 테스트는 samples/dulpul/plan_v4.hwpx(정부일반형 2026 문서 사본)가 있을 때만 실행된다. 양식 판별의 동점 시험(TestProbeTie)은
+samples/templates/forms 의 충남소기업형_2026 공고 양식 사본이 있을 때만 실행된다.
 """
 import json
 import tempfile
@@ -11,6 +12,7 @@ from pathlib import Path
 from equipment import Equipment, Project
 from form_config import DEFAULT_FORM, FormError, attach, find_table, form_of, heading, load_form, open_doc, preset_names
 from hwpx_doc import norm as norm_
+from test_draft import form_copy
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 DULPUL = SAMPLES / "dulpul" / "plan_v4.hwpx"
@@ -134,10 +136,12 @@ class TestGovernmentForm(unittest.TestCase):
         self.assertEqual(plain, ["[2.7.3] 'AI 제조데이터 수집' 다음의 표를 찾지 못했습니다"])   # 설정이 없으면 찾지 못한다
 
 
-TINY = SAMPLES / "티니호박" / "plans" / "p1.hwpx"
+# 충남 소기업형 공고 양식 사본. 전에는 고객사 사본(samples/티니호박/plans/p1.hwpx)을 써서, 2026-11-26 화면에서 그 고객사를 지운 뒤로
+# 아래 두 시험이 실패 없이 건너뛰어졌다(2026-12-02 확인). 고객사를 지워도 남는 양식 사본을 쓴다.
+TINY = form_copy("충남소기업형_2026")
 
 
-@unittest.skipUnless(TINY.exists(), "samples/티니호박 의 충남 소기업형 공고 양식이 있어야 합니다")
+@unittest.skipUnless(TINY.exists(), "samples/templates/forms 의 충남소기업형_2026 공고 양식 사본이 있어야 합니다")
 class TestProbeTie(unittest.TestCase):
     def test_cover_title_wins_a_tie(self):
         """회귀(2026-11-24): 충남 소기업형 공고 양식에서 '경기도형'과 '충남 소기업형'이 같은 점수(8)였고, 이름 순서로 경기도형을
