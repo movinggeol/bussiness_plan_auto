@@ -10,6 +10,7 @@ $("file").addEventListener("change", async () => {
   if (!data.ok) return;
   await load(true);
   setStatus("도면을 바꿨습니다");
+  autoReadRooms();                                 // 장소를 읽어 둔다(2026-12-02 사용자 결정, 15_locations.js)
   const o = data.old, n = data.new;
   if (!o || (o.w === n.w && o.h === n.h) || S.layout.items.length + S.layout.zones.length === 0) return;
   fit = { sx: n.w / o.w, sy: n.h / o.h };

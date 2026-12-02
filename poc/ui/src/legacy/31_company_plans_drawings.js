@@ -338,6 +338,7 @@ $("drOk").addEventListener("click", async () => {
   if (!drEdit) forgetImages(false);
   await load(!drEdit);
   setStatus(drEdit ? "도면 이름을 바꿨습니다" : "도면을 추가했습니다");
+  if (!drEdit) autoReadRooms();                    // 장소를 읽어 둔다(2026-12-02 사용자 결정, 15_locations.js)
 });
 async function moveDrawing(id, delta) {
   const r = await postJson("/api/drawings/" + encodeURIComponent(id) + "/move", { delta });

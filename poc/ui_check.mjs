@@ -1646,6 +1646,9 @@ async function main() {
     const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "#file" });
     await send("DOM.setFileInputFiles", { nodeId, files: [join(fixtures, "drawing2.png")] });
     await until("document.getElementById('fitDlg').open", "도면 크기 확인 창", 20000);
+    // 도면을 올리면 장소를 읽어 둔다(2026-12-02 사용자 결정: 설치 위치 창에서 '도면 읽기'를 먼저 누르지 않아도 고른다).
+    // 이 도면(2배 그림)은 미리 읽어 두지 않았고, 점검 서버는 실제 Claude 대신 fake_rooms 로 읽는다(test_ui.py)
+    await until("api('/api/rooms', undefined, true).then((r) => !!(r.found && r.found.rooms.length && r.found.size[0] === S.drawing.w))", "올린 도면의 장소 읽기", 20000);
     const text = await evaluate("document.getElementById('fitText').textContent");
     if (!text.includes(before.w + "×" + before.h) || !text.includes(before.w * 2 + "×" + before.h * 2)) throw new Error("크기 안내: " + text);
     await shot("_fit");

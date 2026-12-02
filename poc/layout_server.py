@@ -976,20 +976,32 @@ class App:
             out["regions"], out["outlines"] = cache[key]
         return out
 
-    def rooms_find(self) -> dict:
-        """지금 도면 그림을 Claude 로 읽는다(사용자가 "도면 읽기"를 눌렀을 때만, 따로 실행하고 화면은 상태를 묻는다)."""
+    def rooms_find(self, auto: bool = False) -> dict:
+        """지금 도면 그림을 Claude 로 읽는다(따로 실행하고 화면은 상태를 묻는다). 설치 위치 창의 "도면 읽기"를 누르거나, 도면을 올린 뒤
+        화면이 auto=True 로 부른다(2026-12-02 사용자 결정: 도면을 올리면 장소를 읽어 두어 '도면 읽기'를 먼저 누르지 않아도 고를 수 있게 한다).
+        auto 는 도면이 없거나, 이미 읽은 도면이거나, 읽는 중이거나, Claude 에 로그인되어 있지 않으면 묻지 않고 넘어간다({"ok": True, "started": False})."""
         drawing = self.drawing_file()
+        skip = {"ok": True, "started": False}
         if drawing is None or not drawing.exists():
-            return {"ok": False, "errors": ["도면 그림이 없습니다. 도면 그림을 업로드하십시오."]}
+            return skip if auto else {"ok": False, "errors": ["도면 그림이 없습니다. 도면 그림을 업로드하십시오."]}
+        if auto:
+            from room_find import cached_rooms
+            if (cached_rooms(self.dir, drawing) or {}).get("rooms"):
+                return skip
         names = self.project().columns
         with self._rooms_lock:
             if self._rooms["state"] == "running":
-                return {"ok": False, "errors": ["도면을 읽는 중입니다. 끝난 뒤 다시 하십시오."]}
+                return skip if auto else {"ok": False, "errors": ["도면을 읽는 중입니다. 끝난 뒤 다시 하십시오."]}
             self._rooms = {"state": "running", "step": "시작하는 중", "error": "", **self._job_start("rooms")}
 
         def work() -> None:
             from room_find import RoomError, find_rooms
             try:
+                if auto and self.rooms_runner is None:
+                    from plan_review import auth_status   # 로그인 창은 띄우지 않는다(설치 위치 창의 '도면 읽기'가 띄운다)
+                    if auth_status().get("logged_in") is False:
+                        self._rooms = {"state": "idle", "step": "", "error": ""}
+                        return
                 find_rooms(self.dir, drawing, names, runner=self.rooms_runner, progress=lambda t: self._rooms.update(step=t))
                 self._job_done(self._rooms)
                 self._rooms = {"state": "done", "step": "", "error": ""}
@@ -999,7 +1011,7 @@ class App:
                 self._rooms = {"state": "error", "step": "", "error": f"{type(e).__name__}: {e}"}
 
         threading.Thread(target=work, daemon=True).start()
-        return {"ok": True}
+        return {"ok": True, "started": True}
 
     def rooms_place(self, mapping, only=None) -> dict:
         """찾아 둔 장소에 설치 위치별 수량을 다시 놓을 자리(room_find.replace_placements: 이미 놓인 표시는 옮기고 모자라면 새로 놓는다,
@@ -1649,12 +1661,14 @@ class Studio:
         ids = [c["id"] for c in companies(self.root)]
         self.current = initial if initial in ids else (ids[0] if ids else None)
         self.last_seen = time.monotonic()    # 마지막 요청 시각. 실행 파일로 띄운 서버는 화면 알림이 오래 없으면 끝난다(start_idle_exit)
+        self.rooms_runner = None             # 업체별 App 의 장소 찾기 함수(App.rooms_runner). 화면 점검이 실제 Claude 대신 끼운다
 
     def app(self) -> App | None:
         if not self.current or not (self.root / self.current / "project.json").exists():
             return None
         if self.current not in self.apps:
             self.apps[self.current] = App(self.root / self.current)
+            self.apps[self.current].rooms_runner = self.rooms_runner
         return self.apps[self.current]
 
     def workspace(self) -> dict:
@@ -2211,8 +2225,9 @@ def make_handler(studio: Studio):
                 elif path in ("/api/versions/save", "/api/versions/restore"):   # {"key", "note"} / {"key", "v"}
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.version_action(path.rsplit("/", 1)[-1], req))
-                elif path == "/api/rooms/find":           # 지금 도면을 Claude 로 읽는다(누를 때만, 따로 실행)
-                    self._json(app.rooms_find())
+                elif path == "/api/rooms/find":           # 지금 도면을 Claude 로 읽는다(누를 때, 또는 도면을 올린 뒤 {"auto": true}, 따로 실행)
+                    req = json.loads(body.decode("utf-8")) if body else {}
+                    self._json(app.rooms_find(auto=bool(req.get("auto"))))
                 elif path == "/api/rooms/place":          # {"mapping": {설치 위치: 장소 번호}} 남은 수량을 놓을 자리
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.rooms_place(req.get("mapping"), req.get("only")))   # only: [설비 식별자](그 설비만, 2026-11-30)

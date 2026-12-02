@@ -92,26 +92,35 @@ def make_project(pdir: Path, with_doc: bool = True) -> Path:
     (pdir / "layout.json").write_text(json.dumps(LAYOUT, ensure_ascii=False), encoding="utf-8")
     if with_doc and (SAMPLE / DOC).exists():
         seed_review(pdir)
-    seed_rooms(pdir, fx)
+    seed_rooms(pdir)
     return fx
 
 
 ROOM_LABELS = ([150, 300, 220, 320], [520, 290, 600, 310])   # 시험 도면의 두 사각형(방) 안의 장소 이름 자리
 
 
-def seed_rooms(pdir: Path, fx: Path | None = None) -> None:
-    """장소로 놓기 점검용: 시험 도면을 Claude 로 읽은 결과(rooms.json)를 미리 넣는다. 점검은 실제 Claude 를 부르지 않는다.
-    fx 를 주면 그 안의 2배 도면(drawing2.png, drawing_replace_rescale 점검이 올린다)에도 같은 장소(좌표 2배)를 넣는다. rooms.json 은 그림
-    내용별이라, 도면을 바꾼 뒤의 점검(설비 정보 창의 경계)이 장소를 찾지 못했다(2026-12-02, 전에는 그 점검이 도면에서 고른 자리를 썼다)."""
+def room_rows(cols: list[str], k: float = 1) -> list[dict]:
+    """시험 도면의 두 방(ROOM_LABELS)을 Claude 로 읽은 결과와 같은 꼴로. k: 그림 배율(2배 도면은 2)."""
+    names = [c for c in ("침지", "포장") if c in cols] or cols[:2]      # 고정본의 수량은 침지에 있다
+    return [{"text": name, "box": [round(v * k) for v in box], "match": name} for name, box in zip(names, ROOM_LABELS)]
+
+
+def seed_rooms(pdir: Path) -> None:
+    """장소로 놓기 점검용: 시험 도면을 Claude 로 읽은 결과(rooms.json)를 미리 넣는다. 점검은 실제 Claude 를 부르지 않는다."""
     from equipment import Project
     from room_find import ROOMS_FILE, drawing_key
     cols = Project.load(pdir / "project.json").columns
-    names = [c for c in ("침지", "포장") if c in cols] or cols[:2]      # 고정본의 수량은 침지에 있다
-    out = {}
-    for path, k in [(pdir / "drawing.png", 1)] + ([(fx / "drawing2.png", 2)] if fx and (fx / "drawing2.png").exists() else []):
-        rooms = [{"text": name, "box": [v * k for v in box], "match": name} for name, box in zip(names, ROOM_LABELS)]
-        out[drawing_key(path)] = {"size": [DRAWING_SIZE[0] * k, DRAWING_SIZE[1] * k], "rooms": rooms, "names": cols, "at": "2026-11-25 00:00:00"}
-    (pdir / ROOMS_FILE).write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    entry = {"size": list(DRAWING_SIZE), "rooms": room_rows(cols), "names": cols, "at": "2026-11-25 00:00:00"}
+    (pdir / ROOMS_FILE).write_text(json.dumps({drawing_key(pdir / "drawing.png"): entry}, ensure_ascii=False), encoding="utf-8")
+
+
+def fake_rooms(path, names, progress=None) -> list[dict]:
+    """화면 점검에서 실제 Claude 대신 끼우는 장소 찾기(App.rooms_runner). 도면을 올리면 장소를 읽어 두므로(2026-12-02 사용자 결정)
+    점검이 올리는 2배 도면(drawing2.png)도 이것으로 읽는다. 그림 크기에 맞춰 시험 도면의 두 방을 돌려준다."""
+    from PIL import Image as _Image
+    with _Image.open(path) as im:
+        k = im.width / DRAWING_SIZE[0]
+    return room_rows(list(names), k)
 
 
 def _quote_fixtures(fx: Path) -> None:
@@ -182,6 +191,7 @@ def run_checks(browser: str, tmp: Path, shot: str | None = None, only: str | Non
     import ui_build
     ui_build.ensure_built()   # 화면(poc/ui)을 먼저 빌드한다. 첫 화면 요청에서 빌드하면 점검의 첫 기다림 시간을 넘을 수 있다
     srv = serve(str(pdir), 0)
+    srv.studio.rooms_runner = fake_rooms                 # 도면을 올리면 장소를 읽는다. 실제 Claude 는 부르지 않는다
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
         cmd = [shutil.which("node"), str(HERE / "ui_check.mjs"), f"http://127.0.0.1:{srv.server_address[1]}/", browser,

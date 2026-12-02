@@ -184,6 +184,12 @@ async function locLoadRooms() {
   }
   if (r.state === "running" && $("locDlg").open) locTimer = setTimeout(locLoadRooms, 1000);
 }
+// 도면을 올리면 장소를 읽어 둔다(2026-12-02 사용자 결정: 설치 위치 창에서 '도면 읽기'를 먼저 누르지 않아도 읽은 장소를 고른다).
+// 서버가 이미 읽은 도면, 읽는 중, Claude 로그인 전이면 넘어간다(로그인 창은 띄우지 않는다. 그때는 설치 위치 창의 '도면 읽기'로 읽는다).
+// 뒤에서 조용히 읽는다(상태 줄은 저장 상태를 보이므로 쓰지 않는다). 읽는 중에 설치 위치 창을 열면 "읽는 중"과 진행을 보인다
+function autoReadRooms() {
+  return api("/api/rooms/find", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ auto: true }) }, true);
+}
 $("locRead").addEventListener("click", async () => {
   $("locMsg").textContent = "";
   if (!(await claudeReady())) return;

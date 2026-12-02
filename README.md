@@ -191,7 +191,8 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
   공정 목록과 따로 두며, 2.2 설치 수량 열이 된다(정하지 않은 고객사는 지금처럼 공정이 열이다). "자세히"로 표 전체를 창에 띄워 본다(오른쪽 칸은 No.·설비·놓기만, 2026-11-26)
   ([docs/location_table.md](docs/location_table.md)).
 - **장소별 자동 배치(2026-11-25)**: "설치 위치" 창의 "도면 읽기"를 누르면 도면 그림과 설치 위치 이름을 Claude로 보내
-  장소 이름과 자리를 찾는다(누를 때만 보낸다, 같은 그림은 다시 묻지 않는다). "자세히" 창 왼쪽 도면에서 위치마다 자리를 확인하고(누르면 고친다)
+  장소 이름과 자리를 찾는다(누를 때와 도면을 올릴 때만 보낸다, 같은 그림은 다시 묻지 않는다). 도면을 올리면 뒤에서 읽어 두어
+  "도면 읽기"를 먼저 누르지 않아도 설치 위치 창에서 장소를 고른다(2026-12-02 사용자 결정, Claude 로그인 전이면 넘어간다). "자세히" 창 왼쪽 도면에서 위치마다 자리를 확인하고(누르면 고친다)
   "자동 배치"를 누르면 설치 위치대로 그 방 안에 다시 놓는다(이미 놓인 표시도 옮기고, 모자라면 새로 놓는다). 그 뒤는 끌어서 다듬고, 실행 취소
   한 번으로 되돌린다. 장소를 표로 고르던 "장소별 배치" 창은 같은 일이라 뺐다(2026-12-01 사용자 지시).
   자동 배치는 표시 크기를 방 크기에 맞춰 정하고, 사용자가 크기를 바꿔도 "표시"의 "자동"이 그 크기로 돌아온다. 카드 방식 지시선은 꺾는 점을
@@ -264,7 +265,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `plan_review.py`, `review_prompt.md` | 설비 부분 찾기: Claude 호출(Claude Code CLI 또는 API)과 지침, 위치 찾기·캡처, 고친 결과 미리 보기, 새 버전 등록 |
 | `biz_forms.py` | 고객사 등록 창의 사업명: NAS 사업 폴더(`\\RoemKY\work_210608\00_스마트사업\<연도>_스마트사업`, 읽기만, 올해부터)에서 사업명과 사업계획서 양식(.hwp·.hwpx)을 찾아 고르고 내려받게 한다. 위치는 환경변수 `BPA_BIZ_DIR`, 연도는 `BPA_BIZ_YEARS`(쉼표)로 바꾼다([docs/workspace.md](docs/workspace.md) 4.1) |
 | `nas_store.py` | 결과물 저장: 수정본·PDF·변경 내역·대비표·도면 그림·PPT·견적서·기준정보·설비 그림(에셋)을 NAS 의 `\\RoemKY\기획팀\2. 라이브러리\ㅎ.자동화 프로그램 파일\<사업명>\<업체명>\<분류>`에, 공용 자료(양식·아이콘)를 `0. 공용 자료`에 새 파일로 넣거나 이 PC 로 내려받는다(화면은 하나면 브라우저 내려받기, 여럿이면 고른 폴더에 `<업체명>_결과물_<날짜>` 폴더, 명령줄 `--pc`는 `<내려받을 폴더>\<업체명>`에 모음. 목록 뒤 복사, 덮어쓰지 않음, 기록 `nas_log.txt`). 경로는 화면에서 바꾸고(`%APPDATA%\설비편집\nas.json`), 환경변수 `BPA_NAS_SAVE_DIR`·`BPA_DOWNLOAD_DIR`도 쓴다([docs/nas_store.md](docs/nas_store.md)) |
-| `room_find.py`, `room_prompt.md`, `card_arrange.py` | 장소별 자동 배치: 도면에서 장소 이름·자리 찾기(Claude Code CLI, 누를 때만, 요청문은 `room_prompt.md`), 설치 위치와 맞추기, 방 영역 찾기, 설치 위치대로 다시 놓을 자리(`rooms.json`), 카드 정돈(도면 밖 변마다 한 줄, 곧은 지시선, 벽을 덜 지나는 꺾임)([docs/location_table.md](docs/location_table.md)) |
+| `room_find.py`, `room_prompt.md`, `card_arrange.py` | 장소별 자동 배치: 도면에서 장소 이름·자리 찾기(Claude Code CLI, 누를 때와 도면을 올릴 때만, 요청문은 `room_prompt.md`), 설치 위치와 맞추기, 방 영역 찾기, 설치 위치대로 다시 놓을 자리(`rooms.json`), 카드 정돈(도면 밖 변마다 한 줄, 곧은 지시선, 벽을 덜 지나는 꺾임)([docs/location_table.md](docs/location_table.md)) |
 | `job_progress.py` | 오래 걸리는 작업(설비 부분 찾기, 고친 결과 보기, 사업계획서 반영, 장소 찾기, PPT Claude 읽기)의 진행률 어림: 경과 시간 / 최근 걸린 시간(`out/job_times.json`), 끝나기 전 95% 까지. 화면은 진행 문구 아래 막대와 % 로 보인다 |
 | `pptx_writer.py`, `diagram_ppt.py` | PPTX 직접 작성(도형·글자·선·그림·묶음, 다시 읽을 표시), 설치 위치도·범례·데이터 집계 포인트·HW 구성도를 도형으로 내보내기 |
 | `ppt_import.py`, `ppt_prompt.md`, `ppt_auto.ps1`, `diagram_versions.py` | 고친 PPT 다시 읽기·비교·반영, Claude로 새 도형 읽기(슬라이드 그림은 PowerPoint로, 요청문은 `ppt_prompt.md`), 그림 버전 |

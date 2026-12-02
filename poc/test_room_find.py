@@ -569,6 +569,55 @@ class TestServer(unittest.TestCase):
         self.assertEqual(r["placements"], [])
         self.assertTrue(any("'세척실'" in n for n in r["notes"]))
 
+    def test_auto_find_after_upload(self):
+        """2026-12-02 사용자 결정: 도면을 올리면 화면이 장소 읽기를 auto 로 부른다. 읽지 않은 도면이면 읽고, 이미 읽은 도면이면
+        다시 읽지 않는다. 실제 Claude 를 쓸 때(rooms_runner 없음) 로그인되어 있지 않으면 묻지 않고 넘어간다(오류로 남기지 않는다)."""
+        import time
+        from unittest import mock
+        from layout_server import App, Studio
+        app = App(self.dir)
+        calls = []
+        app.rooms_runner = lambda path, names, progress=None: calls.append(Path(path).name) or rooms()
+        r = app.rooms_find(auto=True)
+        self.assertEqual((r["ok"], r["started"]), (True, True))
+        for _ in range(100):
+            if app.rooms_status()["state"] != "running":
+                break
+            time.sleep(0.05)
+        self.assertEqual((app.rooms_status()["state"], len(app.rooms_status()["found"]["rooms"]), calls), ("done", 2, ["drawing.png"]))
+        self.assertEqual(app.rooms_find(auto=True), {"ok": True, "started": False})       # 이미 읽은 도면은 다시 읽지 않는다
+        self.assertEqual(calls, ["drawing.png"])
+        self.assertTrue(app.rooms_find()["ok"])                                           # '다시 읽기'(누를 때)는 그대로 읽는다
+        for _ in range(100):
+            if app.rooms_status()["state"] != "running":
+                break
+            time.sleep(0.05)
+        self.assertEqual(len(calls), 2)
+        # 실제 Claude 쓸 차례: 로그인되어 있지 않으면 읽지 않고 상태를 처음으로 돌린다(Claude 를 부르지 않는다)
+        with Image.open(self.dir / "drawing.png") as im:                                 # 다른 그림(읽지 않은 도면)
+            im2 = im.convert("RGB")
+        ImageDraw.Draw(im2).rectangle([5, 5, 20, 20], fill="black")
+        im2.save(self.dir / "drawing.png")
+        bare = App(self.dir)
+        with mock.patch("plan_review.auth_status", return_value={"ok": True, "backend": "cli", "logged_in": False}),                 mock.patch("room_find.call_rooms", side_effect=AssertionError("Claude 를 불렀습니다")):
+            self.assertEqual(bare.rooms_find(auto=True)["started"], True)
+            for _ in range(100):
+                if bare.rooms_status()["state"] != "running":
+                    break
+                time.sleep(0.05)
+        st = bare.rooms_status()
+        self.assertEqual((st["state"], st["error"], st["found"]), ("idle", "", None))
+        (self.dir / "drawing.png").unlink()                                              # 도면이 없으면 auto 는 넘어간다(누를 때는 알린다)
+        self.assertEqual(bare.rooms_find(auto=True), {"ok": True, "started": False})
+        self.assertFalse(bare.rooms_find()["ok"])
+        # 화면 점검은 작업 폴더(Studio)에 끼운 함수를 업체마다 쓴다(실제 Claude 를 부르지 않는다)
+        ws = self.dir / "ws"
+        (ws / "c1").mkdir(parents=True)
+        (ws / "c1" / "project.json").write_bytes((self.dir / "project.json").read_bytes())
+        st_ = Studio(ws, "c1")
+        st_.rooms_runner = app.rooms_runner
+        self.assertIs(st_.app().rooms_runner, app.rooms_runner)
+
     def test_old_spots_are_not_used_and_regions_follow_room_shape(self):
         """2026-12-02 사용자 지시: 설비 표 창에서 도면을 눌러 위치를 넣는 기능(고른 자리, spots)을 없앤다. rooms.json 에 남은 자리는
         장소로 쓰지 않는다(화면에서 고칠 수 없는 값이 배치에 쓰이지 않게). 설비 정보 창의 경계는 방 모양(outlines)이다."""
