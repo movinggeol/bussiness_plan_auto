@@ -622,15 +622,66 @@ async function main() {
     await evaluate(`(() => { const p = [...document.querySelectorAll('#locList li select.locPick')].pop(); p.value = ${JSON.stringify(names[1] || names[0])};
       p.dispatchEvent(new Event("change")); return 0; })()`);
     if ((await evaluate("[...document.querySelectorAll('#locList li input')].pop().value")) !== (names[1] || names[0])) throw new Error("고른 장소가 이름 칸에 들어가지 않았습니다");
-    // 읽은 장소를 고른 행은 선택 상자만 보이고, "직접 적기"를 고르면 이름 칸이 나온다(같은 이름이 두 칸에 겹쳐 보이지 않게)
+    // 읽은 장소를 고른 행은 선택 상자만 보이고, "대체 이름"(2026-12-02 전 "직접 적기")을 고르면 이름 칸이 나온다(같은 이름이 두 칸에 겹쳐 보이지 않게)
     const shown = () => evaluate("getComputedStyle([...document.querySelectorAll('#locList li input')].pop()).display !== 'none'");
     if (await shown()) throw new Error("고른 행에 이름 칸이 함께 보입니다");
     await evaluate(`(() => { const p = [...document.querySelectorAll('#locList li select.locPick')].pop(); p.value = ""; p.dispatchEvent(new Event("change")); return 0; })()`);
-    if (!(await shown()) || !(await evaluate("document.activeElement === [...document.querySelectorAll('#locList li input')].pop()"))) throw new Error("직접 적기를 고르면 이름 칸이 보여야 합니다");
+    if (!(await shown()) || !(await evaluate("document.activeElement === [...document.querySelectorAll('#locList li input')].pop()"))) throw new Error("대체 이름을 고르면 이름 칸이 보여야 합니다");
     await evaluate(`(() => { const i = [...document.querySelectorAll('#locList li input')].pop(); i.value = "직접 적은 곳"; i.dispatchEvent(new Event("input")); return 0; })()`);
     if ((await evaluate("[...document.querySelectorAll('#locList li select.locPick')].pop().value")) !== "") throw new Error("직접 적으면 고르기가 비어야 합니다");
+    if ((await evaluate("[...document.querySelectorAll('#locList li select.locPick')].pop().options[0].textContent")) !== "대체 이름") throw new Error("'대체 이름' 선택지");
+    // 띄어쓰기만 다르면 읽은 장소와 자동으로 맞추고 이름 칸의 글은 그대로 둔다. 비슷하면 행 오른쪽에 '도면: <장소>'를 보이고 누르면 바꾼다(2026-12-02 사용자 요청)
+    // 행 오른쪽에 그 위치에 나눈 수량을 보인다
+    const qn = await evaluate(`(() => { const li = [...document.querySelectorAll('#locList li')].find((x) => x.dataset.old && qtyAt(x.dataset.old) > 0);
+      return li ? [qtyAt(li.dataset.old), li.querySelector('.locInfo').textContent] : null; })()`);
+    if (qn && !qn[1].includes(qn[0] + "대")) throw new Error("위치별 수량 표시: " + JSON.stringify(qn));
+    // 다른 행이 맞춘 장소는 권하지 않으므로, 읽은 장소와 맞은 다른 행은 빼 둔다(저장하지 않고 닫는다)
+    await evaluate(`(() => { const rows = [...document.querySelectorAll('#locList li')]; rows.pop();
+      for (const li of rows) if (locHit(li.querySelector('input').value)) li.remove(); locNotes(); return 0; })()`);
+    const free = names.filter((n) => n.replace(/\s+/g, "").length >= 2);
+    if (!free.length) throw new Error("시험할 읽은 장소가 없습니다: " + JSON.stringify(names));
+    const k0 = free[0].replace(/\s+/g, ""), spaced = k0[0] + " " + k0.slice(1);
+    const setLast = (v) => evaluate(`(() => { const i = [...document.querySelectorAll('#locList li input')].pop(); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event("change")); return 0; })()`);
+    const lastRow = () => evaluate(`(() => { const li = [...document.querySelectorAll('#locList li')].pop(); return [li.querySelector('select.locPick').value, li.classList.contains('picked'), li.querySelector('input').value, li.querySelector('.locInfo').textContent]; })()`);
+    await setLast(spaced);
+    let row = await lastRow();
+    if (row[0] !== free[0] || !row[1] || row[2] !== spaced) throw new Error("띄어쓰기 무시 자동 맞춤: " + JSON.stringify(row));
+    await setLast(k0 + "구역");                 // 읽은 장소를 품는 이름
+    row = await lastRow();
+    if (row[0] !== "" || row[1] || !row[3].startsWith("도면: ")) throw new Error("비슷한 장소 알림: " + JSON.stringify(row));
+    const sim = row[3].slice(4);
+    await evaluate("[...document.querySelectorAll('#locList li')].pop().querySelector('.locSim').click(); 0");
+    row = await lastRow();
+    if (row[0] !== sim || !row[1] || row[2] !== sim) throw new Error("비슷한 장소로 바꾸기: " + JSON.stringify([sim, row]));
+    await setLast("도면에 전혀 없는 곳");
+    if (!(await lastRow())[3].includes("도면에 없음")) throw new Error("도면에 없음 알림: " + JSON.stringify(await lastRow()));
     await evaluate("document.getElementById('locClose').click(); 0");
-    if (await evaluate("S.columns.includes('직접 적은 곳')")) throw new Error("닫았는데 저장되었습니다");
+    if (await evaluate("S.columns.includes('직접 적은 곳') || S.columns.includes('도면에 전혀 없는 곳')")) throw new Error("닫았는데 저장되었습니다");
+  });
+  // 창 크기 조정(2026-12-02 사용자 요청): 오른쪽 아래 모서리를 끌면 왼쪽 위는 그대로이고 모서리가 마우스를 따라간다. 바꾼 크기는 이 브라우저에
+  // 창마다 기억해 다시 열 때 쓰고, 머리글을 두 번 누르면 원래 크기로 돌아가며 기억도 지운다
+  await check("dialog_resize_remember", async () => {
+    const rect = () => evaluate("(() => { const r = document.getElementById('locDlg').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })()");
+    await evaluate("localStorage.removeItem('bpa.dlgSize'); openLocDlg(); 0");
+    await until("document.getElementById('locDlg').open", "설치 위치 창");
+    const r0 = await rect();
+    if ((await evaluate("getComputedStyle(document.getElementById('locDlg')).resize")) !== "both") throw new Error("창 크기 조정이 꺼져 있습니다");
+    const x = r0[0] + r0[2] - 3, y = r0[1] + r0[3] - 3;
+    await dragMouse([x, y], [x + 120, y + 60]);
+    const r1 = await rect();
+    if (Math.abs(r1[0] - r0[0]) > 2 || Math.abs(r1[1] - r0[1]) > 2 || Math.abs(r1[2] - r0[2] - 120) > 6 || Math.abs(r1[3] - r0[3] - 60) > 6)
+      throw new Error("모서리 끌기: " + JSON.stringify([r0, r1]));
+    const kept = await evaluate("JSON.parse(localStorage.getItem('bpa.dlgSize') || '{}').locDlg || null");
+    if (!kept || Math.abs(kept.w - r1[2]) > 2 || Math.abs(kept.h - r1[3]) > 2) throw new Error("크기 기억: " + JSON.stringify([kept, r1]));
+    await evaluate("document.getElementById('locClose').click(); openLocDlg(); 0");
+    await until("document.getElementById('locDlg').open", "설치 위치 창 다시");
+    const r2 = await rect();
+    if (Math.abs(r2[2] - r1[2]) > 2 || Math.abs(r2[3] - r1[3]) > 2) throw new Error("다시 열 때 기억한 크기: " + JSON.stringify([r1, r2]));
+    await evaluate("document.querySelector('#locDlg > h2').dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); 0");
+    const r3 = await rect();
+    if (Math.abs(r3[2] - r0[2]) > 2 || Math.abs(r3[3] - r0[3]) > 2 || (await evaluate("'locDlg' in JSON.parse(localStorage.getItem('bpa.dlgSize') || '{}')")))
+      throw new Error("두 번 눌러 원래 크기: " + JSON.stringify([r0, r3]));
+    await evaluate("document.getElementById('locClose').click(); 0");
   });
   // 장소별 자동 배치(2026-11-25): 도면을 읽어 둔 결과(시험에서는 미리 넣은 rooms.json, 실제 Claude 는 부르지 않는다)로 설치 위치를 장소와
   // 맞추고, 자세히 창 도면의 "자동 배치"가 아직 놓지 않은 수량을 그 방(사각형) 안에 놓는다. 실행 취소 한 번으로 되돌린다.
@@ -1353,7 +1404,7 @@ async function main() {
     // 여백 버튼은 없고, 도면 둘레에 기본 여백(도면 긴 변의 15%, 최소 80)이 있는 흰 캔버스가 있다.
     // 없앤 단추가 다시 생기지 않는다(2026-12-01 사용자 지시로 뺀 것: 설비 표 머리 '설치 위치', '장소별 배치' 창, 집계 포인트 '선택 해제',
     // 수정 창 '선택 상자 자동 자리'·'새 창으로 띄우기', 표준연계 창 '새 창으로 띄우기', 설비 색상 창 R·G·B 칸)
-    if (await evaluate("['marginBtn', 'modeZone', 'applyQty', 'locBtn', 'roomDlg', 'roomBtn', 'colZoneClear', 'colAutoSel', 'hwBtn', 'stdOpen', 'cR', 'cG', 'cB'].some((id) => !!document.getElementById(id))"))
+    if (await evaluate("['marginBtn', 'modeZone', 'applyQty', 'locBtn', 'roomDlg', 'roomBtn', 'colZoneClear', 'colAutoSel', 'hwBtn', 'stdOpen', 'cR', 'cG', 'cB', 'addDlg'].some((id) => !!document.getElementById(id))"))
       throw new Error("없앤 기능의 단추가 남아 있습니다");
     const size = await evaluate("[S.drawing.w, S.drawing.h]");
     const m = Math.max(80, Math.round(0.15 * Math.max(...size)));
@@ -1936,7 +1987,18 @@ async function main() {
       if (!sn.snapped || !sn.ok || !(sn.route > 0 || sn.guides > 0) || !sn.short) throw new Error("멈춤 맞춤: " + JSON.stringify(sn));
       await until("!document.getElementById('hwGuides') && !document.getElementById('hwRoute')", "안내선·예상 경로 지우기");
     }
-    await evaluate("document.getElementById('colAutoAll').click(); 0");
+    // 위치 되돌리기(2026-12-02 사용자 요청): 고른 상자가 있으면 그 상자만, 없으면 전체. 단추에 몇 개를 돌리는지 보인다
+    const movedIds = await evaluate("HW.boxes.filter((b) => b.offset && (b.offset.dx || b.offset.dy)).map((b) => b.id)");
+    if (movedIds.length) {
+      await evaluate(`hwSel = [${JSON.stringify(movedIds[0])}]; drawHw(); 0`);
+      if ((await evaluate("document.getElementById('colAutoAll').textContent")) !== "위치 되돌리기(1개)") throw new Error("고른 수: " + await evaluate("document.getElementById('colAutoAll').textContent"));
+      await evaluate("document.getElementById('colAutoAll').click(); 0");
+      await until(`!(HW.boxes.find((b) => b.id === ${JSON.stringify(movedIds[0])}).offset || {}).dx && !(HW.boxes.find((b) => b.id === ${JSON.stringify(movedIds[0])}).offset || {}).dy`, "고른 상자 위치 되돌리기", 20000);
+      if (movedIds.length > 1 && !(await evaluate(`!!HW.boxes.find((b) => b.id === ${JSON.stringify(movedIds[1])}).offset`))) throw new Error("고르지 않은 상자까지 되돌렸습니다");
+    }
+    await evaluate("hwSel = []; drawHw(); 0");
+    if ((await evaluate("document.getElementById('colAutoAll').textContent")) !== "위치 되돌리기(전체)") throw new Error("고르지 않았을 때 단추 이름");
+    await evaluate("document.getElementById('colAutoAll').click(); 0");   // 확인 창은 점검이 '확인'으로 답한다
     await until("HW.boxes.every((b) => !b.offset)", "전체 자동 정렬");
     // 구성 탭도 같은 작업판 그림을 창 안에서 고친다(구역 편집, 2026-11-30 사용자 결정). 창을 닫으면 작업판은 다시 보기만
     await evaluate("document.getElementById('colTabBuild').click(); 0");
@@ -2622,8 +2684,12 @@ async function main() {
     await evaluate(`${head("planList")}.querySelector(".fold").click(); 0`);
     if (await evaluate(`document.getElementById("planList").hidden`)) throw new Error("사업계획서 펴기");
     await evaluate(`document.getElementById("coAdd").click(); 0`);                 // 단추를 누르면 접힌 목록을 편다
-    await until(`document.getElementById("addDlg").open`, "등록 고르기 창");
-    await evaluate(`document.getElementById("addDlg").close(); 0`);
+    // 등록은 창이 아니라 단추 바로 아래 펼침 메뉴(고객사·그룹, 2026-12-02 사용자 요청)
+    await until(`!document.querySelector("#coAddMnu .mpop").hidden && !document.getElementById("addDlg")`, "등록 ▾ 펼침 메뉴");
+    const am = await evaluate(`(() => { const b = document.getElementById("coAdd").getBoundingClientRect(), p = document.querySelector("#coAddMnu .mpop").getBoundingClientRect();
+      return [[...document.querySelectorAll("#coAddMnu .mpop > button")].map((x) => x.textContent).join(), p.top - b.bottom, b.right - p.right]; })()`);
+    if (am[0] !== "고객사,그룹" || am[1] < 0 || am[1] > 8 || Math.abs(am[2]) > 2) throw new Error("등록 메뉴: " + JSON.stringify(am));
+    await evaluate(`closeMenus(); 0`);
     if (await evaluate(`document.getElementById("coList").hidden || ${head("coList")}.classList.contains("folded")`)) throw new Error("단추를 눌러도 펴지지 않습니다");
     await evaluate(`${head("drList")}.querySelector(".fold").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); 0`);
     if (await evaluate(`document.getElementById("drList").hidden`)) throw new Error("Enter 로 펴기");
@@ -2669,7 +2735,7 @@ async function main() {
     await until("(WS.groups || []).length === 0 && !document.querySelector('#coList > li.coGroup')", "그룹 풀기");
     // 고객사 머리글의 등록 → 그룹 만들기: 이름과 체크 상자로 만든다(2026-11-30 사용자 요청: 그룹을 먼저 만들 수 있게)
     await evaluate("document.getElementById('coAdd').click(); 0");
-    await until("document.getElementById('addDlg').open", "등록 고르기 창");
+    await until("!document.querySelector('#coAddMnu .mpop').hidden", "등록 ▾ 펼침 메뉴");
     await evaluate("document.getElementById('addGrp').click(); 0");
     await until("document.getElementById('memDlg').open && !document.getElementById('memNameRow').hidden && document.getElementById('memTitle').textContent === '그룹 만들기'", "그룹 만들기 창");
     await evaluate(`document.getElementById("memName").value = "먼저 만든 그룹"; document.querySelector('#memList input[data-co="${cid}"]').click(); document.getElementById("memOk").click(); 0`);

@@ -212,7 +212,11 @@
   #wsBox h2:not(.folded) .cnt { display:none; }
   #coBox h2:not([data-fold]) { padding-left:calc(var(--sp-5) + var(--fold-w)); }   /* 접지 않는 머리글도 글자 위치를 맞춘다 */
   /* 왼쪽 칸 전체 접기(2026-11-26 사용자 요청): 좁은 띠로 접어 작업판을 넓힌다. 띠를 누르면 편다 */
-  #coAdd { margin-left:auto; }
+  #coAddMnu { margin-left:auto; }
+  /* 등록 ▾(2026-12-02 사용자 요청: 고르기만 하는 일에 화면 가운데 창을 띄우지 않고 단추 아래에 '고객사'·'그룹'을 펼친다) */
+  #coAddMnu .mpop { left:auto; right:0; min-width:120px; font-weight:normal; }
+  #wsBox h2 #coAddMnu .mpop > button { height:var(--h-sm); justify-content:flex-start; color:var(--ink); font-size:var(--fs-md); }
+  #wsBox h2 #coAddMnu .mpop > button:hover { background:var(--hover); }
   #wsBox h2 #leftFold { margin-left:var(--sp-2); padding:0 var(--sp-3); }
   #wsBox .railName { display:none; }
   body.leftFold { --w-left:34px; }
@@ -298,11 +302,6 @@
   #fundBox .sub { margin:var(--sp-2) 0 0; }
   #fundMsg:empty { display:none; }
   /* 등록 고르기 창 */
-  #addDlg { width:min(440px, calc(100vw - 24px)); }
-  .addPick { display:grid; gap:var(--sp-4); }
-  .addPick button { display:flex; flex-direction:column; align-items:flex-start; gap:2px; height:auto; padding:var(--sp-5) var(--sp-6); text-align:left; white-space:normal; }
-  .addPick button b { font-size:var(--fs); }
-  .addPick button small { color:var(--sub); font-size:var(--fs-sm); }
   #memNameRow { margin-bottom:var(--sp-5); }
   #coList > li.empty.inGroup { padding:var(--sp-2) var(--sp-4) var(--sp-3) calc(var(--sp-4) + var(--fold-w) * 2); font-size:var(--fs-xs); }
   /* 고객사 아래 두 단(2026-11-30): 입력 자료(사업계획서, 도면), 결과물(설치 위치도·집계 포인트, HW 구성도, 표준연계). 단 이름은 그룹 머리 줄과 같은 모양 */
@@ -485,6 +484,14 @@
   .hwPop { position:fixed; z-index:40; min-width:220px; max-width:360px; background:var(--panel); border:1px solid var(--line); border-radius:var(--r-lg);
            box-shadow:var(--sh-2); padding:var(--sp-4); font-size:var(--fs-md); }
   .hwPop h4 { margin:0 0 var(--sp-4); font-size:var(--fs-md); }
+  /* 도구줄 묶음 메뉴(추가 ▾·되돌리기 ▾): 도구줄과 같은 어두운 바탕과 단추로 누른 단추 바로 아래에 펼친다(2026-12-02 사용자 지적: 흰 팝업이 도구줄과
+     어울리지 않았다). 제목은 누른 단추가 대신하므로 두지 않는다 */
+  .hwPop.menu { display:flex; flex-direction:column; gap:var(--sp-1); min-width:0; padding:var(--sp-1); background:var(--ink); border:0; border-radius:var(--r); }
+  .hwPop.menu .opt { height:var(--h-sm); padding:0 var(--sp-5) 0 var(--sp-4); border:0; border-radius:var(--r-sm); background:transparent; color:var(--on-ink);
+                     justify-content:flex-start; text-align:left; white-space:nowrap; }
+  .hwPop.menu .opt:hover { background:var(--ink2); }
+  .hwPop.menu .opt:focus-visible { outline-color:var(--on-ink); outline-offset:-2px; }
+  #hwMini button[aria-expanded="true"] { background:var(--ink2); }
   .hwPop .opts { display:flex; flex-wrap:wrap; gap:var(--sp-3); margin-bottom:var(--sp-4); }
   .hwPop .opt { height:var(--h-sm); padding:0 var(--sp-4); border-radius:var(--r-pill); font-size:var(--fs-md); }
   .hwPop .opt.on { background:var(--accent); color:var(--on-accent); border-color:var(--accent); }
@@ -632,6 +639,8 @@
   dialog > h2 { flex:none; font-size:var(--fs-lg); margin:0; padding:var(--sp-4) var(--sp-6); border-bottom:1px solid var(--line2); background:var(--panel); }
   dialog > h2 small { margin-left:var(--sp-5); color:var(--sub); font-size:var(--fs-sm); font-weight:normal; }
   dialog h2.dlgHead { cursor:move; user-select:none; touch-action:none; }   /* 머리글을 끌어 창을 옮긴다(dialogDrag) */
+  /* 창 크기 조정(2026-12-02 사용자 요청): 오른쪽 아래 모서리를 끌어 크기를 바꾼다. 바꾼 크기는 이 브라우저에 창마다 기억한다(dialogDrag) */
+  dialog[open] { resize:both; min-width:280px; min-height:120px; }
   dialog > .qbody, dialog > .dbody, dialog > .lbody, dialog > .colWrap, dialog > .syncCols { flex:1 1 auto; min-height:0; overflow:auto; }
   .foot { flex:none; display:flex; align-items:center; gap:var(--sp-4); padding:var(--sp-4) var(--sp-6); border-top:1px solid var(--line2); background:var(--panel2); }
   .foot > span:first-child, .msgtxt { flex:1; min-width:0; color:var(--warn); font-size:var(--fs-md); }   /* 안내 글자가 남는 너비를 차지해 단추는 오른쪽에 모인다 */
@@ -860,9 +869,14 @@
   #locList li button, #procList li button { height:var(--h-sm); font-size:var(--fs-md); }
   /* 도면에서 읽은 장소 고르기(2026-11-30): 읽은 장소가 있을 때만 행마다 선택 상자를 보인다 */
   #locList .locPick { display:none; height:var(--h-sm); font-size:var(--fs-md); min-width:0; }
-  #locList.rooms li { grid-template-columns:18px minmax(0, 200px) 1fr auto; }
+  /* 행 폭(2026-12-02 사용자 요청: 행이 너무 길다): 선택 상자·이름 칸은 좁게 두고, 남는 폭에 그 위치에 나눈 수량과 읽은 장소 맞춤(locInfo) */
+  #locList li { grid-template-columns:18px 200px minmax(0, 1fr) auto; }
+  #locList.rooms li { grid-template-columns:18px 150px 150px minmax(0, 1fr) auto; }
+  #locList .locInfo { display:flex; align-items:center; gap:var(--sp-4); min-width:0; overflow:hidden; color:var(--sub); font-size:var(--fs-sm); white-space:nowrap; }
+  #locList .locInfo .locSim { height:auto; min-width:0; padding:0; border:0; background:none; color:var(--accent2); font-size:var(--fs-sm); text-decoration:underline;
+                              overflow:hidden; text-overflow:ellipsis; }
   #locList.rooms .locPick { display:block; }
-  #locList.rooms li.picked .locPick { grid-column:2 / 4; }   /* 읽은 장소를 고른 행은 선택 상자만(이름 칸은 "직접 적기"를 고르면 보인다) */
+  #locList.rooms li.picked .locPick { grid-column:2 / 4; }   /* 읽은 장소를 고른 행은 선택 상자만(이름 칸은 "대체 이름"을 고르면 보인다) */
   #locList.rooms li.picked input { display:none; }
   #locReadRow { margin-bottom:var(--sp-3); }
   /* PPT 올리기·버전(docs/ppt_roundtrip.md) */
@@ -1176,7 +1190,7 @@
 <div id="offline" hidden>서버에 연결하지 못해 변경 내용을 저장하지 못했습니다. 서버(bpa.py layout)가 실행 중인지 확인하십시오. 5초마다 다시 시도합니다.</div>
 <main>
   <section id="wsBox">
-    <h2 data-fold="coList"><span class="fold" role="button" tabindex="0" title="목록을 접거나 폅니다">고객사<span class="cnt"></span></span> <button id="coAdd" title="고객사나 그룹을 등록합니다">등록</button><button id="leftFold" title="왼쪽 칸을 접습니다" aria-expanded="true">«</button></h2>
+    <h2 data-fold="coList"><span class="fold" role="button" tabindex="0" title="목록을 접거나 폅니다">고객사<span class="cnt"></span></span> <span class="mnu" id="coAddMnu"><button id="coAdd" class="mbtn" title="고객사나 그룹을 등록합니다" aria-haspopup="true" aria-expanded="false">등록 ▾</button><div class="mpop" hidden><button id="addCo" type="button" title="고객사명과 사업명으로 새 고객사를 만듭니다">고객사</button><button id="addGrp" type="button" title="이름을 정하고 고객사를 넣는 그룹을 만듭니다">그룹</button></div></span><button id="leftFold" title="왼쪽 칸을 접습니다" aria-expanded="true">«</button></h2>
     <div class="railName" aria-hidden="true">고객사 · 사업계획서 · 도면</div>   <!-- 왼쪽 칸을 접었을 때만 보이는 띠 글자 -->
     <!-- 고객사 찾기(2026-11-27 사용자 요청): 고객사명·사업명으로 거른다(띄어쓰기·대소문자 무시) -->
     <div id="coFindBox"><input id="coFind" type="search" placeholder="고객사·사업명 찾기" aria-label="고객사 찾기" autocomplete="off"></div>
@@ -1360,15 +1374,7 @@
   </div>
   <div class="foot"><span id="grpMsg" class="msgtxt"></span><button id="grpOk" class="primary">저장</button><button id="grpClose">닫기</button></div>
 </dialog>
-<!-- 고객사 머리글의 등록(2026-11-30 사용자 요청: 고객사만이 아니라 그룹도 등록한다. 둘 중 하나를 고르는 창). 전에는 고객사 하나를 넣으면서만 그룹이 생겼다 -->
-<dialog id="addDlg">
-  <h2>등록</h2>
-  <div class="qbody"><div class="addPick">
-    <button id="addCo" type="button"><b>고객사 등록</b><small>고객사명과 사업명으로 새 고객사를 만듭니다</small></button>
-    <button id="addGrp" type="button"><b>그룹 만들기</b><small>이름을 정하고 넣을 고객사를 선택합니다(나중에 추가 가능)</small></button>
-  </div></div>
-  <div class="foot"><span class="msgtxt"></span><button id="addClose">닫기</button></div>
-</dialog>
+<!-- 고객사 머리글의 등록(2026-11-30 사용자 요청: 고객사와 그룹을 등록한다)은 2026-12-02 부터 고르는 창이 아니라 '등록 ▾' 펼침 메뉴(coAddMnu)다 -->
 <!-- 그룹의 고객사 고르기(2026-11-27 사용자 요청: 그룹에 넣고 뺄 고객사를 체크 상자로 한 번에). 다른 그룹의 고객사를 고르면 이 그룹으로 옮긴다 -->
 <dialog id="memDlg">
   <h2 id="memTitle">그룹 고객사</h2>
@@ -1672,7 +1678,7 @@
       </div>
     </section>
   </div>
-  <aside class="colRight"><h3>미리 보기 <span id="colTabs" class="tabs"><button id="colTabBuild" title="틀 크기·묶기를 수정합니다">구성</button><button id="colTabMove" class="on" title="상자를 끌어 위치를 다듬습니다">위치</button></span> <small id="colPrevNote">저장 전 내용으로 그립니다</small><span class="acts"><button id="colPicBtn" title="기준정보에 없는 설비의 이미지">설비 이미지</button><button id="colUndo" title="미리 보기의 수정을 되돌립니다" disabled>↶ 실행 취소</button><button id="colAutoAll" title="모든 상자를 자동 자리로" hidden>모든 상자 자동 자리</button></span></h3>
+  <aside class="colRight"><h3>미리 보기 <span id="colTabs" class="tabs"><button id="colTabBuild" title="틀 크기·묶기를 수정합니다">구성</button><button id="colTabMove" class="on" title="상자를 끌어 위치를 다듬습니다">위치</button></span> <small id="colPrevNote">저장 전 내용으로 그립니다</small><span class="acts"><button id="colPicBtn" title="기준정보에 없는 설비의 이미지">설비 이미지</button><button id="colUndo" title="미리 보기의 수정을 되돌립니다" disabled>↶ 실행 취소</button><button id="colAutoAll" title="선택한 상자, 없으면 모든 상자를 자동 자리로" hidden>위치 되돌리기(전체)</button></span></h3>
   <div id="colMoveBox" hidden></div><div id="colPrevBox"><div id="colPrevInner"><img id="colPrev" alt="HW 구성도 미리 보기"><svg id="colPrevMark" xmlns="http://www.w3.org/2000/svg"></svg></div></div></aside>
   </div>
   <div class="foot"><span id="colMsg"></span><button id="colSave" class="primary">저장</button><button id="colClose">닫기</button></div>
@@ -4269,9 +4275,11 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
     pick.className = "locPick"; pick.title = "도면에서 읽은 장소를 선택합니다";
     pick.addEventListener("change", () => {
       if (pick.value) { inp.value = pick.value; li.classList.add("picked"); }
-      else { li.classList.remove("picked"); inp.focus(); }               // 직접 적기
+      else { li.classList.remove("picked"); inp.focus(); }               // 대체 이름
+      locNotes();
     });
     inp.addEventListener("input", () => locSyncPick(li, true));          // 적는 도중에는 이름 칸을 숨기지 않는다
+    inp.addEventListener("change", () => locSyncPick(li));               // 다 적으면 읽은 장소와 맞춘다(띄어쓰기 무시)
   }
   li.addEventListener("dragstart", (ev) => {
     if (ev.target !== li || !li.draggable) return;   // 입력 칸의 글자 끌기 등은 행 옮기기가 아니다
@@ -4281,24 +4289,68 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
   li.addEventListener("dragleave", () => li.classList.remove("over"));
   li.addEventListener("drop", (ev) => { ev.preventDefault(); li.classList.remove("over"); if (locDrag && locDrag !== li) li.before(locDrag); });
   li.addEventListener("dragend", () => { locDrag = null; li.draggable = false; });
-  li.append(grip, ...(pick ? [pick] : []), inp, del);
+  const info = pick ? Object.assign(document.createElement("span"), { className: "locInfo" }) : null;   // 수량·읽은 장소 맞춤(locNotes)
+  li.append(grip, ...(pick ? [pick, inp, info] : [inp]), del);
   if (pick) locFillPick(li);
   return li;
 }
 // 설치 위치 창의 도면 읽기(2026-11-30 사용자 요청: 위치를 하나하나 적지 않고 Claude 로 도면을 읽은 뒤 골라 넣는다. 직접 적어도 된다).
 // 장소로 놓기와 같은 읽기와 결과(/api/rooms, room_find.py)를 쓴다. 도면에서 고른 자리(spot)는 빼고 Claude 가 읽은 장소 이름만 고르게 한다
-let locRoomNames = [], locTimer = null;
+let locRoomNames = [], locRoomMatch = {}, locTimer = null;
+// 행 이름과 읽은 장소 맞추기(2026-12-02 사용자 요청): 띄어쓰기만 다르면 같은 장소로 보고 자동으로 맞춘다(이름 칸의 글은 그대로 둔다).
+// 완전히 같지 않고 비슷하면 행 오른쪽에 '도면: <장소>'를 작게 보이고, 누르면 그 이름으로 바꾼다(이름 칸에서 직접 고쳐도 된다).
+// 비슷한 차례는 자동 배치의 이름 맞추기(room_find.match_rooms)와 같다: Claude 가 맞춘 장소(match), 한쪽이 다른 쪽을 품는 이름, 글자가 거의 같은 이름
+const locKey = (s) => String(s || "").replace(/\s+/g, "");
+function locHit(v) { const k = locKey(v); return k ? locRoomNames.find((n) => locKey(n) === k) || "" : ""; }
+function locEditDist(a, b) {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0]; d[0] = i;
+    for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+  }
+  return d[b.length];
+}
+function locSimilar(li) {                           // 이 행과 비슷한 읽은 장소(다른 행이 이미 맞춘 장소는 뺀다). 없으면 ""
+  const v = li.querySelector("input").value.trim(), k = locKey(v);
+  if (!k) return "";
+  const taken = new Set([...$("locList").children].filter((x) => x !== li).map((x) => locHit(x.querySelector("input").value)).filter(Boolean));
+  let best = "", score = 0;
+  for (const n of locRoomNames) {
+    if (taken.has(n)) continue;
+    const m = locKey(n);
+    const s = locRoomMatch[n] === v ? 1 : m.length >= 2 && (m.includes(k) || k.includes(m)) ? 0.9 : 1 - locEditDist(k, m) / Math.max(k.length, m.length);
+    if (s > score) { score = s; best = n; }
+  }
+  return score >= 0.6 ? best : "";
+}
+function locNotes() {                              // 행 오른쪽: 그 위치에 나눈 수량, 읽은 장소와 맞지 않으면 비슷한 장소 또는 '도면에 없음'
+  for (const li of $("locList").children) {
+    const box = li.querySelector(".locInfo");
+    if (!box) continue;
+    box.innerHTML = "";
+    const n = li.dataset.old != null ? qtyAt(li.dataset.old) : 0;
+    if (n) box.append(Object.assign(document.createElement("span"), { textContent: n + "대", title: "이 위치에 나눈 수량" }));
+    const v = li.querySelector("input").value.trim();
+    if (!locRoomNames.length || !v || locHit(v)) continue;
+    const sim = locSimilar(li);
+    if (!sim) { box.append(Object.assign(document.createElement("span"), { textContent: "도면에 없음", title: "읽은 장소에 이 이름이 없습니다" })); continue; }
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "locSim", textContent: "도면: " + sim, title: "누르면 도면 이름으로 바꿉니다" });
+    b.addEventListener("click", () => { li.querySelector("input").value = sim; locSyncPick(li); });
+    box.append(b);
+  }
+}
 function locSyncPick(li, typing = false) {
-  const pick = li.querySelector("select.locPick"), v = li.querySelector("input").value.trim(), hit = locRoomNames.includes(v);
+  const pick = li.querySelector("select.locPick"), hit = locHit(li.querySelector("input").value);
   if (!pick) return;
-  pick.value = hit ? v : "";
-  if (!typing) li.classList.toggle("picked", hit);
+  pick.value = hit;
+  if (!typing) li.classList.toggle("picked", !!hit);
+  locNotes();
 }
 function locFillPick(li) {
   const pick = li.querySelector("select.locPick");
   if (!pick) return;
   pick.innerHTML = "";
-  pick.add(new Option("직접 적기", ""));
+  pick.add(new Option("대체 이름", ""));            // 읽은 장소 대신 적은 이름을 쓰는 행(2026-12-02 사용자 요청: '직접 적기'는 뜻이 헷갈렸다)
   for (const n of locRoomNames) pick.add(new Option(n, n));
   locSyncPick(li);
 }
@@ -4308,14 +4360,19 @@ async function locLoadRooms() {
   if (!r.ok) { $("locReadStep").textContent = errorText(r); return; }
   const rooms = r.found ? r.found.rooms.filter((rm) => !rm.spot) : [];
   locRoomNames = [...new Set(rooms.map((rm) => String(rm.text || "").trim()).filter(Boolean))];
+  locRoomMatch = Object.fromEntries(rooms.filter((rm) => rm.match).map((rm) => [String(rm.text || "").trim(), rm.match]));   // Claude 가 맞춘 위치
   $("locReadStep").textContent = r.state === "running" ? "읽는 중: " + r.step : r.state === "error" ? "실패했습니다. " + r.error
-    : locRoomNames.length ? "도면에서 장소 " + locRoomNames.length + "곳을 읽었습니다. 위치마다 선택하거나 직접 적습니다."
+    : locRoomNames.length ? "도면에서 장소 " + locRoomNames.length + "곳을 읽었습니다."
     : r.has_drawing ? "아직 읽지 않았습니다." : "도면 그림이 없습니다. 위치 이름을 직접 적습니다.";
   showProgress($("locReadStep"), r);
   $("locRead").textContent = locRoomNames.length ? "다시 읽기" : "도면 읽기";
   $("locRead").disabled = r.state === "running" || !r.has_drawing;
   $("locList").classList.toggle("rooms", locRoomNames.length > 0);
   for (const li of $("locList").children) locFillPick(li);
+  if (locRoomNames.length && r.state !== "running" && r.state !== "error") {
+    const hit = [...$("locList").children].filter((li) => li.classList.contains("picked")).length;
+    $("locReadStep").textContent = "도면에서 장소 " + locRoomNames.length + "곳을 읽어 위치 " + hit + "곳과 맞췄습니다(띄어쓰기 무시).";
+  }
   if (r.state === "running" && $("locDlg").open) locTimer = setTimeout(locLoadRooms, 1000);
 }
 $("locRead").addEventListener("click", async () => {
@@ -4330,6 +4387,7 @@ function openLocDlg() {                           // 설치 위치 창(자세히
   ul.innerHTML = "";
   for (const name of S.columns || S.processes || []) ul.append(locRow(name, name));
   $("locMsg").textContent = S.locations == null ? "지금은 공정 이름을 열로 씁니다. 저장하면 설치 위치가 되고 공정은 그대로 남습니다." : "";
+  locNotes();                                      // 위치마다 나눈 수량(도면을 읽지 않았어도 보인다)
   $("locDlg").showModal();
   locLoadRooms();
 }
@@ -6336,7 +6394,15 @@ $("colTabBuild").addEventListener("click", () => setColTab("build", true));
 $("colTabMove").addEventListener("click", () => setColTab("move", true));
 // 위치 탭의 저장 전 미리 보기를 누르면 저장하고 작업판 그림으로(자동 동기화)
 $("colPrevBox").addEventListener("pointerdown", () => { if (colMode !== "collect" && !colMoveShown && colDirty()) setColTab(colTab, true); });
-$("colAutoAll").addEventListener("click", () => $("hwAutoAll").click());
+// 위치 되돌리기(2026-12-02 사용자 요청: '모든 상자 자동 자리'와 고른 상자 되돌리기를 단추 하나로). 고른 상자가 있으면 그 상자만, 없으면 확인 후
+// 모든 상자의 위치를 자동 자리로 돌린다. 크기(size:)는 그대로 둔다(상자의 '되돌리기 ▾ > 크기'). 단추에 몇 개를 돌리는지 보인다(hwDrawSelection)
+$("colAutoAll").addEventListener("click", () => {
+  const o = hwOffsets();
+  if (hwSel.length) for (const id of hwSel) delete o[id];
+  else if (!confirm("모든 상자의 위치를 자동 자리로 되돌리시겠습니까?")) return;
+  else for (const k of Object.keys(o)) if (!k.startsWith("size:")) delete o[k];
+  saveHw(o);
+});
 let colSyncing = null;
 async function colSyncSaved() {                      // 고친 구성을 저장하고 창의 구성·작업판을 저장한 값으로 맞춘다(여러 번 불려도 한 번만)
   if (colSyncing) return colSyncing;
@@ -6720,7 +6786,7 @@ function dialogDrag(dlg) {
   const head = dlg.querySelector(":scope > h2");
   if (!head) return;
   head.classList.add("dlgHead");
-  head.title = "끌어서 창을 옮깁니다";
+  head.title = "끌어서 옮깁니다. 두 번 누르면 원래 크기";
   let d = null;
   head.addEventListener("pointerdown", (ev) => {
     if (ev.button !== 0) return;
@@ -6739,9 +6805,40 @@ function dialogDrag(dlg) {
   const end = () => { d = null; };
   head.addEventListener("pointerup", end);
   head.addEventListener("pointercancel", end);
-  // close 이벤트는 늦게 와서, 닫고 곧바로 다시 열면 옮긴 자리에 뜬다(Chrome). open 속성이 빠지는 즉시 자리를 지운다.
-  new MutationObserver(() => { if (!dlg.open) { d = null; for (const k of ["margin", "left", "top", "right", "bottom"]) dlg.style[k] = ""; } })
-    .observe(dlg, { attributes: true, attributeFilter: ["open"] });
+  // 크기 조정(2026-12-02 사용자 요청): 오른쪽 아래 모서리(CSS resize)를 누르면 왼쪽 위를 그 자리에 고정해 모서리가 마우스를 따라가게 하고,
+  // 놓을 때 크기가 바뀌었으면 이 브라우저에 창마다 기억한다(다음에 열 때 그 크기, 화면보다 크면 화면에 맞춘다).
+  // 머리글을 두 번 누르면 기억을 지우고 원래 크기·자리로 돌린다
+  let rs = null;
+  dlg.addEventListener("pointerdown", (ev) => {
+    const r = dlg.getBoundingClientRect();
+    if (ev.button !== 0 || ev.clientX < r.right - 18 || ev.clientY < r.bottom - 18) return;
+    rs = { w: r.width, h: r.height };
+    Object.assign(dlg.style, { margin: "0", left: r.left + "px", top: r.top + "px", right: "auto", bottom: "auto" });
+  });
+  window.addEventListener("pointerup", () => {
+    if (!rs) return;
+    const r = dlg.getBoundingClientRect();
+    if (Math.abs(r.width - rs.w) > 2 || Math.abs(r.height - rs.h) > 2) dlgSizeSave(dlg.id, { w: Math.round(r.width), h: Math.round(r.height) });
+    rs = null;
+  });
+  head.addEventListener("dblclick", (ev) => {
+    if (ev.target.closest("button, input, select, a, label")) return;
+    dlgSizeSave(dlg.id, null);
+    for (const k of DLG_STYLE) dlg.style[k] = "";
+  });
+  // close 이벤트는 늦게 와서, 닫고 곧바로 다시 열면 옮긴 자리에 뜬다(Chrome). open 속성이 빠지는 즉시 자리·크기를 지우고, 열 때 기억한 크기를 넣는다
+  new MutationObserver(() => {
+    if (!dlg.open) { d = null; rs = null; for (const k of DLG_STYLE) dlg.style[k] = ""; return; }
+    const s = dlgSizes()[dlg.id];
+    if (s) Object.assign(dlg.style, { width: Math.min(s.w, innerWidth - 24) + "px", height: Math.min(s.h, innerHeight - 24) + "px" });
+  }).observe(dlg, { attributes: true, attributeFilter: ["open"] });
+}
+const DLG_STYLE = ["margin", "left", "top", "right", "bottom", "width", "height"];
+const DLG_SIZE_KEY = "bpa.dlgSize";                // {창 id: {w, h}} 이 브라우저에만 남는다(사용자마다 따로)
+function dlgSizes() { try { return JSON.parse(localStorage.getItem(DLG_SIZE_KEY)) || {}; } catch (e) { return {}; } }
+function dlgSizeSave(id, v) {
+  if (!id) return;
+  try { const m = dlgSizes(); if (v) m[id] = v; else delete m[id]; localStorage.setItem(DLG_SIZE_KEY, JSON.stringify(m)); } catch (e) { /* 기억하지 못해도 이번 크기는 그대로 쓴다 */ }
 }
 document.querySelectorAll("dialog").forEach(dialogDrag);
 // zone 에 파일을 놓으면 첫 파일을 onFile(f) 로 넘긴다. 형식이 다르면 onBad(문장). when() 이 거짓이면 놓을 수 없는 곳으로 둔다.
@@ -7323,6 +7420,7 @@ async function moveCollectItem(d) {
   if (await flushSave()) await loadHw();
 }
 function hwDrawSelection() {
+  $("colAutoAll").textContent = "위치 되돌리기(" + (hwSel.length ? hwSel.length + "개" : "전체") + ")";   // 고르지 않으면 전체(2026-12-02)
   if (!sbOn()) return;
   const box = $("sel");
   box.innerHTML = "";
@@ -9030,7 +9128,7 @@ function hwMiniBar(node, btn) {
     b.textContent = label; b.title = tip;
     if (danger) b.className = "danger";
     b.addEventListener("pointerdown", (e) => e.stopPropagation());
-    b.addEventListener("click", (e) => { e.stopPropagation(); run(b.getBoundingClientRect()); });
+    b.addEventListener("click", (e) => { e.stopPropagation(); run(b.getBoundingClientRect(), b); });
     bar.append(b);
   }
   (document.querySelector("dialog[open]") || document.body).append(bar);   // 창이 열려 있으면 창 안(창 위에 보이게)
@@ -9052,10 +9150,11 @@ function hwPop(rect, build) {
     hwPopEl = box; hwPopDone = resolve;
     build(box, (v) => hwClosePop(v));
     (document.querySelector("dialog[open]") || document.body).append(box);   // 창이 열려 있으면 창 안(창 위에 보이게)
-    const w = box.getBoundingClientRect();
-    let top = rect.bottom + 8;
-    if (top + w.height > innerHeight - 8) top = Math.max(8, rect.top - w.height - 8);
-    box.style.left = Math.max(8, Math.min(innerWidth - w.width - 8, rect.left + rect.width / 2 - w.width / 2)) + "px";
+    const w = box.getBoundingClientRect(), menu = box.classList.contains("menu");   // 묶음 메뉴는 누른 단추 바로 아래, 왼쪽을 맞춘다
+    const gap = menu ? 2 : 8;
+    let top = rect.bottom + gap;
+    if (top + w.height > innerHeight - 8) top = Math.max(8, rect.top - w.height - gap);
+    box.style.left = Math.max(8, Math.min(innerWidth - w.width - 8, menu ? rect.left : rect.left + rect.width / 2 - w.width / 2)) + "px";
     box.style.top = top + "px";
     const f = box.querySelector("textarea, input");
     if (f) { f.focus(); if (f.select) f.select(); }
@@ -9184,10 +9283,10 @@ $("coBizPick").addEventListener("click", () => {
 });
 $("coBizFind").addEventListener("input", drawBizItems);
 $("coBiz").addEventListener("input", showBizForms);
-$("coAdd").addEventListener("click", () => $("addDlg").showModal());
-$("addClose").addEventListener("click", () => $("addDlg").close());
-$("addCo").addEventListener("click", () => { $("addDlg").close(); openCompany(null); });
-$("addGrp").addEventListener("click", () => { $("addDlg").close(); openMembers(null); });
+// 등록 ▾(2026-12-02 사용자 요청): 단추 아래 펼침 메뉴에서 고른다. 묶음 단추는 머리글로 누름을 넘기지 않으므로 접힌 고객사 목록은 여기서 편다
+$("coAdd").addEventListener("click", () => { const h = $("coAdd").closest("h2"); if (h.classList.contains("folded")) setFold(h, false); });
+$("addCo").addEventListener("click", () => openCompany(null));
+$("addGrp").addEventListener("click", () => openMembers(null));
 $("coClose").addEventListener("click", () => $("coDlg").close());
 $("coOk").addEventListener("click", async () => {
   if (S && !(await flushSave())) { $("coMsg").textContent = saveFailText(); return; }
