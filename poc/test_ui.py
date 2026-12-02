@@ -172,6 +172,8 @@ def run_checks(browser: str, tmp: Path, shot: str | None = None) -> dict:
     biz_forms._cache.clear()
     os.environ["BPA_LIBRARY_DIR"] = str(lib)
     os.environ["BPA_CATALOG"] = str(fx / "catalog.xlsx")   # 견적서로 기준정보 다시 만들기 점검(master_edit.catalog_file)
+    import ui_build
+    ui_build.ensure_built()   # 화면(poc/ui)을 먼저 빌드한다. 첫 화면 요청에서 빌드하면 점검의 첫 기다림 시간을 넘을 수 있다
     srv = serve(str(pdir), 0)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:

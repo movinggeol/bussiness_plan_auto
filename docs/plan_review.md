@@ -1,7 +1,7 @@
 # 사업계획서 설비 부분 찾기(Claude Code 구독 또는 Claude API)
 
 작성: 2026-11-20. 대상 코드: `poc/plan_review.py`, `poc/review_prompt.md`(지침), `poc/sync_run.py`(`text_fixes`),
-`poc/layout_server.py`(주소), `poc/layout_ui.html`("설비 부분 찾기" 창). 테스트: `poc/test_review.py`, `test_ui`의 `plan_review_dialog`.
+`poc/layout_server.py`(주소), `poc/ui`("설비 부분 찾기" 창 `ReviewDialog.vue`, `ui/src/legacy/19_import_review.js`). 테스트: `poc/test_review.py`, `test_ui`의 `plan_review_dialog`.
 
 ## 1. 목적
 

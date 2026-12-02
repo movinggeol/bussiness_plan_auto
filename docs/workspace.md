@@ -1,6 +1,6 @@
 # 업체·사업계획서·도면 관리 설계
 
-작성일: 2026-11-18 / 대상 코드: `poc/workspace.py`, `poc/layout_server.py`(`Studio`, `App`), `poc/layout_ui.html`(왼쪽 패널),
+작성일: 2026-11-18 / 대상 코드: `poc/workspace.py`, `poc/layout_server.py`(`Studio`, `App`), `poc/ui`(왼쪽 패널 `WorkspacePanel.vue`, `ui/src/legacy/24_left_panel.js`·`31_company_plans_drawings.js`),
 `poc/sync_run.py`(여러 도면 반영), `poc/hwpx_doc.py`(`pictures_in_section`, `slot_picture`), `poc/test_workspace.py`
 
 화면에서는 "업체"를 "고객사"로 부른다(MES 제품 용어, [layout_tool.md](layout_tool.md) 3.1). 이 문서의 "업체"는 화면의 고객사다.

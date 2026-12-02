@@ -9,6 +9,8 @@
 - Python 은 이 PC에 설치된 Python(같은 판)을 복사해 넣는다. 새로 내려받거나 설치하지 않는다.
   python.exe 옆에 pythonNN._pth 를 두어 PC의 다른 Python·PYTHONPATH·사용자 패키지를 읽지 않게 한다.
 - 패키지는 설치된 배포판의 파일 목록(importlib.metadata)대로 복사한다. anthropic 은 넣지 않는다(CLI 방식만 쓴다).
+- 화면(poc/ui, Vue)은 꺼낸 코드에서 빌드해 빌드 결과(ui/dist)만 넣는다. 빌드 도구(node_modules)는 작업 폴더의 것을 복사해
+  쓰므로 이 PC에 Node.js 와 poc/ui 의 npm ci 가 필요하다(docs/vue_ui.md 4장).
 - 실행기는 Windows 기본 C# 컴파일러(csc.exe)로 만든다.
 - 부품(python, poc, templates)은 내용 해시를 이름에 넣은 압축 파일로 만든다. NAS 에는 같은 이름이 없을 때만 올리므로
   바뀐 부품만 올라가고, 실행기도 바뀐 부품만 받는다.
@@ -51,8 +53,8 @@ PARTS = (("python", "python"), ("poc", "app/poc"), ("templates", "app/samples/te
 
 # 표준 라이브러리에서 빼는 것(시험·편집기·GUI·설치 도구). 이 도구는 쓰지 않는다
 LIB_SKIP = {"site-packages", "test", "idlelib", "tkinter", "turtledemo", "ensurepip", "__pycache__"}
-# poc 에서 넣는 자료(파이썬 파일 밖). 시험 파일(test_*, ui_check.mjs)과 build/ 는 넣지 않는다
-POC_FILES = ("layout_ui.html", "review_prompt.md")
+# poc 에서 넣는 자료(파이썬 파일 밖). 시험 파일(test_*, ui_check.mjs)과 build/ 는 넣지 않는다. 화면은 build_ui 의 빌드 결과를 넣는다
+POC_FILES = ("review_prompt.md",)
 POC_GLOBS = ("*.py", "*.ps1")
 POC_DIRS = ("forms", "assets")
 
@@ -147,8 +149,27 @@ def copy_app(app: Path, templates: bool, src_poc: Path = POC) -> None:
         shutil.copy2(src_poc / name, poc / name)
     for name in POC_DIRS:
         shutil.copytree(src_poc / name, poc / name, ignore=_ignore_cache)
+    shutil.copytree(src_poc / "ui" / "dist", poc / "ui" / "dist")   # 화면은 빌드 결과만(원본과 node_modules 는 넣지 않는다)
     if templates:
         shutil.copytree(REPO / "samples" / "templates", app / "samples" / "templates", ignore=_ignore_cache)
+
+
+def build_ui(src_poc: Path) -> Path:
+    """src_poc 의 화면(ui)을 빌드하고 빌드 결과 폴더를 돌려준다. git archive 로 꺼낸 코드에는 node_modules 가 없으므로
+    작업 폴더의 것을 복사해 쓴다(네트워크 없이). 두 곳의 package-lock.json 이 다르면 판이 다를 수 있어 멈춘다."""
+    ui, here = src_poc / "ui", POC / "ui"
+    if not (ui / "node_modules").is_dir():
+        if not (here / "node_modules").is_dir():
+            sys.exit(f"화면 빌드 도구가 없습니다. {here} 에서 npm ci 를 먼저 실행하십시오.")
+        if (ui / "package-lock.json").read_bytes() != (here / "package-lock.json").read_bytes():
+            sys.exit(f"화면 패키지 목록(package-lock.json)이 커밋과 작업 폴더에서 다릅니다. {here} 에서 npm ci 를 다시 실행하십시오.")
+        shutil.copytree(here / "node_modules", ui / "node_modules")
+    # 꺼낸 코드의 ui_build 로 빌드한다(그 코드의 UI_DIR = src_poc/ui)
+    r = subprocess.run([sys.executable, "-c", "import ui_build; print(ui_build.ensure_built())"], cwd=str(src_poc),
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        sys.exit("화면 빌드 실패:\n" + (r.stdout + r.stderr)[-3000:])
+    return ui / "dist"
 
 
 def build_launcher(exe: Path, source: Path = HERE / "launcher.cs") -> None:
@@ -162,9 +183,9 @@ def build_launcher(exe: Path, source: Path = HERE / "launcher.cs") -> None:
 
 
 def smoke_test(dist: Path) -> str:
-    """복사한 Python 이 이 PC의 Python 없이 패키지와 화면 서버 모듈을 읽는지 확인한다."""
+    """복사한 Python 이 이 PC의 Python 없이 패키지와 화면 서버 모듈을 읽고, 화면 파일(빌드 결과)이 들어 있는지 확인한다."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
-    code = ("import sys, lxml, PIL, pymupdf, openpyxl, layout_server, bpa;"
+    code = ("import sys, lxml, PIL, pymupdf, openpyxl, layout_server, bpa, ui_build; ui_build.ensure_built();"
             "bad=[p for p in sys.path if not p.lower().startswith(sys.argv[1].lower())];"
             "print('밖 경로:', bad) if bad else print('ok', sys.version.split()[0])")
     r = subprocess.run([str(dist / "python" / "python.exe"), "-c", code, str(dist)], capture_output=True, text=True,
@@ -322,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
     commit = git("rev-parse", "--short", "HEAD")
     src_poc = POC if a.worktree else export_head(out / "_src")
     print("코드:", "작업 폴더(커밋하지 않은 변경 포함)" if a.worktree else f"커밋 {commit}")
+    print("화면 빌드:", build_ui(src_poc))
 
     print("Python 복사:", sys.base_prefix)
     copy_python(dist / "python")

@@ -1,0 +1,192 @@
+// 설치 위치 창(2026-11-25, docs/location_table.md): 설비 표와 2.2 설치 수량의 열. 이름을 고치면 서버가 수량의 키를 옮긴다(renamed).
+// 공정을 쓰던 고객사는 지금 열(공정 이름)에서 시작하고, 저장하면 설치 위치가 생긴다(공정 목록은 그대로). 끌어서 순서를 바꾼다.
+let locDrag = null;
+function locRow(name, old, ph = "예: 세척실", what = "위치") {
+  const li = document.createElement("li");
+  if (old != null) li.dataset.old = old;
+  const grip = document.createElement("span");
+  grip.className = "grip"; grip.textContent = "⋮⋮"; grip.title = "끌어서 순서를 바꿉니다";
+  // 순서 바꾸기는 왼쪽 손잡이를 눌렀을 때만 끈다(2026-11-26 사용자 요청: 행 어디를 눌러도 끌렸다). 놓거나 끝나면 다시 끌 수 없게 둔다
+  grip.addEventListener("pointerdown", () => { li.draggable = true; });
+  grip.addEventListener("pointerup", () => { li.draggable = false; });
+  const inp = document.createElement("input");
+  inp.type = "text"; inp.maxLength = 30; inp.value = name; inp.placeholder = ph;
+  const del = document.createElement("button");
+  del.type = "button"; del.className = "danger"; del.textContent = "삭제"; del.title = "이 " + what + "을(를) 삭제합니다";
+  del.addEventListener("click", () => li.remove());
+  // 설치 위치 행은 도면에서 읽은 장소를 고르는 선택 상자를 함께 둔다(2026-11-30 사용자 요청). 고르면 이름 칸에 넣고, 이름 칸은 직접 적어도 된다
+  let pick = null;
+  if (what === "위치") {
+    pick = document.createElement("select");
+    pick.className = "locPick"; pick.title = "도면에서 읽은 장소를 선택합니다";
+    pick.addEventListener("change", () => {
+      if (pick.value) { inp.value = pick.value; li.classList.add("picked"); }
+      else { li.classList.remove("picked"); inp.focus(); }               // 대체 이름
+      locNotes();
+    });
+    inp.addEventListener("input", () => locSyncPick(li, true));          // 적는 도중에는 이름 칸을 숨기지 않는다
+    inp.addEventListener("change", () => locSyncPick(li));               // 다 적으면 읽은 장소와 맞춘다(띄어쓰기 무시)
+  }
+  li.addEventListener("dragstart", (ev) => {
+    if (ev.target !== li || !li.draggable) return;   // 입력 칸의 글자 끌기 등은 행 옮기기가 아니다
+    locDrag = li; ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/x-loc", "1");
+  });
+  li.addEventListener("dragover", (ev) => { if (locDrag && locDrag !== li) { ev.preventDefault(); li.classList.add("over"); } });
+  li.addEventListener("dragleave", () => li.classList.remove("over"));
+  li.addEventListener("drop", (ev) => { ev.preventDefault(); li.classList.remove("over"); if (locDrag && locDrag !== li) li.before(locDrag); });
+  li.addEventListener("dragend", () => { locDrag = null; li.draggable = false; });
+  const info = pick ? Object.assign(document.createElement("span"), { className: "locInfo" }) : null;   // 수량·읽은 장소 맞춤(locNotes)
+  li.append(grip, ...(pick ? [pick, inp, info] : [inp]), del);
+  if (pick) locFillPick(li);
+  return li;
+}
+// 설치 위치 창의 도면 읽기(2026-11-30 사용자 요청: 위치를 하나하나 적지 않고 Claude 로 도면을 읽은 뒤 골라 넣는다. 직접 적어도 된다).
+// 장소로 놓기와 같은 읽기와 결과(/api/rooms, room_find.py)를 쓴다. 도면에서 고른 자리(spot)는 빼고 Claude 가 읽은 장소 이름만 고르게 한다
+let locRoomNames = [], locRoomMatch = {}, locTimer = null;
+// 행 이름과 읽은 장소 맞추기(2026-12-02 사용자 요청): 띄어쓰기만 다르면 같은 장소로 보고 자동으로 맞춘다(이름 칸의 글은 그대로 둔다).
+// 완전히 같지 않고 비슷하면 행 오른쪽에 '도면: <장소>'를 작게 보이고, 누르면 그 이름으로 바꾼다(이름 칸에서 직접 고쳐도 된다).
+// 비슷한 차례는 자동 배치의 이름 맞추기(room_find.match_rooms)와 같다: Claude 가 맞춘 장소(match), 한쪽이 다른 쪽을 품는 이름, 글자가 거의 같은 이름
+const locKey = (s) => String(s || "").replace(/\s+/g, "");
+function locHit(v) { const k = locKey(v); return k ? locRoomNames.find((n) => locKey(n) === k) || "" : ""; }
+function locEditDist(a, b) {
+  const d = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = d[0]; d[0] = i;
+    for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = t; }
+  }
+  return d[b.length];
+}
+function locSimilar(li) {                           // 이 행과 비슷한 읽은 장소(다른 행이 이미 맞춘 장소는 뺀다). 없으면 ""
+  const v = li.querySelector("input").value.trim(), k = locKey(v);
+  if (!k) return "";
+  const taken = new Set([...$("locList").children].filter((x) => x !== li).map((x) => locHit(x.querySelector("input").value)).filter(Boolean));
+  let best = "", score = 0;
+  for (const n of locRoomNames) {
+    if (taken.has(n)) continue;
+    const m = locKey(n);
+    const s = locRoomMatch[n] === v ? 1 : m.length >= 2 && (m.includes(k) || k.includes(m)) ? 0.9 : 1 - locEditDist(k, m) / Math.max(k.length, m.length);
+    if (s > score) { score = s; best = n; }
+  }
+  return score >= 0.6 ? best : "";
+}
+function locNotes() {                              // 행 오른쪽: 그 위치에 나눈 수량, 읽은 장소와 맞지 않으면 비슷한 장소 또는 '도면에 없음'
+  for (const li of $("locList").children) {
+    const box = li.querySelector(".locInfo");
+    if (!box) continue;
+    box.innerHTML = "";
+    const n = li.dataset.old != null ? qtyAt(li.dataset.old) : 0;
+    if (n) box.append(Object.assign(document.createElement("span"), { textContent: n + "대", title: "이 위치에 나눈 수량" }));
+    const v = li.querySelector("input").value.trim();
+    if (!locRoomNames.length || !v || locHit(v)) continue;
+    const sim = locSimilar(li);
+    if (!sim) { box.append(Object.assign(document.createElement("span"), { textContent: "도면에 없음", title: "읽은 장소에 이 이름이 없습니다" })); continue; }
+    const b = Object.assign(document.createElement("button"), { type: "button", className: "locSim", textContent: "도면: " + sim, title: "누르면 도면 이름으로 바꿉니다" });
+    b.addEventListener("click", () => { li.querySelector("input").value = sim; locSyncPick(li); });
+    box.append(b);
+  }
+}
+function locSyncPick(li, typing = false) {
+  const pick = li.querySelector("select.locPick"), hit = locHit(li.querySelector("input").value);
+  if (!pick) return;
+  pick.value = hit;
+  if (!typing) li.classList.toggle("picked", !!hit);
+  locNotes();
+}
+function locFillPick(li) {
+  const pick = li.querySelector("select.locPick");
+  if (!pick) return;
+  pick.innerHTML = "";
+  pick.add(new Option("대체 이름", ""));            // 읽은 장소 대신 적은 이름을 쓰는 행(2026-12-02 사용자 요청: '직접 적기'는 뜻이 헷갈렸다)
+  for (const n of locRoomNames) pick.add(new Option(n, n));
+  locSyncPick(li);
+}
+async function locLoadRooms() {
+  clearTimeout(locTimer);
+  const r = await api("/api/rooms", undefined, true);
+  if (!r.ok) { $("locReadStep").textContent = errorText(r); return; }
+  const rooms = r.found ? r.found.rooms.filter((rm) => !rm.spot) : [];
+  locRoomNames = [...new Set(rooms.map((rm) => String(rm.text || "").trim()).filter(Boolean))];
+  locRoomMatch = Object.fromEntries(rooms.filter((rm) => rm.match).map((rm) => [String(rm.text || "").trim(), rm.match]));   // Claude 가 맞춘 위치
+  $("locReadStep").textContent = r.state === "running" ? "읽는 중: " + r.step : r.state === "error" ? "실패했습니다. " + r.error
+    : locRoomNames.length ? "도면에서 장소 " + locRoomNames.length + "곳을 읽었습니다."
+    : r.has_drawing ? "아직 읽지 않았습니다." : "도면 그림이 없습니다. 위치 이름을 직접 적습니다.";
+  showProgress($("locReadStep"), r);
+  $("locRead").textContent = locRoomNames.length ? "다시 읽기" : "도면 읽기";
+  $("locRead").disabled = r.state === "running" || !r.has_drawing;
+  $("locList").classList.toggle("rooms", locRoomNames.length > 0);
+  for (const li of $("locList").children) locFillPick(li);
+  if (locRoomNames.length && r.state !== "running" && r.state !== "error") {
+    const hit = [...$("locList").children].filter((li) => li.classList.contains("picked")).length;
+    $("locReadStep").textContent = "도면에서 장소 " + locRoomNames.length + "곳을 읽어 위치 " + hit + "곳과 맞췄습니다(띄어쓰기 무시).";
+  }
+  if (r.state === "running" && $("locDlg").open) locTimer = setTimeout(locLoadRooms, 1000);
+}
+$("locRead").addEventListener("click", async () => {
+  $("locMsg").textContent = "";
+  if (!(await claudeReady())) return;
+  const r = await api("/api/rooms/find", { method: "POST" }, true);
+  if (!r.ok) { $("locMsg").textContent = errorText(r); return; }
+  locLoadRooms();
+});
+function openLocDlg() {                           // 설치 위치 창(자세히 창 아래 '설치 위치'로 연다)
+  const ul = $("locList");
+  ul.innerHTML = "";
+  for (const name of S.columns || S.processes || []) ul.append(locRow(name, name));
+  $("locMsg").textContent = S.locations == null ? "지금은 공정 이름을 열로 씁니다. 저장하면 설치 위치가 되고 공정은 그대로 남습니다." : "";
+  locNotes();                                      // 위치마다 나눈 수량(도면을 읽지 않았어도 보인다)
+  $("locDlg").showModal();
+  locLoadRooms();
+}
+$("locAdd").addEventListener("click", () => {
+  const li = locRow("", null);
+  $("locList").append(li);
+  (locRoomNames.length ? li.querySelector("select.locPick") : li.querySelector("input")).focus();   // 읽은 장소가 있으면 고르기부터
+});
+$("locClose").addEventListener("click", () => { clearTimeout(locTimer); $("locDlg").close(); });
+$("locSave").addEventListener("click", async () => {
+  const rows = [...$("locList").children], names = rows.map((li) => li.querySelector("input").value.trim()), renamed = {};
+  rows.forEach((li, i) => { if (li.dataset.old != null && names[i] !== li.dataset.old) renamed[li.dataset.old] = names[i]; });
+  // 수량이 있는 위치를 빼면 거부하지 않고 그 수량을 '미정'으로 돌린다(2026-11-26 사용자 요청). 설비별 신규·기존 수량은 그대로다
+  const gone = (S.columns || []).filter((c) => !rows.some((li) => li.dataset.old === c) && qtyAt(c) > 0);
+  if (gone.length && !confirm("수량이 있는 위치를 삭제합니다: " + gone.map((c) => c + "(" + qtyAt(c) + "대)").join(", ")
+    + "\n이 위치에 나눈 수량은 '미정'으로 돌아갑니다. 설비별 신규·기존 수량은 그대로이며, 설비 표에서 위치를 다시 나눌 수 있습니다.\n계속하시겠습니까?")) return;
+  if (!(await flushSave())) { $("locMsg").textContent = saveFailText(); return; }
+  const r = await api("/api/locations", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ locations: names, renamed }) }, true);
+  if (!r.ok) { $("locMsg").textContent = errorText(r); return; }
+  await load(false);
+  $("locDlg").close();
+  const back = Object.values(r.unassigned || {}).reduce((s, n) => s + n, 0);
+  if (back) notice("설치 위치를 저장했습니다. 삭제한 위치의 수량 " + back + "대는 '미정'으로 돌렸습니다. 설비 표에서 위치를 다시 나누십시오.");
+  else setStatus("설치 위치를 저장했습니다");
+});
+// 공정 창(2026-11-26 사용자 요청: 공정은 그것이 필요한 HW 구성도에서 넣는다). 고객사 정보의 공정 목록을 고친다(/api/companies/<id>).
+// 설비 수량에 쓰이는 공정은 뺄 수 없다(서버가 거부하고 이유를 알린다)
+// 2026-12-01 사용자 요청: 작업판 도구 줄의 "공정" 단추를 없애고 '수정' 창의 "공정 목록"(늘 보임)에서 연다
+function openProc() {
+  const ul = $("procList");
+  ul.innerHTML = "";
+  for (const name of S.processes || []) ul.append(locRow(name, name, "예: 입고", "공정"));
+  if (!(S.processes || []).length) ul.append(locRow("", null, "예: 입고", "공정"));
+  $("procMsg").textContent = "";
+  $("procDlg").showModal();
+  const first = ul.querySelector("input");
+  if (first && !first.value) first.focus();
+}
+$("procAdd").addEventListener("click", () => { const li = locRow("", null, "예: 입고", "공정"); $("procList").append(li); li.querySelector("input").focus(); });
+$("procClose").addEventListener("click", () => $("procDlg").close());
+$("procSave").addEventListener("click", async () => {
+  const names = [...$("procList").children].map((li) => li.querySelector("input").value.trim()).filter(Boolean);
+  const r = await postJson("/api/companies/" + encodeURIComponent(WS.current), { processes: names });
+  if (!r.ok) { $("procMsg").textContent = errorText(r); return; }
+  $("procDlg").close();
+  await load(false);
+  if ($("colDlg").open) drawColGroups();             // 수정 창에서 연 경우: 공정별 그룹 목록을 새 공정 목록으로
+  if (sbOn()) await loadHw();
+  setStatus("공정을 저장했습니다");
+});
+function qtyAt(loc) {                              // 설치 위치에 나눈 수량(신규·기존 합)
+  let n = 0;
+  for (const e of S.equipment) if (!e.nw) n += (e.by_process.new[loc] || 0) + (e.by_process.existing[loc] || 0);
+  return n;
+}

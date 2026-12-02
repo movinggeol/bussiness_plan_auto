@@ -3,7 +3,7 @@
 작성: 2026-11-26. 상태: **구현됨**(2026-11-26, 사용자 확인 남음). 관련: [ppt_export.md](ppt_export.md)(내보내기), [layout_tool.md](layout_tool.md)(화면),
 [collect_point_plan.md](collect_point_plan.md)(2.7.1), [hw_diagram_legend_plan.md](hw_diagram_legend_plan.md)(2.1).
 대상 코드: `poc/diagram_ppt.py`(내보내기에 표시 붙이기, 2.7.1 슬라이드), `poc/ppt_import.py`(읽기·비교·반영),
-`poc/diagram_versions.py`(버전), `poc/layout_server.py`, `poc/layout_ui.html`. 시험: `poc/test_ppt_import.py`, `test_ui`.
+`poc/diagram_versions.py`(버전), `poc/layout_server.py`, `poc/ui`. 시험: `poc/test_ppt_import.py`, `test_ui`.
 
 ## 1. 요구(2026-11-26 사용자)
 

@@ -40,7 +40,7 @@ Python 설치나 명령 입력 없이, NAS 배포 폴더의 실행기 하나를 
   parts.txt                        설치된 부품 압축 파일 이름(바뀐 부품만 받는 데 쓴다)
   python\                          개발 PC에 설치된 Python 3.14 사본(표준 라이브러리, python314._pth 로 격리) + 패키지
     Lib\site-packages\             lxml, Pillow, PyMuPDF, openpyxl(+et_xmlfile)
-  app\poc\                         poc 의 실행 파일(시험 파일 제외): *.py, layout_ui.html, hwp_com.ps1, ocr_win.ps1,
+  app\poc\                         poc 의 실행 파일(시험 파일 제외): *.py, ui\dist\(화면 빌드 결과), hwp_com.ps1, ocr_win.ps1,
                                    review_prompt.md, forms\, assets\
   app\samples\templates\           수정전후 대비표 양식, 공고 양식 사본(도입기업 자료는 넣지 않는다)
   python.old\, app\poc.old\ ...    바로 앞 판의 부품(판을 바꿀 때 하나만 남긴다)
@@ -232,7 +232,7 @@ python build/build_dist.py --publish    위와 같이 만든 뒤 NAS 배포 폴�
    PYTHONPATH·레지스트리·사용자 패키지를 보지 않고 이 경로만 쓴다(`import site`를 넣지 않으므로 사용자 site-packages도 읽지 않는다).
 2. lxml, Pillow, PyMuPDF, openpyxl, et_xmlfile을 설치된 배포판의 파일 목록(`importlib.metadata`)대로 `python\Lib\site-packages`로 복사한다.
    내려받지 않으므로 개발 PC와 같은 판이 들어간다. `anthropic`은 넣지 않는다.
-3. 꺼낸 `poc`에서 시험 파일(`test_*`, `ui_check.mjs`)과 `build\`를 뺀 `*.py`, `*.ps1`, `layout_ui.html`, `review_prompt.md`, `forms\`, `assets\`를
+3. 꺼낸 `poc`에서 시험 파일(`test_*`, `ui_check.mjs`)과 `build\`를 뺀 `*.py`, `*.ps1`, `review_prompt.md`, `forms\`, `assets\`, 꺼낸 코드에서 빌드한 화면 `ui\dist\`([vue_ui.md](vue_ui.md) 4장)를
    `app\poc`로, `samples\templates`를 `app\samples\templates`로 복사한다.
 4. `csc.exe /target:winexe /codepage:65001 /out:설비편집.exe launcher.cs`로 실행기를 만든다(`poc/build/launcher.cs`).
 5. `version.txt`(날짜 기반 판 번호, 커밋, Python·패키지 판)를 쓴다. 올릴 때의 판 번호는 NAS 배포 폴더에 있는 오늘 판의 다음 번호다.
@@ -251,9 +251,9 @@ python build/build_dist.py --publish    위와 같이 만든 뒤 NAS 배포 폴�
 | `bpa.py layout` | 작업 폴더를 인자 대신 `BPA_WORKSPACE`로도 받는다. 인자를 빼고 환경변수로 받았을 때만 폴더가 없으면 만든다(인자로 준 폴더가 없으면 지금처럼 오류). `BPA_LOG_FILE`이 있으면 출력과 오류를 그 파일에 남긴다 | 완료 |
 | `layout_server` | `POST /api/shutdown`(5.3절, 실행 중인 작업이 있으면 거부), `GET /api/alive`, 자동 종료(`start_idle_exit`, `idle_due`), API_VERSION 41 | 완료 |
 | `layout_server` | "준비 상태"(한글 COM, 보안 모듈, Claude Code, NAS 라이브러리) 응답. 준비 상태는 서버 안의 `/health`와 같은 함수로 만든다. `run.json`은 실행기가 적는다 | 하지 않음 |
-| `layout_ui.html` | 머리줄 "프로그램 끝내기", 끝냄 안내(`#ended`), 1분마다 알림 | 완료 |
-| `plan_review`, `layout_server`, `layout_ui.html` | Claude 로그인(5.4절): `auth_status`, `start_login`, `GET /api/claude`, `POST /api/claude/login`, "Claude 로그인" 창(`claudeReady`), API_VERSION 43. 시험 `test_review.TestClaudeLogin`, 브라우저 점검 `claude_login` | 완료 |
-| `layout_ui.html` | "준비 상태" 창. 5.1 가안이면 "고객사 내보내기·가져오기" | 하지 않음 |
+| `layout_ui.html`(지금 `poc/ui`) | 머리줄 "프로그램 끝내기", 끝냄 안내(`#ended`), 1분마다 알림 | 완료 |
+| `plan_review`, `layout_server`, `layout_ui.html`(지금 `poc/ui`) | Claude 로그인(5.4절): `auth_status`, `start_login`, `GET /api/claude`, `POST /api/claude/login`, "Claude 로그인" 창(`claudeReady`), API_VERSION 43. 시험 `test_review.TestClaudeLogin`, 브라우저 점검 `claude_login` | 완료 |
+| `poc/ui` | "준비 상태" 창. 5.1 가안이면 "고객사 내보내기·가져오기" | 하지 않음 |
 | `bpa.py layout` | `BPA_IDLE_EXIT_MIN`이 있으면 자동 종료를 켠다. 실행기(`launcher.cs`)가 30을 준다 | 완료 |
 | `poc/build/` | `build_dist.py`(HEAD 기준 빌드, 부품 압축, NAS 올리기), `launcher.cs`(세 실행 방식, 판 확인·받기·되돌리기, 실행기 바꾸기) | 완료 |
 | 시험 | `test_local_exe`(작업 폴더 환경변수, 기록 파일, 실행기 컴파일, 실행기와 빌드의 부품·NAS 위치 일치, 올리기: 새 파일만 만듦·바뀐 부품만 올림·실행기 재사용·판 순서, 끝내기: 작업마다 거부·거부 뒤에도 서버 유지·멈춤, 자동 종료: 작업이 끝날 때까지 기다림·PC 가 깬 뒤 다시 셈, `bpa.py layout`이 환경변수가 있을 때만 켬), `test_review`(`BPA_ENV_FILE`), 브라우저 점검 `program_exit`(확인 창, 거부 이유 표시, 끝냄 안내가 화면을 덮음. `/api/shutdown`은 가로챈다). 실행기의 받기 동작은 C#이라 손 시험(9장). 준비 상태를 만들 때 `test_ui`와 서버 시험을 더한다 | 일부 |
@@ -317,5 +317,6 @@ BPA_PYTHON=C:\Users\<사용자>\AppData\Local\Python\pythoncore-3.14-64\python.e
 ```
 
 - 판 확인을 하지 않으므로 NAS 에 올린 판과 상관없이 저장소의 지금 코드(커밋하지 않은 변경 포함)로 돈다.
+- 화면(`poc/ui`)은 열 때 원본이 바뀌었으면 Node.js 로 다시 빌드하므로, 이 PC 에 Node.js 22 이상과 `poc/ui`의 `npm ci`가 있어야 한다([vue_ui.md](vue_ui.md) 4장).
 - 모델·API 설정은 `settings.env`가 아니라 저장소 맨 위 `.env`를 쓴다(`python bpa.py layout`으로 띄울 때와 같다).
 - 배포 방식으로 되돌리려면 `BPA_APP_DIR` 줄을 지운다.

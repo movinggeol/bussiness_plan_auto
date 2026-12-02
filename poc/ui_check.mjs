@@ -1,4 +1,5 @@
-// 설치 위치도 배치 화면(layout_ui.html)을 실제 브라우저(머리 없는 Chrome/Edge)에서 조작해 점검한다.
+// 설치 위치도 배치 화면(poc/ui, 서버가 내주는 빌드 결과)을 실제 브라우저(머리 없는 Chrome/Edge)에서 조작해 점검한다.
+// 페이지의 최상위 함수·변수(S, HW, api 등)는 화면 스크립트 묶음이 window 에 연결해 두므로 이름으로 바로 쓴다(docs/vue_ui.md 3장).
 // 새 패키지 없이 Node 22 의 내장 WebSocket 으로 브라우저 원격 조작(CDP)을 쓴다.
 //
 //   node ui_check.mjs <화면 주소> <브라우저 실행 파일> [--fixtures=<시험 자료 폴더>] [--shot=<화면 그림.png>]

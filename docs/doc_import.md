@@ -2,7 +2,7 @@
 
 작성일: 2026-11-25 / 상태: **1단계 구현(2026-11-25)**. 결정 12-1~12-5는 추천안으로 정했다(2026-11-25 사용자 결정)
 대상 코드: `poc/doc_import.py`, `master_edit.apply_edits`, `sync_run.run_sync`(반영 표시·기준 값), `sync_plan.record_written`·`import_count`,
-`hwpx_doc`(책갈피), `layout_server.plan_import`, `layout_ui.html`(가져오기 창), `bpa.py import`. 테스트: `poc/test_doc_import.py`, `ui_check.mjs`의 `plan_import_dialog`
+`hwpx_doc`(책갈피), `layout_server.plan_import`, `poc/ui`(가져오기 창 `ImpDialog.vue`, `ui/src/legacy/19_import_review.js`), `bpa.py import`. 테스트: `poc/test_doc_import.py`, `ui_check.mjs`의 `plan_import_dialog`
 관련: [hw_diagram_legend_plan.md](hw_diagram_legend_plan.md) 1장(반영 원칙), [layout_tool.md](layout_tool.md) 4.8·4.11·4.14,
 [collection.md](collection.md) 3장(수집 구성 가져오기), [web_only.md](web_only.md), README "동기화가 고치는 곳"
 
@@ -197,7 +197,7 @@
 | `master_edit.py` | 여러 설비를 한 번에 고치는 `apply_edits(pdir, edits, adds, deletes, reason)`를 더했다. 안에서 `_apply`를 쓰고 `save_master`를 한 번 부른다(사본 하나). 삭제의 도면 표시 지우기·휴지통 기록은 `delete_equipment`와 함께 쓰도록 `_removal`, `_drop_placements`로 나눴다. 도면별 놓인 수 `placed_counts` |
 | `sync_run.py`, `sync_plan.py` | 표("tables")를 반영하면 결과에 반영 표시를 넣고 기준 값을 남긴다(`record_written`, 최근 20개). `record`가 `written`을 지우지 않게 고쳤다. `plan`에 `import_count` |
 | `hwpx_doc.py` | 책갈피 넣기(`add_bookmark`), 읽기(`HwpxDoc.bookmarks`), 지우기(`HwpxDoc.remove_bookmarks`)를 더했다 |
-| `layout_server.py`, `layout_ui.html` | 8장 주소, 7장 창 |
+| `layout_server.py`, `poc/ui` | 8장 주소, 7장 창 |
 | `bpa.py` | `import` 명령 |
 
 ## 11. 테스트

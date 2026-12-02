@@ -151,7 +151,7 @@ def card_center(item: dict) -> tuple[float, float]:
 def auto_bends(item: dict) -> list[list[float]]:
     """카드에서 위치점까지 자동으로 꺾는 점: 세로로 내려가 가운데 높이에서 가로로 간 뒤 다시 세로로 간다.
 
-    카드와 위치점이 같은 세로줄에 있으면 꺾지 않는다. 화면(layout_ui.html 의 autoBends)과 같은 규칙이다.
+    카드와 위치점이 같은 세로줄에 있으면 꺾지 않는다. 화면(ui/src/legacy/01_state.js 의 autoBends)과 같은 규칙이다.
     """
     (cx, cy), (x, y) = card_center(item), point_of(item)
     if cx == x:
@@ -211,7 +211,7 @@ def drop_anchors(layout: dict) -> int:
 
 
 def content_boxes(prj: Project, layout: dict, drawing_width: int | None, color: str | None = None) -> list[tuple]:
-    """그림에 들어가는 것들의 상자 [(x0, y0, x1, y1)] (도면 좌표). 화면(layout_ui.html 의 contentBoxes)과 같은 규칙이다.
+    """그림에 들어가는 것들의 상자 [(x0, y0, x1, y1)] (도면 좌표). 화면(ui/src/legacy/01_state.js 의 contentBoxes)과 같은 규칙이다.
 
     숫자원 방식은 숫자원, 카드 방식은 카드(왼쪽 위 숫자원 포함)와 떼어 둔 카드의 선·위치점, 꾸밈 요소.
     """
@@ -383,7 +383,7 @@ def _dashed_line(d: ImageDraw.ImageDraw, p0, p1, fill, width: int, dash: int) ->
 def _dashed_axis_line(d: ImageDraw.ImageDraw, p0, p1, fill, width: int, dash: int) -> None:
     """가로·세로 토막의 점선. 무늬(dash 만큼 긋고 dash 만큼 띄움)를 토막의 시작이 아니라 그림 좌표에 맞춘다.
 
-    그래서 같은 줄 위에 겹친 토막(병합한 지시선)은 한 줄과 똑같이 그려진다. 화면(layout_ui.html 의 drawLeader)과 같은 규칙이다.
+    그래서 같은 줄 위에 겹친 토막(병합한 지시선)은 한 줄과 똑같이 그려진다. 화면(ui/src/legacy/04_drawing.js 의 drawLeader)과 같은 규칙이다.
     비스듬한 토막(이전 자료)은 전처럼 시작점부터 그린다.
     """
     (x0, y0), (x1, y1) = (int(round(v)) for v in p0), (int(round(v)) for v in p1)

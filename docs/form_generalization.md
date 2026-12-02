@@ -3,7 +3,7 @@
 작성일: 2026-11-23 / 상태: 1~5단계 구현(2026-11-23)
 관련: [form_config.md](form_config.md)(1단계, M2), [plan_review.md](plan_review.md) 8절(다른 양식 시험), [milestones.md](milestones.md) M2.
 대상 코드(예정): `poc/table_layout.py`(새로 만든다), `poc/checker.py`, `poc/sync.py`, `poc/form_config.py`, `poc/forms/*.json`,
-`poc/plan_review.py`(도구 대조), `poc/layout_ui.html`(찾기 창·반영 창의 표시), `poc/bpa.py`(`form` 명령).
+`poc/plan_review.py`(도구 대조), `poc/ui`(찾기 창·반영 창의 표시), `poc/bpa.py`(`form` 명령).
 
 ## 1. 목적
 

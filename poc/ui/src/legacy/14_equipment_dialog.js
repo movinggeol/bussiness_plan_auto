@@ -1,0 +1,299 @@
+// 설비 정보 창: 설비 추가·수정·삭제, 공정별 수량, 설비 그림 올리기·내려받기.
+// 견적서에서 온 설비는 수량·그림·명칭(문서에 쓰는 표기)만 바꿀 수 있다(나머지 값의 원천은 견적서).
+let eqEdit = null;         // 창에서 보고 있는 설비 식별자. null 이면 새 설비
+const EQ_FIELDS = ["eqName", "eqGroup", "eqModel", "eqPrice", "eqMaker", "eqSpec"];
+let eqPending = null;       // 새 설비 창에서 저장 전에 고른 그림: {file} 또는 {lib: 라이브러리 경로}
+function showPendingPicture(src, note) {
+  const pic = $("eqPic"), img = document.createElement("img");
+  pic.innerHTML = "";
+  img.alt = "선택한 이미지"; img.src = src;
+  pic.append(img);
+  $("eqPicNote").textContent = note;
+}
+const NO_PROCESS = "-";      // 공정에 속하지 않는 수량의 키(master_edit.NO_PROCESS, N/W 항목과 같은 키)
+const TOTAL_COL = "*total";  // 설비 표의 합계 칸(설비의 신규·기존 수량)을 가리키는 화면 전용 열 이름(저장하는 키가 아니다)
+function openEquipment(id) {
+  eqEdit = id;
+  const e = id ? S.equipment.find((x) => x.id === id) : null;
+  const editable = !e || e.manual;
+  $("eqTitle").textContent = e ? "설비 정보" : "설비 추가";
+  const group = $("eqGroup");
+  group.innerHTML = "";
+  for (const [g, sub] of S.groups) group.add(new Option(sub ? g + " > " + sub : g, g + "|" + sub));
+  $("eqName").value = e ? e.name : "";
+  group.value = e ? e.group + "|" + e.subgroup : S.groups[0].join("|");
+  $("eqModel").value = e ? e.model : "";
+  $("eqPrice").value = e ? e.unit_price : 0;
+  $("eqMaker").value = e ? e.maker : "";
+  $("eqSpec").value = e ? e.spec : "";
+  for (const f of EQ_FIELDS) $(f).disabled = !editable && !(f === "eqName" && !e.nw);
+  $("eqSrc").textContent = !e ? "견적서에 없는 설비를 직접 추가합니다. H/W 구입비 항목으로 들어갑니다."
+    : e.nw ? "N/W 구축비 항목입니다. 값은 overrides.json의 network에서 수정하고, 여기서는 이미지만 업로드합니다."
+    : e.manual ? "화면에서 추가한 설비입니다."
+    : "견적서에서 가져온 설비입니다. 명칭은 문서에 쓰는 표기로 수정할 수 있습니다. 모델명·단가·규격은 견적서를 수정한 뒤 '견적서' 창에서 다시 만듭니다."
+      + (e.quote_name ? " 견적서의 명칭: " + e.quote_name : "");
+  const body = $("eqQty").tBodies[0];
+  body.innerHTML = "";
+  // 줄은 설비 표의 열(설치 위치, 정하지 않은 고객사는 공정, 2026-11-25). 끝 줄 "미정": 위치를 정하지 않은 수량(키 "-",
+  // 2026-11-24 사용자 요청). 2.2 표에서는 위치 칸 없이 합계에만 든다
+  const byLoc = S.locations != null;
+  $("eqQtyHead").textContent = byLoc ? "설치 위치" : "공정";
+  for (const p of (S.columns || S.processes).concat(NO_PROCESS)) {
+    const tr = body.insertRow();
+    tr.dataset.loc = p;
+    for (const ev of ["mouseenter", "focusin"]) tr.addEventListener(ev, () => eqMapHot(p));
+    for (const ev of ["mouseleave", "focusout"]) tr.addEventListener(ev, () => eqMapHot(null));
+    tr.insertCell().textContent = p === NO_PROCESS ? (byLoc ? "미정" : "공정 없음(사무실 등)") : p;
+    for (const kind of ["new", "existing"]) {
+      const inp = document.createElement("input");
+      inp.type = "number"; inp.min = 0; inp.step = 1;
+      inp.dataset.proc = p; inp.dataset.kind = kind;
+      inp.value = e ? (e.by_process[kind][p] || 0) : 0;
+      inp.disabled = !!(e && e.nw);
+      inp.addEventListener("input", sumEquipmentQty);
+      tr.insertCell().append(inp);
+    }
+  }
+  sumEquipmentQty();
+  eqMapLoad(eqMap.did && (S.drawings || []).some((d) => d.id === eqMap.did) ? eqMap.did : S.drawing_id);
+  const pic = $("eqPic");
+  pic.innerHTML = "";
+  if (e && e.has_image) {
+    const img = document.createElement("img");
+    img.alt = e.name;
+    img.src = "/img/eq/" + encodeURIComponent(e.id) + "?t=" + Date.now();
+    pic.append(img);
+  } else pic.textContent = "이미지 없음";
+  // 새 설비도 저장 전에 그림을 고른다(2026-11-24 사용자 요청). 고른 것은 eqPending 에 두고 "저장"할 때 추가한 뒤 바로 올린다
+  eqPending = null;
+  $("eqUp").hidden = false;
+  $("eqLibBtn").hidden = false;
+  $("eqLib").hidden = true;
+  $("eqDown").hidden = !(e && e.has_image);
+  if (e) $("eqDown").href = "/img/eq/" + encodeURIComponent(e.id) + "?download=1";
+  $("eqPicNote").textContent = e ? "" : "이미지를 선택하면 저장할 때 함께 업로드합니다.";
+  $("eqDelete").hidden = !e || e.nw;
+  $("eqSave").hidden = !!(e && e.nw);
+  $("eqMsg").textContent = "";
+  // 추가할 때만 명칭 칸에 자주 쓰는 설비 ▼ 목록을 붙인다(2026-11-27 시연 회의). 목록은 창을 열 때마다 새로 받는다(라이브러리가 NAS 라 늦을 수 있다)
+  if (e) $("eqName").removeAttribute("list");
+  else { $("eqName").setAttribute("list", "eqPresets"); loadPresets(); }
+  if (!$("eqDlg").open) $("eqDlg").showModal();
+}
+// 설비 정보 창의 도면(2026-12-02 사용자 요청: 설치 위치가 표로만 있어 도면의 어디인지 모호했다). Claude 로 읽어 둔 장소를 설치 위치에
+// 맞춰 방 경계를 그린다(/api/rooms/regions, room_find.room_region). 이 설비의 수량이 있는 위치는 진하게, 줄이나 경계에 커서를 두면 서로
+// 강조하고, 경계를 누르면 그 줄의 신규 수량 칸으로 간다. 휠로 확대·축소하고 끌어 옮긴다(그림 화면 공통 규칙). 도면이 여럿이면 위에서 고른다
+let eqMap = { did: null, size: null, regions: {}, k: 1, tx: 0, ty: 0, seq: 0 };
+async function eqMapLoad(did) {
+  const box = $("eqMapBox"), dlg = $("eqDlg");
+  const seq = ++eqMap.seq;
+  if (S.locations == null) { box.hidden = true; dlg.classList.remove("withMap"); return; }   // 설치 위치를 정하지 않은 고객사(공정 열)
+  const r = await api("/api/rooms/regions" + (did ? "?drawing=" + encodeURIComponent(did) : ""), {}, true);
+  if (seq !== eqMap.seq) return;
+  if (!r || r.ok === false || !r.drawing_id || !r.size) { box.hidden = true; dlg.classList.remove("withMap"); return; }
+  eqMap = { ...eqMap, did: r.drawing_id, size: r.size, regions: r.regions || {} };
+  box.hidden = false; dlg.classList.add("withMap");
+  const pick = $("eqMapPick");
+  pick.innerHTML = "";
+  for (const d of r.drawings) pick.add(new Option(d.name, d.id));
+  pick.value = r.drawing_id;
+  pick.hidden = r.drawings.length < 2;
+  $("eqMapName").textContent = r.drawings.length < 2 ? r.name : "";
+  const img = $("eqMapImg"), [W, H] = r.size;
+  img.width = W; img.height = H;
+  img.src = "/img/drawing/" + encodeURIComponent(r.drawing_id) + "?t=" + Date.now();
+  const sv = $("eqMapSvg");
+  sv.setAttribute("width", W); sv.setAttribute("height", H); sv.setAttribute("viewBox", "0 0 " + W + " " + H);
+  sv.innerHTML = "";
+  const fs = Math.max(10, Math.round(Math.max(W, H) / 60));
+  for (const [loc, b] of Object.entries(eqMap.regions)) {
+    const rc = el("rect", { x: b[0], y: b[1], width: b[2] - b[0], height: b[3] - b[1], class: "rg", "data-loc": loc }, sv);
+    const t = document.createElementNS(NS, "title"); t.textContent = loc; rc.append(t);
+    const lb = el("text", { x: b[0] + 4, y: b[1] + fs + 2, class: "lb", "font-size": fs }, sv);
+    lb.textContent = loc;
+  }
+  const names = S.columns || [];
+  const miss = names.filter((n) => !eqMap.regions[n]);
+  $("eqMapNote").textContent = !r.read ? "도면을 읽지 않아 경계가 없습니다. '설치 위치' 창의 '도면 읽기'로 읽으면 보입니다."
+    : miss.length ? "도면에서 찾지 못한 위치: " + miss.join(", ") : "";
+  eqMapFit();
+  eqMapMark();
+}
+function eqMapFit() {                                // 도면 전체가 칸에 들어가게
+  const m = $("eqMap"), [W, H] = eqMap.size || [1, 1];
+  const k = Math.min(m.clientWidth / W, m.clientHeight / H) || 1;
+  eqMap.k = k; eqMap.tx = (m.clientWidth - W * k) / 2; eqMap.ty = (m.clientHeight - H * k) / 2;
+  eqMapApply();
+}
+function eqMapApply() { $("eqMapIn").style.transform = "translate(" + eqMap.tx + "px," + eqMap.ty + "px) scale(" + eqMap.k + ")"; }
+function eqMapMark() {                               // 이 설비의 수량이 있는 위치(신규·기존)를 진하게
+  if ($("eqMapBox").hidden) return;
+  const has = new Set();
+  for (const inp of $("eqQty").querySelectorAll("input")) if (+inp.value > 0) has.add(inp.dataset.proc);
+  for (const rc of $("eqMapSvg").querySelectorAll(".rg")) rc.classList.toggle("has", has.has(rc.dataset.loc));
+}
+function eqMapHot(loc) {
+  for (const rc of $("eqMapSvg").querySelectorAll(".rg")) rc.classList.toggle("hot", rc.dataset.loc === loc);
+  for (const tr of $("eqQty").tBodies[0].rows) tr.classList.toggle("hot", tr.dataset.loc === loc);
+}
+$("eqMapPick").addEventListener("change", () => eqMapLoad($("eqMapPick").value));
+$("eqMap").addEventListener("wheel", (ev) => {
+  ev.preventDefault();
+  const r = $("eqMap").getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+  const k = Math.min(8, Math.max(0.1, eqMap.k * Math.exp(-(ev.deltaMode === 1 ? ev.deltaY * 33 : ev.deltaY) * 0.0015)));
+  eqMap.tx = px - (px - eqMap.tx) * k / eqMap.k; eqMap.ty = py - (py - eqMap.ty) * k / eqMap.k; eqMap.k = k;
+  eqMapApply();
+}, { passive: false });
+$("eqMap").addEventListener("pointerdown", (ev) => {
+  if (ev.button !== 0 && ev.button !== 1) return;
+  ev.preventDefault();
+  const m = $("eqMap"), x0 = ev.clientX, y0 = ev.clientY, tx = eqMap.tx, ty = eqMap.ty, loc = ev.target.dataset && ev.target.dataset.loc;
+  let moved = false;
+  m.setPointerCapture(ev.pointerId);
+  const move = (e) => {
+    if (!moved && Math.hypot(e.clientX - x0, e.clientY - y0) < 4) return;
+    moved = true; m.classList.add("pan");
+    eqMap.tx = tx + e.clientX - x0; eqMap.ty = ty + e.clientY - y0; eqMapApply();
+  };
+  const up = () => {
+    m.removeEventListener("pointermove", move); m.removeEventListener("pointerup", up); m.classList.remove("pan");
+    if (!moved && loc) {                             // 경계를 누르면 그 줄의 신규 수량 칸
+      const inp = $("eqQty").querySelector('input[data-kind="new"][data-proc="' + CSS.escape(loc) + '"]');
+      if (inp) { inp.focus(); inp.select(); }
+    }
+  };
+  m.addEventListener("pointermove", move); m.addEventListener("pointerup", up);
+});
+$("eqMap").addEventListener("pointerover", (ev) => { const l = ev.target.dataset && ev.target.dataset.loc; if (l) eqMapHot(l); });
+$("eqMap").addEventListener("pointerout", (ev) => { if (ev.target.dataset && ev.target.dataset.loc) eqMapHot(null); });
+new ResizeObserver(() => { if (!$("eqMapBox").hidden && eqMap.size) eqMapFit(); }).observe($("eqMap"));
+// 자주 쓰는 설비(library.equipment_presets): 명칭 ▼ 에서 고르면 다른 고객사에서 쓴 값(구분·모델명·단가·제조사·규격)과 라이브러리 사진을
+// 한 번에 채운다. 사진은 이름이 같은 것 중 고객사마다 무작위로 하나(같은 고객사에서는 늘 같은 것). 저장을 눌러야 추가된다
+let eqPresets = [];
+async function loadPresets() {
+  const r = await api("/api/equipment/presets", undefined, true);
+  if (!r.ok) return;
+  eqPresets = r.items;
+  const dl = $("eqPresets");
+  dl.innerHTML = "";
+  for (const it of eqPresets) {
+    const o = document.createElement("option");
+    o.value = it.name;
+    o.label = [it.count ? it.count + "곳에서 씀" : "라이브러리", it.values && it.values.unit_price ? fmtMan(it.values.unit_price) + "만원" : ""].filter(Boolean).join(" · ");
+    dl.append(o);
+  }
+}
+function applyPreset() {
+  if (eqEdit) return;
+  const key = normFind($("eqName").value), it = eqPresets.find((x) => normFind(x.name) === key);
+  if (!key || !it) return;
+  const v = it.values, said = [];
+  if (v) {
+    const g = v.group + "|" + v.subgroup;
+    if ([...$("eqGroup").options].some((o) => o.value === g)) $("eqGroup").value = g;
+    $("eqModel").value = v.model; $("eqPrice").value = v.unit_price; $("eqMaker").value = v.maker; $("eqSpec").value = v.spec;
+    said.push(it.count + "곳에서 쓴 값을 채웠습니다");
+  }
+  if (it.pick && (!eqPending || eqPending.auto)) {
+    eqPending = { lib: it.pick, auto: true };
+    showPendingPicture("/library/" + it.pick.split("/").map(encodeURIComponent).join("/"), "라이브러리 이미지를 선택했습니다. 저장할 때 함께 업로드합니다.");
+    said.push("이미지를 선택했습니다");
+  }
+  $("eqMsg").textContent = said.length ? said.join(", ") + ". 수량을 넣고 저장하십시오." : "";
+}
+$("eqName").addEventListener("input", applyPreset);
+function equipmentQty(kind) {
+  const out = {};
+  for (const inp of $("eqQty").querySelectorAll('input[data-kind="' + kind + '"]')) out[inp.dataset.proc] = Math.max(0, Math.round(+inp.value || 0));
+  return out;
+}
+// 수량 합계와 견적서 수량 비교. 신규 수량의 합은 견적서 수량과 같아야 한다(2.2·4.3 이 견적서와 일치해야 하므로).
+function sumEquipmentQty() {
+  eqMapMark();
+  const sum = (kind) => Object.values(equipmentQty(kind)).reduce((a, b) => a + b, 0);
+  $("eqSumNew").textContent = sum("new");
+  $("eqSumOld").textContent = sum("existing");
+  const quote = eqEdit == null ? undefined : quoteQty[eqEdit];
+  const line = $("eqQuote");
+  line.hidden = quote == null;
+  if (quote == null) return;
+  const same = sum("new") === quote;
+  line.classList.toggle("bad", !same);
+  line.textContent = "견적서 수량 " + quote + "대 / 신규 수량 합계 " + sum("new") + "대" + (same ? "" : " : 견적서와 다릅니다.");
+}
+async function equipmentCall(path, options) {      // 오류는 설비 정보 창 안에 보여 준다
+  const data = await api(path, options, true);
+  if (!data.ok) $("eqMsg").textContent = errorText(data);
+  return data;
+}
+// 라이브러리 사진 고르기(library.py): 설비 이름과 같은 사진을 먼저, 나머지는 이름이 비슷한 순서로 보인다. 고르면 고객사 폴더로 복사한다.
+// 원천은 NAS 아이콘 폴더(0. 공용 자료\아이콘, 파일 이름이 명칭)이고, 없으면 범례 생성기 사진 폴더와 아이콘 모음이다(2026-11-30).
+// 찾기 칸에 글자를 넣으면 그 글자와 비슷한 이름만 보인다. 아이콘 추가는 명칭과 그림을 아이콘 폴더에 새 파일로 더한다.
+let libName = "", libFindTimer = null, libSeq = 0;
+async function showLibrary(find) {
+  const seq = ++libSeq;
+  const r = await equipmentCall("/api/library?name=" + encodeURIComponent(libName) + (find ? "&q=" + encodeURIComponent(find) : ""));
+  if (seq !== libSeq || !r.ok) return !!r.ok;           // 찾기 글자를 연달아 바꾸면 늦게 온 결과는 버린다
+  const list = $("eqLibList");
+  list.innerHTML = "";
+  for (const it of r.items) {
+    const b = document.createElement("button");
+    b.className = it.match === "exact" ? "hit" : "";
+    b.title = it.path;
+    const img = document.createElement("img");
+    img.alt = it.label; img.loading = "lazy";
+    img.src = "/library/" + it.path.split("/").map(encodeURIComponent).join("/");
+    b.append(img, it.label);
+    b.addEventListener("click", () => pickLibrary(it.path));
+    list.append(b);
+  }
+  const hits = r.items.filter((it) => it.match === "exact").length;
+  $("eqLibNote").textContent = find
+    ? (r.items.length ? "'" + find + "'와(과) 비슷한 이름의 이미지 " + r.items.length + "개입니다(비슷한 순서)." : "비슷한 이름의 이미지가 없습니다.")
+    : (hits ? "이름이 같은 이미지 " + hits + "개를 앞에 두었습니다. " : "이름이 같은 이미지가 없습니다. ") + "나머지는 이름이 비슷한 순서입니다. 누르면 이 설비의 이미지로 정합니다.";
+  $("eqLibAdd").hidden = !r.icon_dir;                    // 아이콘 폴더(NAS)에 닿을 때만 더할 수 있다
+  return true;
+}
+$("eqLibBtn").addEventListener("click", async () => {
+  const box = $("eqLib");
+  if (!box.hidden) { box.hidden = true; return; }
+  libName = $("eqName").value.trim() || (S.equipment.find((x) => x.id === eqEdit) || {}).name || "";
+  $("eqLibFind").value = "";
+  $("eqLibName").value = libName;
+  $("eqLibMsg").textContent = "";
+  if (await showLibrary("")) box.hidden = false;
+});
+$("eqLibFind").addEventListener("input", () => {
+  clearTimeout(libFindTimer);
+  libFindTimer = setTimeout(() => showLibrary($("eqLibFind").value.trim()), 250);
+});
+$("eqLibFile").addEventListener("change", async () => {
+  const f = $("eqLibFile").files[0];
+  $("eqLibFile").value = "";
+  if (!f) return;
+  const name = $("eqLibName").value.trim();
+  if (!name) { $("eqLibMsg").textContent = "명칭을 넣으십시오."; return; }
+  $("eqLibMsg").textContent = "추가하는 중입니다.";
+  const r = await api("/api/library/add", { method: "POST", headers: { "X-Name": encodeURIComponent(name), "X-Filename": encodeURIComponent(f.name) },
+    body: f }, true);
+  if (!r.ok) { $("eqLibMsg").textContent = errorText(r); return; }
+  $("eqLibMsg").textContent = "'" + r.path.slice(r.path.indexOf("/") + 1) + "'(으)로 추가했습니다.";
+  await showLibrary($("eqLibFind").value.trim());
+});
+async function pickLibrary(path) {
+  if (!eqEdit) {                                   // 새 설비: 저장할 때 이 사진을 정한다
+    eqPending = { lib: path };
+    showPendingPicture("/library/" + path.split("/").map(encodeURIComponent).join("/"), "선택한 이미지는 저장할 때 함께 업로드합니다.");
+    $("eqLib").hidden = true;
+    return;
+  }
+  const data = await equipmentCall("/api/equipment/" + encodeURIComponent(eqEdit) + "/library",
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) });
+  if (!data.ok) return;
+  await flushSave();
+  delete imgUrl["eq/" + eqEdit];        // 새 그림을 다시 받는다
+  await load(false);
+  openEquipment(eqEdit);
+  $("eqMsg").textContent = "라이브러리 이미지로 바꿨습니다.";
+}
+$("eqAdd").addEventListener("click", () => openEquipment(null));

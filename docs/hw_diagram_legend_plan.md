@@ -36,7 +36,7 @@ HW 구성도, 범례 설정)을 `sync_state.json`에 남긴다. 다음 반영 �
 
 | 파일 | 지울 것 | 남길 것 |
 |---|---|---|
-| `layout_ui.html` | 보기 선택의 "데이터 집계(2.7.1)", `drawCollectOverlay`, 선택한 항목의 수집 그룹 고르기(`itemGroup`), "요소 추가 > 상위 시스템 상자", 요소의 "표시할 그림"(`elOnly`) | 수집 구성 창(HW 구성도 입력으로 바뀜, 5장) |
+| `layout_ui.html`(지금 `poc/ui`) | 보기 선택의 "데이터 집계(2.7.1)", `drawCollectOverlay`, 선택한 항목의 수집 그룹 고르기(`itemGroup`), "요소 추가 > 상위 시스템 상자", 요소의 "표시할 그림"(`elOnly`) | 수집 구성 창(HW 구성도 입력으로 바뀜, 5장) |
 | `layout_server.py` | `collect_geometry`, `/api/render?view=collect`, `/img/collect` | `/img/hw`, `/api/collection*` |
 | `layout.py` | `view="collect"`, 요소 `system`, `items[].group`, `element_visible`의 collect 분기 | |
 | `diagrams.py` | `collect_geometry`, `draw_collect_overlay`, `apply_collect`, `COLLECT_TAG` | `render_hw`(5장에서 확장) |

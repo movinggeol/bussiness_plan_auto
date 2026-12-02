@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from PIL import Image
 
+import ui_build
 from collection import (CollectionError, check_collection, free_names, group_label, load_collection, missing_parts, save_input,
                         set_picture)
 from diagrams import render_hw
@@ -47,13 +48,12 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, cat
                          remove_quote, restore_backup, restore_equipment, save_master, set_equipment_image, set_legend,
                          set_quote_sheet, update_equipment)
 
-UI_FILE = Path(__file__).resolve().parent / "layout_ui.html"
-# 화면(layout_ui.html)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
-# 자료 형식이나 주소를 바꾸면 이 값과 layout_ui.html 의 API_VERSION 을 함께 올린다.
+# 화면(poc/ui, Vue)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
+# 자료 형식이나 주소를 바꾸면 이 값과 화면의 API_VERSION(ui/src/legacy/01_state.js)을 함께 올린다.
 API_VERSION = 44
 # '틀 아래' 기기를 끌어 놓을 때 붙일 곳을 그대로 두는 거리(그림 좌표): 놓은 상자 위쪽이 틀 아래에서 이만큼 안. 더 멀거나 틀 옆이면 붙일 곳을 뗀다.
 # 2026-12-01 사용자 지적: '그룹 2(틀 아래)' 기기를 멀리 옮겨도 그대로 '틀 아래'로 남아 실제 그림과 달랐다. 기본 틀 아래 여백(hw_diagram.BELOW_GAP 90)의 두 배.
-# layout_ui.html 의 hwDropMay 와 같다
+# ui/src/legacy/26_hw_zones.js 의 hwDropMay 와 같다
 BELOW_NEAR = 180
 # 올리는 파일 한도. 사업계획서는 50MB 안팎이 많지만 그림이 많은 .hwp 는 200MB 를 넘는다(실제 문서 약 201MB, 2026-11-20).
 # 화면이 보내기 전에 같은 값으로 크기를 확인한다(state 의 max_upload). 한도를 넘으면 서버는 받지 않고 413 을 돌려준다.
@@ -1729,8 +1729,21 @@ def make_handler(studio: Studio):
             path = url.path
             app = studio.app()
             try:
-                if path == "/":
-                    self._send(200, UI_FILE.read_bytes(), "text/html; charset=utf-8")
+                if path == "/":                            # 화면(poc/ui 빌드 결과). 원본이 바뀌었으면 먼저 빌드한다(ui_build.py)
+                    try:
+                        dist = ui_build.ensure_built()
+                    except ui_build.UiBuildError as e:
+                        from html import escape
+                        page = f'<!doctype html><meta charset="utf-8"><title>화면 빌드 오류</title><pre>{escape(str(e))}</pre>'
+                        self._send(500, page.encode("utf-8"), "text/html; charset=utf-8")
+                    else:
+                        self._send(200, (dist / "index.html").read_bytes(), "text/html; charset=utf-8")
+                elif path.startswith("/ui/"):              # 화면의 스크립트·양식(빌드 결과의 ui/ 폴더)
+                    hit = ui_build.asset(unquote(path[len("/ui/"):]))
+                    if hit is None:
+                        self._json({"ok": False, "errors": ["화면 파일이 없습니다."]}, 404)
+                    else:
+                        self._send(200, hit[0].read_bytes(), hit[1])
                 elif path == "/api/workspace":
                     self._json(studio.workspace())
                 elif path == "/api/alive":                 # 화면이 열려 있다는 알림(1분마다). 시각은 do_GET 이 적는다

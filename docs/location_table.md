@@ -26,11 +26,11 @@
 | 열 목록 | `Project.processes`가 2.2 설치 수량 열의 순서다. 원천은 `overrides.json`의 `processes`, 고객사 정보 창, 공정 목록 받기 | `p1_build_master.py` 71행, `workspace.update_company`, `exchange.import_processes` |
 | 공정 목록의 두 가지 뜻 | 같은 목록을 2.2 열 이름(`sync`·`checker`·`draft`·`table_layout`·`doc_import`)과 업무 공정(1.4 대조, 2.7.3 가져오기, 수집 그룹의 `process`, 2.1 공정별 열, 양재혁 님과 주고받는 공정 목록)이 함께 쓴다 | `collection.py` 210·369·456행, `exchange.py` 62~110행 |
 | 설치 위치 | 수집 그룹에만 `location`(실 이름, 쉼표로 여럿)이 있고 2.1 공정별 열에 그린다 | `collection.py` 21~22행, `hw_diagram.py` 128~135행 |
-| 오른쪽 설비 목록 | 카드(사진, 이름, "신규 놓은 수/수량", "기존 …"). 칩을 눌러 도면에 놓는다. 수량은 설비 정보 창의 공정별 표에서 넣는다 | `layout_ui.html`의 `drawList`, `openEquipment` |
+| 오른쪽 설비 목록 | 카드(사진, 이름, "신규 놓은 수/수량", "기존 …"). 칩을 눌러 도면에 놓는다. 수량은 설비 정보 창의 공정별 표에서 넣는다 | `ui/src/legacy/03_equipment_table.js`의 `drawList`, `14_equipment_dialog.js`의 `openEquipment` |
 | 배치 자료 | `layout.json`의 `items[]` = {`eq`, `kind`, `x`, `y`, 카드 `cx`·`cy` …}. 방(구역) 정보는 없다(이전 판 `zones`는 보존만) | `layout.py` 3~20행 |
 | 도면 올리기 | PNG·JPG는 그대로, PDF는 첫 쪽을 110dpi PNG로 | `workspace.save_drawing_image` |
 | 도면 글자 읽기 | Windows 내장 OCR(`ocr_win.ps1`). 줄 글자만 돌려주고 위치(사각형)는 쓰지 않는다. 용도는 문서 그림 속 설비명 대조뿐이다 | `picture_text.py` |
-| 자동 배치 | 없다(정렬·간격 맞춤은 고른 표시만) | `layout_ui.html`의 `alignItems`, `spreadItems` |
+| 자동 배치 | 없다(정렬·간격 맞춤은 고른 표시만) | `ui/src/legacy/05_move_leaders.js`의 `alignItems`, `spreadItems` |
 
 Figma 정리본의 2.2 표: 풀잎라인은 설치 수량 열이 공정(입고, 세척, 침지, 여과, 포장, 사무실, 출하)이고, 담꽃은 공정과 실 이름
 ("원재료·완제품·출하 냉장실·냉동실", "사무실")이 섞여 있다. 지금 문서도 이미 일부 열을 장소로 쓰고 있다.

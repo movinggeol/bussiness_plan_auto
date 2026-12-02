@@ -1,6 +1,6 @@
 # 설치 위치도 배치 도구 설계
 
-작성일: 2026-11-17(최종 수정 2026-11-18) / 대상 코드: `poc/layout_ui.html`, `poc/layout_server.py`, `poc/layout.py`, `poc/master_edit.py`,
+작성일: 2026-11-17(최종 수정 2026-11-18) / 대상 코드: `poc/ui`(화면, [vue_ui.md](vue_ui.md)), `poc/layout_server.py`, `poc/layout.py`, `poc/master_edit.py`,
 `poc/sync_run.py`, `poc/equipment.py`(색, 그림 경로), `poc/ui_check.mjs`·`poc/test_ui.py`(브라우저 점검)
 
 이 문서는 설치 위치도 배치 도구의 화면, 동작 규칙, 자료 구조, 서버 주소, 설계 결정과 그 이유, 테스트 방법을 적는다.
@@ -43,7 +43,7 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 추가 설치가 필요 없다(Python 기본 기능과 HTML 파일 하나). 화면 파일은 요청할 때마다 다시 읽으므로 화면만 고쳤다면
 브라우저에서 새로 고침만 하면 된다. **서버 코드(`*.py`)를 고쳤다면 서버를 끄고 다시 실행해야 한다.** 화면과 서버의
 판이 다르면 화면이 점검 결과 영역에 "서버를 다시 실행하라"고 알린다. 판은 `API_VERSION`(서버 `layout_server.py`와 화면
-`layout_ui.html`에 같은 값)으로 비교하며, 자료 형식이나 주소를 바꾸면 두 값을 함께 올린다.
+`ui/src/legacy/01_state.js`에 같은 값)으로 비교하며, 자료 형식이나 주소를 바꾸면 두 값을 함께 올린다.
 
 견적서로 만든 업체는 설비 마스터(`project.json`)를 `bpa.py master`로 먼저 만든다. 화면의 "업체 등록"으로 만든 업체는 빈 마스터로 시작한다.
 
@@ -809,7 +809,8 @@ backup/
 
 | 방식 | 주소 | 보내는 것 | 동작 |
 |---|---|---|---|
-| GET | `/` | | 화면(`layout_ui.html`) |
+| GET | `/` | | 화면(`ui/dist/index.html`. 원본이 바뀌었으면 먼저 빌드한다, `ui_build.py`) |
+| GET | `/ui/<파일>` | | 화면의 스크립트·양식(빌드 결과의 `ui/` 폴더) |
 | GET | `/api/state` | | 화면에 필요한 전체 상태(아래) |
 | GET | `/api/quote-qty` | | 견적서의 설비별 수량 `{quote_qty: {식별자: 수량}}` |
 | GET | `/api/manage` | | 관리 창의 내용: `removed`(삭제한 설비), `backups`(사본), `external_images`(그림이 밖에 있는 설비 명칭) |
@@ -890,7 +891,7 @@ backup/
 
 | 파일 | 역할 |
 |---|---|
-| `layout_ui.html` | 화면. 파일 하나에 양식(CSS)과 스크립트를 함께 둔다. SVG로 도면을 그린다 |
+| `ui/`, `ui_build.py` | 화면(Vue, Vite). 영역·창별 `.vue`, 기능별 스크립트 `ui/src/legacy`, 빌드와 다시 빌드([vue_ui.md](vue_ui.md)). SVG로 도면을 그린다 |
 | `layout_server.py` | 로컬 서버(`http.server`). 주소를 `App`의 기능에 잇는다. 문서 반영은 따로 실행한다 |
 | `layout.py` | 배치 자료 읽기·쓰기·확인, 놓은 수 세기(`counts`)와 마스터 수량 점검(`check_layout`), 표시 크기(`card_size`), 여백(`margins`), 꾸밈 요소 그리기(`draw_element`, `element_boxes`), 카드 포함 여부(`has_card`), 그림에 들어가는 것의 상자(`content_boxes`)와 그림 영역(`canvas_bounds`), 설치 위치도 그림 생성(`render_layout`), 없앤 보기의 흔적 지우기(`drop_collect_view`), 문서의 그림 교체 |
 | `collection.py`, `diagrams.py`, `hw_diagram.py` | 데이터 수집 구성 자료·점검, 2.1 HW 구성도 자동 배치·위치 조정·그리기([collection.md](collection.md)) |

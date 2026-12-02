@@ -23,7 +23,7 @@
 | 실행 | `python bpa.py layout <작업 폴더> [--port 8765]`, 표준 라이브러리 `ThreadingHTTPServer` | PM2 앱으로 띄워야 한다 |
 | 접속 | `127.0.0.1`에만 연다(`layout_server.serve`) | 브라우저가 직접 열 수 없다. Q-MES 백엔드를 거쳐야 한다 |
 | 사용자 | 한 사람이 쓰는 전제. 인증이 없고, 서버가 "지금 고객사"(`Studio.current`) 하나를 기억한다 | 여러 직원이 동시에 쓰면 고객사 선택이 서로 섞인다(쓰기 요청은 `X-Company` 머리글로 막지만 화면이 계속 거부된다) |
-| 화면 | 단일 HTML(`layout_ui.html`, 약 5,300줄). 주소는 `/api/...`, `/img/...`, `/plans/...`, `/library/...` 같은 절대 경로(약 78곳)이고, 그림은 `<img src>`, 결과 파일은 `window.open`으로 연다 | Q-MES PC 인증은 탭마다 `X-Tab-Session` 머리글로 하므로 `<img src>`·`window.open` 요청에는 실을 수 없다 |
+| 화면 | Vue 화면(`poc/ui`, 2026-12-02 단일 HTML `layout_ui.html`에서 옮김, [vue_ui.md](vue_ui.md)). 빌드 결과를 서버가 내준다. 주소는 `/api/...`, `/img/...`, `/plans/...`, `/library/...` 같은 절대 경로(약 78곳)이고, 그림은 `<img src>`, 결과 파일은 `window.open`으로 연다 | Q-MES PC 인증은 탭마다 `X-Tab-Session` 머리글로 하므로 `<img src>`·`window.open` 요청에는 실을 수 없다 |
 | 자료 | 작업 폴더 아래 고객사 폴더(`project.json`, 도면, 사업계획서, 결과물). 도입기업 자료다 | Q-MES `fileDir()` 아래에 두면 `/api/file` 정적 서빙(로그인 없음)으로 노출될 수 있다 |
 | 한글 | `.hwp`→`.hwpx` 변환, 결과 PDF, 수정 전후 대비표의 쪽 그림, 설비 찾기에 보내는 PDF를 한글 2024(32비트) COM으로 만든다(`hwp_auto.py`, `hwp_com.ps1`) | 운영 서버에 한글이 설치되어 있다는 근거가 없다. COM 자동화는 로그온한 데스크톱 세션이 있어야 할 수 있다 |
 | Claude | `claude -p`(CLI)를 자식 프로세스로 부른다(`plan_review.call_claude_cli`, `room_find`) | 서버에 Claude Code 설치와 구독 토큰이 필요하다(7장) |
@@ -64,7 +64,7 @@ Q-MES 백엔드(:4004)  /api/bpa/*
 ```
 
 - 사이드카는 지금 코드와 같이 `127.0.0.1`에만 연다. 인증은 Q-MES 백엔드만 한다.
-- 화면 파일(`layout_ui.html`)도 사이드카가 내주고, 백엔드가 `/api/bpa/ui/`로 프록시한다. Vue 페이지는 그 주소를 iframe으로 연다.
+- 화면(빌드 결과 `poc/ui/dist`)도 사이드카가 내주고, 백엔드가 `/api/bpa/ui/`로 프록시한다. Vue 페이지는 그 주소를 iframe으로 연다.
   같은 출처라 화면 안의 요청에도 Q-MES 쿠키가 실린다(5.2절).
 
 ## 5. 결정할 것
@@ -77,6 +77,9 @@ Q-MES 백엔드(:4004)  /api/bpa/*
 | **나. 지금 화면을 iframe으로(추천)** | Vue 페이지는 틀만 두고, 지금 화면을 `/api/bpa/ui/`에서 같은 출처 iframe으로 연다 | 화면 코드와 점검을 그대로 쓴다. 이 저장소에서 계속 고치면 서버에 그대로 반영된다 | Q-MES에 iframe 화면 선례가 없다(PDF 미리 보기뿐). 화면 모양이 Q-MES 양식과 다르다 |
 
 추천은 나안이다. 화면 기능이 아직 자주 바뀌고 있어, 옮기는 일은 기능이 안정된 뒤 따로 판단한다.
+
+2026-12-02 사용자 결정: 화면을 Vue 로 옮긴다(가안의 1단계: Vite 빌드, 영역별 .vue 로 나누고 동작은 그대로). 구성과 다음 단계는
+[vue_ui.md](vue_ui.md). 서버에 붙일 때 이 화면을 iframe(나안)으로 열지 Q-MES 페이지로 넣을지는 그때 정한다.
 
 ### 5.2 그림·파일 요청의 인증
 

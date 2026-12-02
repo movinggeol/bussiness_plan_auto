@@ -15,7 +15,7 @@ P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성,
 | 폴더 | 내용 |
 |---|---|
 | `poc/` | 코드와 테스트 |
-| `docs/` | 설계 문서. 설치 위치도 배치 도구는 [docs/layout_tool.md](docs/layout_tool.md), 화면 공용 규격과 용어는 [docs/ui_guide.md](docs/ui_guide.md), 데이터 수집 구성과 2.1 HW 구성도는 [docs/collection.md](docs/collection.md), 번호·범례·반영 규칙은 [docs/hw_diagram_legend_plan.md](docs/hw_diagram_legend_plan.md), 공고 양식에서 초안 만들기는 [docs/form_draft.md](docs/form_draft.md), 다른 사업 양식 설정(`form.json`)은 [docs/form_config.md](docs/form_config.md), 2.7.1 데이터 집계 포인트 그림은 [docs/collect_point_plan.md](docs/collect_point_plan.md), 설치 위치별 설비 표와 도면 장소 이름으로 자동 배치는 [docs/location_table.md](docs/location_table.md), 설비 부분 찾기(Claude Code 구독 또는 API)는 [docs/plan_review.md](docs/plan_review.md), 도면 PPT 내보내기는 [docs/ppt_export.md](docs/ppt_export.md), 고친 PPT 다시 올리기와 그림 버전은 [docs/ppt_roundtrip.md](docs/ppt_roundtrip.md), 2.1·2.7.1 그림 편집 화면의 시안 비교(아직 도구에 넣지 않음)는 [docs/diagram_editor_design.md](docs/diagram_editor_design.md), Q-MES-PlanMgr-Cloud 서버에 붙이는 설계안(결정 대기)은 [docs/qmes_integration.md](docs/qmes_integration.md), 서버 대신 각자 PC에서 실행 파일로 쓰는 설계안(결정 대기)은 [docs/local_exe.md](docs/local_exe.md), 협의 항목은 [docs/open_issues.md](docs/open_issues.md) |
+| `docs/` | 설계 문서. 설치 위치도 배치 도구는 [docs/layout_tool.md](docs/layout_tool.md), 화면 공용 규격과 용어는 [docs/ui_guide.md](docs/ui_guide.md), 화면의 Vue 구성과 빌드는 [docs/vue_ui.md](docs/vue_ui.md), 데이터 수집 구성과 2.1 HW 구성도는 [docs/collection.md](docs/collection.md), 번호·범례·반영 규칙은 [docs/hw_diagram_legend_plan.md](docs/hw_diagram_legend_plan.md), 공고 양식에서 초안 만들기는 [docs/form_draft.md](docs/form_draft.md), 다른 사업 양식 설정(`form.json`)은 [docs/form_config.md](docs/form_config.md), 2.7.1 데이터 집계 포인트 그림은 [docs/collect_point_plan.md](docs/collect_point_plan.md), 설치 위치별 설비 표와 도면 장소 이름으로 자동 배치는 [docs/location_table.md](docs/location_table.md), 설비 부분 찾기(Claude Code 구독 또는 API)는 [docs/plan_review.md](docs/plan_review.md), 도면 PPT 내보내기는 [docs/ppt_export.md](docs/ppt_export.md), 고친 PPT 다시 올리기와 그림 버전은 [docs/ppt_roundtrip.md](docs/ppt_roundtrip.md), 2.1·2.7.1 그림 편집 화면의 시안 비교(아직 도구에 넣지 않음)는 [docs/diagram_editor_design.md](docs/diagram_editor_design.md), Q-MES-PlanMgr-Cloud 서버에 붙이는 설계안(결정 대기)은 [docs/qmes_integration.md](docs/qmes_integration.md), 서버 대신 각자 PC에서 실행 파일로 쓰는 설계안(결정 대기)은 [docs/local_exe.md](docs/local_exe.md), 협의 항목은 [docs/open_issues.md](docs/open_issues.md) |
 | `samples/pulip/` | 검증용 사본(풀잎라인 v4.0·v5.0 사업계획서, 견적서, 도면)과 설비 마스터·배치 자료 |
 | `samples/templates/` | 라이브러리 양식 사본(수정전후 대비표), 공고 양식 사본(`forms/2026/<사업>_2026/form.hwpx`: 제조AI특화, 전북지역특화형, 정부일반형, 경기도형 유형1, 충남 소기업형 사업계획서 양식을 HWPX로 바꾼 것. 폴더 이름 앞에 번호가 붙은 것도 있다. 2027 양식은 `forms/2027/`) |
 | `out/` | 실행 산출물(HWPX, PDF, 확인용 그림). 다시 만들 수 있으므로 지워도 된다 |
@@ -40,7 +40,9 @@ P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성,
    보내지 않는다. 시스템 환경변수에는 `ANTHROPIC_API_KEY`를 등록하지 않는다(Claude Code 자체가 API로 과금될 수 있다).
    로그인이 없거나 7일 안에 끝나면 그 기능을 누를 때 화면의 "Claude 로그인" 창이 설치 명령과 로그인(`claude auth login`)을 안내한다
    ([docs/local_exe.md](docs/local_exe.md) 5.4절). 자세한 내용은 [docs/plan_review.md](docs/plan_review.md) 6장.
-4. **Node 22 이상과 Chrome 또는 Edge**: 배치 화면의 브라우저 점검(`test_ui`)에만 쓴다. 없으면 그 점검만 건너뛴다.
+4. **Node.js 22 이상**: 설비 편집 화면(`poc/ui`, Vue)을 빌드한다. 처음 한 번 `poc/ui`에서 `npm ci`로 패키지(`vue`, `vite`,
+   `@vitejs/plugin-vue`, 판은 `package-lock.json`)를 설치한다. 화면을 열 때 원본이 바뀌었으면 서버가 다시 빌드한다([docs/vue_ui.md](docs/vue_ui.md)).
+   **Chrome 또는 Edge**는 배치 화면의 브라우저 점검(`test_ui`)에 쓴다. 없으면 그 점검만 건너뛴다.
 
 ## 사용 방법
 
@@ -115,9 +117,13 @@ python bpa.py nas ../samples/pulip --cats doc,pdf,change_table --apply
 python build/build_dist.py             # out/dist/설비편집 에 시험용 배포 폴더(--worktree 면 커밋하지 않은 코드로)
 python build/build_dist.py --publish   # NAS ...\ㅎ.자동화 프로그램 파일\모델 에 새 판으로 올린다(바뀐 부품만, 기존 파일은 덮어쓰지 않음)
 #   다른 사람은 NAS 판 폴더의 설비편집.exe 만 복사해 실행하고, 실행할 때 새 판을 받는다. 개발 PC 는 settings.env 의 BPA_APP_DIR 로 저장소 코드를 바로 실행한다
+#   배포본에는 화면의 빌드 결과(ui/dist)만 넣는다. 만들 때 이 PC 의 Node.js 와 poc/ui 의 node_modules 를 쓴다
+
+# 화면(poc/ui, Vue) 패키지 설치: 처음 한 번. 화면은 열 때 자동으로 빌드한다(docs/vue_ui.md)
+npm --prefix ui ci
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_ui_build
 ```
 
 ## 규칙
@@ -264,7 +270,8 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `hw_diagram.py` | 2.1 HW 구성도(라인 묶음 양식, 수집 그룹별·공정별 열) 자동 배치·위치 조정(`hw_layout.json`)·그리기 |
 | `standard_diagram.py` | 2.8 표준연계 그림(OPC-UA 표준연계 그룹의 설비 → 게이트웨이 → HUB → 상위 시스템, 양식 초안에만 넣는다). HUB 아이콘은 `assets/hub.png` |
 | `collect_diagram.py` | 데이터 집계 포인트(2.7.1, 전북 등 2.5): 집계 영역·상위 시스템·통신 방식의 자동 배치, 도면별 위치 조정(`collect_layout.json`), 그리기 |
-| `layout.py`, `layout_server.py`, `layout_ui.html` | 설치 위치도 배치 자료·그림(설치 위치도·데이터 집계 보기), 로컬 서버, 화면 |
+| `layout.py`, `layout_server.py` | 설치 위치도 배치 자료·그림(설치 위치도·데이터 집계 보기), 로컬 서버 |
+| `ui/`, `ui_build.py` | 화면(Vue, Vite): 영역·창별 `.vue`(`ui/src/components`), 기능별 기존 스크립트(`ui/src/legacy`), 빌드 결과 찾기와 원본이 바뀌면 다시 빌드([docs/vue_ui.md](docs/vue_ui.md)) |
 | `workspace.py` | 업체·사업계획서 버전·도면 관리(작업 폴더, `drawings.json`, `plans.json`, `trash/`) |
 | `collection.py` | 수집 구성(`collection.json`) 읽기·쓰기·확인, 구성 점검(집계 장치 대수, 게이트웨이 규칙, 라인 묶음), 2.7.3·1.4·2.8 대조 |
 | `diagrams.py` | 그림 공용 함수, 2.1 HW 구성도·데이터 집계 포인트 문서 교체(`apply_hw`, `apply_collect`), 2.8 표준연계 그림 넣기(`apply_standard`). 그리기는 `hw_diagram.py`, `collect_diagram.py`, `standard_diagram.py` |
@@ -296,7 +303,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 
 ## 현재 제약과 확인하지 못한 것
 
-- 배치 화면(`layout_ui.html`)은 머리 없는 Chrome과 Edge에서 자동 점검한다(41개 항목: 누르기로 놓기와 수량 제한, 도면 밖에 놓기, 카드 방식의 위치점과 꺾인 선, 실제 마우스로 끌어다 놓기,
+- 배치 화면(`poc/ui`)은 머리 없는 Chrome과 Edge에서 자동 점검한다(41개 항목: 누르기로 놓기와 수량 제한, 도면 밖에 놓기, 카드 방식의 위치점과 꺾인 선, 실제 마우스로 끌어다 놓기,
   실행 취소, 확대·축소, 여러 개 다루기, 설비 정보, 색상, 저장 실패, 도면 교체, 문서 반영, 관리, 수집 구성, 목록 접고 펴기, 파일 끌어 놓기, 번호 고치기, 지시선 병합·누르기·모양, 맞춰 붙이기, 도면 가운데 두기, 창 옮기기·크기 기억, 설비 부분 찾기 창, PPT 내보내기 등).
   **Firefox 는 이 PC에 설치되어 있지 않아 확인하지 못했다.** 화면에서 실행하는 문서 반영의 PDF·대비표 생성은 자동 점검에는
   넣지 않았고, 2026-11-18 사본 작업 폴더에서 서버 API로 직접 실행해 확인했다. 그 밖의 한계는 [docs/layout_tool.md](docs/layout_tool.md) 10장에 적었다.
