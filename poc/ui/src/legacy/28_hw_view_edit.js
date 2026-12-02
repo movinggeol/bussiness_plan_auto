@@ -47,8 +47,8 @@ $("stdAuto").addEventListener("click", async () => {
   drawStd(); stdPreview(0);
   $("stdMsg").textContent = "자동 구성으로 되돌렸습니다.";
 });
-function stdTryClose() {
-  if (stdDraft && JSON.stringify(stdDraft) !== stdBase && !confirm("저장하지 않은 변경이 있습니다. 닫으시겠습니까?")) return;
+async function stdTryClose() {
+  if (stdDraft && JSON.stringify(stdDraft) !== stdBase && !await ask("저장하지 않은 변경이 있습니다. 닫으시겠습니까?")) return;
   $("stdDlg").close();
 }
 $("stdClose").addEventListener("click", stdTryClose);
@@ -339,7 +339,7 @@ async function hwEditPort(gid, rect) {
   const v = await hwPickText(rect, "집계 장치와 PLC 사이 통신 방식", COMBO.cgPort.filter(Boolean), g.port, "직접 입력");
   if (v != null) hwRun({ op: "set_port", id: gid, text: v }, "통신 방식을 수정했습니다");
 }
-function hwRemove(id) {                            // 고른 상자를 그림에서 뺀다(Delete, 도구줄의 빼기)
+async function hwRemove(id) {                            // 고른 상자를 그림에서 뺀다(Delete, 도구줄의 빼기)
   const gid = hwGroupOf(id), m = id.match(/\d+$/);
   if (/^ilink:\d+$/.test(id)) { hwSel = []; return hwRun({ op: "remove_inner_link", index: +m[0] }, "선을 삭제했습니다"); }   // 요소 잇는 선(2026-12-02)
   if (/\/target:\d+$/.test(id)) return hwRun({ op: "remove_target", id: gid, index: +m[0] }, "대상 설비를 제외했습니다");
@@ -348,6 +348,6 @@ function hwRemove(id) {                            // 고른 상자를 그림에
   if (/^upper:\d+$/.test(id)) return hwRun({ op: "remove_upper", index: +m[0] }, "상위 시스템을 제외했습니다");
   if (/^manual:/.test(id)) return hwRun({ op: "remove_group", id: id.slice(7) }, "입력 장치를 삭제했습니다");
   if (/\/plc$/.test(id)) return hwRun({ op: "set_plc", id: gid, on: false }, "PLC를 제외했습니다");
-  if (gid && hwGroup(gid) && confirm(hwEqName(hwGroup(gid).collector) + " 열을 그림에서 삭제하시겠습니까? 실행 취소할 수 있습니다."))
+  if (gid && hwGroup(gid) && await ask(hwEqName(hwGroup(gid).collector) + " 열을 그림에서 삭제하시겠습니까? 실행 취소할 수 있습니다."))
     return hwRun({ op: "remove_group", id: gid }, "열을 삭제했습니다");
 }

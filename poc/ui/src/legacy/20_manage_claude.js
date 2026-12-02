@@ -38,8 +38,8 @@ async function openManage() {
       "고객사 폴더로 모으기", "images 폴더로 복사합니다",
       () => manageAction("collect-images", {}, (d) => "이미지 " + d.copied.length + "개를 모았습니다." + (d.missing.length ? " 원본을 찾지 못한 설비: " + d.missing.join(", ") : "")));
     else manageRow(images, "모든 설비 이미지가 고객사 폴더 안에 있습니다.");
-    for (const b of data.backups) manageRow(backups, b.time, b.reason + " 전", "복원", "이 시점의 기준정보와 배치로 복원합니다", () => {
-      if (confirm(b.time + " (" + b.reason + " 전)의 기준정보와 배치로 복원합니다. 현재 상태도 백업으로 남깁니다. 계속하시겠습니까?"))
+    for (const b of data.backups) manageRow(backups, b.time, b.reason + " 전", "복원", "이 시점의 기준정보와 배치로 복원합니다", async () => {
+      if (await ask(b.time + " (" + b.reason + " 전)의 기준정보와 배치로 복원합니다. 현재 상태도 백업으로 남깁니다. 계속하시겠습니까?"))
         manageAction("restore-backup", { name: b.name }, () => b.time + "의 상태로 복원했습니다.");
     });
     if (!data.backups.length) manageRow(backups, "백업이 없습니다.");
@@ -105,7 +105,7 @@ async function loadQuotes() {
   for (const q of r.quotes) {
     const li = rowItem(ul, false, q.file, q.error || "시트 " + q.sheet + " · 품목 " + q.items + "개 · " + q.modified);
     rowActs(li, [["제외", "목록에서 제외합니다(파일은 유지)", async () => {
-      if (!confirm('"' + q.file + '" 견적서를 목록에서 제외합니다. 기준정보는 다시 만들 때 바뀝니다. 계속하시겠습니까?')) return;
+      if (!await ask('"' + q.file + '" 견적서를 목록에서 제외합니다. 기준정보는 다시 만들 때 바뀝니다. 계속하시겠습니까?')) return;
       const x = await postJson("/api/quotes/" + encodeURIComponent(q.file) + "/remove");
       $("qtMsg").textContent = x.ok ? "목록에서 제외했습니다." : errorText(x);
       quoteReset(); loadQuotes();
@@ -131,7 +131,7 @@ async function uploadQuote(f, replace) {
   const r = await api("/api/quotes", { method: "POST", body: f,
     headers: { "X-Filename": encodeURIComponent(f.name), "X-Replace": replace ? "1" : "0" } }, true);
   if (!r.ok && r.exists && !replace) {
-    if (confirm(errorText(r) + ". 바꿔 쓰시겠습니까? 이전 파일은 백업에 남깁니다.")) return uploadQuote(f, true);
+    if (await ask(errorText(r) + ". 바꿔 쓰시겠습니까? 이전 파일은 백업에 남깁니다.")) return uploadQuote(f, true);
     $("qtMsg").textContent = "";
     return;
   }

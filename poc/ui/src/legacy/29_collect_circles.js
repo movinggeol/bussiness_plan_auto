@@ -656,7 +656,7 @@ function drawNoteMgr() {
     const act = tr.insertCell(), rm = document.createElement("button");
     rm.type = "button"; rm.className = "danger"; rm.textContent = "삭제"; rm.title = "이 메모를 삭제합니다";
     rm.addEventListener("click", async () => {
-      if (!confirm("메모 '" + nt.lines[0] + "'을(를) 삭제하시겠습니까? 이은 지시선도 함께 삭제됩니다.")) return;
+      if (!await ask("메모 '" + nt.lines[0] + "'을(를) 삭제하시겠습니까? 이은 지시선도 함께 삭제됩니다.")) return;
       if (await hwRun({ op: "remove_note", id: nt.id }, "메모를 삭제했습니다")) drawNoteMgr();
     });
     act.append(rm);

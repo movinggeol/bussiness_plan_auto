@@ -43,7 +43,7 @@ $("upClear").addEventListener("click", async () => {
   const name = upStd ? stdDraft.chain[upStd.i].name : upCol ? upCol.list[upCol.i] : (S.collection.upper[upEdit] || "");
   if (!name) return;
   const id = masterRef(name);
-  if (id && !confirm("기준정보 설비 '" + name + "'의 이미지를 삭제합니다. 설치 위치도·범례 등 다른 그림에서도 사라집니다. 삭제하시겠습니까?")) return;
+  if (id && !await ask("기준정보 설비 '" + name + "'의 이미지를 삭제합니다. 설치 위치도·범례 등 다른 그림에서도 사라집니다. 삭제하시겠습니까?")) return;
   const r = id ? await postJson("/api/equipment/" + encodeURIComponent(id) + "/image_clear", {}) : await postJson("/api/collection/picture/delete", { name });
   if (!r.ok) { $("upMsg").textContent = r.offline ? OFFLINE : errorText(r); return; }
   upFile = null; $("upFile").value = "";

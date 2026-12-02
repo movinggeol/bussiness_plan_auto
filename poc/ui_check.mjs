@@ -130,6 +130,12 @@ async function main() {
   await send("Page.navigate", { url });
   await until("typeof S !== 'undefined' && S !== null && !!document.querySelector('[data-item]')", "화면 불러오기", 20000);
   await until("!!imgUrl.drawing", "도면 그림 받기", 20000);
+  // 앱 안의 확인 창(ask, 01_state.js)도 브라우저 확인창처럼 '확인'으로 답한다. window.__askReply 가 false 면 '취소'.
+  // 물은 문장은 window.__asked 에 남는다(브라우저 기본 확인창 대신 쓴다, 2026-12-02 사용자 점검)
+  await evaluate(`new MutationObserver(() => { const d = document.getElementById('askDlg'); if (!d.open) return;
+    window.__asked = document.getElementById('askText').textContent;
+    document.getElementById(window.__askReply === false ? 'askNo' : 'askOk').click(); })
+    .observe(document.getElementById('askDlg'), { attributes: true, attributeFilter: ['open'] }); 0`);
   await sleep(300);
 
   // 1. 끄는 동안 그림을 다시 받아 오면 도면이 비었다가 다시 나타난다(회귀 점검).
@@ -2499,7 +2505,7 @@ async function main() {
       await evaluate("openCollection(); 0");
       await until("document.getElementById('colDlg').open && hwInDialog() && !!colOpenSnap && !document.getElementById('colBeforeBtn').hidden && !document.getElementById('colBeforeBtn').disabled", "수정 창과 열었을 때 그림", 20000);
     };
-    await evaluate("window.__asked = 0; window.__cf = window.confirm; window.confirm = () => { window.__asked++; return true; }; 0");
+    await evaluate("window.__asked = 0; window.__ka = window.ask; window.ask = async () => { window.__asked++; return true; }; 0");
     try {
       await open();
       await evaluate("document.getElementById('colClose').click(); 0");
@@ -2535,7 +2541,7 @@ async function main() {
       await evaluate(`(() => { const o = hwOffsets(); delete o[${I}]; saveHw(o); return 0; })()`);   // 시험 전으로
       await until(`!${moved}`, "시험 전 자리로", 20000);
     } finally {
-      await evaluate("window.confirm = window.__cf; if (document.getElementById('colDlg').open) document.getElementById('colDlg').close(); 0");
+      await evaluate("window.ask = window.__ka; if (document.getElementById('colDlg').open) document.getElementById('colDlg').close(); 0");
       if (board0 === "layout") { await evaluate(`document.querySelector('#drList li').click(); 0`); await until("board === 'layout'", "설치 위치도로 돌아가기"); }
     }
   });
@@ -3135,10 +3141,11 @@ async function main() {
     if (!order[0].startsWith('["PC - 생산량"') || !order[0].endsWith('"Mobile"]') || !order[1].startsWith("PC - 생산량|") || !order[1].endsWith("|Mobile"))
       throw new Error("연결 기기 순서: " + JSON.stringify(order));
     // 그룹 삭제는 먼저 묻는다(2026-11-27 사용자 요청): 취소하면 그대로, 확인하면 지운다(저장 전이므로 창을 닫으면 원래대로)
-    const del = await evaluate(`(() => { openCollection(); const n0 = colEdit.groups.length, keep = window.confirm; let asked = "";
-      window.confirm = (m) => { asked = m; return false; }; document.querySelector('#colGroups .ga button.danger').click();
-      const n1 = colEdit.groups.length; window.confirm = () => true; document.querySelector('#colGroups .ga button.danger').click();
-      const n2 = colEdit.groups.length; window.confirm = keep; document.getElementById('colDlg').close(); return [n0, n1, n2, asked]; })()`);
+    const del = await evaluate(`(async () => { openCollection(); const n0 = colEdit.groups.length, idle = () => new Promise((r) => setTimeout(r, 100));
+      window.__askReply = false; window.__asked = ""; document.querySelector('#colGroups .ga button.danger').click(); await idle();
+      const n1 = colEdit.groups.length, asked = window.__asked; window.__askReply = undefined;
+      document.querySelector('#colGroups .ga button.danger').click(); await idle();
+      const n2 = colEdit.groups.length; document.getElementById('colDlg').close(); return [n0, n1, n2, asked]; })()`);
     if (!(del[0] > 0 && del[1] === del[0] && del[2] === del[0] - 1 && del[3].startsWith("그룹 1(")))
       throw new Error("그룹 삭제 확인: " + JSON.stringify(del));
     await evaluate("document.getElementById('colBtn').click(); 0");
@@ -4004,8 +4011,8 @@ async function main() {
   // 프로그램 끝내기(docs/local_exe.md 5.3절): 실행 중인 작업이 있으면 머리 줄에 이유를 보이고, 끝내면 화면 전체를 안내로 덮는다.
   // 시험 서버를 멈추지 않게 /api/shutdown 요청은 가로채 답한다(서버 쪽 거부·멈춤은 test_local_exe 가 본다)
   await check("program_exit", async () => {
-    await evaluate(`(() => { window.__fetch = window.fetch; window.__confirm = window.confirm; window.__asked = "";
-      window.confirm = (m) => { window.__asked = m; return true; };
+    await evaluate(`(() => { window.__fetch = window.fetch; window.__ka = window.ask; window.__asked = "";
+      window.ask = async (m) => { window.__asked = m; return true; };
       window.__reply = { ok: false, busy: ["가: 사업계획서 반영"], errors: ["실행 중인 작업이 있어 끝내지 않았습니다(가: 사업계획서 반영). 끝난 뒤 다시 누르십시오."] };
       window.fetch = (u, o) => String(u).includes("/api/shutdown") ? Promise.resolve(new Response(JSON.stringify(window.__reply))) : window.__fetch(u, o);
       return 0; })()`);
@@ -4022,7 +4029,7 @@ async function main() {
       await shot("_program_exit");
       return r[0];
     } finally {      // 뒤 점검이 화면을 쓰므로 되돌린다
-      await evaluate(`window.fetch = window.__fetch; window.confirm = window.__confirm; programEnded = false;
+      await evaluate(`window.fetch = window.__fetch; window.ask = window.__ka; programEnded = false;
         document.getElementById('ended').hidden = true; setStatus(""); 0`);
     }
   });
@@ -4082,7 +4089,7 @@ async function main() {
     const state = (id) => evaluate(`[document.getElementById('${id}').open, window.__asks.length, !!hwPopEl]`);
     const expect = async (id, want, what) => { const r = await state(id); if (JSON.stringify(r) !== JSON.stringify(want)) throw new Error(what + ": " + JSON.stringify(r)); };
     const popup = () => evaluate("hwPop(document.querySelector('dialog[open] h2').getBoundingClientRect(), (box) => { box.innerHTML = '<input>'; }); 0");
-    await evaluate("window.__confirm = window.confirm; window.__asks = []; window.__answer = false; window.confirm = (m) => { window.__asks.push(m); return window.__answer; }; 0");
+    await evaluate("window.__ka = window.ask; window.__asks = []; window.__answer = false; window.ask = async (m) => { window.__asks.push(m); return window.__answer; }; 0");
     const out = [];
     try {
       await evaluate("openStd(); 0");
@@ -4118,7 +4125,7 @@ async function main() {
       out.push(await evaluate("window.__asks[0].slice(0, 20)"));
       return out.join(" / ");
     } finally {
-      await evaluate(`window.confirm = window.__confirm; if (typeof hwClosePop === 'function') hwClosePop();
+      await evaluate(`window.ask = window.__ka; if (typeof hwClosePop === 'function') hwClosePop();
         if (document.getElementById('colDlg').open) { const u = document.getElementById('colUpper'); u.value = window.__upper ?? u.value; u.dispatchEvent(new Event('input')); document.getElementById('colDlg').close(); }
         if (document.getElementById('stdDlg').open) document.getElementById('stdDlg').close(); 0`);
     }

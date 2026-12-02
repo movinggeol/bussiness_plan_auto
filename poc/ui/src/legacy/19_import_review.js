@@ -53,7 +53,7 @@ $("impOk").addEventListener("click", async () => {
   if (!picks.length) { $("impMsg").textContent = "가져올 값을 선택하십시오."; return; }
   if (!(await flushSave())) { $("impMsg").textContent = saveFailText(); return; }
   const lines = picks.map((it) => it.label + " · " + it.title + ": " + it.master + " → " + it.doc);
-  if (!confirm("기준정보를 다음과 같이 바꿉니다. 바꾸기 전 기준정보는 백업에 남깁니다.\n\n" + lines.join("\n"))) return;
+  if (!await ask("기준정보를 다음과 같이 바꿉니다. 바꾸기 전 기준정보는 백업에 남깁니다.\n\n" + lines.join("\n"))) return;
   $("impOk").disabled = true;
   const r = await api("/api/plan/import", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ doc: impDoc, picks: picks.map((it) => ({ key: it.key, value: it.value })) }) }, true);

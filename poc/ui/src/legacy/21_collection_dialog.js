@@ -80,9 +80,9 @@ function drawColGroups() {          // 수집 그룹을 카드로 보인다(2026
     head.append(acts);
     edit.textContent = "수정"; edit.title = "이 그룹을 수정합니다"; edit.addEventListener("click", () => openGroupForm(i));
     del.textContent = "삭제"; del.title = "이 그룹을 삭제합니다"; del.className = "danger";
-    del.addEventListener("click", () => {
+    del.addEventListener("click", async () => {
       // 지우기 전에 묻는다(2026-11-27 사용자 요청)
-      if (!confirm("그룹 " + (i + 1) + "(" + groupText(g) + ")을 삭제하시겠습니까? 창의 \"저장\"을 눌러야 파일에 반영됩니다.")) return;
+      if (!await ask("그룹 " + (i + 1) + "(" + groupText(g) + ")을 삭제하시겠습니까? 창의 \"저장\"을 눌러야 파일에 반영됩니다.")) return;
       colEdit.groups.splice(i, 1); cgShow(false); drawColGroups(); $("colMsg").textContent = "\"저장\"을 눌러야 반영됩니다."; });
     acts.append(edit, del);
     ul.append(li);

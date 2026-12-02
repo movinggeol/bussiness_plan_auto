@@ -165,7 +165,7 @@ let verCurrent = null;
 async function verAction(action, body) {
   $("verMsg").textContent = "";
   if (action === "restore" && verCurrent == null
-    && !confirm("지금 상태는 버전으로 저장하지 않았습니다. 복원하면 지금 상태는 남지 않습니다(남기려면 먼저 '지금 상태 저장').\n계속 복원하시겠습니까?")) return;
+    && !await ask("지금 상태는 버전으로 저장하지 않았습니다. 복원하면 지금 상태는 남지 않습니다(남기려면 먼저 '지금 상태 저장').\n계속 복원하시겠습니까?")) return;
   if (!(await flushSave())) { $("verMsg").textContent = saveFailText(); return; }
   const r = await api("/api/versions/" + action, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, true);
   if (!r.ok) { $("verMsg").textContent = errorText(r); return; }

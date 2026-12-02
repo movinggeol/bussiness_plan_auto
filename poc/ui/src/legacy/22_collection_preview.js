@@ -289,7 +289,7 @@ async function colRevertBoxes(ids) {                 // ids 가 비면 모든 �
 $("colAutoAll").addEventListener("click", async () => {
   if (!colRevertMode) { colRevertSet(true); return; }
   const ids = hwSel.slice();
-  const ok = confirm(ids.length ? "선택한 상자 " + ids.length + "개를 최근 저장본의 위치·크기로 원복하시겠습니까?" : "모든 상자를 최근 저장본의 위치·크기로 원복하시겠습니까?");
+  const ok = await ask(ids.length ? "선택한 상자 " + ids.length + "개를 최근 저장본의 위치·크기로 원복하시겠습니까?" : "모든 상자를 최근 저장본의 위치·크기로 원복하시겠습니까?");
   colRevertSet(false);
   if (ok && (await colRevertBoxes(ids))) setStatus(ids.length ? "선택한 상자 " + ids.length + "개를 원복했습니다" : "모든 상자를 원복했습니다");
 });
@@ -313,7 +313,7 @@ $("colImport").addEventListener("click", async () => {
   if (!pid) { $("colMsg").textContent = "등록한 사업계획서가 없습니다."; return; }
   const r = await api("/api/collection/import?doc=" + encodeURIComponent(pid), undefined, true);
   if (!r.ok) { $("colMsg").textContent = errorText(r); return; }
-  if (colEdit.groups.length && !confirm("지금 수집 그룹 " + colEdit.groups.length + "개를 가져온 " + r.groups.length +
+  if (colEdit.groups.length && !await ask("지금 수집 그룹 " + colEdit.groups.length + "개를 가져온 " + r.groups.length +
       "개로 바꾸고 라인 묶음을 비웁니다. 저장하기 전에는 파일이 바뀌지 않습니다. 계속하시겠습니까?")) return;
   colEdit.groups = r.groups;
   colEdit.lines = [];
@@ -422,7 +422,7 @@ async function colTryClose() {
   try {
     hwClosePop(); hwCloseMini();
     if (await colChangedSinceOpen()) {
-      if (!confirm("수정한 내용을 저장하지 않고 창을 열었을 때로 되돌리시겠습니까?\n수정한 내용을 남기려면 '취소'를 누른 뒤 '저장'을 누르십시오.")) return;
+      if (!await ask("수정한 내용을 저장하지 않고 창을 열었을 때로 되돌리시겠습니까?\n수정한 내용을 남기려면 '취소'를 누른 뒤 '저장'을 누르십시오.")) return;
       $("colMsg").textContent = "열었을 때로 되돌리는 중입니다.";
       if (!(await colRestoreSnap())) return;
       setStatus("수정 창을 열었을 때로 되돌렸습니다");

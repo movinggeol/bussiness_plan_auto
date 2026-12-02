@@ -240,13 +240,13 @@ $("memOk").addEventListener("click", async () => {
   setStatus("그룹 고객사를 저장했습니다");
 });
 async function ungroup(name) {
-  if (!confirm('"' + name + '" 그룹을 풉니다. 고객사는 그대로 남고 그룹 없음으로 돌아갑니다. 계속하시겠습니까?')) return;
+  if (!await ask('"' + name + '" 그룹을 풉니다. 고객사는 그대로 남고 그룹 없음으로 돌아갑니다. 계속하시겠습니까?')) return;
   const r = await postGroup({ action: "ungroup", group: name });
   if (!r.ok) showChecks(r.errors, true);
 }
 async function deleteCompany(id) {
   const c = WS.companies.find((x) => x.id === id);
-  if (!c || !confirm('"' + c.name + '" 고객사를 삭제합니다. 기준정보, 도면, 사업계획서를 포함한 고객사 폴더 전체를 작업 폴더의 trash로 옮깁니다. 계속하시겠습니까?')) return;
+  if (!c || !await ask('"' + c.name + '" 고객사를 삭제합니다. 기준정보, 도면, 사업계획서를 포함한 고객사 폴더 전체를 작업 폴더의 trash로 옮깁니다. 계속하시겠습니까?')) return;
   if (S && !(await flushSave())) return;
   const r = await postJson("/api/companies/" + encodeURIComponent(id) + "/delete");
   if (!r.ok) { showChecks(r.errors, true); return; }
@@ -304,7 +304,7 @@ $("planOk").addEventListener("click", async () => {
 });
 async function deletePlan(id) {
   const p = S.plans.find((x) => x.id === id);
-  if (!p || !confirm('"' + p.version + '" 사업계획서를 삭제합니다. 파일은 고객사 폴더의 trash로 옮깁니다. 계속하시겠습니까?')) return;
+  if (!p || !await ask('"' + p.version + '" 사업계획서를 삭제합니다. 파일은 고객사 폴더의 trash로 옮깁니다. 계속하시겠습니까?')) return;
   const r = await postJson("/api/plans/" + encodeURIComponent(id) + "/delete");
   if (!r.ok) { showChecks(r.errors, true); return; }
   await refreshPlans();
@@ -348,7 +348,7 @@ async function moveDrawing(id, delta) {
 }
 async function deleteDrawing(id) {
   const d = S.drawings.find((x) => x.id === id);
-  if (!d || !confirm('"' + d.name + '" 도면을 삭제합니다. 배치와 그림은 고객사 폴더의 trash로 옮깁니다. 계속하시겠습니까?')) return;
+  if (!d || !await ask('"' + d.name + '" 도면을 삭제합니다. 배치와 그림은 고객사 폴더의 trash로 옮깁니다. 계속하시겠습니까?')) return;
   if (!(await flushSave())) return;
   const r = await postJson("/api/drawings/" + encodeURIComponent(id) + "/delete");
   if (!r.ok) { showChecks(r.errors, true); return; }

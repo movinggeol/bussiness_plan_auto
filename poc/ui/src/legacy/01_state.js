@@ -35,6 +35,21 @@ let quoteQty = {};         // 견적서의 설비별 수량 {식별자: 수량}
 const imgUrl = {};         // 받아 둔 그림(도면, 설비). 다시 그릴 때 서버에 다시 요청하지 않는다
 
 const $ = (id) => document.getElementById(id);
+// 확인 창(#askDlg). 브라우저 기본 확인창(confirm) 대신 쓴다(2026-12-02 사용자 점검: 앱에 내장된 브라우저에서는 기본 확인창이 저절로
+// 취소되어 복원이 되지 않았다). '확인'이면 true, '취소'·Esc 면 false 를 돌려준다(await ask(...)). 이미 떠 있으면 앞의 질문은 취소로 끝낸다
+let askDone = null;
+function ask(text) {
+  if (askDone) askDone(false);
+  $("askText").textContent = text;
+  return new Promise((resolve) => {
+    askDone = (v) => { askDone = null; if ($("askDlg").open) $("askDlg").close(); resolve(v); };
+    $("askDlg").showModal();
+    $("askOk").focus();
+  });
+}
+$("askOk").addEventListener("click", () => { if (askDone) askDone(true); });
+$("askNo").addEventListener("click", () => { if (askDone) askDone(false); });
+$("askDlg").addEventListener("close", () => { if (askDone) askDone(false); });
 const svg = $("svg");
 const stage = $("stage");
 
