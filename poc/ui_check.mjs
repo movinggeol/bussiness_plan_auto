@@ -218,6 +218,73 @@ async function main() {
     const back = await geo();
     if (Math.abs(back.left - open.left) > 1 || !back.list || back.saved !== "") throw new Error("편 왼쪽 칸: " + JSON.stringify([open, back]));
   });
+  // 좁은 화면(2026-12-02 사용자 점검: 도면 영역이 아주 작았다): 작업판이 최소 너비보다 좁아지면 왼쪽부터 저절로 접고, 그래도 좁으면 오른쪽도 접는다.
+  // 좁은 화면에서 직접 편 칸은 넓어질 때까지 저절로 접지 않고, 넓어지면 저절로 접은 칸을 다시 편다. 오른쪽 칸도 단추로 접고 띠를 눌러 편다
+  await check("narrow_auto_fold", async () => {
+    const st = () => evaluate(`({ left: document.body.classList.contains("leftFold"), side: document.body.classList.contains("sideFold"),
+      stage: document.getElementById("stageBox").getBoundingClientRect().width, min: parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--w-stage-min")),
+      sl: localStorage.getItem("bpa.leftFold") || "", ss: localStorage.getItem("bpa.sideFold") || "" })`);
+    const size = (w) => send("Emulation.setDeviceMetricsOverride", { width: w, height: 800, deviceScaleFactor: 1, mobile: false });
+    const isOn = (l, s) => `${l ? "" : "!"}document.body.classList.contains('leftFold') && ${s ? "" : "!"}document.body.classList.contains('sideFold')`;
+    const press = async (sel) => { const [x, y] = await center(sel); await mouse("mousePressed", x, y); await mouse("mouseReleased", x, y, { buttons: 0 }); };
+    try {
+      const wide = await st();
+      if (wide.left || wide.side) throw new Error("넓은 화면에서 접혀 있습니다: " + JSON.stringify(wide));
+      await size(1000);
+      await until(isOn(true, false), "1000px: 왼쪽만 저절로 접기");
+      const a = await st();
+      await shot("_narrowfold");
+      if (a.stage < a.min || a.sl !== "") throw new Error("1000px: " + JSON.stringify(a));
+      await size(700);
+      await until(isOn(true, true), "700px: 두 칸 모두 저절로 접기");
+      const b = await st();
+      if (b.stage < b.min || b.sl !== "" || b.ss !== "") throw new Error("700px: " + JSON.stringify(b));
+      await size(1000);
+      await until(isOn(true, false), "1000px: 저절로 접은 오른쪽 다시 펴기");
+      // 좁은 화면에서 왼쪽을 직접 펴면 편 채로 두고(기억 "0") 오른쪽을 접는다. 다시 맞춰도 그대로다
+      await press("#wsBox .railName");
+      await until(isOn(false, true), "좁은 화면에서 왼쪽을 펴면 오른쪽 접기");
+      await evaluate("paneFit(); 0");
+      const c = await st();
+      if (c.left || !c.side || c.sl !== "0" || c.stage < c.min) throw new Error("좁은 화면에서 편 왼쪽 칸: " + JSON.stringify(c));
+      // 넓어지면 직접 편 기억을 지우고 두 칸을 편다
+      await send("Emulation.clearDeviceMetricsOverride");
+      await until(isOn(false, false), "넓은 화면: 두 칸 펴기");
+      if ((await st()).sl !== "") throw new Error("넓어진 뒤에도 '직접 폄' 기억이 남았습니다");
+      // 오른쪽 칸 단추로 접기(기억 "1"), 띠를 눌러 펴기
+      await evaluate("document.getElementById('sideFold').click(); 0");
+      await until(isOn(false, true), "오른쪽 칸 접기");
+      const d = await st();
+      if (d.ss !== "1" || !(d.stage > wide.stage + 150)) throw new Error("접은 오른쪽 칸: " + JSON.stringify([wide, d]));
+      await press("#listBox .railName");
+      await until(isOn(false, false), "오른쪽 띠를 눌러 펴기");
+      const e = await st();
+      if (e.ss !== "" || Math.abs(e.stage - wide.stage) > 1) throw new Error("편 오른쪽 칸: " + JSON.stringify([wide, e]));
+    } finally {
+      await send("Emulation.clearDeviceMetricsOverride");
+      await evaluate("paneStore('left', ''); paneStore('side', ''); paneFit(); 0");
+    }
+  });
+  // 설치 위치도의 배치를 한꺼번에 지우기(2026-12-02 사용자 점검: 13개를 하나씩 지웠다): 고른 것이 없으면 선택 항목 칸에 '모두 선택',
+  // 모두 고른 뒤 '삭제'는 확인을 받고(취소하면 그대로), 실행 취소로 되돌린다
+  await check("layout_select_all_delete", async () => {
+    await evaluate("select(null); 0");
+    const count = () => evaluate("JSON.stringify([S.layout.items.length, S.layout.elements.length])");
+    const n = await count();
+    const btn = (t) => `[...document.querySelectorAll("#sel button")].find((b) => b.textContent === "${t}")`;
+    if (!(await evaluate(`!!${btn("모두 선택")}`))) throw new Error("고른 것이 없을 때 '모두 선택'이 없습니다");
+    await evaluate(`${btn("모두 선택")}.click(); 0`);
+    if ((await evaluate("JSON.stringify([selItems().length, selEls().length])")) !== n) throw new Error("모두 선택: " + n);
+    if (await evaluate(`!!${btn("모두 선택")}`)) throw new Error("고른 뒤에도 '모두 선택'이 남았습니다");
+    const asked = await evaluate(`(async () => { window.__askReply = false; window.__asked = "";
+      ${btn("삭제")}.click(); await new Promise((r) => setTimeout(r, 300));
+      window.__askReply = undefined; return window.__asked; })()`);
+    if (!asked.includes("모두 삭제하시겠습니까") || (await count()) !== n) throw new Error("모두 지우기 확인(취소): " + JSON.stringify([asked, n, await count()]));
+    await evaluate(`${btn("삭제")}.click(); 0`);                  // 앱 안의 확인 창에 '확인'으로 답한다(처음 연 뒤 단 MutationObserver)
+    await until("S.layout.items.length === 0 && S.layout.elements.length === 0", "모두 지우기");
+    await evaluate("document.getElementById('undo').click(); 0");
+    await until(`JSON.stringify([S.layout.items.length, S.layout.elements.length]) === '${n}'`, "실행 취소로 되돌리기");
+  });
   // 설비 표(2026-11-25 사용자 요청): 범례 같은 카드 대신 2.2 도입예정 장비 세부내역과 같은 표. 행은 설비(번호, 그림·명칭, 단가),
   // 열은 설치 위치(정하지 않은 고객사는 공정)마다 신규·기존 수량 칸, 합계·금액, 놓기 칸의 [신규 n/n] 아래 [기존 n/n] 표.
   await check("equipment_cards", async () => {

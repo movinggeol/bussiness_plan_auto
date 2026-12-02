@@ -188,7 +188,7 @@ document.addEventListener("keydown", (ev) => {
     // 한글 입력 상태에서도 동작하도록 글자(key)가 아니라 자판 위치(code)로 판단한다.
     if (ev.code === "KeyZ") { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); }
     else if (ev.code === "KeyY") { ev.preventDefault(); redo(); }
-    else if (ev.code === "KeyA") { ev.preventDefault(); toggleSelected(S.layout.items.map((it, i) => i), S.layout.elements.map((e, i) => i)); }
+    else if (ev.code === "KeyA") { ev.preventDefault(); selectAll(); }
     else if (ev.code === "KeyC") { if (selItems().length) { ev.preventDefault(); copySelected(); } }
     else if (ev.code === "KeyV") { if (clipboard.length) { ev.preventDefault(); pasteItems(); } }
     return;

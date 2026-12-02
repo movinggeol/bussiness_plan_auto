@@ -100,7 +100,7 @@
   #wsBox .fold .cnt { margin-left:var(--sp-2); color:var(--sub); font-size:var(--fs-sm); font-weight:normal; }
   #wsBox h2:not(.folded) .cnt { display:none; }
   #coBox h2:not([data-fold]) { padding-left:calc(var(--sp-5) + var(--fold-w)); }   /* 접지 않는 머리글도 글자 위치를 맞춘다 */
-  /* 왼쪽 칸 전체 접기(2026-11-26 사용자 요청): 좁은 띠로 접어 작업판을 넓힌다. 띠를 누르면 편다 */
+  /* 왼쪽 칸 전체 접기(2026-11-26 사용자 요청): 좁은 띠로 접어 작업판을 넓힌다. 띠를 누르면 편다. 좁은 화면에서는 저절로 접는다(paneFit, 2026-12-02) */
   #coAddMnu { margin-left:auto; }
   /* 등록 ▾(2026-12-02 사용자 요청: 고르기만 하는 일에 화면 가운데 창을 띄우지 않고 단추 아래에 '고객사'·'그룹'을 펼친다) */
   #coAddMnu .mpop { left:auto; right:0; min-width:120px; font-weight:normal; }
@@ -108,7 +108,7 @@
   #wsBox h2 #coAddMnu .mpop > button:hover { background:var(--hover); }
   #wsBox h2 #leftFold { margin-left:var(--sp-2); padding:0 var(--sp-3); }
   #wsBox .railName { display:none; }
-  body.leftFold { --w-left:34px; }
+  body.leftFold { --w-left:var(--w-rail); }
   body.leftFold #wsBox { cursor:pointer; overflow:hidden; }
   body.leftFold #wsBox:hover { background:var(--hover); }
   body.leftFold #wsBox > :not(h2[data-fold="coList"]):not(.railName), body.leftFold #wsBox h2[data-fold="coList"] > :not(#leftFold) { display:none; }

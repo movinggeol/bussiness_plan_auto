@@ -2,13 +2,14 @@
 <template>
   <div id="side">
     <section id="listBox">
-      <h2><span class="ttl">설비 표</span><span class="hbtns"><span class="mnu"><button class="mbtn" title="설비를 직접 또는 견적서로 넣습니다" aria-haspopup="true" aria-expanded="false">설비 추가 ▾</button><div class="mpop" hidden><button id="eqAdd" title="기준정보에 설비를 추가합니다">직접 추가</button><button id="qtBtn" title="견적서로 기준정보를 다시 만듭니다">견적서로 추가·갱신</button></div></span><button id="lgBtn" title="번호 순서와 범례 모양을 정합니다">범례</button><button id="wideBtn" title="단가·위치별 수량 표를 크게 봅니다">자세히</button></span></h2>
+      <h2><span class="ttl">설비 표</span><span class="hbtns"><span class="mnu"><button class="mbtn" title="설비를 직접 또는 견적서로 넣습니다" aria-haspopup="true" aria-expanded="false">설비 추가 ▾</button><div class="mpop" hidden><button id="eqAdd" title="기준정보에 설비를 추가합니다">직접 추가</button><button id="qtBtn" title="견적서로 기준정보를 다시 만듭니다">견적서로 추가·갱신</button></div></span><button id="lgBtn" title="번호 순서와 범례 모양을 정합니다">범례</button><button id="wideBtn" title="단가·위치별 수량 표를 크게 봅니다">자세히</button></span><button id="sideFold" title="오른쪽 칸을 접습니다" aria-expanded="true">»</button></h2>
+      <div class="railName" aria-hidden="true">설비 표 · 선택 항목</div>   <!-- 오른쪽 칸을 접었을 때만 보이는 띠 글자 -->
       <div id="eqList"></div>
       <div class="hint">배치 칸을 누른 뒤 도면을 누릅니다.</div>
     </section>
     <section id="infoBox">
       <h2>선택 항목</h2>
-      <div id="sel"><span>도면에서 설비를 선택하십시오.</span></div>
+      <div id="sel"><span>도면에서 설비를 선택하십시오. 빈 곳을 끌면 여러 개를 선택합니다.</span></div>
     </section>
   </div>
 </template>
@@ -26,6 +27,15 @@
   #listBox h2 .hbtns { display:inline-flex; gap:var(--sp-2); margin-left:auto; }
   #listBox h2 button { height:var(--h-sm); padding:0 var(--sp-3); font-size:var(--fs-md); font-weight:normal; }
   #wideBtn { margin-left:var(--sp-3); }                              /* 보기 전환은 표를 다루는 단추와 조금 띄운다 */
+  /* 오른쪽 칸 접기(2026-12-02 사용자 점검: 좁은 화면에서 도면 영역이 아주 작았다): 왼쪽 칸 접기와 같은 띠. 띠를 누르면 편다(paneFit) */
+  #listBox h2 #sideFold { padding:0 var(--sp-3); }
+  #side .railName { display:none; }
+  body.sideFold { --w-side:var(--w-rail); }
+  body.sideFold #listBox { cursor:pointer; }
+  body.sideFold #listBox:hover { background:var(--hover); }
+  body.sideFold #listBox > :not(h2):not(.railName), body.sideFold #listBox h2 > :not(#sideFold), body.sideFold #infoBox { display:none; }
+  body.sideFold #listBox h2 { justify-content:center; padding:var(--sp-2) 0; background:none; border-bottom:0; }
+  body.sideFold #listBox .railName { display:block; margin:var(--sp-4) auto 0; writing-mode:vertical-rl; color:var(--sub); font-size:var(--fs-sm); letter-spacing:0.1em; }
   #listBox > .hint { flex:none; border-top:1px solid var(--line2); background:var(--panel2); }
   /* 설비 표(2026-11-25 사용자 요청): 2.2 도입예정 장비 세부내역과 같은 표. 행은 설비, 열은 설치 위치마다 신규·기존.
      화면 개편: 좁게 볼 때는 번호·설비·합계·놓기만 보여 잘리지 않게 하고, "넓게"에서 모든 열을 본다(번호·설비·놓기 열은 옆으로 밀어도 남는다) */

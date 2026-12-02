@@ -195,13 +195,19 @@ function drawSelection() {
   box.innerHTML = "";
   const info = document.createElement("span");
   box.append(info);
-  if (!selected) { info.textContent = "도면에서 설비를 선택하십시오."; return; }
   const addBtn = (label, title, fn) => {
     const b = document.createElement("button");
     b.textContent = label; b.title = title; b.addEventListener("click", fn);
     if (label === "삭제") b.className = "danger";
     box.append(b);
   };
+  // 고른 것이 없으면 범위 고르기를 알리고, 배치가 둘 이상이면 '모두 선택'을 둔다(2026-12-02 사용자 점검: 배치 13개를 하나씩 지웠다).
+  // 모두 고른 뒤의 '삭제'는 확인을 받는다(removeSelected)
+  if (!selected) {
+    info.textContent = "도면에서 설비를 선택하십시오. 빈 곳을 끌면 여러 개를 선택합니다.";
+    if (!sbOn() && S.layout && S.layout.items.length + S.layout.elements.length > 1) addBtn("모두 선택", "이 도면의 배치를 모두 선택합니다", selectAll);
+    return;
+  }
   if (selected.type === "el") {
     const e = S.layout.elements[selected.index];
     info.textContent = EL_NAMES[e.type];
@@ -273,10 +279,17 @@ function drawSelection() {
   }
   addBtn("삭제", "선택한 것을 삭제합니다", removeSelected);
 }
-function removeSelected() {
+function selectAll() { toggleSelected(S.layout.items.map((it, i) => i), S.layout.elements.map((e, i) => i)); }
+async function removeSelected() {
   if (!selected) return;
-  for (const i of [...selEls()].sort((a, b) => b - a)) S.layout.elements.splice(i, 1);
-  for (const i of [...selItems()].sort((a, b) => b - a)) S.layout.items.splice(i, 1);
+  // 도면의 배치를 모두 지울 때는 묻는다(2026-12-02 사용자 점검, 앱 안의 확인 창 ask). 실행 취소로 되돌릴 수 있다
+  const its = selItems().slice(), els = selEls().slice();
+  if (its.length + els.length > 1 && its.length === S.layout.items.length && els.length === S.layout.elements.length) {
+    const what = [its.length ? "설비 " + its.length + "개" : "", els.length ? "요소 " + els.length + "개" : ""].filter(Boolean).join("와 ");
+    if (!(await ask("이 도면의 " + what + "를 모두 삭제하시겠습니까? 실행 취소로 되돌릴 수 있습니다."))) return;
+  }
+  for (const i of els.sort((a, b) => b - a)) S.layout.elements.splice(i, 1);
+  for (const i of its.sort((a, b) => b - a)) S.layout.items.splice(i, 1);
   selected = null;
   changed();
 }

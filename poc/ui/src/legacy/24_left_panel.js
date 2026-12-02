@@ -162,7 +162,7 @@ function foldCounts() {
 for (const h of document.querySelectorAll("#wsBox h2[data-fold]")) {
   setFold(h, !!foldSaved()[h.dataset.fold]);
   h.addEventListener("click", (ev) => {
-    if (document.body.classList.contains("leftFold") || ev.target.closest("#leftFold")) return;   // 왼쪽 칸 접기·펴기는 아래 setLeftFold
+    if (document.body.classList.contains("leftFold") || ev.target.closest("#leftFold")) return;   // 왼쪽 칸 접기·펴기는 아래 setPaneFold
     if (ev.target.closest("button, label")) { if (h.classList.contains("folded")) setFold(h, false); return; }
     setFold(h, !h.classList.contains("folded"));
   });
@@ -171,18 +171,46 @@ for (const h of document.querySelectorAll("#wsBox h2[data-fold]")) {
   });
 }
 // 왼쪽 칸 전체 접기(2026-11-26 사용자 요청): 고객사·사업계획서·도면·HW 구성도 칸을 좁은 띠로 접어 작업판을 넓힌다. 띠 어디를 눌러도 편다.
-// 접은 상태는 이 브라우저에만 기억한다. 작업판 크기는 stageWrap 의 ResizeObserver 가 다시 맞춘다
-function setLeftFold(on) {
-  document.body.classList.toggle("leftFold", on);
-  const b = $("leftFold");
-  b.textContent = on ? "»" : "«";
-  b.title = on ? "왼쪽 칸을 폅니다" : "왼쪽 칸을 접습니다";
-  b.setAttribute("aria-expanded", String(!on));
-  try { localStorage.setItem("bpa.leftFold", on ? "1" : ""); } catch (e) { /* 기억하지 못해도 화면은 바뀐다 */ }
+// 오른쪽 칸(설비 표·선택 항목)도 같은 띠로 접는다. 칸을 편 채로 두면 작업판이 최소 너비(--w-stage-min)보다 좁아지는 화면이면 왼쪽부터 저절로
+// 접고, 그래도 좁으면 오른쪽도 접는다. 넓어지면 저절로 접은 칸은 다시 편다(2026-12-02 사용자 점검: 좁은 화면에서 도면 영역이 아주 작았다).
+// 기억(이 브라우저): "1" 사용자가 접음(너비와 관계없이 접어 둔다), "0" 좁은 화면에서 사용자가 폄(넓어질 때까지 저절로 접지 않는다),
+// "" 화면 너비에 따른다. 작업판 크기는 stageWrap 의 ResizeObserver 가 다시 맞춘다
+const PANES = {
+  left: { key: "bpa.leftFold", cls: "leftFold", btn: "leftFold", box: "wsBox", name: "왼쪽 칸", shut: "»", open: "«" },
+  side: { key: "bpa.sideFold", cls: "sideFold", btn: "sideFold", box: "listBox", name: "오른쪽 칸", shut: "«", open: "»" },
+};
+const paneState = {};
+for (const p in PANES) { try { paneState[p] = localStorage.getItem(PANES[p].key) || ""; } catch (e) { paneState[p] = ""; } }
+function paneStore(p, v) {
+  paneState[p] = v;
+  try { localStorage.setItem(PANES[p].key, v); } catch (e) { /* 기억하지 못해도 화면은 바뀐다 */ }
 }
-$("leftFold").addEventListener("click", (ev) => { ev.stopPropagation(); setLeftFold(!document.body.classList.contains("leftFold")); });
-$("wsBox").addEventListener("click", () => { if (document.body.classList.contains("leftFold")) setLeftFold(false); });
-try { if (localStorage.getItem("bpa.leftFold")) setLeftFold(true); } catch (e) { /* 기억이 없으면 편 채로 시작한다 */ }
+function paneFolded(p) { return document.body.classList.contains(PANES[p].cls); }
+function paneFit() {
+  const m = document.querySelector("body > main"), ms = getComputedStyle(m), rs = getComputedStyle(document.documentElement);
+  const v = (k) => parseFloat(rs.getPropertyValue(k)) || 0;       // 편 칸의 너비(화면 너비에 따른 :root 값)
+  const room = m.clientWidth - (parseFloat(ms.paddingLeft) || 0) - (parseFloat(ms.paddingRight) || 0) - 2 * (parseFloat(ms.columnGap) || 0) - v("--w-stage-min");
+  const need = { left: room < v("--w-left") + v("--w-side") }, fold = {};
+  fold.left = paneState.left === "1" || (paneState.left === "" && need.left);
+  need.side = room < (fold.left ? v("--w-rail") : v("--w-left")) + v("--w-side");
+  fold.side = paneState.side === "1" || (paneState.side === "" && need.side);
+  for (const p in PANES) {
+    const c = PANES[p], b = $(c.btn);
+    if (paneState[p] === "0" && !need[p]) paneStore(p, "");
+    document.body.classList.toggle(c.cls, fold[p]);
+    b.textContent = fold[p] ? c.shut : c.open;
+    b.title = c.name + (fold[p] ? "을 폅니다" : "을 접습니다");
+    b.setAttribute("aria-expanded", String(!fold[p]));
+  }
+}
+function setPaneFold(p, on) { paneStore(p, on ? "1" : "0"); paneFit(); }   // 사용자가 접거나 폈다
+for (const p in PANES) {
+  $(PANES[p].btn).addEventListener("click", (ev) => { ev.stopPropagation(); setPaneFold(p, !paneFolded(p)); });
+  $(PANES[p].box).addEventListener("click", () => { if (paneFolded(p)) setPaneFold(p, false); });
+}
+let paneRaf = 0;
+window.addEventListener("resize", () => { cancelAnimationFrame(paneRaf); paneRaf = requestAnimationFrame(paneFit); });
+paneFit();
 let planPoll = null;
 let coShut = (() => { try { return localStorage.getItem("bpa.coShut") === "1"; } catch (e) { return false; } })();   // 지금 고객사의 아래 단계를 접었나
 function setCoShut(v) {
