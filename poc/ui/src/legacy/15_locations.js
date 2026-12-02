@@ -1,14 +1,13 @@
 // 설치 위치 창(2026-11-25, docs/location_table.md): 설비 표와 2.2 설치 수량의 열. 이름을 고치면 서버가 수량의 키를 옮긴다(renamed).
 // 공정을 쓰던 고객사는 지금 열(공정 이름)에서 시작하고, 저장하면 설치 위치가 생긴다(공정 목록은 그대로). 끌어서 순서를 바꾼다.
-let locDrag = null;
 function locRow(name, old, ph = "예: 세척실", what = "위치") {
   const li = document.createElement("li");
   if (old != null) li.dataset.old = old;
   const grip = document.createElement("span");
   grip.className = "grip"; grip.textContent = "⋮⋮"; grip.title = "끌어서 순서를 바꿉니다";
-  // 순서 바꾸기는 왼쪽 손잡이를 눌렀을 때만 끈다(2026-11-26 사용자 요청: 행 어디를 눌러도 끌렸다). 놓거나 끝나면 다시 끌 수 없게 둔다
-  grip.addEventListener("pointerdown", () => { li.draggable = true; });
-  grip.addEventListener("pointerup", () => { li.draggable = false; });
+  // 순서 바꾸기는 왼쪽 손잡이를 눌렀을 때만 끈다(2026-11-26 사용자 요청: 행 어디를 눌러도 끌렸다). 2026-12-02 부터 포인터 이벤트(dragReorder).
+  // 놓은 줄의 위쪽 절반이면 그 앞, 아래쪽이면 그 뒤로 간다
+  dragReorder(grip, li, { items: () => [...li.parentElement.children], drop: (to, before) => (before ? to.before(li) : to.after(li)) });
   const inp = document.createElement("input");
   inp.type = "text"; inp.maxLength = 30; inp.value = name; inp.placeholder = ph;
   const del = document.createElement("button");
@@ -27,14 +26,6 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
     inp.addEventListener("keydown", (ev) => locDropKey(ev, li));
     inp.addEventListener("blur", locDropHide);
   }
-  li.addEventListener("dragstart", (ev) => {
-    if (ev.target !== li || !li.draggable) return;   // 입력 칸의 글자 끌기 등은 행 옮기기가 아니다
-    locDrag = li; ev.dataTransfer.effectAllowed = "move"; ev.dataTransfer.setData("text/x-loc", "1");
-  });
-  li.addEventListener("dragover", (ev) => { if (locDrag && locDrag !== li) { ev.preventDefault(); li.classList.add("over"); } });
-  li.addEventListener("dragleave", () => li.classList.remove("over"));
-  li.addEventListener("drop", (ev) => { ev.preventDefault(); li.classList.remove("over"); if (locDrag && locDrag !== li) li.before(locDrag); });
-  li.addEventListener("dragend", () => { locDrag = null; li.draggable = false; });
   const info = combo ? Object.assign(document.createElement("span"), { className: "locInfo" }) : null;   // 수량·읽은 장소 맞춤(locNotes)
   li.append(grip, ...(combo ? [inp, info] : [inp]), del);
   if (combo) locSyncPick(li);

@@ -97,7 +97,7 @@ function drawStd() {
   ch.innerHTML = ""; tg.innerHTML = "";
   stdDraft.chain.forEach((c, i) => {
     const li = document.createElement("li");
-    li.draggable = true; li.dataset.i = i;
+    li.dataset.i = i;
     const builtin = /^HUB$/i.test(c.name.replace(/\s+/g, "")) || /게이트웨이|gateway/i.test(c.name);
     li.append(stdThumb(viewUrl(upPicUrl(c.name) + "?t=" + Date.now()), builtin ? "기본 이미지" : "이미지 없음"));
     const nm = Object.assign(document.createElement("span"), { className: "nm", textContent: c.name, title: "명칭·이미지를 수정합니다" });
@@ -107,18 +107,9 @@ function drawStd() {
     for (const [v, t] of STD_STYLES) sel.append(new Option(t, v, false, v === c.style));
     sel.addEventListener("change", () => { c.style = sel.value; stdPreview(); });
     li.append(nm, sel, stdRowButton("×", "이 시스템을 제외합니다", () => { stdDraft.chain.splice(i, 1); drawStd(); stdPreview(); }));
-    // 끌어 놓아 순서 바꾸기(상위 시스템 목록과 같다)
-    li.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/plain", String(i)); ev.dataTransfer.effectAllowed = "move"; });
-    li.addEventListener("dragover", (ev) => { ev.preventDefault(); li.classList.add("over"); });
-    li.addEventListener("dragleave", () => li.classList.remove("over"));
-    li.addEventListener("drop", (ev) => {
-      ev.preventDefault(); li.classList.remove("over");
-      const from = +ev.dataTransfer.getData("text/plain");
-      if (Number.isNaN(from) || from === i) return;
-      const [m] = stdDraft.chain.splice(from, 1);
-      stdDraft.chain.splice(i, 0, m);
-      drawStd(); stdPreview();
-    });
+    // 끌어 놓아 순서 바꾸기(상위 시스템 목록과 같다. 2026-12-02 부터 포인터 이벤트, dragReorder)
+    dragReorder(li, li, { whole: true, items: () => [...ch.children].filter((x) => x.dataset.i != null),
+      drop: (to, before) => { stdDraft.chain.splice(0, Infinity, ...moveInList(stdDraft.chain, i, +to.dataset.i, before)); drawStd(); stdPreview(); } });
     ch.append(li);
   });
   if (!stdDraft.chain.length) ch.append(Object.assign(document.createElement("li"), { className: "empty", textContent: "시스템이 없습니다. '추가…'로 추가합니다." }));

@@ -583,32 +583,28 @@ async function main() {
     if (ids.length < 2) throw new Error("번호가 있는 설비가 둘 미만입니다");
     const [a, b] = ids, num = (id) => evaluate(`S.equipment.find((e) => e.id === ${JSON.stringify(id)}).number`);
     const na = await num(a), nb = await num(b);
-    // 손잡이를 누르기 전에는 끌리지 않고, 손잡이를 누르면 끌린다. b 줄의 아래쪽 절반에 놓으면 a 가 b 뒤로 간다
-    const r = await evaluate(`(() => {
-      const row = (id) => document.querySelector('#eqList .eq[data-eq="' + id + '"]'), A = row(${JSON.stringify(a)}), B = row(${JSON.stringify(b)});
-      if (A.draggable) return "손잡이를 누르기 전에 끌립니다";
-      A.querySelector(".grip").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-      if (!A.draggable) return "손잡이를 눌러도 끌리지 않습니다";
-      const dt = new DataTransfer(), y = B.getBoundingClientRect().bottom - 2;
-      A.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }));
-      B.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }));
-      B.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt, clientY: y }));
-      A.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: dt }));
-      return A.draggable ? "놓은 뒤에도 끌립니다" : "";
-    })()`);
-    if (r) throw new Error(r);
+    // 실제 마우스로 끈다(2026-12-02 사용자 점검: 앱에 내장된 브라우저에서는 HTML5 끌어 놓기가 일어나지 않아 포인터 이벤트로 바꿨다. 전에는 점검이
+    // DragEvent 를 직접 보내 통과했다). 줄의 이름을 끌면 순서가 바뀌지 않고, 손잡이를 끌어 b 줄의 아래쪽 절반에 놓으면 a 가 b 뒤로 간다
+    const gripDrag = (from, to) => evaluate(`(() => { const f = document.querySelector(${JSON.stringify(from)}), t = document.querySelector(${JSON.stringify(to)});
+      f.scrollIntoView({ block: "center" }); const a = f.getBoundingClientRect(), b = t.getBoundingClientRect();
+      return [[a.left + a.width / 2, a.top + a.height / 2], [b.left + b.width / 2, b.bottom - 3]]; })()`).then(([s, e]) => dragMouse(s, e));
+    const rowSel = (id) => `#eqList .eq[data-eq="${id}"]`;
+    await gripDrag(rowSel(a) + " .nm", rowSel(b));
+    await sleep(300);
+    if ((await num(a)) !== na) throw new Error("손잡이가 아닌 곳을 끌었는데 순서가 바뀌었습니다");
+    await evaluate("document.getElementById('eqDlg').open && document.getElementById('eqClose').click(); 0");
+    await gripDrag(rowSel(a) + " .nob .grip", rowSel(b));
     await until(`S.equipment.find((e) => e.id === ${JSON.stringify(a)}).number === ${nb} && S.equipment.find((e) => e.id === ${JSON.stringify(b)}).number === ${na}`, "설비 표 순서 바꾸기");
     await evaluate(`setNumber(S.equipment.find((e) => e.id === ${JSON.stringify(a)}), ${na}).then(() => 0)`);
     await until(`S.equipment.find((e) => e.id === ${JSON.stringify(a)}).number === ${na}`, "순서 되돌리기");
-    // 설치 위치 창과 범례 창의 줄도 손잡이를 눌렀을 때만 끌린다
+    // 설치 위치 창과 범례 창의 줄도 손잡이로 끈다: 첫 줄 손잡이를 둘째 줄 아래쪽 절반에 놓으면 두 줄이 바뀐다(닫으면 저장하지 않는다)
     for (const [btn, list, close] of [["eqFullLoc", "locList", "locClose"], ["lgBtn", "lgList", "lgClose"]]) {
       await evaluate(`document.getElementById("${btn}").click(); 0`);
-      await until(`document.querySelectorAll("#${list} li").length > 0`, list + " 창");
-      const s = await evaluate(`(() => { const li = document.querySelector("#${list} li"), before = li.draggable;
-        li.querySelector(".grip").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-        const after = li.draggable; li.querySelector(".grip").dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
-        return [before, after, li.draggable]; })()`);
-      if (JSON.stringify(s) !== "[false,true,false]") throw new Error(list + " 손잡이: " + JSON.stringify(s));
+      await until(`document.querySelectorAll("#${list} li").length > 1`, list + " 창");
+      const names = `[...document.querySelectorAll("#${list} li")].slice(0, 2).map((li) => li.dataset.id || li.querySelector("input").value)`;
+      const n0 = await evaluate(names);
+      await gripDrag(`#${list} li:nth-child(1) .grip`, `#${list} li:nth-child(2)`);
+      await until(`JSON.stringify(${names}) === ${JSON.stringify(JSON.stringify([n0[1], n0[0]]))}`, list + " 손잡이로 순서 바꾸기");
       await evaluate(`document.getElementById("${close}").click(); 0`);
     }
   });
@@ -2100,12 +2096,15 @@ async function main() {
     await evaluate("document.querySelector('#colUpperChips .tag button').click(); 0");               // AI Server 빼기
     await evaluate(`(() => { const s = document.querySelector('#colUpperChips select'); s.value = "ERP"; s.dispatchEvent(new Event("change")); return 0; })()`);
     if (await evaluate("document.getElementById('colUpper').value") !== "MES, Edge PC, ERP") throw new Error("상위 시스템 고치기: " + await evaluate("document.getElementById('colUpper').value"));
-    // 상위 시스템 순서는 끌어 놓아 바꾼다: ERP 를 MES 앞으로(2026-11-24 사용자 요청)
-    await evaluate(`(() => { const tags = document.querySelectorAll('#colUpperChips .tag'), dt = new DataTransfer();
-      tags[2].dispatchEvent(new DragEvent("dragstart", { dataTransfer: dt, bubbles: true }));
-      tags[0].dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true }));
-      tags[0].dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); return 0; })()`);
-    if (await evaluate("document.getElementById('colUpper').value") !== "ERP, MES, Edge PC") throw new Error("끌어서 순서 바꾸기: " + await evaluate("document.getElementById('colUpper').value"));
+    // 상위 시스템 순서는 끌어 놓아 바꾼다: ERP 를 MES 앞으로(2026-11-24 사용자 요청). 실제 마우스로 끌고(포인터 이벤트, 2026-12-02),
+    // 끈 뒤에는 누르기로 보지 않아 명칭·이미지 창이나 팝업이 열리지 않는다
+    const up = await evaluate(`(() => { const tags = document.querySelectorAll('#colUpperChips .tag'); tags[2].scrollIntoView({ block: "center" });
+      const a = tags[2].getBoundingClientRect(), b = tags[0].getBoundingClientRect();
+      return [[a.left + a.width / 2, a.top + a.height / 2], [b.left + b.width / 2, b.top + 3]]; })()`);
+    await dragMouse(up[0], up[1]);
+    await until("document.getElementById('colUpper').value === 'ERP, MES, Edge PC'", "끌어서 순서 바꾸기");
+    await sleep(200);
+    if (await evaluate("document.getElementById('upDlg').open || !!document.querySelector('.hwPop')")) throw new Error("끈 뒤에 창이 열렸습니다");
     // 수집 그룹은 카드로 보이고, 오른쪽에 저장 전 내용으로 그린 미리 보기가 나온다
     if (await evaluate("document.querySelectorAll('#colGroups.cards li .gt').length") !== 1) throw new Error("수집 그룹 카드");
     await until("document.getElementById('colPrev').naturalWidth > 0 && document.getElementById('colPrev').src.startsWith('blob:')", "미리 보기", 15000);
@@ -3250,11 +3249,12 @@ async function main() {
     const first = await evaluate("lgEdit.order.filter((id) => lgEdit.in_legend[id]).slice(0, 2)");
     // 첫 설비를 끌어 둘째 줄 아래쪽 절반에 놓으면 한 칸 뒤로 간다(▲▼ 대신 끌어 놓기, 2026-11-24 사용자 요청)
     if (await evaluate("document.querySelectorAll('#lgList li button').length") !== 0) throw new Error("▲▼ 단추가 남아 있습니다");
-    await evaluate(`(() => { const li = document.querySelectorAll('#lgList li'), dt = new DataTransfer(), r = li[1].getBoundingClientRect();
-      li[0].dispatchEvent(new DragEvent("dragstart", { dataTransfer: dt, bubbles: true }));
-      li[1].dispatchEvent(new DragEvent("dragover", { dataTransfer: dt, bubbles: true, cancelable: true, clientY: r.bottom - 2 }));
-      li[1].dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true, clientY: r.bottom - 2 })); return 0; })()`);
-    if (JSON.stringify(await evaluate("lgEdit.order.slice(0, 2)")) !== JSON.stringify([first[1], first[0]])) throw new Error("순서 바꾸기");
+    // 실제 마우스로 손잡이를 끈다(2026-12-02 사용자 점검: 앱에 내장된 브라우저에서 끌리지 않았다. 포인터 이벤트로 바꿨다)
+    const lp = await evaluate(`(() => { const li = document.querySelectorAll('#lgList li'); li[0].scrollIntoView({ block: "center" });
+      const g = li[0].querySelector(".grip").getBoundingClientRect(), r = li[1].getBoundingClientRect();
+      return [[g.left + g.width / 2, g.top + g.height / 2], [r.left + r.width / 2, r.bottom - 3]]; })()`);
+    await dragMouse(lp[0], lp[1]);
+    await until(`JSON.stringify(lgEdit.order.slice(0, 2)) === ${JSON.stringify(JSON.stringify([first[1], first[0]]))}`, "순서 바꾸기");
     await evaluate("document.getElementById('lgCols').value = '2'; document.getElementById('lgCols').dispatchEvent(new Event('input')); 0");
     if (fixtures) await until("document.getElementById('lgDoc').naturalWidth > 0 && !document.getElementById('lgTake').disabled", "문서 범례 보기");
     // 머리줄에 빨간색을 적어도 막지 않고 칸 바로 옆에 작은 알림(2026-12-02 사용자 결정). 바로 아래에서 다른 색으로 바꾼다

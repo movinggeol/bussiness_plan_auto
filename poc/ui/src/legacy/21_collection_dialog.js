@@ -164,19 +164,9 @@ function drawTargetChips() {
       cgTargetOrder = cgTargetOrder.filter((r) => r !== ref);
       done();
     });
-    c.draggable = true;
-    c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/x-target", String(i)); ev.dataTransfer.effectAllowed = "move"; });
-    c.addEventListener("dragover", (ev) => { if ([...ev.dataTransfer.types].includes("text/x-target")) { ev.preventDefault(); c.classList.add("over"); } });
-    c.addEventListener("dragleave", () => c.classList.remove("over"));
-    c.addEventListener("drop", (ev) => {
-      ev.preventDefault();
-      const from = +ev.dataTransfer.getData("text/x-target");
-      if (Number.isNaN(from) || from === i) { c.classList.remove("over"); return; }
-      const l = list.slice(), [moved] = l.splice(from, 1);
-      l.splice(i, 0, moved);
-      cgTargetOrder = l;
-      done();
-    });
+    c.dataset.i = i;                                 // 끌어서 순서 바꾸기(포인터 이벤트, dragReorder, 2026-12-02)
+    dragReorder(c, c, { whole: true, items: () => [...wrap.children].filter((t) => t.classList.contains("tag")),
+      drop: (to, before) => { cgTargetOrder = moveInList(list, i, +to.dataset.i, before); done(); } });
     c.append(x); wrap.append(c);
   });
   const sel = document.createElement("select"), own = document.createElement("input");
@@ -445,19 +435,9 @@ function drawOfficeChips() {
       colOfficeOrder = colOfficeOrder.filter((r) => r !== ref);
       done();
     });
-    c.draggable = true;
-    c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/x-office", String(i)); ev.dataTransfer.effectAllowed = "move"; });
-    c.addEventListener("dragover", (ev) => { if ([...ev.dataTransfer.types].includes("text/x-office")) { ev.preventDefault(); c.classList.add("over"); } });
-    c.addEventListener("dragleave", () => c.classList.remove("over"));
-    c.addEventListener("drop", (ev) => {
-      ev.preventDefault();
-      const from = +ev.dataTransfer.getData("text/x-office");
-      if (Number.isNaN(from) || from === i) { c.classList.remove("over"); return; }
-      const l = list.slice(), [moved] = l.splice(from, 1);
-      l.splice(i, 0, moved);
-      colOfficeOrder = l;
-      done();
-    });
+    c.dataset.i = i;                                 // 끌어서 순서 바꾸기(포인터 이벤트, dragReorder, 2026-12-02)
+    dragReorder(c, c, { whole: true, items: () => [...wrap.children].filter((t) => t.classList.contains("tag")),
+      drop: (to, before) => { colOfficeOrder = moveInList(list, i, +to.dataset.i, before); done(); } });
     c.append(x); wrap.append(c);
   });
   const sel = document.createElement("select"), own = document.createElement("input");
@@ -522,7 +502,7 @@ function drawChips(id) {
     x.addEventListener("click", () => put(list.filter((_, j) => j !== i)));
     c.append(x); wrap.append(c);
     if (id === "colUpper") {                       // 상위 시스템은 위에서 아래 순서다: 끌어 놓아 순서를 바꾼다(2026-11-24 사용자 요청)
-      c.draggable = true; c.title = "눌러 명칭·이미지, 끌어 순서 바꾸기";
+      c.title = "눌러 명칭·이미지, 끌어 순서 바꾸기"; c.dataset.i = i;
       c.classList.add("pick");
       // 한 행에 하나, 사진 작게(2026-11-30 사용자 요청: 상위 시스템마다 눌러 이름·사진을 관리하므로 한 행씩. 수정 창의 '설비 이미지' 단추 대신)
       const th = document.createElement("img");
@@ -542,17 +522,9 @@ function drawChips(id) {
         });
         if (v && v.startsWith("act:")) acts[+v.slice(4)][2](r);
       });
-      c.addEventListener("dragstart", (ev) => { ev.dataTransfer.setData("text/x-upper", String(i)); ev.dataTransfer.effectAllowed = "move"; });
-      c.addEventListener("dragover", (ev) => { if ([...ev.dataTransfer.types].includes("text/x-upper")) { ev.preventDefault(); c.classList.add("over"); } });
-      c.addEventListener("dragleave", () => c.classList.remove("over"));
-      c.addEventListener("drop", (ev) => {
-        ev.preventDefault();
-        const from = +ev.dataTransfer.getData("text/x-upper");
-        if (Number.isNaN(from) || from === i) { c.classList.remove("over"); return; }
-        const l = list.slice(), [moved] = l.splice(from, 1);
-        l.splice(i, 0, moved);
-        put(l);
-      });
+      // 끌어서 순서 바꾸기(포인터 이벤트, dragReorder, 2026-12-02). 끈 뒤에는 누르기(위 click)로 보지 않는다
+      dragReorder(c, c, { whole: true, items: () => [...wrap.children].filter((t) => t.classList.contains("tag")),
+        drop: (to, before) => put(moveInList(list, i, +to.dataset.i, before)) });
     }
   });
   const sel = document.createElement("select"), own = document.createElement("input");

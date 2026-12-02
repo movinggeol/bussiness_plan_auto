@@ -300,7 +300,8 @@ import AskDialog from "./AskDialog.vue";
   #locList li, #procList li { display:grid; grid-template-columns:18px 1fr auto; align-items:center; gap:var(--sp-3); padding:var(--sp-2) var(--sp-3); border-bottom:1px solid var(--line2); }
   #locList li:last-child, #procList li:last-child { border-bottom:none; }
   #locList li .grip, #procList li .grip { color:var(--sub); text-align:center; cursor:grab; user-select:none; }
-  #locList li.over, #procList li.over { box-shadow:inset 0 2px 0 var(--accent); }
+  #locList li.over-top, #procList li.over-top { box-shadow:inset 0 2px 0 var(--accent); }     /* 끌어 놓을 자리(dragReorder) */
+  #locList li.over-bottom, #procList li.over-bottom { box-shadow:inset 0 -2px 0 var(--accent); }
   #locList li input, #procList li input { height:var(--h-sm); padding:0 var(--sp-3); min-width:0; }
   #locList li button, #procList li button { height:var(--h-sm); font-size:var(--fs-md); }
   /* 행 폭(2026-12-02 사용자 요청: 행이 너무 길다): 이름 칸은 좁게 두고, 남는 폭에 그 위치에 나눈 수량과 읽은 장소 맞춤(locInfo) */
@@ -510,7 +511,8 @@ import AskDialog from "./AskDialog.vue";
   #stdDlg .csh .hint { flex-basis:100%; color:var(--sub); font-size:var(--fs-sm); }
   .stdRows { list-style:none; margin:0; padding:0; }
   .stdRows li { display:flex; align-items:center; gap:var(--sp-3); padding:var(--sp-2) var(--sp-2); border-bottom:1px solid var(--line2); background:var(--panel); }
-  .stdRows li.over { outline:2px dashed var(--accent); }
+  .stdRows li.over-top { box-shadow:inset 0 2px 0 var(--accent); }                          /* 끌어 놓을 자리(dragReorder) */
+  .stdRows li.over-bottom { box-shadow:inset 0 -2px 0 var(--accent); }
   .stdRows li .uth { width:32px; height:22px; object-fit:contain; flex:none; }
   /* 사진이 없을 때 글자: 사진과 같은 크기의 칸 안에 한 줄로(2026-11-30: 글자가 세로로 넘쳐 다음 줄과 겹쳤다) */
   .stdRows li .uth.none { display:inline-flex; align-items:center; justify-content:center; width:32px; height:22px; box-sizing:border-box; overflow:hidden;
@@ -554,7 +556,11 @@ import AskDialog from "./AskDialog.vue";
   #colGroups.cards li .ga button.danger { color:var(--bad, #b42318); }
   #colGroups.cards li .ga button:hover { background:var(--hover); }
   .cgrid .chips .tag[draggable=true] { cursor:grab; }
-  .cgrid .chips .tag.over { outline:2px dashed var(--accent); }
+  .cgrid .chips .tag.over-top { box-shadow:inset 0 2px 0 var(--accent); }                   /* 끌어 놓을 자리(dragReorder) */
+  .cgrid .chips .tag.over-bottom { box-shadow:inset 0 -2px 0 var(--accent); }
+  .cgrid .chips .tag.over-left { box-shadow:inset 2px 0 0 var(--accent); }
+  .cgrid .chips .tag.over-right { box-shadow:inset -2px 0 0 var(--accent); }
+  .cgrid .chips .tag.dragging, .stdRows li.dragging, #locList li.dragging, #procList li.dragging { opacity:0.4; }
   /* 상위 시스템: 한 행에 하나(사진·이름·×), 끝에 추가 칸(2026-11-30) */
   /* 연결 기기도 한 행에 하나(사진, 명칭, 붙일 곳, 빼기). 2026-11-30: 붙일 곳을 단추 글자에 붙이니 한 줄을 넘어 가로 스크롤이 생겼다 */
   #colUpperChips, #colOfficeChips { flex-direction:column; align-items:stretch; flex-wrap:nowrap; }

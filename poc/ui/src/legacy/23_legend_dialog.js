@@ -40,32 +40,14 @@ function drawLegendForm() {
     // 순서는 줄을 끌어 놓아 바꾼다(▲▼ 단추 대신, 2026-11-24 사용자 요청). 놓은 줄의 위쪽 절반이면 그 앞, 아래쪽이면 그 뒤로 간다
     const grip = document.createElement("span");
     grip.className = "grip"; grip.textContent = "⋮⋮"; grip.title = "끌어서 번호 순서를 바꿉니다";
-    // 왼쪽 손잡이를 눌렀을 때만 끈다(2026-11-26 사용자 요청: 설치 위치 창과 같게. 전에는 줄 어디를 눌러도 끌렸다)
-    grip.addEventListener("pointerdown", () => { li.draggable = true; });
-    grip.addEventListener("pointerup", () => { li.draggable = false; });
-    li.addEventListener("dragstart", (ev) => {
-      if (ev.target !== li || !li.draggable) return;
-      ev.dataTransfer.setData("text/x-legend", String(k)); ev.dataTransfer.effectAllowed = "move"; li.classList.add("dragging");
-    });
-    li.addEventListener("dragend", () => { li.classList.remove("dragging"); li.draggable = false; });
-    li.addEventListener("dragover", (ev) => {
-      if (![...ev.dataTransfer.types].includes("text/x-legend")) return;
-      ev.preventDefault();
-      const top = ev.clientY < li.getBoundingClientRect().top + li.offsetHeight / 2;
-      li.classList.toggle("over-top", top); li.classList.toggle("over-bottom", !top);
-    });
-    li.addEventListener("dragleave", () => li.classList.remove("over-top", "over-bottom"));
-    li.addEventListener("drop", (ev) => {
-      ev.preventDefault();
-      const from = +ev.dataTransfer.getData("text/x-legend");
-      const before = ev.clientY < li.getBoundingClientRect().top + li.offsetHeight / 2;
-      li.classList.remove("over-top", "over-bottom");
-      if (Number.isNaN(from)) return;
-      const o = lgEdit.order, [moved] = o.splice(from, 1);
-      let to = k + (before ? 0 : 1);
-      if (from < to) to -= 1;
-      o.splice(to, 0, moved);
-      drawLegendForm(); previewLegend();
+    // 왼쪽 손잡이를 눌렀을 때만 끈다(2026-11-26 사용자 요청: 설치 위치 창과 같게. 전에는 줄 어디를 눌러도 끌렸다).
+    // 2026-12-02 사용자 점검: 앱에 내장된 브라우저에서 끌리지 않아 설비 표의 번호로 바꿔야 했다. 포인터 이벤트로 끈다(dragReorder)
+    dragReorder(grip, li, {
+      items: () => [...ul.children],
+      drop: (to, before) => {
+        lgEdit.order.splice(0, Infinity, ...moveInList(lgEdit.order, k, lgEdit.order.indexOf(to.dataset.id), before));
+        drawLegendForm(); previewLegend();
+      },
     });
     li.append(grip, no, nm, box);
     ul.append(li);

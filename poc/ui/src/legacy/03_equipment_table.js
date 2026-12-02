@@ -28,40 +28,91 @@ function editNumber(no, e) {
 }
 // 설비 표의 순서 바꾸기(2026-11-26 사용자 요청): 번호 칸 왼쪽 손잡이를 끌어 다른 설비 줄에 놓는다. 줄의 위쪽 절반이면 그 앞, 아래쪽이면
 // 그 뒤로 간다(범례 창과 같다). 순서는 범례 번호이며 번호 고치기(setNumber)와 같은 값을 바꾼다. 손잡이를 누를 때만 줄이 끌린다
-// (놓기 칸의 신규·기존 표를 도면으로 끄는 것과 섞이지 않는다).
-let eqDragId = null;
+// (놓기 칸의 신규·기존 표를 도면으로 끄는 것과 섞이지 않는다). 2026-12-02 부터 포인터 이벤트로 끈다(dragReorder).
 function eqRowDrag(row, box, e) {
   const grip = document.createElement("span");
   grip.className = "grip"; grip.textContent = "⋮⋮"; grip.title = "끌어서 순서를 바꿉니다";
   grip.addEventListener("click", (ev) => ev.stopPropagation());   // 설비 정보 창을 열지 않는다
-  grip.addEventListener("pointerdown", () => { row.draggable = true; });
-  grip.addEventListener("pointerup", () => { row.draggable = false; });
   box.append(grip);
-  row.addEventListener("dragstart", (ev) => {
-    if (ev.target !== row || !row.draggable) return;
-    eqDragId = e.id;
-    ev.dataTransfer.setData("text/x-eqorder", e.id); ev.dataTransfer.effectAllowed = "move";
-    row.classList.add("dragging");
+  dragReorder(grip, row, {
+    items: () => [...row.parentElement.children].filter((r) => r.classList.contains("eq") && r.querySelector(".nob .grip")),
+    drop: (to, before) => {
+      const m = S.equipment.find((x) => x.id === e.id), t = S.equipment.find((x) => x.id === to.dataset.eq);
+      if (!m || !t || m.number == null || t.number == null) return;
+      let n = t.number + (before ? 0 : 1);
+      if (m.number < n) n -= 1;
+      if (n !== m.number) setNumber(m, n);
+    },
   });
-  row.addEventListener("dragend", () => { eqDragId = null; row.draggable = false; row.classList.remove("dragging"); });
-  const half = (ev) => ev.clientY < row.getBoundingClientRect().top + row.offsetHeight / 2;
-  row.addEventListener("dragover", (ev) => {
-    if (!eqDragId || eqDragId === e.id) return;
-    ev.preventDefault();
-    const top = half(ev);
-    row.classList.toggle("over-top", top); row.classList.toggle("over-bottom", !top);
+}
+// 끌어서 순서 바꾸기(공용, 2026-12-02 사용자 점검: 앱에 내장된 브라우저에서는 HTML5 끌어 놓기(draggable·drop)가 일어나지 않아 범례 번호
+// 순서를 끌어 바꿀 수 없었다). 포인터 이벤트로 한다. handle 을 누른 채 4px 넘게 움직이면 item 을 끌고, items() 중 다른 것 위에서 놓으면
+// drop(target, before) 를 부른다. before: 놓은 자리가 target 의 앞쪽 절반인가(같은 줄에 나란히 있으면 왼쪽, 위아래로 있으면 위쪽).
+// 놓을 자리는 over-top·over-bottom(나란히면 over-left·over-right)으로, 끄는 것은 dragging 으로 보인다. 목록이 스크롤되면 끝에 닿을 때 굴린다.
+// whole: handle 이 item 전체(칩·줄). 그 안의 단추·입력 칸·선택 상자를 누른 것은 끌기가 아니고, 끈 뒤에는 그 누름의 click 을 막는다.
+// 설비 표·설치 위치·공정·범례 창의 줄, 수정 창의 대상 설비·연결 기기·상위 시스템 칩, 표준연계 시스템 줄이 쓴다
+function dragReorder(handle, item, opt) {
+  const sides = ["over-top", "over-bottom", "over-left", "over-right"];
+  const clear = () => { for (const el of opt.items()) el.classList.remove(...sides); };
+  const scrollerOf = (el) => {                     // 세로로 스크롤되는 가장 가까운 조상
+    for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+      const oy = getComputedStyle(p).overflowY;
+      if ((oy === "auto" || oy === "scroll") && p.scrollHeight > p.clientHeight) return p;
+    }
+    return null;
+  };
+  handle.style.touchAction = "none";
+  handle.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0) return;
+    if (opt.whole && ev.target !== handle && ev.target.closest("button, input, select, textarea, a")) return;
+    ev.preventDefault();                             // 글자 고르기·그림 끌기를 막는다(click 은 그대로 온다)
+    const x0 = ev.clientX, y0 = ev.clientY, id = ev.pointerId, box = scrollerOf(item);
+    let moving = false, target = null, before = false;
+    const move = (e) => {
+      if (e.pointerId !== id) return;
+      if (!moving) {
+        if (Math.hypot(e.clientX - x0, e.clientY - y0) < 4) return;
+        moving = true; item.classList.add("dragging");
+      }
+      if (box) {
+        const r = box.getBoundingClientRect();
+        if (e.clientY < r.top + 24) box.scrollTop -= 12; else if (e.clientY > r.bottom - 24) box.scrollTop += 12;
+      }
+      clear(); target = null;
+      const me = item.getBoundingClientRect();
+      for (const el of opt.items()) {
+        if (el === item) continue;
+        const r = el.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) continue;
+        const row = Math.abs(r.top - me.top) < Math.min(r.height, me.height) / 2;   // 같은 줄에 나란히(칩)
+        before = row ? e.clientX < r.left + r.width / 2 : e.clientY < r.top + r.height / 2;
+        target = el;
+        el.classList.add(row ? (before ? "over-left" : "over-right") : (before ? "over-top" : "over-bottom"));
+        break;
+      }
+    };
+    const end = (e) => {
+      if (e.pointerId !== id) return;
+      window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", end); window.removeEventListener("pointercancel", end);
+      if (!moving) return;
+      item.classList.remove("dragging"); clear();
+      if (opt.whole) {                               // 끈 뒤의 click 은 누르기(창 열기 등)가 아니다
+        const stop = (c) => { c.stopPropagation(); c.preventDefault(); };
+        window.addEventListener("click", stop, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener("click", stop, { capture: true }), 0);
+      }
+      if (e.type === "pointerup" && target) opt.drop(target, before);
+    };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", end); window.addEventListener("pointercancel", end);
   });
-  row.addEventListener("dragleave", () => row.classList.remove("over-top", "over-bottom"));
-  row.addEventListener("drop", (ev) => {
-    if (!eqDragId || eqDragId === e.id) return;
-    ev.preventDefault();
-    row.classList.remove("over-top", "over-bottom");
-    const m = S.equipment.find((x) => x.id === eqDragId);
-    if (!m || m.number == null) return;
-    let to = e.number + (half(ev) ? 0 : 1);
-    if (m.number < to) to -= 1;
-    if (to !== m.number) setNumber(m, to);
-  });
+}
+// 목록 안의 순서 옮기기: list 에서 from 번째를 to 번째 항목의 앞(before) 또는 뒤로 옮긴 새 배열
+function moveInList(list, from, to, before) {
+  const l = list.slice(), [m] = l.splice(from, 1);
+  let at = to + (before ? 0 : 1);
+  if (from < at) at -= 1;
+  l.splice(at, 0, m);
+  return l;
 }
 async function setNumber(e, n) {
   const all = S.legend_all;

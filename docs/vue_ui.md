@@ -72,7 +72,7 @@ poc/ui_build.py                  빌드 결과 찾기와 다시 빌드하기(4�
 |---|---|
 | 01_state.js | 상수, 서버 상태와 화면 상태 변수, 작업 영역 계산 |
 | 02_api.js | 서버 호출, 파일 올리기, 그림 받기, 상태 받기 |
-| 03_equipment_table.js | 설비 표(번호 고치기, 순서 바꾸기, 수량 칸) |
+| 03_equipment_table.js | 설비 표(번호 고치기, 순서 바꾸기, 수량 칸), 공용 끌어서 순서 바꾸기(`dragReorder`, `moveInList`) |
 | 04_drawing.js | 도면 위 설비·지시선·요소 그리기, 누르기로 배치 |
 | 05_move_leaders.js | 설비 옮기기, 꺾이는 점, 지시선 병합 |
 | 06_check_targets.js | 확인 필요 항목에서 고칠 곳으로 가기 |
