@@ -208,19 +208,28 @@ function equipmentQty(kind) {
   return out;
 }
 // 수량 합계와 견적서 수량 비교. 신규 수량의 합은 견적서 수량과 같아야 한다(2.2·4.3 이 견적서와 일치해야 하므로).
+// 다르면 신규 합계 옆에 주황 '!'를 두고, 마우스를 대면 견적서·도면의 신규·기존 수량을 두 칸으로 보인다(2026-12-02 사용자 요청: 표 아래
+// 문구 줄은 여백이 많다). 견적서에는 사는 것(신규)만 있으므로 견적서의 기존은 0대다
+function eqSum(kind) { return Object.values(equipmentQty(kind)).reduce((a, b) => a + b, 0); }
 function sumEquipmentQty() {
   eqMapMark();
-  const sum = (kind) => Object.values(equipmentQty(kind)).reduce((a, b) => a + b, 0);
-  $("eqSumNew").textContent = sum("new");
-  $("eqSumOld").textContent = sum("existing");
+  $("eqSumNew").textContent = eqSum("new");
+  $("eqSumOld").textContent = eqSum("existing");
   const quote = eqEdit == null ? undefined : quoteQty[eqEdit];
-  const line = $("eqQuote");
-  line.hidden = quote == null;
-  if (quote == null) return;
-  const same = sum("new") === quote;
-  line.classList.toggle("bad", !same);
-  line.textContent = "견적서 수량 " + quote + "대 / 신규 수량 합계 " + sum("new") + "대" + (same ? "" : " : 견적서와 다릅니다.");
+  $("eqQuote").hidden = quote == null || eqSum("new") === quote;
 }
+richTip($("eqQuote"), () => {
+  const quote = eqEdit == null ? undefined : quoteQty[eqEdit];
+  if (quote == null) return null;
+  const box = document.createElement("div"), cols = [["견적서", quote, 0], ["도면", eqSum("new"), eqSum("existing")]];
+  box.className = "qcmp";
+  const add = (tag, text, cls) => { const x = document.createElement(tag); x.textContent = text; if (cls) x.className = cls; box.append(x); };
+  for (const [head] of cols) add("b", head);
+  for (const [k, i] of [["신규", 1], ["기존", 2]]) for (const c of cols) add("span", "- " + k + " " + c[i] + "대");
+  add("span", "견적서와 다릅니다.", "qd");
+  return box;
+});
+$("eqDlg").addEventListener("close", hideRichTip);
 async function equipmentCall(path, options) {      // 오류는 설비 정보 창 안에 보여 준다
   const data = await api(path, options, true);
   if (!data.ok) $("eqMsg").textContent = errorText(data);

@@ -316,8 +316,13 @@ import EqDialog from "./EqDialog.vue";
   #fundTbl th { background:var(--panel2); font-weight:normal; color:var(--sub); }
 
   /* ---- 설비 정보 창 ---- */
-  #eqQuote { margin:0 var(--sp-6) var(--sp-3); font-size:var(--fs-md); color:var(--sub); }
-  #eqQuote.bad { color:var(--warn); font-weight:bold; }
+  /* 합계 옆 '!': 숫자는 다른 칸처럼 칸 가운데에 두고, '!'는 숫자 오른쪽에 글줄 가운데로 붙인다(2026-12-02 사용자 지적: '!'가 들어가 숫자가
+     왼쪽으로 밀리고 '!'가 아래로 처졌다) */
+  .sumMark { position:relative; display:inline-block; }
+  .sumMark .warnMark { position:absolute; left:100%; top:50%; transform:translateY(-50%); }
+  /* 견적서·도면 수량 비교 툴팁(합계 옆 '!'): 두 칸(견적서, 도면)에 신규·기존, 맨 아래 한 줄 */
+  .qcmp { display:grid; grid-template-columns:repeat(2, max-content); column-gap:calc(2 * var(--sp-7)); row-gap:var(--sp-1); }
+  .qcmp .qd { grid-column:1 / -1; margin-top:var(--sp-2); color:var(--warn); font-weight:bold; }
   .ebody { display:flex; gap:var(--sp-6); padding:var(--sp-4) var(--sp-6); }
   /* 도면의 설치 위치 경계(2026-12-02): 도면이 있으면 창을 넓혀 왼쪽에 도면, 오른쪽에 지금 내용 */
   #eqDlg.withMap { width:min(1180px, calc(100vw - 24px)); }

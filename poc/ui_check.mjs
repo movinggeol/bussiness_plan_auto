@@ -1288,17 +1288,35 @@ async function main() {
     await savedAs(await evaluate("JSON.parse(JSON.stringify(S.layout.items))"), "연결된 뒤의 배치");
   });
 
-  // 설비 정보 창에 견적서 수량이 나오고, 신규 수량 합계가 다르면 알린다.
+  // 설비 정보 창: 신규 수량 합계가 견적서 수량과 다르면 합계 옆에 주황 '!'를 두고, 마우스를 대면 견적서·도면의 신규·기존을 두 칸으로 보인다
+  // (2026-12-02 사용자 요청: 전에는 표 아래 문구 줄 "견적서 수량 N대 / 신규 수량 합계 M대"). 같으면 표시가 없다
   await check("equipment_quote_quantity", async () => {
     await until("quoteQty.data_collector != null", "견적서 수량 받기", 30000);
     const quote = await evaluate("quoteQty.data_collector");
     await evaluate(`document.querySelector('#eqList .eq[data-eq="data_collector"] .nm').click(); 0`);
-    const line = () => evaluate("[document.getElementById('eqQuote').hidden, document.getElementById('eqQuote').textContent, document.getElementById('eqQuote').classList.contains('bad')]");
-    let got = await line();
-    if (got[0] || !got[1].includes("견적서 수량 " + quote + "대") || got[2]) throw new Error("견적 수량 표시: " + JSON.stringify(got));
-    await evaluate(`(() => { const i = document.querySelector('#eqQty input[data-kind="new"]'); i.value = ${quote} + 5; i.dispatchEvent(new Event("input", { bubbles: true })); return 0; })()`);
-    got = await line();
-    if (!got[2] || !got[1].includes("다릅니다")) throw new Error("견적서와 다를 때의 표시: " + JSON.stringify(got));
+    await until("document.getElementById('eqDlg').open", "설비 정보 창");
+    if (!(await evaluate("document.getElementById('eqQuote').hidden"))) throw new Error("견적서와 같은데 '!'가 보입니다");
+    const old = await evaluate("+document.getElementById('eqSumOld').textContent");
+    await evaluate(`(() => { const i = document.querySelector('#eqQty input[data-kind="new"]'); i.value = +i.value + 5; i.dispatchEvent(new Event("input", { bubbles: true })); return 0; })()`);
+    const mark = await evaluate(`(() => { const m = document.getElementById('eqQuote'); m.scrollIntoView({ block: "center" }); const r = m.getBoundingClientRect(), s = getComputedStyle(m);
+      return [m.hidden, m.textContent, r.width > 0, s.borderRadius, m.closest('th') && m.closest('tfoot') ? 1 : 0, r.x + r.width / 2, r.y + r.height / 2]; })()`);
+    if (mark[0] || mark[1] !== "!" || !mark[2] || mark[3] !== "50%" || !mark[4]) throw new Error("다를 때의 '!' 표시: " + JSON.stringify(mark));
+    await mouse("mouseMoved", mark[5], mark[6], { button: "none", buttons: 0 });
+    const hit = await evaluate(`(() => { const e = document.elementFromPoint(${mark[5]}, ${mark[6]}); return e ? (e.id || e.className || e.tagName) : null; })()`);
+    if (hit !== "eqQuote") throw new Error("'!' 위를 다른 요소가 덮습니다: " + hit);
+    try { await until("!!document.querySelector('.richTip.qcmp')", "마우스를 대면 툴팁", 3000); }
+    catch (e) {                                                         // 진단: 마우스가 닿았는지(:hover), 직접 보낸 이벤트로는 뜨는지
+      const d = await evaluate(`(() => { const m = document.getElementById('eqQuote'), hov = m.matches(':hover');
+        let err = ""; try { m.dispatchEvent(new PointerEvent('pointerenter')); } catch (x) { err = String(x); }
+        return [hov, !!document.querySelector('.richTip.qcmp'), err, typeof richTip]; })()`);
+      throw new Error(e.message + " " + JSON.stringify(d));
+    }
+    const tip = await evaluate("[...document.querySelectorAll('.richTip.qcmp > *')].map((x) => x.textContent)");
+    const want = ["견적서", "도면", "- 신규 " + quote + "대", "- 신규 " + (quote + 5) + "대", "- 기존 0대", "- 기존 " + old + "대", "견적서와 다릅니다."];
+    if (JSON.stringify(tip) !== JSON.stringify(want)) throw new Error("툴팁 내용: " + JSON.stringify(tip));
+    await shot("_eq_quote_tip");
+    await mouse("mouseMoved", mark[5] + 200, mark[6] - 200, { button: "none", buttons: 0 });
+    await until("!document.querySelector('.richTip')", "마우스를 떼면 툴팁 닫힘");
     await evaluate("document.getElementById('eqClose').click(); 0");
   });
 

@@ -9,6 +9,7 @@
     --accent:#2e75b6; --accent2:#245f96; --accent-bg:#eaf2fb; --accent-off:#b5c6d8;
     --ok:#1a7a3c; --ok-bg:#e8f5ec; --ok-line:#a9d7b7;
     --warn:#8a4b00; --warn-bg:#fff6e3; --warn-line:#e5b85c;
+    --orange:#e07800;                                  /* 값이 어긋남을 알리는 작은 '!' 표시(.warnMark) */
     --bad:#b3261e; --bad2:#8c1d18; --bad-bg:#fdeeec; --bad-line:#f1b9b4;
     /* 색: 검증 결과의 종류(배치 수량, 데이터 수집 구성, 빠진 것, 기준정보, 그 밖) */
     --c-place:#2e75b6; --c-col:#6b4fa3; --c-miss:#b26a00; --c-master:#0f766e; --c-etc:#5f6b7a;
@@ -136,4 +137,13 @@
   .badge { display:inline-block; min-width:18px; padding:0 var(--sp-3); border:1px solid var(--warn-line); border-radius:var(--r-pill); background:var(--warn-bg); color:var(--warn); font-size:var(--fs-sm); font-weight:bold; line-height:16px; text-align:center; }
   .badge.ok { border-color:var(--ok-line); background:var(--ok-bg); color:var(--ok); }
   .badge.bad { border-color:var(--bad-line); background:var(--bad-bg); color:var(--bad); }
+  /* 값이 어긋남을 알리는 작은 표시: 주황 원 안의 '!'. 자리를 차지하는 문구 줄 대신 쓰고, 마우스를 대면 내용을 툴팁(richTip)으로 보인다
+     (2026-12-02 사용자 요청: 설비 정보 창의 견적서 수량 비교) */
+  /* 크기는 옆 글자에 비례한다(원은 글자 높이의 약 1.2배, 2026-12-02 사용자 지적: 위치·비율을 맞춰라) */
+  .warnMark { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; width:1.4em; height:1.4em; margin-left:0.35em;
+              border:1.5px solid var(--orange); border-radius:50%; color:var(--orange); font-size:0.85em; font-weight:bold; line-height:1; vertical-align:middle; cursor:help; }
+  .warnMark[hidden] { display:none; }
+  /* 여러 줄·칸으로 된 툴팁(richTip). 브라우저 기본 툴팁(title)은 칸을 맞추지 못한다 */
+  .richTip { position:fixed; z-index:42; width:max-content; max-width:360px; padding:var(--sp-4) var(--sp-5); background:var(--panel); border:1px solid var(--line);
+             border-radius:var(--r); box-shadow:var(--sh-1); color:var(--ink); font-size:var(--fs-sm); line-height:1.45; pointer-events:none; }
 

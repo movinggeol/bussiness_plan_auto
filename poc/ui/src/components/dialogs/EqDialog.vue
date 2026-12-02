@@ -37,9 +37,9 @@
   <table id="eqQty">
     <thead><tr><th id="eqQtyHead">설치 위치</th><th>신규 수량</th><th>기존 수량</th></tr></thead>
     <tbody></tbody>
-    <tfoot><tr><th>합계</th><th id="eqSumNew">0</th><th id="eqSumOld">0</th></tr></tfoot>
+    <!-- 신규 합계가 견적서 수량과 다르면 합계 옆에 주황 '!'(마우스를 대면 견적서·도면 비교, 2026-12-02 사용자 요청: 문구 줄은 여백이 많다) -->
+    <tfoot><tr><th>합계</th><th><span class="sumMark"><span id="eqSumNew">0</span><span id="eqQuote" class="warnMark" tabindex="0" role="img" aria-label="견적서와 다릅니다" hidden>!</span></span></th><th id="eqSumOld">0</th></tr></tfoot>
   </table>
-  <p id="eqQuote"></p>
   </div>
   </div>
   <div class="foot"><span id="eqMsg"></span><button id="eqDelete" class="danger" title="기준정보에서 설비를 삭제합니다">삭제</button><button id="eqSave" class="primary">저장</button><button id="eqClose">닫기</button></div>

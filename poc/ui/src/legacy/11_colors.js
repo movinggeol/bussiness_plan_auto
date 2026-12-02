@@ -20,6 +20,24 @@ function sideNote(el, text) {
   (el.closest("dialog[open]") || document.querySelector("dialog[open]") || document.body).append(n);
   setTimeout(() => n.remove(), 4000);
 }
+// 여러 줄·칸으로 된 툴팁: el 에 마우스를 대거나 초점이 오면 build() 가 만든 요소를 el 아래(자리가 없으면 위)에 띄운다. build 가 null 이면
+// 띄우지 않는다. 브라우저 기본 툴팁(title)은 칸을 맞출 수 없어 따로 둔다(2026-12-02 사용자 요청: 견적서·도면 수량 비교)
+function richTip(el, build) {
+  const show = () => {
+    hideRichTip();
+    const box = build();
+    if (!box) return;
+    box.classList.add("richTip");
+    (el.closest("dialog[open]") || document.body).append(box);
+    const r = el.getBoundingClientRect(), w = box.getBoundingClientRect();
+    let top = r.bottom + 6;
+    if (top + w.height > innerHeight - 8) top = Math.max(8, r.top - w.height - 6);
+    Object.assign(box.style, { left: Math.max(8, Math.min(innerWidth - w.width - 8, r.left + r.width / 2 - w.width / 2)) + "px", top: top + "px" });
+  };
+  el.addEventListener("pointerenter", show); el.addEventListener("focus", show);
+  el.addEventListener("pointerleave", hideRichTip); el.addEventListener("blur", hideRichTip);
+}
+function hideRichTip() { for (const x of document.querySelectorAll(".richTip")) x.remove(); }
 function isRed(hex) {      // equipment.py 의 is_red 와 같은 기준
   const [r, g, b] = rgbOf(hex).map((x) => x / 255);
   const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
