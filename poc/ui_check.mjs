@@ -3962,8 +3962,17 @@ async function main() {
     if (!(await evaluate("document.getElementById('qtApply').disabled && document.getElementById('qtPreview').textContent.includes('바뀌는 것이 없습니다')")))
       throw new Error("바뀐 것이 없을 때");
     await click("#qtClose");
-    await click(`#coList li[data-co="${first}"]`);
-    await until(`WS.current === "${first}" && !!imgUrl.drawing`, "원래 고객사로 돌아오기");
+    // 다른 고객사 줄은 물은 뒤 연다(2026-12-02 사용자 점검: 줄이 밀려 다른 고객사가 바로 열렸다). '취소'면 그대로다
+    const asked = await evaluate(`(async () => { window.__askReply = false; window.__asked = "";
+      document.querySelector('#coList li[data-co="${first}"]').click(); await new Promise((r) => setTimeout(r, 300));
+      window.__askReply = undefined; return window.__asked; })()`);
+    if (!asked.includes("고객사를 엽니다") || await evaluate("view.company") !== other) throw new Error("고객사 바꾸기 확인(앱 안의 창): " + asked);
+    // 찾기 칸의 Enter: 맞는 고객사가 하나면 묻지 않고 연다
+    const firstName = await evaluate(`WS.companies.find((c) => c.id === "${first}").name`);
+    await evaluate(`(() => { const f = document.getElementById('coFind'); f.value = ${JSON.stringify(firstName)}; f.dispatchEvent(new Event('input'));
+      f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return 0; })()`);
+    await until(`WS.current === "${first}" && view.company === "${first}" && !!imgUrl.drawing && !document.getElementById('coFind').value`,
+      "찾아서 원래 고객사 열기");
     return eq;
   });
 

@@ -231,8 +231,12 @@ function renderWorkspace() {
   co.innerHTML = ""; pl.innerHTML = ""; dr.innerHTML = "";
   const companyRow = (c, grouped) => {
     const on = c.id === view.company;
-    // 지금 고객사 줄을 누르면 그 아래를 접고 편다(2026-11-26 사용자 요청: 연 고객사를 접으려면 다른 고객사를 열어야 했다)
-    const li = rowItem(co, on, c.name, c.business, () => { if (on) setCoShut(!coShut); else switchCompany(c.id); });
+    // 지금 고객사 줄을 누르면 그 아래를 접고 편다(2026-11-26 사용자 요청: 연 고객사를 접으려면 다른 고객사를 열어야 했다).
+    // 다른 고객사는 물은 뒤 연다(2026-12-02 사용자 점검: 목록이 펼쳐지며 줄이 밀려 다른 고객사가 바로 열렸다). 찾기 칸의 Enter 는 묻지 않는다
+    const li = rowItem(co, on, c.name, c.business, async () => {
+      if (on) setCoShut(!coShut);
+      else if (await ask('"' + c.name + '" 고객사를 엽니다. 계속하시겠습니까?')) switchCompany(c.id);
+    });
     li.dataset.co = c.id;
     if (q) { markFind(li.querySelector("b"), c.name, q); markFind(li.querySelector("small"), c.business, q); }
     li.classList.toggle("inGroup", grouped);
@@ -374,7 +378,7 @@ async function switchCompany(id) {
   if (switching || id === view.company) return;
   switching = true;
   try {
-    if (S && !(await flushSave())) return;
+    if (S && unsaved && !(await flushSave())) return;   // 바뀐 배치가 있을 때만 저장한다(2026-12-02 사용자 점검: 고객사를 열기만 해도 저장했다)
     const r = await postJson("/api/select", { company: id });
     if (!r.ok) { showChecks(r.errors, true); return; }
     view.company = id; view.drawing = "";            // 이 창이 보는 고객사(02_api.js view). 도면은 서버가 고른다

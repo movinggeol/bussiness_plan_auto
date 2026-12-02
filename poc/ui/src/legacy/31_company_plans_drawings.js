@@ -151,7 +151,17 @@ function setGroupShut(name, v) {
   renderWorkspace();
 }
 $("coFind").addEventListener("input", () => renderWorkspace());
-$("coFind").addEventListener("keydown", (ev) => { if (ev.key === "Escape" && $("coFind").value) { ev.preventDefault(); $("coFind").value = ""; renderWorkspace(); } });
+$("coFind").addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && $("coFind").value) { ev.preventDefault(); $("coFind").value = ""; renderWorkspace(); }
+  // Enter: 맞는 고객사가 하나면 묻지 않고 연다(2026-12-02 사용자 점검: 찾아서 여는 방식을 기본으로)
+  if (ev.key === "Enter" && !ev.isComposing && $("coFind").value.trim()) {
+    ev.preventDefault();
+    const q = normFind($("coFind").value), hits = (WS ? WS.companies : []).filter((c) => normFind(c.name + " " + c.business).includes(q));
+    if (hits.length !== 1) { setStatus(hits.length ? "맞는 고객사가 " + hits.length + "곳입니다. 더 입력하거나 목록에서 고르십시오." : "찾는 고객사가 없습니다.", "guide"); return; }
+    $("coFind").value = "";
+    if (hits[0].id === view.company) renderWorkspace(); else switchCompany(hits[0].id);
+  }
+});
 let grpEdit = null;                                   // {company} 그룹 지정 | {group} 그룹 이름 바꾸기
 function openGroup(cid, group) {
   grpEdit = cid ? { company: cid } : { group };

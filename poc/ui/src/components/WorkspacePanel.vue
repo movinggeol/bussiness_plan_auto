@@ -4,7 +4,7 @@
     <h2 data-fold="coList"><span class="fold" role="button" tabindex="0" title="목록을 접거나 폅니다">고객사<span class="cnt"></span></span> <span class="mnu" id="coAddMnu"><button id="coAdd" class="mbtn" title="고객사나 그룹을 등록합니다" aria-haspopup="true" aria-expanded="false">등록 ▾</button><div class="mpop" hidden><button id="addCo" type="button" title="고객사명과 사업명으로 새 고객사를 만듭니다">고객사</button><button id="addGrp" type="button" title="이름을 정하고 고객사를 넣는 그룹을 만듭니다">그룹</button></div></span><button id="leftFold" title="왼쪽 칸을 접습니다" aria-expanded="true">«</button></h2>
     <div class="railName" aria-hidden="true">고객사 · 사업계획서 · 도면</div>   <!-- 왼쪽 칸을 접었을 때만 보이는 띠 글자 -->
     <!-- 고객사 찾기(2026-11-27 사용자 요청): 고객사명·사업명으로 거른다(띄어쓰기·대소문자 무시) -->
-    <div id="coFindBox"><input id="coFind" type="search" placeholder="고객사·사업명 찾기" aria-label="고객사 찾기" autocomplete="off"></div>
+    <div id="coFindBox"><input id="coFind" type="search" placeholder="고객사·사업명 찾기(Enter: 열기)" aria-label="고객사 찾기" autocomplete="off"></div>
     <ul id="coList" class="rows2"></ul>
     <div id="coBox">                                   <!-- 고른 고객사 아래: 입력 자료(사업계획서, 도면)와 결과물(설치 위치도·집계 포인트, HW 구성도. 2.8 표준연계는 HW 구성도 도구 줄의 단추, 2026-12-01) -->
       <!-- 2026-11-30 사용자 요청: 고객사마다 '입력'(사업계획서 양식·수정 전, 도면)과 '결과물'(설치 위치도, 데이터 집계 포인트, HW 구성도)로 나눈다.
