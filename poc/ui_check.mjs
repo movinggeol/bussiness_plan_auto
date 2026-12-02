@@ -664,25 +664,55 @@ async function main() {
     if ((await evaluate(saved)) !== before) throw new Error("수량을 되돌리지 못했습니다");
   });
   // 설치 위치 창의 도면 읽기(2026-11-30 사용자 요청): 읽어 둔 장소(미리 넣은 rooms.json, 실제 Claude 는 부르지 않는다)를 행마다 고르고,
-  // 고르면 이름 칸에 들어간다. 이름 칸은 직접 적어도 되고, 적은 이름이 읽은 장소면 선택 상자도 따라간다. 저장하지 않고 닫는다
+  // 고르면 이름 칸에 들어간다. 2026-12-02 사용자 요청: 마우스로만 고르는 선택 상자 대신 이름 칸에 글을 치면 맞는 장소만 남는 목록(가나다순).
+  // 목록에 없는 이름은 그대로 쓴다(대체 이름). 저장하지 않고 닫는다
   await check("location_names_from_drawing", async () => {
     await evaluate("openLocDlg(); 0");
-    await until("document.getElementById('locDlg').open && document.getElementById('locList').classList.contains('rooms')", "읽은 장소 선택 상자");
-    const names = await evaluate("[...document.querySelector('#locList li select.locPick').options].slice(1).map((o) => o.value)");
-    if (!names.length || (await evaluate("document.getElementById('locRead').textContent")) !== "다시 읽기") throw new Error("읽은 장소: " + JSON.stringify(names));
+    await until("document.getElementById('locDlg').open && document.getElementById('locList').classList.contains('rooms')", "읽은 장소 목록");
+    if ((await evaluate("document.getElementById('locRead').textContent")) !== "다시 읽기") throw new Error("도면 읽기 단추");
+    if (await evaluate("!!document.querySelector('#locList select')")) throw new Error("선택 상자가 남아 있습니다");
+    const drop = () => evaluate("(() => { const u = document.getElementById('locDrop'); return u.hidden ? null : [...u.children].map((o) => o.textContent); })()");
+    // 위치 추가: 새 이름 칸에 포커스가 가고 읽은 장소가 모두 가나다순으로 펼쳐진다
     await evaluate("document.getElementById('locAdd').click(); 0");
-    if (!(await evaluate("document.activeElement === [...document.querySelectorAll('#locList li select.locPick')].pop()"))) throw new Error("새 행은 고르기부터");
-    await evaluate(`(() => { const p = [...document.querySelectorAll('#locList li select.locPick')].pop(); p.value = ${JSON.stringify(names[1] || names[0])};
-      p.dispatchEvent(new Event("change")); return 0; })()`);
-    if ((await evaluate("[...document.querySelectorAll('#locList li input')].pop().value")) !== (names[1] || names[0])) throw new Error("고른 장소가 이름 칸에 들어가지 않았습니다");
-    // 읽은 장소를 고른 행은 선택 상자만 보이고, "대체 이름"(2026-12-02 전 "직접 적기")을 고르면 이름 칸이 나온다(같은 이름이 두 칸에 겹쳐 보이지 않게)
-    const shown = () => evaluate("getComputedStyle([...document.querySelectorAll('#locList li input')].pop()).display !== 'none'");
-    if (await shown()) throw new Error("고른 행에 이름 칸이 함께 보입니다");
-    await evaluate(`(() => { const p = [...document.querySelectorAll('#locList li select.locPick')].pop(); p.value = ""; p.dispatchEvent(new Event("change")); return 0; })()`);
-    if (!(await shown()) || !(await evaluate("document.activeElement === [...document.querySelectorAll('#locList li input')].pop()"))) throw new Error("대체 이름을 고르면 이름 칸이 보여야 합니다");
-    await evaluate(`(() => { const i = [...document.querySelectorAll('#locList li input')].pop(); i.value = "직접 적은 곳"; i.dispatchEvent(new Event("input")); return 0; })()`);
-    if ((await evaluate("[...document.querySelectorAll('#locList li select.locPick')].pop().value")) !== "") throw new Error("직접 적으면 고르기가 비어야 합니다");
-    if ((await evaluate("[...document.querySelectorAll('#locList li select.locPick')].pop().options[0].textContent")) !== "대체 이름") throw new Error("'대체 이름' 선택지");
+    const lastInp = "[...document.querySelectorAll('#locList li input')].pop()";
+    if (!(await evaluate(`document.activeElement === ${lastInp}`))) throw new Error("새 행의 이름 칸에 포커스가 없습니다");
+    const names = await drop();
+    if (!names || !names.length) throw new Error("읽은 장소 목록이 펼쳐지지 않았습니다");
+    const sorted = [...names].sort((a, b) => a.localeCompare(b, "ko"));
+    if (JSON.stringify(names) !== JSON.stringify(sorted)) throw new Error("가나다순이 아닙니다: " + JSON.stringify(names));
+    // 실제 키보드로 글을 치면 그 글을 품는 장소만 남는다(띄어쓰기 무시)
+    const pickName = names.find((n) => n.replace(/\s+/g, "").length >= 2) || names[0];
+    const part = pickName.replace(/\s+/g, "").slice(-2);
+    await send("Input.insertText", { text: part });
+    let left = await drop();
+    const want = names.filter((n) => n.replace(/\s+/g, "").includes(part));
+    if (JSON.stringify(left) !== JSON.stringify(want)) throw new Error("거른 목록: " + JSON.stringify([part, left, want]));
+    // 아래 화살표·Enter 로 고르면 이름 칸에 들어가고 목록이 닫힌다
+    await key("ArrowDown", "ArrowDown", 40);
+    await key("Enter", "Enter", 13);
+    const cur = () => evaluate(`(() => { const li = [...document.querySelectorAll('#locList li')].pop(); return [li.querySelector('input').value, li.classList.contains('picked')]; })()`);
+    if (JSON.stringify(await cur()) !== JSON.stringify([want[0], true]) || (await drop())) throw new Error("화살표·Enter 로 고르기: " + JSON.stringify([want[0], await cur(), await drop()]));
+    // 글을 칠 때는 장소 이름과 똑같아도 거른다. 이미 읽은 장소가 들어 있으면 화살표·누르기로 다시 펼칠 때 모두 보이고, 마우스로 다른 장소를 고를 수 있다
+    await key("ArrowDown", "ArrowDown", 40);
+    if (JSON.stringify(await drop()) !== JSON.stringify(names)) throw new Error("고른 뒤 다시 펼친 목록: " + JSON.stringify(await drop()));
+    const other = names.find((n) => n !== want[0]);
+    if (other) {
+      await evaluate(`(() => { const o = [...document.querySelectorAll('#locDrop li')].find((x) => x.textContent === ${JSON.stringify(other)});
+        o.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); o.click(); return 0; })()`);
+      if ((await cur())[0] !== other || (await drop())) throw new Error("마우스로 고르기: " + JSON.stringify(await cur()));
+    }
+    // Esc 는 펼친 목록만 닫고 창은 그대로 둔다
+    await key("ArrowDown", "ArrowDown", 40);
+    if (!(await drop())) throw new Error("화살표로 목록이 펼쳐지지 않았습니다");
+    await key("Escape", "Escape", 27);
+    await sleep(150);
+    if ((await drop()) || !(await evaluate("document.getElementById('locDlg').open"))) throw new Error("Esc 는 목록만 닫아야 합니다");
+    // 목록에 없는 이름은 그대로 쓴다(대체 이름): 목록은 닫히고 행은 읽은 장소와 맞지 않는다
+    await evaluate(`(() => { const i = ${lastInp}; i.select(); return 0; })()`);
+    await send("Input.insertText", { text: "직접 적은 곳" });
+    if ((await drop()) || (await evaluate(`${lastInp}.value`)) !== "직접 적은 곳") throw new Error("목록에 없는 이름: " + JSON.stringify(await drop()));
+    await evaluate(`${lastInp}.blur(); 0`);
+    if ((await cur())[1]) throw new Error("직접 적은 이름이 읽은 장소로 맞춰졌습니다");
     // 띄어쓰기만 다르면 읽은 장소와 자동으로 맞추고 이름 칸의 글은 그대로 둔다. 비슷하면 행 오른쪽에 '도면: <장소>'를 보이고 누르면 바꾼다(2026-12-02 사용자 요청)
     // 행 오른쪽에 그 위치에 나눈 수량을 보인다
     const qn = await evaluate(`(() => { const li = [...document.querySelectorAll('#locList li')].find((x) => x.dataset.old && qtyAt(x.dataset.old) > 0);
@@ -695,7 +725,7 @@ async function main() {
     if (!free.length) throw new Error("시험할 읽은 장소가 없습니다: " + JSON.stringify(names));
     const k0 = free[0].replace(/\s+/g, ""), spaced = k0[0] + " " + k0.slice(1);
     const setLast = (v) => evaluate(`(() => { const i = [...document.querySelectorAll('#locList li input')].pop(); i.value = ${JSON.stringify(v)}; i.dispatchEvent(new Event("change")); return 0; })()`);
-    const lastRow = () => evaluate(`(() => { const li = [...document.querySelectorAll('#locList li')].pop(); return [li.querySelector('select.locPick').value, li.classList.contains('picked'), li.querySelector('input').value, li.querySelector('.locInfo').textContent]; })()`);
+    const lastRow = () => evaluate(`(() => { const li = [...document.querySelectorAll('#locList li')].pop(); return [locHit(li.querySelector('input').value), li.classList.contains('picked'), li.querySelector('input').value, li.querySelector('.locInfo').textContent]; })()`);
     await setLast(spaced);
     let row = await lastRow();
     if (row[0] !== free[0] || !row[1] || row[2] !== spaced) throw new Error("띄어쓰기 무시 자동 맞춤: " + JSON.stringify(row));

@@ -14,18 +14,18 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
   const del = document.createElement("button");
   del.type = "button"; del.className = "danger"; del.textContent = "삭제"; del.title = "이 " + what + "을(를) 삭제합니다";
   del.addEventListener("click", () => li.remove());
-  // 설치 위치 행은 도면에서 읽은 장소를 고르는 선택 상자를 함께 둔다(2026-11-30 사용자 요청). 고르면 이름 칸에 넣고, 이름 칸은 직접 적어도 된다
-  let pick = null;
-  if (what === "위치") {
-    pick = document.createElement("select");
-    pick.className = "locPick"; pick.title = "도면에서 읽은 장소를 선택합니다";
-    pick.addEventListener("change", () => {
-      if (pick.value) { inp.value = pick.value; li.classList.add("picked"); }
-      else { li.classList.remove("picked"); inp.focus(); }               // 대체 이름
-      locNotes();
-    });
-    inp.addEventListener("input", () => locSyncPick(li, true));          // 적는 도중에는 이름 칸을 숨기지 않는다
+  // 설치 위치 행의 이름 칸은 도면에서 읽은 장소를 고르는 칸을 겸한다(2026-11-30 사용자 요청으로 선택 상자를 두었다가 2026-12-02 사용자 요청:
+  // 마우스로만 고르는 선택 상자 대신 글을 치면 맞는 장소만 남는 목록, 가나다순). 목록에 없는 이름을 적으면 그 이름(대체 이름)을 쓴다
+  const combo = what === "위치";
+  if (combo) {
+    inp.classList.add("locName"); inp.autocomplete = "off"; inp.spellcheck = false;
+    inp.setAttribute("role", "combobox"); inp.setAttribute("aria-autocomplete", "list");
+    inp.setAttribute("aria-controls", "locDrop"); inp.setAttribute("aria-expanded", "false");
+    inp.addEventListener("click", () => locDropShow(li));               // 창을 열 때 저절로 들어간 포커스로는 목록을 펴지 않는다
+    inp.addEventListener("input", () => { locSyncPick(li, true); locDropShow(li, true); });   // 적는 대로 목록을 거른다
     inp.addEventListener("change", () => locSyncPick(li));               // 다 적으면 읽은 장소와 맞춘다(띄어쓰기 무시)
+    inp.addEventListener("keydown", (ev) => locDropKey(ev, li));
+    inp.addEventListener("blur", locDropHide);
   }
   li.addEventListener("dragstart", (ev) => {
     if (ev.target !== li || !li.draggable) return;   // 입력 칸의 글자 끌기 등은 행 옮기기가 아니다
@@ -35,9 +35,9 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
   li.addEventListener("dragleave", () => li.classList.remove("over"));
   li.addEventListener("drop", (ev) => { ev.preventDefault(); li.classList.remove("over"); if (locDrag && locDrag !== li) li.before(locDrag); });
   li.addEventListener("dragend", () => { locDrag = null; li.draggable = false; });
-  const info = pick ? Object.assign(document.createElement("span"), { className: "locInfo" }) : null;   // 수량·읽은 장소 맞춤(locNotes)
-  li.append(grip, ...(pick ? [pick, inp, info] : [inp]), del);
-  if (pick) locFillPick(li);
+  const info = combo ? Object.assign(document.createElement("span"), { className: "locInfo" }) : null;   // 수량·읽은 장소 맞춤(locNotes)
+  li.append(grip, ...(combo ? [inp, info] : [inp]), del);
+  if (combo) locSyncPick(li);
   return li;
 }
 // 설치 위치 창의 도면 읽기(2026-11-30 사용자 요청: 위치를 하나하나 적지 않고 Claude 로 도면을 읽은 뒤 골라 넣는다. 직접 적어도 된다).
@@ -85,27 +85,89 @@ function locNotes() {                              // 행 오른쪽: 그 위치�
     box.append(b);
   }
 }
-function locSyncPick(li, typing = false) {
-  const pick = li.querySelector("select.locPick"), hit = locHit(li.querySelector("input").value);
-  if (!pick) return;
-  pick.value = hit;
-  if (!typing) li.classList.toggle("picked", !!hit);
+function locSyncPick(li, typing = false) {       // 이름 칸이 읽은 장소와 맞으면(띄어쓰기 무시) 'picked'. 적는 도중에는 바꾸지 않는다
+  if (!li.querySelector("input.locName")) return;
+  if (!typing) li.classList.toggle("picked", !!locHit(li.querySelector("input").value));
   locNotes();
 }
-function locFillPick(li) {
-  const pick = li.querySelector("select.locPick");
-  if (!pick) return;
-  pick.innerHTML = "";
-  pick.add(new Option("대체 이름", ""));            // 읽은 장소 대신 적은 이름을 쓰는 행(2026-12-02 사용자 요청: '직접 적기'는 뜻이 헷갈렸다)
-  for (const n of locRoomNames) pick.add(new Option(n, n));
+// 읽은 장소 목록(#locDrop, 이름 칸 아래에 뜬다). 가나다순이고, 글을 치면 적은 글을 띄어쓰기를 무시하고 품는 장소만 남긴다. 누르거나 화살표로
+// 펼칠 때 이름 칸이 이미 읽은 장소와 같으면 모두 보인다(다른 장소로 바꿔 고를 수 있게). 위아래 화살표로 옮기고 Enter 로 고르며, Esc 는 목록만 닫는다
+let locDropFor = null, locDropAt = -1;
+function locDropNames(li, typing) {
+  const v = li.querySelector("input").value, k = locKey(v).toLowerCase();
+  return !k || (!typing && locHit(v)) ? locRoomNames : locRoomNames.filter((n) => locKey(n).toLowerCase().includes(k));
+}
+function locDropShow(li, typing = false) {
+  const ul = $("locDrop"), inp = li.querySelector("input");
+  const names = locRoomNames.length ? locDropNames(li, typing) : [];
+  if (!names.length || document.activeElement !== inp) { locDropHide(); return; }
+  if (locDropFor !== li) locDropAt = -1;
+  if (locDropFor && locDropFor !== li) locDropFor.querySelector("input").setAttribute("aria-expanded", "false");
+  locDropFor = li;
+  const cur = locHit(inp.value);
+  ul.innerHTML = "";
+  names.forEach((n, i) => {
+    const o = Object.assign(document.createElement("li"), { id: "locOpt" + i, textContent: n });
+    o.dataset.name = n; o.setAttribute("role", "option"); o.setAttribute("aria-selected", String(n === cur));
+    ul.append(o);
+  });
+  locDropAt = Math.min(locDropAt, names.length - 1);
+  const r = inp.getBoundingClientRect();
+  Object.assign(ul.style, { left: r.left + "px", top: r.bottom + 2 + "px", minWidth: r.width + "px" });
+  ul.hidden = false;
+  if (r.bottom + 2 + ul.offsetHeight > innerHeight - 8 && r.top - 2 - ul.offsetHeight >= 8) ul.style.top = r.top - 2 - ul.offsetHeight + "px";   // 아래가 모자라면 위로
+  inp.setAttribute("aria-expanded", "true");
+  locDropMark();
+}
+function locDropMark() {
+  const ul = $("locDrop");
+  [...ul.children].forEach((o, i) => o.classList.toggle("at", i === locDropAt));
+  const at = ul.children[locDropAt];
+  if (at && at.offsetTop < ul.scrollTop) ul.scrollTop = at.offsetTop;          // 목록 안에서만 민다(창은 그대로)
+  else if (at && at.offsetTop + at.offsetHeight > ul.scrollTop + ul.clientHeight) ul.scrollTop = at.offsetTop + at.offsetHeight - ul.clientHeight;
+  if (locDropFor) {
+    const inp = locDropFor.querySelector("input");
+    if (at) inp.setAttribute("aria-activedescendant", at.id); else inp.removeAttribute("aria-activedescendant");
+  }
+}
+function locDropHide() {
+  const ul = $("locDrop");
+  if (!ul) return;
+  ul.hidden = true; ul.innerHTML = "";
+  if (locDropFor) { const inp = locDropFor.querySelector("input"); inp.setAttribute("aria-expanded", "false"); inp.removeAttribute("aria-activedescendant"); }
+  locDropFor = null; locDropAt = -1;
+}
+function locDropPick(li, name) {
+  li.querySelector("input").value = name;
+  locDropHide();
   locSyncPick(li);
 }
+function locDropKey(ev, li) {
+  if (ev.isComposing || ev.keyCode === 229) return;          // 한글을 조합하는 중에는 화살표·Enter 를 조합에 맡긴다
+  const ul = $("locDrop"), open = !ul.hidden && locDropFor === li, n = ul.children.length;
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    ev.preventDefault();
+    if (!open) { locDropShow(li); return; }
+    locDropAt = ev.key === "ArrowDown" ? (locDropAt + 1) % n : locDropAt <= 0 ? n - 1 : locDropAt - 1;
+    locDropMark();
+  } else if (ev.key === "Enter" && open && locDropAt >= 0) {
+    ev.preventDefault(); locDropPick(li, ul.children[locDropAt].dataset.name);
+  } else if (ev.key === "Escape" && open) {
+    ev.preventDefault(); ev.stopPropagation(); locDropHide();
+  }
+}
+$("locDrop").addEventListener("mousedown", (ev) => ev.preventDefault());    // 목록을 눌러도 이름 칸이 포커스를 잃지 않게
+$("locDrop").addEventListener("click", (ev) => {
+  const o = ev.target.closest("li[data-name]");
+  if (o && locDropFor) locDropPick(locDropFor, o.dataset.name);
+});
+$("locDlg").addEventListener("scroll", (ev) => { if (ev.target !== $("locDrop")) locDropHide(); }, true);   // 창 안이 밀리면 목록이 칸에서 떨어진다
 async function locLoadRooms() {
   clearTimeout(locTimer);
   const r = await api("/api/rooms", undefined, true);
   if (!r.ok) { $("locReadStep").textContent = errorText(r); return; }
   const rooms = r.found ? r.found.rooms : [];
-  locRoomNames = [...new Set(rooms.map((rm) => String(rm.text || "").trim()).filter(Boolean))];
+  locRoomNames = [...new Set(rooms.map((rm) => String(rm.text || "").trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));   // 가나다순
   locRoomMatch = Object.fromEntries(rooms.filter((rm) => rm.match).map((rm) => [String(rm.text || "").trim(), rm.match]));   // Claude 가 맞춘 위치
   $("locReadStep").textContent = r.state === "running" ? "읽는 중: " + r.step : r.state === "error" ? "실패했습니다. " + r.error
     : locRoomNames.length ? "도면에서 장소 " + locRoomNames.length + "곳을 읽었습니다."
@@ -114,7 +176,8 @@ async function locLoadRooms() {
   $("locRead").textContent = locRoomNames.length ? "다시 읽기" : "도면 읽기";
   $("locRead").disabled = r.state === "running" || !r.has_drawing;
   $("locList").classList.toggle("rooms", locRoomNames.length > 0);
-  for (const li of $("locList").children) locFillPick(li);
+  for (const li of $("locList").children) locSyncPick(li);
+  if (locDropFor) locDropShow(locDropFor);         // 펼친 목록은 새로 읽은 장소로
   if (locRoomNames.length && r.state !== "running" && r.state !== "error") {
     const hit = [...$("locList").children].filter((li) => li.classList.contains("picked")).length;
     $("locReadStep").textContent = "도면에서 장소 " + locRoomNames.length + "곳을 읽어 위치 " + hit + "곳과 맞췄습니다(띄어쓰기 무시).";
@@ -140,9 +203,11 @@ function openLocDlg() {                           // 설치 위치 창(자세히
 $("locAdd").addEventListener("click", () => {
   const li = locRow("", null);
   $("locList").append(li);
-  (locRoomNames.length ? li.querySelector("select.locPick") : li.querySelector("input")).focus();   // 읽은 장소가 있으면 고르기부터
+  li.querySelector("input").focus();
+  locDropShow(li);                                 // 읽은 장소가 있으면 목록부터 펼친다
 });
 $("locClose").addEventListener("click", () => { clearTimeout(locTimer); $("locDlg").close(); });
+$("locDlg").addEventListener("close", locDropHide);
 $("locSave").addEventListener("click", async () => {
   const rows = [...$("locList").children], names = rows.map((li) => li.querySelector("input").value.trim()), renamed = {};
   rows.forEach((li, i) => { if (li.dataset.old != null && names[i] !== li.dataset.old) renamed[li.dataset.old] = names[i]; });

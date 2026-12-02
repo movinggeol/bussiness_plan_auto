@@ -11,5 +11,7 @@
     <!-- '장소별 배치' 창은 뺐다(2026-12-01 사용자 지시: 쓸데없는 기능을 없앤다). 위치별 수량은 자세히 창 도면의 '자동 배치'로 놓는다 -->
   </div>
   <div class="foot"><span id="locMsg" class="msgtxt"></span><button id="locSave" class="primary">저장</button><button id="locClose">닫기</button></div>
+  <!-- 이름 칸 아래에 뜨는 읽은 장소 목록(2026-12-02 사용자 요청: 글을 치면 맞는 장소만 남는다, 15_locations.js locDropShow) -->
+  <ul id="locDrop" class="locDrop" role="listbox" aria-label="도면에서 읽은 장소" hidden></ul>
 </dialog>
 </template>

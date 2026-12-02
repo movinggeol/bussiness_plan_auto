@@ -290,17 +290,19 @@ import EqDialog from "./EqDialog.vue";
   #locList li.over, #procList li.over { box-shadow:inset 0 2px 0 var(--accent); }
   #locList li input, #procList li input { height:var(--h-sm); padding:0 var(--sp-3); min-width:0; }
   #locList li button, #procList li button { height:var(--h-sm); font-size:var(--fs-md); }
-  /* 도면에서 읽은 장소 고르기(2026-11-30): 읽은 장소가 있을 때만 행마다 선택 상자를 보인다 */
-  #locList .locPick { display:none; height:var(--h-sm); font-size:var(--fs-md); min-width:0; }
-  /* 행 폭(2026-12-02 사용자 요청: 행이 너무 길다): 선택 상자·이름 칸은 좁게 두고, 남는 폭에 그 위치에 나눈 수량과 읽은 장소 맞춤(locInfo) */
+  /* 행 폭(2026-12-02 사용자 요청: 행이 너무 길다): 이름 칸은 좁게 두고, 남는 폭에 그 위치에 나눈 수량과 읽은 장소 맞춤(locInfo) */
   #locList li { grid-template-columns:18px 200px minmax(0, 1fr) auto; }
-  #locList.rooms li { grid-template-columns:18px 150px 150px minmax(0, 1fr) auto; }
   #locList .locInfo { display:flex; align-items:center; gap:var(--sp-4); min-width:0; overflow:hidden; color:var(--sub); font-size:var(--fs-sm); white-space:nowrap; }
   #locList .locInfo .locSim { height:auto; min-width:0; padding:0; border:0; background:none; color:var(--accent2); font-size:var(--fs-sm); text-decoration:underline;
                               overflow:hidden; text-overflow:ellipsis; }
-  #locList.rooms .locPick { display:block; }
-  #locList.rooms li.picked .locPick { grid-column:2 / 4; }   /* 읽은 장소를 고른 행은 선택 상자만(이름 칸은 "대체 이름"을 고르면 보인다) */
-  #locList.rooms li.picked input { display:none; }
+  /* 도면에서 읽은 장소 고르기(2026-12-02 사용자 요청: 글을 치면 맞는 장소만 남는 목록). 읽은 장소가 있으면 이름 칸에 펼침 표시(▾)를 둔다 */
+  #locList.rooms input.locName { padding-right:22px; background:var(--panel) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2356606f' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 8px center; }
+  .locDrop { position:fixed; z-index:50; margin:0; padding:var(--sp-1); list-style:none; max-height:280px; overflow:auto; background:var(--panel);
+             border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--sh-2); }
+  .locDrop[hidden] { display:none; }
+  .locDrop li { padding:var(--sp-2) var(--sp-4); border-radius:var(--r-sm); cursor:pointer; white-space:nowrap; font-size:var(--fs-md); }
+  .locDrop li:hover, .locDrop li.at { background:var(--hover); }
+  .locDrop li[aria-selected="true"] { color:var(--accent2); font-weight:600; }
   #locReadRow { margin-bottom:var(--sp-3); }
   /* PPT 올리기·버전(docs/ppt_roundtrip.md) */
   #pptDlg { width:720px; }
