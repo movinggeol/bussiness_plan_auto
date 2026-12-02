@@ -554,5 +554,25 @@ class TestZones(Base):
             app.preview_geometry("collect", {**_collection(), "_zones": {"zones": [{"id": "x"}], "items": {}}})
 
 
+class TestFontCache(unittest.TestCase):
+    def test_font_is_opened_once_per_size_and_thread(self):
+        """2026-12-02 전사 점검 4단계: 배치 계산 시간의 약 30%가 글꼴 열기였다. (경로, 크기)마다 스레드별로 한 번만 연다.
+        다른 스레드는 따로 연다(한 글꼴 객체를 여러 스레드가 함께 쓰지 않게)."""
+        import threading
+        from unittest import mock
+        import diagrams
+        from PIL import ImageFont
+        with mock.patch.object(ImageFont, "truetype", wraps=ImageFont.truetype) as tt:
+            f1, f2 = diagrams._font(diagrams.FONT_B, 13.2), diagrams._font(diagrams.FONT_B, 12.8)
+            self.assertIs(f1, f2)                                   # 반올림한 크기가 같으면 같은 객체
+            self.assertIsNot(diagrams._font(diagrams.FONT_B, 14), f1)
+            other = []
+            t = threading.Thread(target=lambda: other.append(diagrams._font(diagrams.FONT_B, 13)))
+            t.start(); t.join()
+            self.assertIsNot(other[0], f1)
+            opened = [c.args[1] for c in tt.call_args_list]
+            self.assertLessEqual(opened.count(13), 2)                # 이 스레드와 다른 스레드에서 한 번씩(먼저 연 것이 있으면 더 적다)
+
+
 if __name__ == "__main__":
     unittest.main()

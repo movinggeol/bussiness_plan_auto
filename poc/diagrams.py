@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import io
+import threading
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -24,8 +25,20 @@ OFFICE_LINE = "#1F4E79"          # 사무실 기기 연결선(짙은 남색)
 HW_TAG = "bpa:hw"
 
 
+_FONTS = threading.local()        # 스레드별 글꼴 캐시 {(경로, 크기): 글꼴}
+
+
 def _font(path: str, size: float) -> ImageFont.FreeTypeFont:
-    return ImageFont.truetype(path, max(1, int(round(size))))
+    """글꼴 객체. (경로, 크기)마다 스레드별로 한 번만 연다(2026-12-02 전사 점검: 배치 계산 시간의 약 30%가 글꼴 열기였다).
+    한 글꼴 객체를 여러 스레드가 함께 쓰지 않게 스레드마다 둔다(화면 요청과 문서 반영이 따로 돈다)."""
+    n = max(1, int(round(size)))
+    cache = _FONTS.__dict__.setdefault("fonts", {})
+    f = cache.get((path, n))
+    if f is None:
+        if len(cache) >= 256:                  # 크기가 많이 바뀌어도 한없이 늘지 않게
+            cache.clear()
+        f = cache[(path, n)] = ImageFont.truetype(path, n)
+    return f
 
 
 def _center_text(d: ImageDraw.ImageDraw, box, text: str, font, fill: str) -> None:
