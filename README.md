@@ -121,6 +121,8 @@ python build/build_dist.py --publish   # NAS ...\ㅎ.자동화 프로그램 파�
 
 # 화면(poc/ui, Vue) 패키지 설치: 처음 한 번. 화면은 열 때 자동으로 빌드한다(docs/vue_ui.md)
 npm --prefix ui ci
+# 그림 편집 시안 보기(docs/prototypes/diagram_editor): 나오는 주소를 브라우저로 연다
+npm --prefix ui run proto
 
 # 테스트
 python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_ui_build

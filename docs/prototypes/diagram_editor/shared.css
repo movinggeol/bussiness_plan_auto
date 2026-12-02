@@ -1,4 +1,4 @@
-/* 그림 편집 화면 시안의 공용 양식. 색·간격·단추 규격은 배치 화면(poc/layout_ui.html)과 같게 둔다. */
+/* 그림 편집 화면 시안의 공용 양식. 색·간격·단추 규격은 배치 화면(poc/ui/src/styles/base.css)과 같게 둔다. main.js 가 읽는다. */
 :root { --line:#c8ccd4; --ink:#1f2430; --sub:#5b6270; --bg:#f4f5f7; --panel:#ffffff; --accent:#2e75b6; --pick:#e8f1fa;
         --new:#7030A0; --old:#2E75B6; --ok:#2e7d32; --warn:#a15c00; }
 * { box-sizing:border-box; }

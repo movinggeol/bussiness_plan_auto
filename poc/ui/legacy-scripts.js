@@ -1,5 +1,5 @@
 // 기존 화면 스크립트(전역을 함께 쓰던 <script> 들)를 원래 순서대로 이어 붙여 모듈 하나로 만드는 Vite 플러그인(docs/vue_ui.md 3장).
-// 설비 편집 화면(vite.config.js)이 쓴다.
+// 설비 편집 화면(vite.config.js)과 그림 편집 시안(vite.prototypes.config.js)이 함께 쓴다.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
@@ -18,7 +18,7 @@ function patternNames(p, out = []) {
 
 /**
  * 최상위 이름을 예전처럼 전역(window)에서도 읽고 쓰게 한다. 원래는 <script> 의 최상위 함수·변수가 전역이어서
- * 점검 스크립트(ui_check.mjs)와 개발자 도구가 이름으로 바로 썼다. 모듈에서는 전역이 아니므로 통로를 단다.
+ * 점검 스크립트(ui_check.mjs, 시안의 check.mjs)와 개발자 도구가 이름으로 바로 썼다. 모듈에서는 전역이 아니므로 통로를 단다.
  */
 function globalBridge(ast) {
   const rows = [];

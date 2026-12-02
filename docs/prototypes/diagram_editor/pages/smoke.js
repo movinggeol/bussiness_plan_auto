@@ -1,7 +1,4 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>그리기 확인</title><link rel="stylesheet" href="shared.css">
-<style>body{display:block;overflow:auto;background:#fff} svg{display:block;margin:10px;border:1px solid #ccc}</style></head><body>
-<svg id="a" width="760" xmlns="http://www.w3.org/2000/svg" font-family="Malgun Gothic, sans-serif"></svg>
-<script src="shared.js"></script><script>
+// 그리기 확인(원래 _smoke.html 의 인라인 스크립트). 함께 묶는 순서: shared.js, 이 파일
 const q = new URLSearchParams(location.search);
 const S = q.get("blank") ? P.blank() : P.sample();
 P.S = S;
@@ -10,4 +7,3 @@ const svg = document.getElementById("a");
 (q.get("b") === "collect" ? P.drawCollect : P.drawHW)(svg, geo, { edit: !!q.get("edit") });
 svg.setAttribute("width", q.get("w") || 760); svg.setAttribute("height", (q.get("w") || 760) * geo.h / geo.w);
 P.svg = svg; window.GEO = geo;
-</script></body></html>

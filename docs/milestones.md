@@ -135,7 +135,7 @@
 
 ### M8. 그림 편집 화면 개편: 2.1 HW 구성도, 2.7.1 데이터 집계 포인트
 
-설계와 시안 비교는 [diagram_editor_design.md](diagram_editor_design.md). 시작 화면은 `docs/prototypes/diagram_editor/index.html`.
+설계와 시안 비교는 [diagram_editor_design.md](diagram_editor_design.md). 시작 화면은 `poc/ui` 에서 `npm run proto`([vue_ui.md](vue_ui.md) 6장).
 
 - [x] 조작 방식 시안 다섯 가지(가: 틀에 끌어다 놓기, 나: 자유 배치와 선 잇기, 다: 구성 목록과 그림, 라: 단계별 안내, 마: 가 + 구성 목록)와 비교 화면 (2026-11-24)
 - [x] 시안 점검: 같은 과제 열 가지를 Chrome·Edge 에서 마우스와 자판으로 끝냄(`check.mjs`). 조작 횟수 가 16, 나 24, 다 19, 라 29, 마 16 (2026-11-24)

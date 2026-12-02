@@ -2,11 +2,11 @@
 
 작성일: 2026-12-02 / 상태: 1단계 구현(영역별 .vue 파일로 나누어 옮김, 동작 그대로). 2단계(Vue 방식 전환)는 화면별로 이후에 한다
 관련: [qmes_integration.md](qmes_integration.md) 5.1절(화면을 붙이는 방식), [layout_tool.md](layout_tool.md)(화면 동작),
-[ui_guide.md](ui_guide.md)(화면 규격), [local_exe.md](local_exe.md)(실행 파일 배포)
+[ui_guide.md](ui_guide.md)(화면 규격), [local_exe.md](local_exe.md)(실행 파일 배포), [diagram_editor_design.md](diagram_editor_design.md)(그림 편집 시안)
 
 ## 1. 목적과 결정
 
-설비 편집 화면(`poc/layout_ui.html`, 약 10,600줄 한 파일)을 Vue 단일 파일
+설비 편집 화면(`poc/layout_ui.html`, 약 10,600줄 한 파일)과 그림 편집 시안(`docs/prototypes/diagram_editor/*.html`)을 Vue 단일 파일
 컴포넌트(.vue)로 옮긴다. Q-MES(Vue 3 + Vite) 화면 양식으로 옮겨 갈 바탕을 만든다.
 
 2026-12-02 사용자 결정:
@@ -26,7 +26,8 @@
 poc/ui/                          설비 편집 화면(Vite 프로젝트)
   package.json, package-lock.json  패키지 판(npm ci 로 설치한다)
   vite.config.js                   빌드 설정(설비 편집 화면)
-  legacy-scripts.js                기존 스크립트 묶음 플러그인(3장)
+  vite.prototypes.config.js        빌드 설정(그림 편집 시안, 6장)
+  legacy-scripts.js                기존 스크립트 묶음 플러그인(3장, 두 설정이 함께 쓴다)
   index.html                       진입 HTML(빈 틀. 제목과 main.js 만)
   src/main.js                      Vue 앱을 body 에 붙이고, 그 뒤 기존 스크립트 묶음을 읽는다
   src/App.vue                      화면 틀: 머리줄, 안내 띠, main(왼쪽·가운데·오른쪽), 검증 결과 팝업, 창 모음
@@ -133,7 +134,23 @@ poc/ui_build.py                  빌드 결과 찾기와 다시 빌드하기(4�
 2단계(Vue 방식 전환)는 화면 하나(예: 창 하나)씩 한다: 그 창의 스크립트를 묶음에서 빼내 .vue 의 `<script setup>`으로 옮기고
 상태를 반응형으로 바꾼다. 묶음에 남은 함수·변수가 필요하면 그때 묶음에서 내보내는 방법을 정한다(이 문서에 적는다).
 
-## 6. 옮긴 방법과 확인
+## 6. 그림 편집 시안(docs/prototypes/diagram_editor)
+
+| 파일 | 내용 |
+|---|---|
+| `index.html`, `main.js` | 진입 파일. 주소의 `?p=`로 시안을 고른다(없으면 시안 목록) |
+| `pages/IndexPage.vue` | 시안 목록(원래 `index.html`) |
+| `pages/SmokePage.vue` | 그리기 확인(원래 `_smoke.html`) |
+| `pages/ASlotsPage.vue` 등 5개 | 가안~마안(원래 `a_slots.html` 등). 시안의 양식을 가지고 화면 틀(`ProtoFrame.vue`)을 쓴다 |
+| `ProtoFrame.vue`, `frame.js` | 화면 틀(원래 `shared.js`의 `P.page`가 `body.innerHTML`에 넣던 문자열). `P.page(cfg)`가 `mountFrame(cfg)`로 붙인다 |
+| `pages/*.js` | 원래 HTML 의 인라인 스크립트. `shared.js`(와 `a_core.js`) 뒤에 이어 붙여 시안마다 한 모듈로 묶는다(`vite.prototypes.config.js`의 `SCRIPTS`) |
+
+- 보기: `poc/ui`에서 `npm run proto` 후 나오는 주소. 시안 화면의 주소는 `?p=a_slots`처럼 원래 파일 이름에서 `.html`을 뺀 것이다.
+- 점검: 이 폴더에서 `node check.mjs "<브라우저 실행 파일>"`. 먼저 빌드하고(`poc/ui/dist-proto`) 이 PC 안의 주소로 연다.
+  모듈 스크립트는 파일 주소(`file://`)로 열리지 않으므로 예전처럼 HTML 파일을 바로 열 수는 없다.
+- 바꾼 동작: 시안 화면의 "← 시안 목록"과 시안 목록의 "열기" 링크가 `?p=` 주소를 쓴다. 그 밖의 화면과 동작은 같다(7장).
+
+## 7. 옮긴 방법과 확인
 
 변환은 스크립트로 했다(내용을 손으로 옮기지 않았다). 나눈 조각을 이어 붙이면 원래와 같은지 변환할 때 확인했다.
 
@@ -144,8 +161,10 @@ poc/ui_build.py                  빌드 결과 찾기와 다시 빌드하기(4�
 | 화면 요소 | 기존 스크립트를 실행하지 않은 상태에서 body 아래 요소 924개의 태그·속성·글자·입력 상태(값, 체크, 선택, 숨김 등)가 원래와 같다. 다른 점은 `style` 속성 끝의 세미콜론 하나(`#upPic`)다 |
 | 브라우저 점검 | `test_ui`(Chrome·Edge, 점검 항목 전체)를 옮기기 전(원래 HTML, 커밋 `7ab9cb6`)과 옮긴 뒤에 돌려 둘 다 모두 통과했다(2026-12-02). 다른 세션의 브라우저 점검과 겹쳐 돌린 회차에서는 회차마다 다른 시간 초과 실패(1~2개)가 났고, 단독으로 다시 돌리면 통과했다 |
 | 단위 시험·배포본 | README 의 시험 703개 통과(건너뜀 2: `samples/티니호박` 자료 없음). `build_dist.py --worktree`로 만든 배포본에서 화면과 스크립트·양식이 내려온다(2026-12-02) |
+| 시안 화면 요소 | 7개 화면 모두 스크립트 실행 뒤의 body 아래 요소가 원래와 같다. 다른 점은 시안 목록의 안내 문장에서 `poc/layout_ui.html`을 `poc/ui 화면`으로 고친 곳이다 |
+| 시안 점검 | `check.mjs`: 다섯 시안 모두 해 볼 일 10가지를 Chrome·Edge 에서 끝냈고 조작 횟수가 원래와 같다(가 16, 나 24, 다 19, 라 29, 마 16) |
 
-## 7. 확인하지 못한 것
+## 8. 확인하지 못한 것
 
 - Q-MES 저장소에 그대로 넣어 빌드해 보지 않았다(Q-MES 는 Vite 4, 이 화면은 Vite 7 로 빌드한다. .vue 파일은 판과 상관없이 같다).
 - 2단계(Vue 방식 전환)의 묶음 내보내기 방법은 정하지 않았다(5장).

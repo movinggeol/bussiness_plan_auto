@@ -737,26 +737,7 @@ P.TASKS = [
 P.page = function (cfg) {
   P.key = cfg.key; P.cfg = cfg;
   document.title = cfg.title + " · 그림 편집 시안";
-  document.body.innerHTML = `
-<header>
-  <a class="btn" href="index.html" title="시안 목록으로 돌아갑니다">← 시안 목록</a>
-  <h1>${P.esc(cfg.title)}</h1>
-  <span class="tabs"><button id="tabHW" class="on" title="2.1 HW 구성도를 만듭니다">HW 구성도 (2.1)</button><button id="tabCollect" title="2.7.1 그림을 만듭니다">데이터 집계 포인트 (2.7.1)</button></span>
-  <span class="fill"></span>
-  <button id="taskShow" title="해 볼 일 칸을 다시 폅니다" hidden>해 볼 일</button>
-  <button id="btnSample" title="양식과 같은 예시로 채웁니다">예시 채우기</button>
-  <button id="btnBlank" title="빈 양식에서 다시 시작합니다">처음부터</button>
-</header>
-<div id="how">${cfg.how}</div>
-<main>
-  <div id="left"><section id="tasks"><h2>해 볼 일 <button id="taskHide" class="small" title="이 칸을 접어 그림을 넓힙니다">접기</button></h2><ol></ol><div id="taskSum"></div><div class="hint">시안마다 같은 일을 해 보고 비교합니다. 조작 횟수는 마우스 누름과 글자 입력 확정을 셉니다.</div></section></div>
-  <section id="stageBox">
-    <div id="tools"><button id="undo" title="실행 취소 (Ctrl+Z)">실행 취소</button><button id="redo" title="다시 실행 (Ctrl+Y)">다시 실행</button>${cfg.tools || ""}</div>${cfg.below || ""}
-    <div id="stage"><svg id="canvas" xmlns="http://www.w3.org/2000/svg" font-family="Malgun Gothic, sans-serif"></svg></div>
-    <div id="zoom"><button id="zoomOut" title="축소">−</button><button id="zoomFit" title="작업판 너비에 맞춤">100%</button><button id="zoomIn" title="확대">+</button><button id="zoomAll" title="그림 전체가 보이게 줄입니다">전체</button></div>
-  </section>
-  <div id="right">${cfg.right || ""}</div>
-</main>`;
+  mountFrame(cfg);   // 화면 틀(ProtoFrame.vue)을 body 에 붙인다(frame.js)
   P.svg = $("#canvas"); P.stage = $("#stage");
   if (!P.load()) { P.S = P.blank(); P.extra = cfg.blankExtra ? cfg.blankExtra() : null; }
   if (cfg.ready) cfg.ready();

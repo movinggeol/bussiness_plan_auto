@@ -1,13 +1,4 @@
-<!doctype html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
-<title>나안 · 자유 배치와 선 잇기</title>
-<link rel="stylesheet" href="shared.css">
-</head>
-<body>
-<script src="shared.js"></script>
-<script>
+// 나안 · 자유 배치와 선 잇기(원래 b_free.html 의 인라인 스크립트). 함께 묶는 순서: shared.js, 이 파일
 "use strict";
 /* 나안: 발표 자료를 만들 때처럼 요소를 아무 곳에나 놓고, 선을 직접 이어 구성을 만든다.
    누가 집계 장치이고 무엇이 대상 설비인지는 이은 선으로 판단한다(맨 아래 상위 시스템과 이은 설비 = 집계 장치,
@@ -522,6 +513,3 @@ P.svg.addEventListener("pointermove", canvasMove);
 P.svg.addEventListener("pointerleave", () => { if (hover && !P.dragging) { hover = null; drawOverlay(); } });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && (armed || connectFrom)) { armed = null; connectFrom = null; render(); } });
 window.B = { F, derive };
-</script>
-</body>
-</html>

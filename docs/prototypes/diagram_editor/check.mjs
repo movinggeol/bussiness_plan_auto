@@ -1,10 +1,14 @@
 // 그림 편집 시안 점검: 시안마다 '해 볼 일' 10가지를 실제 브라우저에서 마우스와 자판으로 끝까지 해 본다.
 //   node check.mjs <브라우저 실행 파일> [--shots=<화면 그림을 둘 폴더>] [--only=a,b,c,d]
 // 결과는 마지막 줄에 JSON 한 줄: {"시안": {"ok": true|false, "done": 완료한 일 수, "actions": 조작 횟수, "detail": "..."}}
+// 시안은 Vue 로 옮겼으므로(docs/vue_ui.md 6장) 먼저 빌드하고(poc/ui 의 vite.prototypes.config.js) 그 결과를 이 PC 안의 주소로 연다.
+// 빌드하려면 poc/ui 에서 npm ci 를 한 번 해 두어야 한다.
 import { launch, sleep } from "./cdp.mjs";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { dirname, join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, extname, join, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
 
 const args = process.argv.slice(2);
 const browser = args.find((a) => !a.startsWith("--"));
@@ -14,7 +18,23 @@ const here = dirname(fileURLToPath(import.meta.url));
 const shots = opt("shots");
 if (shots) mkdirSync(shots, { recursive: true });
 const only = (opt("only") || "a,b,c,d,e").split(",");
-const pageUrl = (name) => pathToFileURL(join(here, name)).href;
+
+// 빌드하고 빌드 결과(poc/ui/dist-proto)를 내주는 작은 서버를 띄운다(모듈 스크립트는 파일 주소로 열리지 않는다)
+const ui = resolve(here, "..", "..", "..", "poc", "ui");
+execFileSync(process.execPath, [join(ui, "node_modules", "vite", "bin", "vite.js"), "build", "--config", "vite.prototypes.config.js", "--logLevel", "warn"],
+  { cwd: ui, stdio: ["ignore", "ignore", "inherit"] });
+const dist = join(ui, "dist-proto");
+const TYPES = { ".js": "text/javascript", ".css": "text/css", ".html": "text/html; charset=utf-8", ".png": "image/png" };
+const srv = createServer((req, res) => {
+  const path = decodeURIComponent(new URL(req.url, "http://127.0.0.1").pathname);
+  const f = resolve(dist, "." + (path === "/" ? "/index.html" : path));
+  if (!f.startsWith(dist + sep) || !existsSync(f)) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { "Content-Type": TYPES[extname(f)] || "application/octet-stream" });
+  res.end(readFileSync(f));
+});
+await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+/** 시안 주소. name 은 원래 파일 이름(a_slots.html 등)이고, 한 진입 파일에서 ?p= 로 고른다 */
+const pageUrl = (name) => `http://127.0.0.1:${srv.address().port}/?p=${name.replace(/\.html$/, "")}`;
 
 const b = await launch(browser, [1920, 1080]);
 const snap = async (name) => { if (shots) await b.shot(join(shots, name + ".png")); };
@@ -363,6 +383,6 @@ try {
       results[k] = { ok: false, done: (await done().catch(() => [])).filter(Boolean).length, actions: await b.evaluate("P.count.actions").catch(() => -1), detail: e.message + (b.errors.length ? " / 화면 오류: " + b.errors.join(" | ") : "") };
     }
   }
-} finally { await b.close(); }
+} finally { await b.close(); srv.close(); }
 console.log(JSON.stringify(results));
 process.exit(Object.values(results).every((r) => r.ok) ? 0 : 1);

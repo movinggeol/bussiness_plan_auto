@@ -1,19 +1,4 @@
-<!doctype html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
-<title>라안 · 단계별 안내</title>
-<link rel="stylesheet" href="shared.css">
-<style>
-  main { grid-template-columns:250px 1fr 410px; }
-  #panel { display:flex; flex-direction:column; }
-  #panel .body { flex:1; overflow:auto; }
-  .no { width:22px; height:22px; border-radius:50%; color:#fff; display:inline-flex; align-items:center; justify-content:center; font-weight:bold; font-size:12px; flex:none; }
-</style>
-</head>
-<body>
-<script src="shared.js"></script>
-<script>
+// 라안 · 단계별 안내(원래 d_steps.html 의 인라인 스크립트). 함께 묶는 순서: shared.js, 이 파일
 "use strict";
 /* 라안: 그림을 만드는 순서를 단계로 나누고, 단계마다 물음 하나에 답하게 한다. 지금 단계에 해당하는 부분만 그림에서 진하게 보인다.
    처음 쓰는 사람도 빠뜨리지 않고 끝까지 갈 수 있게 하는 방식이다. 단계는 눌러서 아무 데나 갈 수 있다. */
@@ -240,6 +225,3 @@ const baseSetBoard = P.setBoard;
 P.setBoard = (b) => { armed = null; sel = null; baseSetBoard(b); };
 render();
 window.D = { step, go };
-</script>
-</body>
-</html>

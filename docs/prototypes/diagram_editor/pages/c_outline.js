@@ -1,21 +1,4 @@
-<!doctype html>
-<html lang="ko">
-<head>
-<meta charset="utf-8">
-<title>다안 · 구성 목록과 그림</title>
-<link rel="stylesheet" href="shared.css">
-<style>
-  main { grid-template-columns:250px 1fr 410px; }
-  #tree label { display:inline-flex; align-items:center; gap:4px; font-size:13px; }
-  #tree .links { margin:2px 6px 0; padding:2px 8px 4px; }
-  #tree .links .line { margin-left:26px; }
-  .no { width:22px; height:22px; border-radius:50%; color:#fff; display:inline-flex; align-items:center; justify-content:center; font-weight:bold; font-size:12px; flex:none; }
-  .chip.arm { cursor:pointer; }
-</style>
-</head>
-<body>
-<script src="shared.js"></script>
-<script>
+// 다안 · 구성 목록과 그림(원래 c_outline.html 의 인라인 스크립트). 함께 묶는 순서: shared.js, 이 파일
 "use strict";
 /* 다안: 오른쪽 구성 목록에서 구성을 정하고(추가, 순서 바꾸기, 값 고르기), 그림은 그 결과를 바로 보여 준다.
    그림에서는 위치만 옮긴다. 지금 도구의 '데이터 수집 구성' 창을 화면 옆에 붙여 둔 모양이다. */
@@ -79,6 +62,3 @@ OL = P.outline({ box: P.$("#tree"), sel: () => sel, setSel: (v) => { sel = v; },
 P.svg.addEventListener("pointerdown", canvasDown);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && armed) { armed = null; render(); } });
 render();
-</script>
-</body>
-</html>
