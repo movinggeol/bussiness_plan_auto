@@ -50,7 +50,7 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, cat
 
 # 화면(poc/ui, Vue)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 화면의 API_VERSION(ui/src/legacy/01_state.js)을 함께 올린다.
-API_VERSION = 44
+API_VERSION = 45
 # '틀 아래' 기기를 끌어 놓을 때 붙일 곳을 그대로 두는 거리(그림 좌표): 놓은 상자 위쪽이 틀 아래에서 이만큼 안. 더 멀거나 틀 옆이면 붙일 곳을 뗀다.
 # 2026-12-01 사용자 지적: '그룹 2(틀 아래)' 기기를 멀리 옮겨도 그대로 '틀 아래'로 남아 실제 그림과 달랐다. 기본 틀 아래 여백(hw_diagram.BELOW_GAP 90)의 두 배.
 # ui/src/legacy/26_hw_zones.js 의 hwDropMay 와 같다
@@ -808,10 +808,10 @@ class App:
             if not rooms:
                 return out
             out["read"] = True
-            key = (str(drawing), drawing.stat().st_mtime, json.dumps(rooms, sort_keys=True, ensure_ascii=False))
+            names = self.project().columns           # 설치 위치 이름을 바꾸면 다시 맞춘다(2026-12-02 점검: 옛 이름의 경계가 남았다)
+            key = (str(drawing), drawing.stat().st_mtime, json.dumps(rooms, sort_keys=True, ensure_ascii=False), json.dumps(names, ensure_ascii=False))
             cache = getattr(self, "_regions_cache", {})
             if key not in cache:
-                names = self.project().columns
                 regions = {}
                 for loc, i in match_rooms(names, rooms).items():
                     regions[loc] = room_region(im, rooms[i]["box"])[0]

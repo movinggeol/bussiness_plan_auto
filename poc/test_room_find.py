@@ -546,5 +546,27 @@ class TestServer(unittest.TestCase):
         self.assertEqual(cached_rooms(self.dir, self.dir / "drawing.png")["spots"], {})
 
 
+class TestRegionsFollowLocationNames(unittest.TestCase):
+    def test_renamed_location_is_matched_again(self):
+        """회귀(2026-12-02 점검): 설비 정보 창의 설치 위치 경계를 도면·장소만으로 기억해, 설치 위치 이름을 바꾸거나 더해도 서버를 다시
+        켜기 전까지 옛 이름의 경계를 그렸다(새 이름은 '찾지 못한 위치', 지운 이름의 경계는 남음)."""
+        from layout_server import App
+        from room_find import ROOMS_FILE, drawing_key
+        with tempfile.TemporaryDirectory() as d:
+            pdir = Path(d)
+            drawing(pdir / "drawing.png")
+            prj = Project("시험", "사업", ["세척", "포장"], [Equipment("a", "설비", qty_new={"세척실": 1})])
+            prj.locations = ["세척실", "포장실"]
+            prj.save(pdir / "project.json")
+            (pdir / "layout.json").write_text(json.dumps({"drawing": "drawing.png", "items": []}), encoding="utf-8")
+            entry = {"size": [600, 400], "rooms": rooms(), "names": prj.locations, "at": "2026-12-02 00:00:00"}
+            (pdir / ROOMS_FILE).write_text(json.dumps({drawing_key(pdir / "drawing.png"): entry}, ensure_ascii=False), encoding="utf-8")
+            app = App(pdir)
+            self.assertEqual(set(app.rooms_regions()["regions"]), {"세척실", "포장실"})
+            prj.locations = ["세척실", "포장 창고"]
+            prj.save(pdir / "project.json")
+            self.assertEqual(set(app.rooms_regions()["regions"]), {"세척실"})
+
+
 if __name__ == "__main__":
     unittest.main()

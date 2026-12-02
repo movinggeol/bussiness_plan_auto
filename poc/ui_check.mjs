@@ -2299,7 +2299,8 @@ async function main() {
     // 2) Ctrl+Z 로 되돌리면 처음 구성(창의 구성도 함께)
     for (let i = 0; i < 2; i++) { await evaluate("hwUndo(); 0"); await sleep(1500); }
     await until(`JSON.stringify(S.collection.groups) === ${JSON.stringify(JSON.stringify(JSON.parse(saved0).groups))}`, "되돌리기", 20000);
-    if (await evaluate("JSON.stringify(colEdit.groups)") !== JSON.stringify(JSON.parse(saved0).groups)) throw new Error("되돌린 뒤 창의 구성");
+    // 창의 구성은 그림을 다시 받은 뒤 맞춘다(hwStep: load → loadHw → setColForm). 위의 확인 바로 뒤에 보면 그 사이에 걸려 가끔 실패했다(2026-12-02)
+    await until(`JSON.stringify(colEdit.groups) === ${JSON.stringify(JSON.stringify(JSON.parse(saved0).groups))}`, "되돌린 뒤 창의 구성", 20000);
     // 3) 왼쪽 칸을 고치면 저장 전 미리 보기(휠 확대), 되돌리면 작업판 그림
     {
       const link0 = await evaluate("document.getElementById('colUpperLink').value");
@@ -3284,6 +3285,21 @@ async function main() {
     await evaluate("document.querySelector('#drList li').click(); 0");
     await until("board === 'layout' && !document.getElementById('stage').hidden", "설치 위치도로 돌아가기");
   });
+  // 회귀(2026-12-02 점검): hwQtyLeft 의 주석이 구역을 세는 반복문을 삼켜, 연결 기기의 남은 대수를 돌려주지 못했다('연결 설정' 수량 칸이
+  // 기준정보와 관계없이 1~10대). 상위 시스템 이름을 바꾸면 그 이름의 선·그룹 열쇠(upper:<이름>)도 바꾼다(바꾸지 않아 저장 때 사라졌다)
+  await check("hw_qty_left_upper_rename", async () => {
+    const r = await evaluate(`(() => { const e = S.equipment.find((x) => (x.qty_new || 0) + (x.qty_existing || 0) >= 2); if (!e) return null;
+      const total = (e.qty_new || 0) + (e.qty_existing || 0), z = [{ id: "z1", items: [{ t: "eq", ref: e.id }] }];
+      const a = hwQtyLeft(e.id, { office: [e.id], office_counts: {}, groups: [], zones: z });   // 연결 기기: 구역의 같은 기기는 세지 않는다
+      const b = hwQtyLeft(e.id, { office: [], groups: [], zones: z });                         // 연결 기기가 아니면 구역의 기기를 센다
+      const col = { inner_links: [{ fig: "group", from: "note:n1", to: "upper:MES" }], obj_groups: [{ fig: "group", keys: ["note:n1", "upper:MES"] }] };
+      renameUpperKeys(col, "MES", "MES 서버");
+      return { total, a, b, col }; })()`);
+    if (!r) throw new Error("수량이 2대 이상인 설비가 없습니다");
+    const want = JSON.stringify({ total: r.total, left: r.total - 1 });
+    if (JSON.stringify(r.a) !== want || JSON.stringify(r.b) !== want) throw new Error("남은 대수: " + JSON.stringify(r));
+    if (r.col.inner_links[0].to !== "upper:MES 서버" || r.col.obj_groups[0].keys[1] !== "upper:MES 서버") throw new Error("이름 바꾸기: " + JSON.stringify(r.col));
+  });
   // 설치 위치도와 데이터 집계 포인트는 도면마다 한 작업판(2026-11-30 사용자 결정): 왼쪽 '결과물'(이전 이름 '작성 그림')은 도면마다 한 줄, 작업판의 단계 탭
   // ① 설치 위치 → ② 집계 포인트. 보기 필터: ① 에서 집계 원을 흐리게 겹쳐 보기(눌리지 않음), ② 에서 설비 표시 끄기. 미리 보기는 그림별로 나눈다
   await check("drawing_views_in_tree", async () => {
@@ -3670,6 +3686,16 @@ async function main() {
     await until(`Array.isArray(S.drawings.find((d) => d.id === "${d2}").pos)`, "도면 틀 자리");
     const saved = await (await fetch(new URL("/api/state", url))).json();
     if (!Array.isArray(saved.drawings.find((d) => d.id === d2).pos)) throw new Error("도면 틀 자리를 저장하지 않았습니다");
+    // 휠 클릭 끌기는 틀 위에서도 화면 이동이다(2026-12-02 점검: 틀이 옮겨지고, 끌지 않으면 그 도면으로 바뀌었다)
+    const posBefore = await evaluate(`JSON.stringify(S.drawings.find((d) => d.id === "${d2}").pos)`);
+    const fm = await center(`#svg .frBox[data-frame="${d2}"]`);
+    await mouse("mousePressed", fm[0], fm[1], { button: "middle", buttons: 4 });
+    for (let i = 1; i <= 6; i++) { await mouse("mouseMoved", fm[0] + 10 * i, fm[1] + 5 * i, { button: "middle", buttons: 4 }); await sleep(15); }
+    await mouse("mouseReleased", fm[0] + 60, fm[1] + 30, { button: "middle", buttons: 0 });
+    await mouse("mousePressed", fm[0], fm[1], { button: "middle", buttons: 4 }); await mouse("mouseReleased", fm[0], fm[1], { button: "middle", buttons: 0 });
+    await sleep(600);
+    const afterMid = await evaluate(`[JSON.stringify(S.drawings.find((d) => d.id === "${d2}").pos), S.drawing_id]`);
+    if (afterMid[0] !== posBefore || afterMid[1] !== d1) throw new Error("휠 클릭 끌기가 틀을 옮기거나 도면을 바꿨습니다: " + JSON.stringify([posBefore, afterMid]));
     const fb2 = await center(`#svg .frBox[data-frame="${d2}"]`);
     await mouse("mousePressed", fb2[0], fb2[1]); await mouse("mouseReleased", fb2[0], fb2[1], { buttons: 0 });
     await until(`S.drawing_id === "${d2}" && document.querySelector('#svg .frBox').getAttribute('data-frame') === "${d1}"`, "틀을 눌러 그 도면 편집");

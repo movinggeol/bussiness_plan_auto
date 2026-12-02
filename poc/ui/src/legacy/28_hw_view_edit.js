@@ -51,6 +51,14 @@ $("stdClose").addEventListener("click", () => {
   if (stdSaved && stdDirty() && !confirm("저장하지 않은 변경이 있습니다. 닫으시겠습니까?")) return;
   $("stdDlg").close();
 });
+// 상위 시스템 이름을 바꾸면 그 이름으로 가리키던 요소 잇는 선·메모 지시선(inner_links)과 그림의 그룹(obj_groups)도 새 이름으로 바꾼다.
+// 연결 키가 이름(upper:<이름>)이라 바꾸지 않으면 저장할 때 정리되어 말없이 사라졌다(2026-12-02 점검)
+function renameUpperKeys(col, old, name) {
+  if (!col || old === name) return;
+  const a = "upper:" + old, b = "upper:" + name;
+  for (const l of col.inner_links || []) { if (l.from === a) l.from = b; if (l.to === a) l.to = b; }
+  for (const g of col.obj_groups || []) g.keys = (g.keys || []).map((k) => (k === a ? b : k));
+}
 async function upOkCol() {
   const { i, list } = upCol, old = list[i], name = $("upName").value.trim().replace(/\s+/g, " ");
   if (!name) { $("upMsg").textContent = "명칭을 입력하십시오."; return; }
@@ -69,7 +77,7 @@ async function upOkCol() {
     }
   }
   const inp = $("colUpper"), cur = splitList(inp.value);
-  if (name !== old) { cur[cur.indexOf(old)] = name; inp.value = cur.join(", "); }
+  if (name !== old) { cur[cur.indexOf(old)] = name; inp.value = cur.join(", "); renameUpperKeys(colEdit, old, name); }
   $("upDlg").close();
   upCol = null;
   if (upFile || name !== old) { await load(false); drawColPics(); }
@@ -85,6 +93,7 @@ $("upOk").addEventListener("click", async () => {
   if (col.upper.some((u, j) => j !== upEdit && u.replace(/\s+/g, "") === name.replace(/\s+/g, ""))) { $("upMsg").textContent = "같은 명칭이 이미 있습니다."; return; }
   if (name !== old) {
     col.upper[upEdit] = name;
+    renameUpperKeys(col, old, name);
     const pics = col.pictures || {};
     if (pics[old] && !pics[name]) { pics[name] = pics[old]; delete pics[old]; }   // 이름을 바꿔도 올린 사진은 따라간다
     col.pictures = pics;

@@ -279,7 +279,9 @@ function hwQtyLeft(ref, col) {
     for (const t of g.targets || []) if (t === ref) used += (g.counts || {})["t:" + t] || 1;
     for (const x of g.inputs || []) if (x.ref === ref) used += 1;
   }
-  if (!(col.office || []).includes(ref)) for (const z of col.zones || [])   // 연결 기기이면 구역의 같은 기기는 같은 것(한 번만 그린다) for (const it of z.items || []) if (it.t === "eq" && it.ref === ref) used += 1;
+  if (!(col.office || []).includes(ref)) {           // 연결 기기이면 구역의 같은 기기는 같은 것(한 번만 그린다)
+    for (const z of col.zones || []) for (const it of z.items || []) if (it.t === "eq" && it.ref === ref) used += 1;
+  }
   return { total, left: Math.max(0, total - used) };
 }
 function hwPickList(rect, title, items, custom, sub = "") {   // 목록에서 고르기. custom 이 있으면 직접 입력 칸

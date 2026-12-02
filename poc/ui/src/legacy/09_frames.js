@@ -84,8 +84,9 @@ function frameDown(ev, id) {
 svg.addEventListener("pointerdown", (ev) => {
   if (!S.drawing || (ev.button !== 0 && ev.button !== 1)) return;
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();   // 기본 동작을 막았으므로 직접 초점을 뗀다
-  const fr = !placing && ev.target.closest && ev.target.closest("[data-frame]");
-  if (fr) { frameDown(ev, fr.getAttribute("data-frame")); return; }   // 도면 틀·이름표(2026-12-02)
+  // 도면 틀·이름표(2026-12-02). 휠 클릭·Space 끌기는 틀 위에서도 화면 이동이다(2026-12-02 점검: 틀이 옮겨지거나 도면이 바뀌었다)
+  const fr = !placing && ev.button === 0 && !spaceDown && ev.target.closest && ev.target.closest("[data-frame]");
+  if (fr) { frameDown(ev, fr.getAttribute("data-frame")); return; }
   if (placing && ev.button === 0) { placeAt(pt(ev)); return; }       // 누르기로 배치: 무엇 위를 누르든 그 자리에 배치하는다
   const t = ev.target;
   const g = t.closest("[data-item], [data-leader]");          // 지시선(data-leader)을 누르면 그 설비의 카드를 누른 것으로 친다

@@ -377,7 +377,7 @@ async function colTakeSnap() {
   $("colBeforeBtn").hidden = b !== "hw";
   $("colBeforeBtn").disabled = true;
   $("colNoteMnu").hidden = b !== "hw";             // 메모 ▾ 는 HW 구성도 수정 창에만(2026-12-02)
-  if (b === "collect" && HW) {
+  if (b === "collect" && HW) {                       // 그림을 아직 받지 못했으면(작업판을 바꾼 직후) 받아 두지 않고 닫을 때 비교·되돌리기도 않는다
     snap.offs.collect = hwOffsetsOf(HW);
     snap.zones = HW.zones ? clone(HW.zones) : null;
     snap.items = S.layout ? clone(S.layout.items) : null;
@@ -419,7 +419,7 @@ async function colChangedSinceOpen() {
     }
     return false;
   }
-  if (s.b === "collect" && HW) {
+  if (s.b === "collect" && HW && s.offs.collect) {
     return offKey(hwOffsetsOf(HW)) !== offKey(s.offs.collect) || JSON.stringify(HW.zones || null) !== JSON.stringify(s.zones)
       || JSON.stringify(S.layout ? S.layout.items : null) !== JSON.stringify(s.items);
   }
@@ -430,14 +430,16 @@ async function colRestoreSnap() {                    // 열었을 때 값을 다
   const r = await postJson("/api/collection", s.col);
   if (!r.ok) { $("colMsg").textContent = errorText(r); return false; }
   if (s.b === "hw") for (const f of Object.keys(s.offs)) await postJson(SB.hw.save, { boxes: s.offs[f], figure: f });
-  if (s.b === "collect") {
-    await postJson(SB.collect.save, { boxes: s.offs.collect || {} });
-    await postJson("/api/collect/zones", { zones: s.zones });
+  if (s.b === "collect" && s.offs.collect) {
+    // 배치(원에 든 설비) → 집계 원 → 위치 조정 순서로 저장한다. 위치 조정은 그때 그림에 있는 상자만 남으므로(save_collect_layout)
+    // 원을 되살리기 전에 저장하면 수정 중에 지운 원의 옮긴 자리를 잃었다(2026-12-02 점검)
     if (s.items && S.layout) {
       S.layout.items = clone(s.items);
       changed();
       if (!(await flushSave())) { $("colMsg").textContent = saveFailText(); return false; }
     }
+    await postJson("/api/collect/zones", { zones: s.zones });
+    await postJson(SB.collect.save, { boxes: s.offs.collect });
   }
   hwUndoStack = []; hwRedoStack = []; colUndo = [];  // 되돌린 뒤의 실행 취소는 헷갈리므로 비운다
   hwSel = [];

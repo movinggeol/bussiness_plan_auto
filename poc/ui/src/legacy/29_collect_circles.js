@@ -618,7 +618,14 @@ function drawNoteMgr() {
       const s = document.createElement("span"), del = document.createElement("button");
       s.className = "lk"; s.textContent = noteLinkLabel(x.from === key ? x.to : x.from) + (Object.keys(nt.pos).length > 1 ? "(" + NOTE_FIG[x.fig] + ")" : "");
       del.type = "button"; del.textContent = "×"; del.title = "이 지시선을 삭제합니다";
-      del.addEventListener("click", async () => { if (await hwRun({ op: "remove_inner_link", index: k }, "지시선을 삭제했습니다")) drawNoteMgr(); });
+      del.addEventListener("click", async () => {
+        // 창에 저장하지 않은 수정이 있으면 먼저 저장한다(그때 선 목록이 정리되어 순번이 바뀔 수 있다). 지울 선은 그 뒤 고치는 구성에서
+        // 같은 끝과 그림으로 다시 찾는다(2026-12-02 점검: 순번으로 가리켜 다른 선이 지워질 수 있었다)
+        if (!hwCtx && board === "hw" && hwInDialog() && $("colDlg").open && colDirty() && !(await colSyncSaved())) return;
+        const j = (((hwCtx ? colEdit : S.collection) || {}).inner_links || []).findIndex((y) => y.from === x.from && y.to === x.to && y.fig === x.fig);
+        if (j < 0) { drawNoteMgr(); return; }
+        if (await hwRun({ op: "remove_inner_link", index: j }, "지시선을 삭제했습니다")) drawNoteMgr();
+      });
       s.append(del); lk.append(s);
     });
     if (!lk.childNodes.length) lk.textContent = "없음";

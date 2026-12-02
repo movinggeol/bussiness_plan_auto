@@ -84,8 +84,9 @@ function drawOverlay() {
 // 부른 loadHw 를 기다리지 않고 호출한 쪽(hwRun 등)이 곧바로 다시 불러, 고칠 때마다 /api/hw 와 /img/hw 가 두 번 나갔다)
 let hwLoading = null, apiPosts = 0;
 function loadHw() {
-  if (hwLoading && hwLoading.S === S && hwLoading.board === board && hwLoading.posts === apiPosts) return hwLoading.p;
-  const me = { S, board, posts: apiPosts };
+  const q = (hwBuild(board) ? "slots=1&" : "") + hwFigQ(board);   // 그림 종류(그룹별·공정별)가 바뀌었으면 새로 받는다(2026-12-02 점검)
+  if (hwLoading && hwLoading.S === S && hwLoading.board === board && hwLoading.q === q && hwLoading.posts === apiPosts) return hwLoading.p;
+  const me = { S, board, q, posts: apiPosts };
   me.p = loadHwNow().finally(() => { if (hwLoading === me) hwLoading = null; });
   hwLoading = me;
   return me.p;
