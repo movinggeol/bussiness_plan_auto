@@ -1251,12 +1251,17 @@ def sync_all(doc: HwpxDoc, prj: Project, color: str | None = None, parts=PARTS, 
             _guard(doc, "t16", "1.6 SW·HW 보유현황", changes, notes,
                    lambda: sync_16(doc, prj, changes, notes, deletable_16, draft=draft), None)
     if "tables" in parts:
-        from table_layout import unsupported
+        from table_layout import column_gap, unsupported
         why = "" if draft else unsupported(doc)
+        # 작성된 문서의 2.2 수량 열이 기준정보 열과 다르면 쓰지 않는다: 쓰면 문서에만 있는 열의 수량이 알림 없이 지워졌다(2026-12-02 전사 점검,
+        # docs/location_table.md 8.5). 초안은 공정 열부터 기준정보로 맞추므로 보지 않는다
+        gap = "" if draft or why else column_gap(doc, prj.columns, "공정" if prj.locations is None else "설치 위치")
         if why:
             # 표 반영을 지원하지 않는 양식(2.2 를 읽지 못하거나, 공정마다 한 칸 + 괄호 표기)은 표·본문 문장을 쓰지 않는다. 4.x 표도 같은
             # 양식이라 열 구성이 달라(충남 소기업형 4.1 에 "정부지원금" 열 없음) 쓰면 멈추거나 문서를 망가뜨린다(docs/form_generalization.md, 결정 4)
             notes.append(f"[확인 필요] 2.2 도입예정 장비 세부내역: {why}. 2.2·4.x 표와 본문 문장을 반영하지 않았습니다")
+        elif gap:
+            notes.append(f"[확인 필요] 2.2 도입예정 장비 세부내역: 2.2·4.x 표와 본문 문장을 반영하지 않았습니다. {gap}")
         else:
             _sync_tables(doc, prj, changes, notes, draft)
     if "legend" in parts:

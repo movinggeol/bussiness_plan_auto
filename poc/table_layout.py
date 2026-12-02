@@ -7,7 +7,8 @@
 
 2단계(2026-11-23): 한 칸 + 괄호 표기도 읽는다(대조만). 머리글 줄 수는 "구분" 칸의 세로 병합으로, 열의 역할은 가장 아래 머리글
 글자(단가·금액·합계·신규·기존, 나머지는 공정)로 정한다. 공정 머리글이 여러 단이면 위 단 글자는 경로로 남긴다.
-5단계(2026-11-23): 한 칸 + 괄호 표기도 반영한다(sync._sync_22_single). 반영을 막는 것은 2.2 를 읽지 못할 때뿐이다(unsupported).
+5단계(2026-11-23): 한 칸 + 괄호 표기도 반영한다(sync._sync_22_single). 반영을 막는 것은 2.2 를 읽지 못할 때(unsupported)와
+작성된 문서의 설치 수량 열이 기준정보 열과 다를 때(column_gap, 2026-12-02)다.
 """
 from __future__ import annotations
 
@@ -152,6 +153,41 @@ def unsupported(doc) -> str:
     if not lay.ok:
         return f"이 양식의 2.2 표를 읽지 못합니다({lay.reason})"
     return ""                                     # 5단계(2026-11-23): 한 칸 + 괄호 표기 양식도 반영한다
+
+
+def column_gap(doc, columns: list[str], kind: str = "설치 위치") -> str:
+    """작성된 문서의 2.2 설치 수량 열이 기준정보 열(columns, Project.columns)과 다르면 그 내용과 할 일, 같으면 "".
+    kind: 열의 종류("설치 위치", 설치 위치를 정하지 않은 고객사는 "공정").
+
+    반영은 기준정보 열만 쓴다. 그래서 문서에만 있는 열의 수량은 지워지고 기준정보에만 있는 열의 수량은 빠지는데, 반영 결과에도 나오지
+    않았다(2026-12-02 전사 점검: 설치 위치를 정한 풀잎라인을 공정 열 문서 v5 에 반영하자 '침지' 열 수량이 알림 없이 지워졌다).
+    열을 바꿔 쓰지 않고 표 반영을 막는다(docs/location_table.md 8.5). 열 맞추기는 반영과 같다: 이름(띄어쓰기 무시), 한 칸 방식은
+    머리글 경로도 본다(sync.sync_22·_sync_22_single). 표 구조를 읽지 못하면 unsupported 가 막으므로 여기서는 "" 이다."""
+    from form_config import find_table
+    t = find_table(doc, "t22")
+    if t is None:
+        return ""
+    lay = read_22(t, verify=False)
+    if not lay.process_cols:
+        return ""
+    by_path = {norm(v): k for k, v in lay.process_paths.items()}
+    used, only_master = set(), []
+    for p in columns:
+        k = norm(p) if norm(p) in lay.process_cols else by_path.get(norm(p))
+        if k is None:
+            only_master.append(p)
+        else:
+            used.add(k)
+    top = min(lay.data_rows, default=None)
+    shown = {norm(c.text): c.text.strip() for c in t.cells() if top is None or c.row < top}   # 머리글의 띄어쓰기대로 보인다
+    only_doc = [shown.get(k, k) for k in lay.process_cols if k != norm("합계") and k not in used]
+    if not only_doc and not only_master:
+        return ""
+    parts = ([f"문서에만 있음: {', '.join(only_doc)}"] if only_doc else []) + \
+            ([f"기준정보에만 있음: {', '.join(only_master)}"] if only_master else [])
+    wa, na = ("와", "나") if kind == "설치 위치" else ("과", "이나")
+    return (f"2.2 설치 수량 열이 기준정보의 {kind}{wa} 다릅니다({' / '.join(parts)}). "
+            f"기준정보의 {kind}{na} 문서의 2.2 머리글을 맞춘 뒤 반영하십시오")
 
 
 def parse_qty(text: str) -> tuple[int, int] | None:

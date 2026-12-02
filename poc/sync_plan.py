@@ -178,8 +178,8 @@ def plan(pdir: Path, doc_path: str | Path, key: str, check: bool = True) -> dict
             it.update(available=False, reason="이 양식에는 없는 항목입니다")
         elif k == "hw" and k not in keys:
             it.update(available=False, reason="데이터 수집 구성이 없습니다")
-        elif k == "tables" and unreadable_22(doc):
-            it.update(available=False, reason=unreadable_22(doc))
+        elif k == "tables" and unreadable_22(doc, prj):
+            it.update(available=False, reason=unreadable_22(doc, prj))
         elif k == "tables" and not any(find_table(doc, t) is not None for t in ("t22", "t43", "t44", "t41")):
             it.update(available=False, reason="문서에서 설비 표(2.2, 4.1, 4.3, 4.4)를 찾지 못했습니다(양식 설정의 절 제목을 확인하십시오)")
         elif k == "t16" and unreadable_16(doc):
@@ -259,18 +259,22 @@ def form_line(doc, pdir, probed: dict | None = None, chosen: str = "", fixed: li
     return line
 
 
-def unreadable_22(doc) -> str:
+def unreadable_22(doc, prj: Project | None = None) -> str:
     """표 반영을 지원하지 않는 양식이면 그 이유(반영 창에 보인다), 지원하거나 표가 없으면 "". 2.2 를 읽지 못하면 막는다
     (한 칸 + 괄호 표기 양식은 5단계부터 반영한다). docs/form_generalization.md 결정 4
+    prj 를 주면 2.2 설치 수량 열이 기준정보 열과 다를 때도 막는다(table_layout.column_gap, 2026-12-02 전사 점검: 반영하면 문서에만 있는
+    열의 수량이 알림 없이 지워졌다. 반영(sync.sync_all)도 같은 검사로 표를 쓰지 않는다).
 
     작성 전 공고 양식(양식 초안)은 막지 않는다. 초안은 2.2 를 읽지 못해도 다른 표(4.3·4.4·4.1)를 채우고, 쓰지 못한 표는 표마다
     알린다(sync._sync_tables). 전에는 반영 창이 예시 행의 합계가 맞지 않는 양식(2027 구축지원사업 계열 11종)의 표 항목을 막아,
     화면으로 반영하면 표가 하나도 채워지지 않았다(명령줄 반영은 막지 않아 서로 달랐다, 2026-11-25)."""
     from draft import is_blank_form
-    from table_layout import unsupported
+    from table_layout import column_gap, unsupported
     if is_blank_form(doc):
         return ""
     why = unsupported(doc)
+    if not why and prj is not None:
+        why = column_gap(doc, prj.columns, "공정" if prj.locations is None else "설치 위치")
     return f"반영할 수 없습니다: {why}" if why else ""
 
 

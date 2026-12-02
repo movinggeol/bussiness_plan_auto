@@ -55,6 +55,31 @@ class TestPairStyle(unittest.TestCase):
         self.assertTrue(any(n.startswith("[확인 필요] 4.3 H/W 구입비: 문서에서 표를 찾지 못해") for n in notes), notes)
         self.assertFalse(any(c.section.startswith("4.3") for c in changes))
 
+    def test_columns_differ_from_master_block_tables(self):
+        """회귀(2026-12-02 전사 점검): 설치 위치를 정한 고객사를 공정 열로 된 문서(풀잎라인 v5)에 반영하면 반영이 기준정보 열만 써서
+        문서에만 있는 열('입고'·'세척')의 수량이 빈칸이 되고 변경 내역에도 나오지 않았다. 열이 다르면 표·본문을 쓰지 않고 알리며,
+        반영 창의 표 항목도 막는다. 열이 같으면(시험 고정본) 막지 않는다. docs/location_table.md 8.5"""
+        from equipment import Project
+        from sync import sync_all
+        from sync_plan import unreadable_22
+        from table_layout import column_gap
+        fixture = SAMPLES / "pulip" / "project_fixture.json"
+        if not fixture.exists():
+            self.skipTest("project_fixture.json 이 없습니다")
+        doc, t = table22(PULIP)
+        prj = Project.load(fixture)
+        self.assertEqual((column_gap(doc, prj.columns), unreadable_22(doc, prj)), ("", ""))
+        prj.locations = ["사무실", "세척실"] + prj.columns[2:]          # 앞의 두 열(입고, 세척)을 설치 위치 '사무실'·'세척실'로
+        gap = column_gap(doc, prj.columns)
+        self.assertIn("(문서에만 있음: 입고, 세척 / 기준정보에만 있음: 세척실)", gap)
+        self.assertIn(gap, unreadable_22(doc, prj))
+        before = [c.text for c in t.cells()]
+        changes, notes = sync_all(doc, prj, parts={"tables"})
+        self.assertEqual((changes, [c.text for c in t.cells()]), ([], before))
+        self.assertIn(f"[확인 필요] 2.2 도입예정 장비 세부내역: 2.2·4.x 표와 본문 문장을 반영하지 않았습니다. {gap}", notes)
+        prj.locations = None
+        self.assertIn("기준정보의 공정과 다릅니다", column_gap(doc, ["입고"], "공정"))
+
     def test_misread_is_detected_by_row_totals(self):
         # 공정 칸의 합이 '합계' 칸과 맞지 않는 행이 절반 이상이면 구조를 잘못 읽은 것으로 본다. 한 행만이면 문서 계산 문제로 보고 대조는 한다
         from table_layout import read_22
