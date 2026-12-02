@@ -326,9 +326,13 @@ function hwNoteInline(id, which, k, nt) {
   (document.querySelector("dialog[open]") || document.body).append(ta);
   ta.focus(); ta.select();
   let done = false;
+  // 바깥(작업판 배경 등)을 누르면 저장하고 닫는다(2026-12-02 사용자 지시. 작업판은 누름의 기본 동작을 막아 blur 가 오지 않았다)
+  const outside = (e) => { if (e.target !== ta) finish(true); };
+  document.addEventListener("pointerdown", outside, true);
   const finish = (save) => {
     if (done) return;
     done = true;
+    document.removeEventListener("pointerdown", outside, true);
     const v = ta.value.split("\n").map((x) => x.trim()).filter(Boolean);
     ta.remove();
     if (save && v.length && v.join("\n") !== nt.lines.join("\n"))
@@ -343,7 +347,7 @@ function hwNoteInline(id, which, k, nt) {
 }
 async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 메모, 순번 k) | note(도면에서 추가한 메모, id k)
   const fill = nt.fill || "", border = nt.border || "", edge = nt.edge || "", ink = nt.ink || "", size = String(nt.size || "");
-  const round = nt.round === true ? "1" : nt.round === false ? "0" : "";
+  const round = nt.round === true ? "1" : "0";        // 모서리는 각지게(기본)·둥글게 둘(2026-12-02 사용자 지시)
   const v = await hwPop(rect, (box, close) => {
     // 표처럼 줄을 맞춘다(2026-12-02 사용자 지적: 단추·색 칸이 흩어져 보였다). 왼쪽 열은 항목 이름, 가운데 열은 종류(붙은 단추),
     // 오른쪽 열은 색(색 칸·HEX 칸, 고친 색이면 '기본'으로 되돌리기). 배경 색을 고르면 그 색이 배경이다
@@ -362,8 +366,8 @@ async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 
       + clr("noteInkPick", ink || "#262626", !!ink, ink ? "ink" : "", "글자 색")
       // 상위 시스템 메모의 자리(2026-12-02 사용자 지시: 도구줄 항목 4개 이하. 전에는 도구줄의 '왼쪽으로'·'오른쪽으로' 단추)
       + (which === "upper" ? "<span class=\"lb\">자리</span>" + seg("side", [["left", "왼쪽"], ["right", "오른쪽"]], nt.side === "right" ? "right" : "left") + "<span></span>" : "")
-      // 상자 끝 둥글게(2026-12-02 사용자 지시, 유무만). 도면에서 추가한 메모만
-      + (which === "note" ? "<span class=\"lb\">모서리</span>" + seg("round", [["", "기본"], ["1", "둥글게"], ["0", "각지게"]], round) + "<span></span>" : "")
+      // 상자 끝 각지게(기본)·둥글게(2026-12-02 사용자 지시). 도면에서 추가한 메모만
+      + (which === "note" ? "<span class=\"lb\">모서리</span>" + seg("round", [["0", "각지게"], ["1", "둥글게"]], round) + "<span></span>" : "")
       + "</div>";
     box.classList.add("wide", "shape");
     for (const b of box.querySelectorAll("button.opt")) b.addEventListener("click", () => close(b.dataset.v));
@@ -443,8 +447,11 @@ $("colNoteAdd").addEventListener("click", () => {
   colNotePlaceSet(true);
 });
 // 그룹(2026-12-02 사용자 지시, 이름 '그룹 / 그룹 해제'): 그림별 obj_groups. 그룹에 든 상자를 누르면 그룹 전체를 고르고 함께 옮긴다
+function hwGroupKeys(ids) {                         // 고른 상자 → 그룹 열쇠(그림·명칭 조각은 그 상자로, 열쇠 없는 선 표기·범례 등은 뺀다)
+  return [...new Set(ids.map((id) => (HW.boxes.find((b) => b.id === id.split("#")[0]) || {}).key).filter(Boolean))];
+}
 function hwGroupExpand(ids) {
-  const keyOf = (id) => (HW.boxes.find((b) => b.id === id) || {}).key;
+  const keyOf = (id) => hwGroupKeys([id])[0];
   const out = new Set(ids);
   for (const id of ids) {
     const g = (S.collection.obj_groups || []).find((x) => x.fig === HW.mode && x.keys.includes(keyOf(id)));
@@ -454,13 +461,15 @@ function hwGroupExpand(ids) {
 }
 function hwMultiMini() {                             // 둘 이상 고른 상자: 선으로 잇기(같은 틀의 두 상자), 그룹 또는 그룹 해제
   if (!(board === "hw" && hwInDialog()) || hwSel.length < 2 || colRevertMode) return;
-  const boxes = hwSel.map((id) => HW.boxes.find((x) => x.id === id)).filter(Boolean), keys = boxes.map((b) => b.key).filter(Boolean);
+  // 범위로 고르면 설비의 그림·명칭 조각과 선 표기(OPC-UA 등)가 함께 골라진다. 그것 때문에 '그룹'이 뜨지 않았다(2026-12-02 사용자 지적):
+  // 조각은 그 상자로 보고, 묶을 수 없는 것은 빼고 묶을 수 있는 상자가 둘 이상이면 띄운다
+  const keys = hwGroupKeys(hwSel);
   const btn = [], pair = hwLinkPair();
   if (pair && !(S.collection.inner_links || []).some((x) => x.fig === HW.mode && [x.from, x.to].sort().join() === [pair[0].key, pair[1].key].sort().join()))
     btn.push(["선으로 잇기", "먼저 선택한 상자에서 나중 상자로 잇습니다", () => hwRun({ op: "add_inner_link", fig: HW.mode, from: pair[0].key, to: pair[1].key }, "선으로 이었습니다")]);
   const grp = (S.collection.obj_groups || []).find((g) => g.fig === HW.mode && g.keys.length === keys.length && g.keys.every((k) => keys.includes(k)));
   if (grp) btn.push(["그룹 해제", "묶은 상자를 따로 선택하고 옮깁니다", () => hwRun({ op: "remove_obj_group", fig: HW.mode, key: grp.keys[0] }, "그룹을 해제했습니다")]);
-  else if (keys.length >= 2 && keys.length === boxes.length) btn.push(["그룹", "함께 선택하고 함께 옮깁니다", () => hwRun({ op: "add_obj_group", fig: HW.mode, keys }, "그룹으로 묶었습니다")]);
+  else if (keys.length >= 2) btn.push(["그룹", "함께 선택하고 함께 옮깁니다", () => hwRun({ op: "add_obj_group", fig: HW.mode, keys }, "그룹으로 묶었습니다")]);
   const node = $("hwSvg").querySelector('.hb[data-hw="' + hwSel[hwSel.length - 1] + '"]');
   if (node && btn.length) hwMiniBar(node, btn);
 }
@@ -528,11 +537,12 @@ function hwNoteRich(id, nt) {
   ed.title = "글을 선택해 색·굵게, Ctrl+Enter 저장";
   const bg = nt.fill && nt.fill !== "none" ? nt.fill : nt.fill === "none" || nt.style === "box" ? "#ffffff" : "#fff200";
   Object.assign(ed.style, { left: r.left + "px", top: r.top + "px", width: Math.max(160, r.width) + "px", minHeight: Math.max(48, r.height) + "px",
-    fontSize: Math.max(11, (nt.size || 26) * m.a) + "px", background: bg, borderRadius: (nt.round ?? nt.style === "box") ? "10px" : "0",
+    fontSize: Math.max(11, (nt.size || 26) * m.a) + "px", background: bg, borderRadius: nt.round === true ? "10px" : "0",
     color: noteBase(nt, 0).c });                     // 새로 적는 줄도 메모의 기본 글자색(색 범위로 저장하지 않게)
   bar.className = "noteBar";
   bar.innerHTML = "<span class=\"lbl\">선택한 글자</span>" + NOTE_SWATCHES.map(([c, l]) => "<button type=\"button\" class=\"sw\" data-c=\"" + c + "\" title=\"" + l + "\" style=\"background:" + c + "\"></button>").join("")
-    + "<input type=\"color\" value=\"#2e75b6\" title=\"다른 색\" aria-label=\"다른 색\"><button type=\"button\" data-c=\"\" title=\"줄의 기본 색으로\">기본</button>"
+    + "<input type=\"text\" class=\"hexIn\" maxlength=\"7\" spellcheck=\"false\" placeholder=\"#RRGGBB\" title=\"다른 색(HEX, Enter)\" aria-label=\"다른 색\">"
+    + "<button type=\"button\" data-c=\"\" title=\"줄의 기본 색으로\">기본</button>"
     + "<button type=\"button\" data-bold=\"1\" title=\"굵게(다시 누르면 풂)\"><b>굵게</b></button>";
   host.append(ed, bar);
   const placeBar = () => { const e = ed.getBoundingClientRect(), w = bar.getBoundingClientRect(); bar.style.left = Math.max(8, e.left) + "px"; bar.style.top = Math.max(8, e.top - w.height - 6) + "px"; };
@@ -556,13 +566,27 @@ function hwNoteRich(id, nt) {
     b.addEventListener("pointerdown", (e) => e.preventDefault());   // 편집 칸의 고른 글자를 지키게 누름으로 초점을 옮기지 않는다
     b.addEventListener("click", () => { if (b.dataset.bold) { restore(); document.execCommand("bold"); keep(); } else color(b.dataset.c); });
   }
-  bar.querySelector("input").addEventListener("change", (e) => color(e.target.value));
+  const hex = bar.querySelector("input.hexIn");
+  hex.addEventListener("keydown", (e) => {          // HEX 를 적고 Enter(설비 색상 창의 HEX 칸과 같은 규칙, 틀린 값은 그대로 둔다)
+    e.stopPropagation();
+    if (e.key === "Escape") { e.preventDefault(); finish(false); return; }
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    let v = hex.value.trim().toUpperCase().replace(/^#?/, "#");
+    if (/^#[0-9A-F]{3}$/.test(v)) v = "#" + [...v.slice(1)].map((h) => h + h).join("");
+    if (!HEX_RE.test(v)) { hex.select(); return; }
+    hex.value = v;
+    color(v.toLowerCase());
+  });
   ed.addEventListener("keyup", keep);
   ed.addEventListener("mouseup", keep);
   ed.addEventListener("input", placeBar);
+  const outside = (e) => { if (!ed.contains(e.target) && !bar.contains(e.target)) finish(true); };
+  document.addEventListener("pointerdown", outside, true);
   const finish = (save) => {
     if (done) return;
     done = true;
+    document.removeEventListener("pointerdown", outside, true);
     const v = noteRichRead(ed, nt);
     ed.remove(); bar.remove();
     if (save && v.lines.length && JSON.stringify(v) !== JSON.stringify({ lines: nt.lines, spans: nt.spans || [] }))
@@ -579,7 +603,7 @@ function hwNoteRich(id, nt) {
 // 메모 관리 창(2026-12-02 사용자 지시): 메모마다 글, 그림, 형태, 지시선(이은 상자, 지우기), 삭제
 const NOTE_FIG = { group: "그룹별", process: "공정별" };
 function noteShapeText(nt) {
-  const r = nt.round === true ? "둥글게" : nt.round === false ? "각지게" : nt.style === "box" ? "둥글게" : "각지게";
+  const r = nt.round === true ? "둥글게" : "각지게";
   const fill = nt.fill === "none" ? "배경 없음" : nt.fill ? "배경 " + nt.fill : "";
   const bd = { none: "외곽선 없음", dashed: "외곽선 점선", solid: "외곽선 실선" }[nt.border] || "";
   return [nt.style === "box" ? "옆 상자 모양" : "메모", r, fill, bd, nt.size ? "글자 " + nt.size : "", (nt.spans || []).length ? "글 일부 색" : ""].filter(Boolean).join(" · ");

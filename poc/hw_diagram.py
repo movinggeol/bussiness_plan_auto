@@ -507,6 +507,14 @@ def straight_snap(geo: dict, ids, tol: float) -> dict:
 
     def same(p, q) -> bool:
         return abs(p[0] - q[0]) < 0.5 and abs(p[1] - q[1]) < 0.5
+    others = [b for b in geo["boxes"] if b not in moved and b["kind"] in ("office", "zdev", "zone", "input", "manual", "target")]   # 선이 내려가는 기기
+
+    def on_other(p) -> bool:
+        return any(b["x"] - 2 <= p[0] <= b["x"] + b["w"] + 2 and b["y"] - 2 <= p[1] <= b["y"] + b["h"] + 2 for b in others)
+
+    def feeds_other(p, skip) -> bool:                  # p 에서 다른 상자로 가는 선이 시작한다(이웃 기기의 선 시작점)
+        return any(l3 not in skip and len(l3["pts"]) >= 2 and any(same(l3["pts"][i], p) and on_other(l3["pts"][-1 - i]) for i in (0, -1))
+                   for l3 in geo["lines"])
     best: dict = {"x": None, "y": None}
 
     def offer(axis: str, d: float, at: float) -> None:
@@ -536,7 +544,9 @@ def straight_snap(geo: dict, ids, tol: float) -> dict:
                     if not same(Q[qi], A):
                         continue
                     nxt = Q[1] if qi == 0 else Q[-2]
-                    if on(nxt):
+                    # 이웃 기기로 내려가는 선이 시작하는 점이면 맞추지 않는다(2026-12-02 코드 정리: 줄의 TCP-IP 가로선 끝 기기를 끌면 옆 기기
+                    # 바로 위·아래로 맞춰져 겹쳤다). 세로선에서 꺾여 오는 선(세로선 끝)은 그대로 맞춘다
+                    if on(nxt) or feeds_other(nxt, (ln, l2)):
                         continue
                     if vert and abs(nxt[1] - A[1]) < 0.5:
                         offer("x", nxt[0] - B[0], nxt[0])
@@ -1260,22 +1270,26 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                     b["parts"][key] = [r[0] + o["dx"], r[1] + o["dy"], r[2] + o["dx"], r[3] + o["dy"]]
     # 붙일 곳을 정한 연결 기기는 이미지의 가로 가운데를 붙인 틀(그룹 틀·공정 공간)의 가로 가운데에 맞춘다(2026-12-02 사용자 요청: 상자 크기를
     # 늘이면 이미지가 상자 가운데를 따라 틀 가운데에서 벗어났다). 한 틀에 여럿이면 처음과 끝 이미지의 가운데를 맞춘다. 대상 설비 아래(under)에
-    # 붙인 것과 사람이 옮긴 상자(위치 조정)는 그대로 둔다
+    # 붙인 것은 그대로 둔다.
+    # 사람이 옮긴 상자도 맞춘 자리를 기준으로 옮긴 만큼 더한다(2026-12-02 사용자 지적, 코드 정리: 전에는 옮긴 상자를 맞춤에서 빼서, 처음 끄는 순간
+    # 기준이 맞추기 전 자리로 바뀌어 놓으면 튀고, 같은 틀의 다른 기기가 다시 가운데로 움직였다). 가운데는 사람이 옮긴 양(상자·이미지 조각)을 뺀 자리로 잰다
     by_id = {b["id"]: b for b in boxes}
     sets: dict = {}
     for b in boxes:
         om_ = re.fullmatch(r"office:(\d+)", b["id"])
         if not om_ or b.get("under") or "pic" not in (b.get("parts") or {}) or homes[int(om_.group(1))] in (None, "zone"):
             continue
-        own = offsets.get(b["id"])
-        if own and (own.get("dx") or own.get("dy")):
-            continue
         sets.setdefault((b.get("frame"), bool(b.get("outside"))), []).append(b)
+
+    def base_cx(bx: dict) -> float:                   # 사람이 옮기기 전 이미지 가운데(든 틀이 옮겨진 것은 틀과 함께라 그대로 둔다)
+        r = bx["parts"]["pic"]
+        moved_ = sum((offsets.get(k) or {}).get("dx") or 0 for k in (bx["id"], bx["id"] + "#pic"))
+        return (r[0] + r[2]) / 2 - moved_
     for (fid, _), bs in sets.items():
         fb = by_id.get(fid)
         if fb is None:
             continue
-        cs = [(bx["parts"]["pic"][0] + bx["parts"]["pic"][2]) / 2 for bx in bs]
+        cs = [base_cx(bx) for bx in bs]
         d = fb["x"] + fb["w"] / 2 - (min(cs) + max(cs)) / 2
         for bx in bs:
             bx["x"] += d
@@ -1930,8 +1944,8 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                     text_lines(pt["text"], b["lines"])
         elif k == "unote":                                      # 상위 시스템 옆 상자(초록 둥근 테두리, 첫 줄 굵게)·메모(노란 바탕)
             memo = b.get("style") == "memo"
-            # 둥근 모서리(2026-12-02 사용자 지시, 유무만): 정하지 않으면 옆 상자(box)는 둥글게, 메모는 각지게
-            rnd = b["round"] if b.get("round") is not None else not memo
+            # 둥근 모서리(2026-12-02 사용자 지시): round 가 true 일 때만 둥글게, 정하지 않으면 각지게(같은 날 사용자 지시로 기본을 각지게)
+            rnd = b.get("round") is True
             def rect_(fill=None, outline=None, width=0):
                 if rnd:
                     d.rounded_rectangle([x0, y0, x1, y1], radius=NOTE_RADIUS, fill=fill, outline=outline, width=width)

@@ -205,7 +205,7 @@
   .noteBar button { height:var(--h-sm); padding:0 var(--sp-3); border:0; border-radius:var(--r-sm); background:transparent; color:var(--on-ink); font-size:var(--fs-sm); }
   .noteBar button:hover { background:var(--ink2); }
   .noteBar button.sw { width:20px; padding:0; border:2px solid var(--on-ink); }
-  .noteBar input[type=color] { width:24px; height:22px; padding:0; border:0; background:none; }
+  .noteBar .hexIn { width:78px; height:var(--h-sm); box-sizing:border-box; padding:0 var(--sp-2); border:1px solid var(--ink2); border-radius:var(--r-sm); font-size:var(--fs-sm); }
   .noteBar .lbl { padding:0 var(--sp-2); color:var(--on-ink); opacity:0.75; font-size:var(--fs-sm); }
   #noteMgrDlg { width:min(860px, calc(100vw - 24px)); }
   #noteMgrTbl { width:100%; border-collapse:collapse; font-size:var(--fs-md); }

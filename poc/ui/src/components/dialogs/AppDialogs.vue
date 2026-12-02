@@ -554,8 +554,6 @@ import EqDialog from "./EqDialog.vue";
   #colUpperChips, #colOfficeChips { flex-direction:column; align-items:stretch; flex-wrap:nowrap; }
   #colUpperChips .tag, #colOfficeChips .tag { display:flex; align-items:center; gap:var(--sp-3); line-height:22px; border-radius:var(--r-sm); padding:0 var(--sp-2) 0 var(--sp-2); cursor:pointer; min-width:0; }
   #colUpperChips .tag .uth, #colOfficeChips .tag .uth { order:-1; flex:none; width:30px; height:20px; object-fit:contain; background:var(--panel); border-radius:var(--r-sm); }
-  #colUpperChips .tag .uth.none, #colOfficeChips .tag .uth.none { display:inline-flex; align-items:center; justify-content:center; box-sizing:border-box; overflow:hidden;
-    font-size:var(--fs-xs); color:var(--mute); border:1px dashed var(--line); }
   #colOfficeChips .tag { white-space:nowrap; }      /* 명칭은 한 줄(붙일 곳이 길면 붙일 곳을 줄여 보인다) */
   #colOfficeChips .tag .where { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--sub); font-size:var(--fs-sm); }
   #colUpperChips .tag button, #colOfficeChips .tag button { margin-left:auto; flex:none; }

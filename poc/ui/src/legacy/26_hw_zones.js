@@ -364,6 +364,12 @@ function hwArmDwell(ev) {
   hwClearGuides();
   hwDwellTimer = setTimeout(hwSnapDrag, DWELL_MS);
 }
+// 맞춤의 기준이 될 수 있는 상자(2026-12-02 사용자 지적·코드 정리: 선 표기(OPC-UA 등), 다른 상자의 그림·명칭 조각, 선 손잡이, 그리지 않는
+// 안쪽 틀처럼 뜻 없는 것에 맞춰졌다). 설비·기기·틀·구역·메모·범례처럼 그림에 보이는 요소만 기준이다
+const HW_SNAP_SKIP = new Set(["slot", "wire", "ilink", "part", "link"]);
+function hwSnapRef(b, ids) {
+  return !HW_SNAP_SKIP.has(b.kind) && !b.inner && !ids.includes(b.id) && !hwCarried(b.id, ids);
+}
 function hwClearGuides() { const g = $("hwGuides"); if (g) g.remove(); }
 async function hwSnapDrag() {
   const d = hwDrag;
@@ -383,8 +389,8 @@ async function hwSnapDrag() {
   const x0 = Math.min(...mv.map((b) => b.x)) + d.dx, x1 = Math.max(...mv.map((b) => b.x + b.w)) + d.dx;
   const y0 = Math.min(...mv.map((b) => b.y)) + d.dy, y1 = Math.max(...mv.map((b) => b.y + b.h)) + d.dy;
   const others = { xs: [], ys: [], bx: [], by: [] };
-  for (const b of HW.boxes) {                      // 함께 움직이는 상자(고른 것과 그 안의 것), 빈 자리, 선 손잡이는 기준에서 뺀다
-    if (b.kind === "slot" || b.kind === "wire" || d.ids.includes(b.id) || hwCarried(b.id, d.ids)) continue;
+  for (const b of HW.boxes) {                      // 함께 움직이는 상자(고른 것과 그 안의 것)와 뜻 없는 상자는 기준에서 뺀다(hwSnapRef)
+    if (!hwSnapRef(b, d.ids)) continue;
     others.xs.push(b.x, b.x + b.w / 2, b.x + b.w); others.ys.push(b.y, b.y + b.h / 2, b.y + b.h);
     others.bx.push(b, b, b); others.by.push(b, b, b);
   }
@@ -404,12 +410,15 @@ async function hwSnapDrag() {
     fy = nearest([f.y + d.dy], HW.boxes.filter((b) => b.kind === "frame" && b.id !== f.id && !hwCarried(b.id, d.ids)).map((b) => b.y), big);   // 함께 움직이는 안쪽 틀은 빼고
   }
   // 위에서 선이 내려오는 기기(연결 기기·입력 장치·사람 입력 그룹·구역): 가운데를 그림 가운데 세로선(맨 아래 상위 시스템 가운데)에 맞춘다
-  // (2026-12-01 사용자 지적: 누른 채 멈추면 가장 가까운 아무 상자의 테두리에 맞춰져 매번 자리가 달랐다). 일반 맞춤보다 넓게(화면 48픽셀) 먼저
+  // (2026-12-01 사용자 지적: 누른 채 멈추면 가장 가까운 아무 상자의 테두리에 맞춰져 매번 자리가 달랐다). 일반 맞춤보다 넓게(화면 48픽셀) 먼저.
+  // 틀에 든(붙인) 기기는 그 틀의 가운데에, 이미지가 있으면 이미지 가운데로 맞춘다(2026-12-02 코드 정리: 그림이 그리는 가운데 맞춤과 같은 기준)
+    const host = mv[0].frame && HW.boxes.find((b) => b.id === mv[0].frame && /^(frame|pframe):/.test(b.id));
   if (!fx && mv.length === 1 && /^(office:\d+|manual:[^#/]+|zone:z\d+|group:[^/]+\/input:\d+)$/.test(mv[0].id)) {
     const ups = HW.boxes.filter((b) => /^upper:\d+$/.test(b.id));
-    const up = ups.length ? ups.reduce((a, b) => (b.y > a.y ? b : a)) : null;
-    if (up) {
-      const c = mv[0].x + mv[0].w / 2 + d.dx, t = up.x + up.w / 2;
+    const up = host ? null : ups.length ? ups.reduce((a, b) => (b.y > a.y ? b : a)) : null;
+    const ref = host || up, pic = HW.boxes.find((b) => b.id === mv[0].id + "#pic") || mv[0];
+    if (ref) {
+      const c = pic.x + pic.w / 2 + d.dx, t = ref.x + ref.w / 2;
       if (Math.abs(t - c) <= thr * 3) fx = { d: t - c, at: t };
     }
   }

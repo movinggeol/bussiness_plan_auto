@@ -343,6 +343,35 @@ class TestOfficeAt(unittest.TestCase):
         sp = _box(pf, "pframe:포장")
         self.assertAlmostEqual(pic_cx(_box(pf, "office:0")), sp["x"] + sp["w"] / 2, places=3)
 
+    def test_straight_snap_skips_neighbor_device_line_start(self):
+        """회귀(2026-12-02 코드 정리): 두 점 선 맞춤이 이어진 선의 다음 점에 맞출 때, 그 점이 이웃 기기로 내려가는 선의 시작이면 기기가
+        이웃 기기 바로 위·아래로 맞춰져 겹쳤다. 그런 점은 빼고, 세로선에서 꺾여 오는 선(세로선 끝)은 전처럼 맞춘다."""
+        from hw_diagram import straight_snap
+        dev = {"id": "office:1", "kind": "office", "x": 300, "y": 500, "w": 100, "h": 60}
+        drop = {"pts": [[330, 400], [330, 500]]}                         # 끄는 기기로 내려오는 두 점 선
+        row = {"pts": [[200, 400], [330, 400]]}                          # 그 선의 위 끝으로 오는 가로선
+        nb = {"id": "office:0", "kind": "office", "x": 150, "y": 500, "w": 100, "h": 60}
+        geo = {"boxes": [dev, nb], "lines": [drop, row, {"pts": [[200, 400], [200, 500]]}]}   # 이웃 기기로 내려가는 선이 (200, 400)에서 시작
+        self.assertIsNone(straight_snap(geo, ["office:1"], 200)["x"])
+        up = {"id": "upper:0", "kind": "upper", "x": 150, "y": 0, "w": 100, "h": 60}
+        geo = {"boxes": [dev, up], "lines": [drop, row, {"pts": [[200, 60], [200, 400]]}]}     # 세로선 끝에서 꺾여 온다
+        self.assertEqual(straight_snap(geo, ["office:1"], 200)["x"], {"d": -130.0, "at": 200.0})
+
+    def test_moved_attached_device_keeps_centered_base(self):
+        """회귀(2026-12-02 사용자 지적·코드 정리): 붙인 기기를 옮기면 가운데 맞춤에서 빠져, 기준이 맞추기 전 자리로 바뀌어 놓은 자리가 화면과
+        달랐고(튐) 같은 틀의 다른 기기가 다시 가운데로 움직였다. 옮긴 상자도 맞춘 자리에 옮긴 만큼 더하고, 다른 기기는 그대로다."""
+        prj = _project()
+        pic_cx = lambda b: (b["parts"]["pic"][0] + b["parts"]["pic"][2]) / 2   # noqa: E731
+        col = self._col(mon={"host": "g1", "place": "below"})
+        size = {"size:office:0": {"dx": 900, "dy": 0}}                    # 상자를 넓혀 맞추기 전·후 자리가 크게 다르게
+        for off, d in (({"office:0": {"dx": 300, "dy": 0}}, 300), ({"office:0#pic": {"dx": 120, "dy": 0}}, 120)):   # 상자, 이미지 조각
+            geo = layout_hw(prj, col, offsets={**size, **off}, mode="group")
+            fr = _box(geo, "frame:g1")                                       # 그림이 여백 안으로 밀릴 수 있어 같은 그림의 틀로 잰다
+            self.assertAlmostEqual(pic_cx(_box(geo, "office:0")), fr["x"] + fr["w"] / 2 + d, places=3)
+        two = self._col(mon={"host": "g1", "place": "below"}, **{"PC - 생산량": {"host": "g1", "place": "below"}})
+        still = _box(layout_hw(prj, two, mode="group"), "office:1")["x"]
+        self.assertAlmostEqual(_box(layout_hw(prj, two, offsets={"office:0": {"dx": 400, "dy": 0}}, mode="group"), "office:1")["x"], still, places=3)
+
     def test_process_figure_space_and_all_placed_still_connected(self):
         prj = _project()
         col = self._col(mon={"host": "g1"}, **{"PC - 생산량": {"space": "포장", "place": "below"}}, feeder={"space": "포장"})

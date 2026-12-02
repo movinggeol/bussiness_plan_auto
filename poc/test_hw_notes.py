@@ -105,6 +105,26 @@ class TestNoteDrawing(unittest.TestCase):
             return img.getpixel((int(nb["x"] * k) + 2, int(nb["y"] * k) + 2))
         self.assertNotEqual(corner(True), corner(False))                              # 둥글면 꼭짓점 안쪽이 바탕색이 아니다
 
+    def test_round_unset_is_square_even_for_old_box_style(self):
+        """2026-12-02 사용자 지시: 모서리는 각지게(기본)·둥글게 둘. round 를 정하지 않으면 옛 옆 상자 모양(style box)도 각지게 그린다(그림·PPT)."""
+        from diagram_ppt import add_hw_slide
+        from pptx_writer import Deck
+        prj = _project()
+        def col_(**kw):
+            return normalize({**_collection(), "notes": [{"id": "n1", "pos": {"group": [200, 150]}, "lines": ["메모", "둘째 줄"], "style": "box", **kw}]})
+        def corner(**kw):
+            col = col_(**kw)
+            geo = layout_hw(prj, col, mode="group")
+            nb = next(b for b in geo["boxes"] if b["id"] == "note:n1")
+            img = render(prj, col, mode="group").convert("RGB")
+            k = img.width / geo["w"]
+            return img.getpixel((int(nb["x"] * k) + 2, int(nb["y"] * k) + 2))
+        self.assertEqual(corner(), corner(round=False))
+        self.assertNotEqual(corner(), corner(round=True))
+        rr = lambda **kw: repr(add_hw_slide(Deck(), prj, col_(**kw)).shapes).count("roundRect")
+        self.assertEqual(rr(), rr(round=False))
+        self.assertGreater(rr(round=True), rr())
+
     def test_document_figure_keeps_screen_layout_with_notes(self):
         """회귀(2026-12-02 점검): 문서 칸에 맞춰 그릴 때(render_hw_fit) 위치 조정이 없으면 칸 수·너비·세로 배율을 바꿔 다시 배치하는데,
         도면에서 둔 메모는 작업판 배치의 좌표라 메모만 제자리에 남았다. 메모가 있으면 작업판과 같은 배치로 그린다(여백만 자른다)."""

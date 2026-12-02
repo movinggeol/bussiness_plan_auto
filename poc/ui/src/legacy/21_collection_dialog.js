@@ -447,14 +447,14 @@ function drawOfficeChips() {
     const c = document.createElement("span"), x = document.createElement("button");
     c.className = "tag pick"; c.textContent = e ? eqLabel(e) : ref;
     c.title = (cb ? "기준정보 설비" : "기준정보 밖 기기") + " · 눌러 붙일 곳, 끌어 순서 바꾸기";
-    const none = () => Object.assign(document.createElement("span"), { className: "uth none", textContent: "없음", title: "이미지 없음" });
-    let th = none();                                   // 상위 시스템 행과 같이 사진을 작게(없으면 '없음')
+    // 상위 시스템 행과 같이 사진을 작게. 사진이 없으면 이름만(2026-12-02 사용자 지시: '없음' 칸을 두지 않는다)
     if (!e || e.has_image) {
-      th = document.createElement("img");
+      const th = document.createElement("img");
       th.className = "uth"; th.alt = ""; th.src = e ? "/img/eq/" + encodeURIComponent(e.id) : upPicUrl(ref);
-      th.addEventListener("error", () => th.replaceWith(none()));
+      th.addEventListener("error", () => th.remove());
+      c.append(th);
     }
-    c.append(th, Object.assign(document.createElement("span"), { className: "where", textContent: officeWhere(ref).replace(/^ · /, "") || "오른쪽 열" }));
+    c.append(Object.assign(document.createElement("span"), { className: "where", textContent: officeWhere(ref).replace(/^ · /, "") || "오른쪽 열" }));
     // 붙일 곳(2026-11-30 사용자 요청: 연결 기기를 각 그룹 또는 공정 아래에 넣는다)
     c.addEventListener("click", (ev) => { if (ev.target !== x) officePlacePick(i, ref, c.getBoundingClientRect(), true); });
     x.textContent = "×"; x.title = "제외합니다"; x.type = "button";
@@ -545,7 +545,7 @@ function drawChips(id) {
       // 한 행에 하나, 사진 작게(2026-11-30 사용자 요청: 상위 시스템마다 눌러 이름·사진을 관리하므로 한 행씩. 수정 창의 '설비 이미지' 단추 대신)
       const th = document.createElement("img");
       th.className = "uth"; th.alt = ""; th.src = upPicUrl(t) + "?t=" + Date.now();
-      th.addEventListener("error", () => { th.replaceWith(Object.assign(document.createElement("span"), { className: "uth none", textContent: "없음", title: "이미지 없음" })); });
+      th.addEventListener("error", () => th.remove());   // 사진이 없으면 이름만(2026-12-02 사용자 지시: '없음' 칸을 두지 않는다)
       c.append(th);
       // 누르면 상위 시스템 창(명칭·사진, 2026-11-27 사용자 요청: HW 구성도 작업판과 같게). 명칭은 이 창의 목록만 고친다
       // 2026-12-01 사용자 요청: 미리 보기 도구줄과 같은 단추(이름·이미지, 옆 상자 추가, 메모 추가, 원래 위치로)를 팝업으로. 그룹 칸을 여는 중이면 전처럼 바로 창

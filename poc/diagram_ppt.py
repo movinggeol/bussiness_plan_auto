@@ -284,7 +284,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
         elif k == "unote":                            # 상위 시스템 옆 상자·메모(2026-11-30), 도면에서 추가한 메모(2026-12-02, docs/hw_notes.md)
             from hw_diagram import NOTE_EDGE, NOTE_FILL, NOTE_LINE, NOTE_RADIUS, NOTE_SUB, note_runs
             memo = b.get("style") == "memo"
-            rnd = b["round"] if b.get("round") is not None else not memo   # 둥근 모서리(그림과 같다)
+            rnd = b.get("round") is True                 # 둥근 모서리(그림과 같다. 정하지 않으면 각지게)
             box_ = (lambda *a, **kw: s.round_rect(*a, radius=NOTE_RADIUS, **kw)) if rnd else s.rect
 
             def runs_(base_ink):                      # 줄마다 글 조각(글 일부의 색·굵게). 색을 정하지 않은 조각은 그 줄의 색

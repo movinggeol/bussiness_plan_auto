@@ -375,8 +375,10 @@ async function main() {
       + " && document.querySelector('#colUpperChips .tag').firstChild.textContent === '시험 상위'", "목록의 명칭");
     if ((await evaluate("JSON.stringify(S.collection.upper)")) !== before) throw new Error("저장 전에 서버 구성이 바뀌었습니다");
     // 상위 시스템은 한 행에 하나, 행마다 사진 칸(2026-11-30 사용자 요청). 아래쪽 단추 줄에 '설비 이미지'도 '새 창으로 띄우기'도 없다(2026-12-01: 미리 보기와 같은 그림)
+    // 사진이 없는 행은 '없음' 칸 없이 명칭만(2026-12-02 사용자 지시). 사진을 다 읽은 뒤(실패한 것은 칸을 뺀 뒤) 본다
+    await until("[...document.querySelectorAll('#colUpperChips img.uth, #colOfficeChips img.uth')].every((i) => i.complete && i.naturalWidth > 0)", "행 사진 읽기");
     const rows = await evaluate(`(() => { const t = [...document.querySelectorAll('#colUpperChips .tag')], w = document.getElementById('colUpperChips').clientWidth;
-      return { tops: new Set(t.map((e) => e.offsetTop)).size === t.length, wide: t.every((e) => e.offsetWidth > w * 0.8), pic: t.every((e) => e.querySelector('.uth')),
+      return { tops: new Set(t.map((e) => e.offsetTop)).size === t.length, wide: t.every((e) => e.offsetWidth > w * 0.8), pic: !document.querySelector('#colUpperChips .uth.none, #colOfficeChips .uth.none'),
         foot: !document.getElementById('colPicBtn').closest('.qfoot, footer, .foot') && !document.getElementById('hwBtn') }; })()`);
     if (!rows.tops || !rows.wide || !rows.pic || !rows.foot) throw new Error("상위 시스템 행: " + JSON.stringify(rows));
     const n = await evaluate("document.querySelectorAll('#colUpperChips .tag').length");
@@ -2100,20 +2102,25 @@ async function main() {
       await until("!document.getElementById('hwGuides') && !document.getElementById('hwRoute')", "안내선·예상 경로 지우기");
     }
     // 연결 기기는 그림 가운데 세로선(맨 아래 상위 시스템 가운데)에 맞춘다(2026-12-01 사용자 지적: 매번 다른 상자의 테두리에 맞춰졌다).
-    // 세로선에서 화면 20픽셀 옆에 멈추면 기기 가운데가 세로선에 온다. 처음 자리로 돌아와 놓아 구성은 바꾸지 않는다
+    // 틀에 붙인 기기는 그 틀 가운데에, 이미지 가운데로 맞춘다(2026-12-02 코드 정리: 그림의 가운데 맞춤과 같은 기준).
+    // 기준에서 화면 20픽셀 옆에 멈추면 기기(이미지) 가운데가 기준에 온다. 처음 자리로 돌아와 놓아 구성은 바꾸지 않는다
+    // 맞춤 기준에서 뜻 없는 상자(선 표기, 그림·명칭 조각, 선 손잡이, 그리지 않는 안쪽 틀)는 뺀다(2026-12-02 사용자 지적)
+    const skip = await evaluate("(() => { const s = HW.boxes.filter((b) => ['part', 'link', 'ilink', 'wire'].includes(b.kind) || b.inner); return [s.length, s.filter((b) => hwSnapRef(b, [])).map((b) => b.id), HW.boxes.filter((b) => b.kind === 'target' && hwSnapRef(b, [])).length]; })()");
+    if (!skip[0] || skip[1].length || !skip[2]) throw new Error("맞춤 기준 상자: " + JSON.stringify(skip));
     {
       const pos = await evaluate(`(() => { const sv = document.getElementById("hwSvg"), m = sv.getScreenCTM(), o = HW.boxes.find((b) => b.id === "office:0");
         const ups = HW.boxes.filter((b) => /^upper:\\d+$/.test(b.id)); if (!o || !ups.length) return null;
-        const up = ups.reduce((a, b) => (b.y > a.y ? b : a)), P = (x, y) => { const p = sv.createSVGPoint(); p.x = x; p.y = y; const q = p.matrixTransform(m); return [q.x, q.y]; };
-        const a = P(o.x + o.w / 2, o.y + o.h / 2), t = P(up.x + up.w / 2, o.y + o.h / 2);
-        return { a, t, trunk: up.x + up.w / 2, cx: o.x + o.w / 2 }; })()`);
+        const pic = HW.boxes.find((b) => b.id === "office:0#pic") || o, host = o.frame && HW.boxes.find((b) => b.id === o.frame && /^(frame|pframe):/.test(b.id));
+        const up = host || ups.reduce((a, b) => (b.y > a.y ? b : a)), P = (x, y) => { const p = sv.createSVGPoint(); p.x = x; p.y = y; const q = p.matrixTransform(m); return [q.x, q.y]; };
+        const a = P(o.x + o.w / 2, o.y + o.h / 2), t = P(up.x + up.w / 2 + (o.x + o.w / 2 - pic.x - pic.w / 2), o.y + o.h / 2);
+        return { a, t, trunk: up.x + up.w / 2, cx: pic.x + pic.w / 2 }; })()`);
       if (!pos) throw new Error("연결 기기 또는 상위 시스템이 없습니다");
       const [ax, ay] = pos.a, tx = pos.t[0] + 20;
       await mouse("mouseMoved", ax, ay, { button: "none", buttons: 0 });
       await mouse("mousePressed", ax, ay);
       for (let k = 1; k <= 10; k++) { await mouse("mouseMoved", ax + (tx - ax) * k / 10, ay); await sleep(15); }
       await sleep(900);
-      const got = await evaluate(`(() => { const d = hwDrag; if (!d) return null; const b = HW.boxes.find((x) => x.id === "office:0"); return { snapped: !!d.snapped, c: b.x + b.w / 2 + d.dx }; })()`);
+      const got = await evaluate(`(() => { const d = hwDrag; if (!d) return null; const b = HW.boxes.find((x) => x.id === "office:0#pic") || HW.boxes.find((x) => x.id === "office:0"); return { snapped: !!d.snapped, c: b.x + b.w / 2 + d.dx }; })()`);
       await mouse("mouseMoved", ax, ay); await sleep(30);
       await mouse("mouseReleased", ax, ay, { buttons: 0 });
       if (!got || !got.snapped || Math.abs(got.c - pos.trunk) > 0.6) throw new Error("가운데 세로선 맞춤: " + JSON.stringify({ got, pos }));
@@ -2485,6 +2492,8 @@ async function main() {
         const t = ed.childNodes[1].firstChild, r = document.createRange(); r.setStart(t, 1); r.setEnd(t, 4);
         const s = document.getSelection(); s.removeAllRanges(); s.addRange(r); ed.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); return 0; })()`);
       await evaluate(`document.querySelector('.noteBar button.sw[data-c="#2e75b6"]').click(); 0`);
+      // 다른 색은 HEX 칸(2026-12-02 사용자 지시: 색 고르기 칸의 파란 네모·형식 화살표를 뺀다)
+      if (!(await evaluate("!document.querySelector('.noteBar input[type=color]') && !!document.querySelector('.noteBar input.hexIn')"))) throw new Error("글 수정의 HEX 칸");
       await evaluate(`document.querySelector('.noteRich').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })); 0`);
       await until(`JSON.stringify(${NT}.lines) === '["센서 서버","-CPU 8코어"]'`, "글 저장", 20000);
       const sp = await evaluate(`JSON.stringify(${NT}.spans || [])`);
@@ -2492,8 +2501,19 @@ async function main() {
       // 형태의 모서리(둥글게)
       await evaluate(`(() => { hwSel = [${JSON.stringify(NK)}]; drawHw(); hwBoxActions(${JSON.stringify(NK)}).find((a) => a[0] === "형태")[2](document.querySelector('.hb[data-hw=${JSON.stringify(NK)}]').getBoundingClientRect()); return 0; })()`);
       await until(`!!document.querySelector('.hwPop .opt[data-v="round:1"]')`, "형태 창의 모서리");
+      const corner = await evaluate(`[...document.querySelectorAll('.hwPop .opt[data-v^="round:"]')].map((b) => b.textContent + (b.classList.contains('on') ? '*' : '')).join()`);
+      if (corner !== "각지게*,둥글게") throw new Error("모서리 선택지(각지게 기본): " + corner);   // 2026-12-02 사용자 지시
       await evaluate(`document.querySelector('.hwPop .opt[data-v="round:1"]').click(); 0`);
       await until(`${NT}.round === true`, "둥근 모서리 저장", 20000);
+      // 글 수정 중 HEX 칸으로 색을 주고, 바깥(작업판 배경)을 누르면 저장하고 닫는다(2026-12-02 사용자 지시)
+      await evaluate(`hwBoxActions(${JSON.stringify(NK)}).find((a) => a[0] === "글 수정")[2](); 0`);
+      await until("!!document.querySelector('.noteRich') && !!document.querySelector('.noteBar input.hexIn')", "글 수정 다시 열기");
+      await evaluate(`(() => { const ed = document.querySelector('.noteRich'), t = ed.childNodes[0].firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 2);
+        const s = document.getSelection(); s.removeAllRanges(); s.addRange(r); ed.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+        const h = document.querySelector('.noteBar input.hexIn'); h.value = '7030a0'; h.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return 0; })()`);
+      const st = await evaluate("(() => { const r = document.getElementById('hwStage').getBoundingClientRect(); return [r.left + 6, r.top + 6]; })()");
+      await mouse("mousePressed", st[0], st[1]); await mouse("mouseReleased", st[0], st[1], { buttons: 0 });
+      await until(`!document.querySelector('.noteRich') && (${NT}.spans || []).some((s) => s.l === 0 && s.s === 0 && s.e === 2 && s.c === "#7030a0")`, "바깥을 눌러 글 수정 저장·닫기", 20000);
       // 지시선 잇기: 다음에 누른 상자(첫 상위 시스템)와 잇는다(틀을 넘어도 된다)
       await evaluate(`hwBoxActions(${JSON.stringify(NK)}).find((a) => a[0] === "지시선 잇기")[2](); 0`);
       await until("document.getElementById('hwStage').classList.contains('linkPick')", "지시선 이을 상자 고르기");
@@ -2502,10 +2522,14 @@ async function main() {
       await mouse("mousePressed", up[0], up[1]); await mouse("mouseReleased", up[0], up[1], { buttons: 0 });
       await until(`(S.collection.inner_links || []).some((x) => x.from === ${JSON.stringify(NK)} && x.to === ${JSON.stringify(upKey)}) && !document.getElementById('hwStage').classList.contains('linkPick')`, "지시선 잇기", 20000);
       // 그룹: 메모와 상위 시스템을 골라 '그룹', 메모만 누르면 둘 다 골라지고 '그룹 해제'
-      await evaluate(`hwSel = [${JSON.stringify(NK)}, "upper:0"]; drawHw(); hwMultiMini(); 0`);
-      await until("[...document.querySelectorAll('#hwMini button')].some((b) => b.textContent === '그룹')", "그룹 단추");
+      // 범위로 고르면 설비의 그림·명칭 조각, 선 표기 같은 열쇠 없는 상자가 함께 골라진다. 그래도 '그룹'이 뜨고 열쇠 있는 상자만 묶는다(2026-12-02 사용자 지적)
+      // 함께 넣는 것: 선 표기·범례(열쇠 없음, 빼고 묶는다)와 고른 상자 자신의 조각(그 상자로 본다). 다른 상자의 조각은 그 상자까지 묶으므로 넣지 않는다
+      const extra = await evaluate(`JSON.stringify(HW.boxes.filter((b) => !b.key && (['link', 'legend'].includes(b.kind) || (b.kind === 'part' && [${JSON.stringify(NK)}, "upper:0"].includes(b.id.split('#')[0])))).map((b) => b.id))`);
+      if (JSON.parse(extra).length < 1) throw new Error("열쇠 없는 상자를 찾지 못했습니다");
+      await evaluate(`hwSel = [${JSON.stringify(NK)}, "upper:0", ...${extra}]; drawHw(); hwMultiMini(); 0`);
+      await until("[...document.querySelectorAll('#hwMini button')].some((b) => b.textContent === '그룹')", "그룹 단추(열쇠 없는 상자 포함)");
       await evaluate("[...document.querySelectorAll('#hwMini button')].find((b) => b.textContent === '그룹').click(); 0");
-      await until(`(S.collection.obj_groups || []).some((g) => g.keys.includes(${JSON.stringify(NK)}))`, "그룹 저장", 20000);
+      await until(`(S.collection.obj_groups || []).some((g) => g.keys.includes(${JSON.stringify(NK)}) && g.keys.length === 2)`, "그룹 저장(열쇠 있는 두 상자만)", 20000);
       await evaluate("hwSel = []; hwCloseMini(); drawHw(); 0");
       const nb2 = await evaluate(`(() => { const r = document.querySelector('.hb[data-hw=${JSON.stringify(NK)}]').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
       await mouse("mousePressed", nb2[0], nb2[1]); await mouse("mouseReleased", nb2[0], nb2[1], { buttons: 0 });
