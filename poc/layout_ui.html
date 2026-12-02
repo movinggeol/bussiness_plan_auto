@@ -1982,6 +1982,7 @@ function pt(evt) {
 // quiet 이 아니면 오류를 검증 결과 영역에 보여 준다(창 안에서 부를 때는 quiet 로 받아 창에 보여 준다).
 async function api(path, options, quiet) {
   let data;
+  if (options && options.method === "POST") apiPosts++;   // 쓰기 요청을 센다(loadHw 가 그 앞의 그림 요청을 다시 쓰지 않게)
   // 쓰기 요청에는 이 화면이 보던 고객사·도면을 붙인다. 서버의 '지금 고객사'가 다르면(다른 창, 연속 클릭) 서버가 거부한다
   // (2026-11-24 티니호박 배치가 담꽃에 저장된 일). 고객사를 고르거나 만드는 요청은 붙이지 않는다.
   if (options && options.method === "POST" && S && S.company_id && !/^\/api\/(select|companies)/.test(path)) {
@@ -7227,7 +7228,17 @@ function drawOverlay() {
     el("ellipse", { cx: X(b.x + b.w / 2), cy: Y(b.y + b.h / 2), rx: b.w / 2 / f, ry: b.h / 2 / f, class: "ovlZone", "vector-effect": "non-scaling-stroke" }, ovl);
   }
 }
-async function loadHw() {
+// 같은 상태(S)·작업판의 그림 요청이 진행 중이고 그 뒤 쓰기 요청이 없었으면 그 요청을 함께 기다린다(2026-12-02 전사 점검: load() 가
+// 부른 loadHw 를 기다리지 않고 호출한 쪽(hwRun 등)이 곧바로 다시 불러, 고칠 때마다 /api/hw 와 /img/hw 가 두 번 나갔다)
+let hwLoading = null, apiPosts = 0;
+function loadHw() {
+  if (hwLoading && hwLoading.S === S && hwLoading.board === board && hwLoading.posts === apiPosts) return hwLoading.p;
+  const me = { S, board, posts: apiPosts };
+  me.p = loadHwNow().finally(() => { if (hwLoading === me) hwLoading = null; });
+  hwLoading = me;
+  return me.p;
+}
+async function loadHwNow() {
   const b = board;
   const q = [hwBuild(b) ? "slots=1" : "", hwFigQ(b)].filter(Boolean).join("&");
   const r = await api(SB[b].api + (q ? "?" + q : ""), undefined, true);

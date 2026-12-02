@@ -2756,6 +2756,19 @@ async function main() {
       await spot("null");
     }
   });
+  // 고친 뒤 HW 구성도 그림은 한 번만 받는다(2026-12-02 전사 점검: load() 가 부른 loadHw 를 기다리지 않고 hwRun 등이 곧바로 다시 불러
+  // /api/hw 와 /img/hw 가 두 번 나갔다). hwRun 과 같은 순서(load(false) 다음 loadHw())로 불러 /api/hw 요청 수를 센다
+  await check("hw_reload_once", async () => {
+    await evaluate("document.querySelector('#hwList li').click(); 0");
+    await until("board === 'hw' && HW && !document.getElementById('hwStage').hidden", "HW 구성도 작업판");
+    const n = await evaluate(`(async () => { let k = 0; const f = window.fetch;
+      window.fetch = (u, o) => { if (String(u).split("?")[0] === "/api/hw") k++; return f(u, o); };
+      try { await load(false); await loadHw(); } finally { window.fetch = f; }
+      return k; })()`);
+    if (n !== 1) throw new Error("고친 뒤 HW 구성도 그림 요청 수: " + n);
+    await evaluate("document.querySelector('#drList li').click(); 0");
+    await until("board === 'layout' && !document.getElementById('stage').hidden", "설치 위치도로 돌아가기");
+  });
   // 설치 위치도와 데이터 집계 포인트는 도면마다 한 작업판(2026-11-30 사용자 결정): 왼쪽 '결과물'(이전 이름 '작성 그림')은 도면마다 한 줄, 작업판의 단계 탭
   // ① 설치 위치 → ② 집계 포인트. 보기 필터: ① 에서 집계 원을 흐리게 겹쳐 보기(눌리지 않음), ② 에서 설비 표시 끄기. 미리 보기는 그림별로 나눈다
   await check("drawing_views_in_tree", async () => {
