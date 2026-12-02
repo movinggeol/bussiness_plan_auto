@@ -30,7 +30,9 @@ CHECKS = ["drag_does_not_reload_images", "old_anchor_data_upgraded", "undo_redo_
           "sync_document", "collection_dialog_without_collect_view", "collection_dialog_pickers", "hw_board_drag_undo_auto", "hw_parts_separate", "hw_build_mode_slots", "collect_tab_drag_undo_render", "collect_tab_moves_equipment", "collect_tab_zone_circle", "collection_dialog_highlight", "company_business_forms", "legend_numbering_dialog", "workspace_companies_plans_drawings",
           "workspace_fold_sections", "company_find_and_groups", "sync_funding", "equipment_full_map_locations", "equipment_dialog_location_map", "drawing_views_in_tree", "file_drag_and_drop", "quote_upload_rebuild",
           "equipment_number_edit", "upload_size_limit", "equipment_presets_pick", "equipment_library_pick",
-          "leader_merge", "leader_click_selects_item", "dwell_snap_align", "leader_shape_select", "stage_centered", "dialog_drag_by_header", "plan_review_dialog", "ppt_export", "ppt_reimport_and_versions", "plan_import_dialog", "program_exit", "claude_login"]
+          "leader_merge", "leader_click_selects_item", "dwell_snap_align", "leader_shape_select", "stage_centered", "dialog_drag_by_header", "plan_review_dialog", "ppt_export", "ppt_reimport_and_versions", "plan_import_dialog", "program_exit", "claude_login",
+          # 점검 목록에서 빠져 있던 셋(2026-12-02 전사 점검: 11-27·11-30 에 생긴 뒤 판정되지 않아 실패해도 통과했다)
+          "std_dialog", "slanted_leader_reroutes", "office_attach"]
 DOC = "plan_v5.hwpx"            # 문서 반영 점검에 쓰는 문서(없으면 그 점검은 안내 문구만 확인한다)
 # 시험용 배치. 샘플 폴더의 layout.json 은 사용자가 화면에서 바꾸므로 쓰지 않는다. 도면도 고정 크기로 새로 만든다.
 DRAWING_SIZE = (825, 535)
@@ -205,6 +207,8 @@ class TestLayoutUi(unittest.TestCase):
         for name, results in self.results.items():
             with self.subTest(name):
                 self.assertNotIn("__run", results, results.get("__run"))
+                # ui_check.mjs 의 점검은 모두 CHECKS 에 있어야 판정된다(2026-12-02 전사 점검: 셋이 빠져 실패해도 통과했다)
+                self.assertEqual(sorted(set(results) - set(CHECKS)), [], "CHECKS 에 없는 점검")
 
     def test_checks(self):
         for name, results in self.results.items():
