@@ -156,6 +156,23 @@ class TestAddUpdate(_TempProject):
             with self.subTest(bad), self.assertRaises(MasterError):
                 update_equipment(self.dir, "col", {"qty_plan": bad})
 
+    def test_funding_total_rounds_half_up_like_the_screen(self):
+        """회귀(2026-12-02 전사 점검): 재원 합의 기준을 은행가 반올림(round)으로 잡아, 합계 끝자리가 500원이고 천원 자리가 짝수이면
+        화면(Math.round, 사사오입)이 요구하는 합을 서버가 거부했다. 천원 사사오입으로 같은 기준을 쓴다."""
+        from master_edit import funding_total, set_funding
+        prj = self.project()
+        e = next(x for x in prj.hw_items if x.new_total > 0)               # 합계를 끝자리 500원, 천원 자리 짝수로 맞춘다
+        t = next(t for t in range(prj.hw_total, prj.hw_total + 4_000_000) if t % 1000 == 500 and (t // 1000) % 2 == 0
+                 and (t - prj.hw_total) % e.new_total == 0)
+        e.unit_price += (t - prj.hw_total) // e.new_total
+        prj.save(self.dir / "project.json")
+        total = self.project().hw_total
+        self.assertEqual((total % 1000, (total // 1000) % 2), (500, 0))
+        self.assertEqual(funding_total(total), (total // 1000 + 1) * 1000)      # 화면 Math.round(total / 1000) 과 같다
+        hw = {"gov": funding_total(total) - 2000, "cash": 1000, "kind": 1000}
+        set_funding(self.dir, {"hw": hw})
+        self.assertEqual(self.project().funding, {"hw": hw})
+
     def test_funding_amounts_saved_and_checked(self):
         """4.1 설비 행의 재원(2026-11-27 시연 회의, 2026-11-30 사용자 요청으로 비율 대신 금액): 행(hw·nw)마다 정부지원금·현금·현물(원,
         천원 단위)이고 합이 지금 그 합계와 같아야 한다. overrides.json 에도 적어 다시 만들어도 남는다. 비우면 지운다."""
@@ -170,7 +187,7 @@ class TestAddUpdate(_TempProject):
                     {"hw": dict(hw, cash=1500, kind=500)},              # 합은 같지만 천원 단위가 아니다
                     {"hw": dict(hw, cash=-1000, gov=hw["gov"] + 2000)}, {"hw": {"정부": k * 1000}},
                     {"gov": 50, "cash": 50, "kind": 0},                   # 이전 형식(비율)
-                    {"nw": {"gov": 1000, "cash": 0, "kind": 0}},          # N/W 가 0 원인데 합이 다르다
+                    {"nw": {"gov": 2000, "cash": 0, "kind": 0}},          # N/W 는 500원(천원 사사오입 1천원, 2026-12-02)인데 합이 다르다
                     [100]):
             with self.subTest(bad), self.assertRaises(MasterError):
                 set_funding(self.dir, bad)

@@ -944,7 +944,8 @@ def sync_41(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str],
             cash, kind = int(f.get("cash", 0)), int(f.get("kind", 0))
             sets += [(cash_col, money(cash, "천원")), (kind_col, money(kind, "천원"))]
             gov = (total - cash - kind) / 1000        # 천원
-            if money(cash + kind + int(f.get("gov", 0)), "천원") != money(total, "천원"):
+            from master_edit import funding_total
+            if cash + kind + int(f.get("gov", 0)) != funding_total(total):   # 저장 때와 같은 기준(천원 사사오입)으로 견준다
                 notes.append(f"[확인 필요] 4.1 {name}: 반영 창에서 적은 재원의 합({money(cash + kind + int(f.get('gov', 0)), '천원')}천원)이 "
                              f"지금 합계({money(total, '천원')}천원)와 달라, 현금·현물은 적은 값으로 두고 나머지를 정부지원금으로 썼습니다")
             if gov < 0:

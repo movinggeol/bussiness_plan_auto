@@ -558,6 +558,24 @@ class TestSyncPulip(unittest.TestCase):
         self.assertTrue(any(c.item.startswith("H/W") and "현금" in c.field for c in changes))
         self.assertFalse(any("적은 재원의 합" in n for n in notes))
 
+    def test_funding_with_sub_thousand_total_is_not_reported(self):
+        """회귀(2026-12-02 전사 점검): 합계에 천원 미만 금액이 있으면(…500원) 반영이 적은 재원의 합을 천원 미만까지 견주어, 반영 창에서
+        맞게 적어도 늘 '적은 재원의 합이 다르다'고 알렸다. 저장 때와 같이 천원 사사오입(master_edit.funding_total)으로 견준다."""
+        from hwpx_doc import HwpxDoc
+        from master_edit import funding_total
+        from sync import sync_41
+        prj = Project.load(SAMPLES / "project_fixture.json")
+        e = next(x for x in prj.hw_items if x.new_total > 0)               # 합계를 끝자리 500원, 천원 자리 짝수로 맞춘다
+        t = next(t for t in range(prj.hw_total, prj.hw_total + 4_000_000) if t % 1000 == 500 and (t // 1000) % 2 == 0
+                 and (t - prj.hw_total) % e.new_total == 0)
+        e.unit_price += (t - prj.hw_total) // e.new_total
+        self.assertEqual(prj.hw_total % 1000, 500)
+        want = funding_total(prj.hw_total)
+        prj.funding = {"hw": {"gov": want - 30_000_000, "cash": 30_000_000, "kind": 0}}
+        notes: list[str] = []
+        sync_41(HwpxDoc(str(SAMPLES / "plan_v5.hwpx")), prj, [], notes)
+        self.assertFalse(any("적은 재원의 합" in n for n in notes), notes)
+
     def test_funding_amounts_after_equipment_change(self):
         """재원을 적은 뒤 설비가 바뀌어 합이 지금 H/W 구입비와 다르면 현금·현물은 적은 값으로 두고 나머지를 정부지원금으로 쓰며 알린다."""
         from hwpx_doc import HwpxDoc, cell_number

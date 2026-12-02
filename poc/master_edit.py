@@ -541,6 +541,13 @@ def restore_equipment(pdir: Path, trash_id: str) -> Equipment:
 FUNDING_KEYS = ("gov", "cash", "kind")          # 정부지원금, 도입기업부담금(현금), 도입기업부담금(현물)
 
 
+def funding_total(total: int) -> int:
+    """재원(정부지원금·현금·현물)의 합으로 받는 금액(원): 합계를 천원 단위로 사사오입한다. 화면(Math.round)·반영(sync_41)과 같은 기준
+    (2026-12-02 전사 점검: 저장은 은행가 반올림이라 끝자리가 500원인 합계는 화면이 요구하는 합을 서버가 거부했고, 반영은 천원 미만까지
+    견주어 늘 '합이 다르다'고 알렸다)."""
+    return (int(total) + 500) // 1000 * 1000
+
+
 def set_funding(pdir: Path, data) -> Project:
     """4.1 설비 행(H/W 구입비·N/W 구축비)의 재원을 금액으로 정한다(2026-11-27 시연 회의, 2026-11-30 사용자 요청으로 비율 대신 금액).
     data: {"hw": {"gov", "cash", "kind"}, "nw": {...}}(원, 0 이상의 천원 단위 정수, 행은 하나만 있어도 된다) 또는 비움(None·{}:
@@ -566,7 +573,7 @@ def set_funding(pdir: Path, data) -> Project:
                 if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v) or v < 0 or int(v) % 1000:
                     raise MasterError(f"{label} 재원은 0 이상의 천원 단위 금액으로 넣으십시오.")
                 got[k] = int(v)
-            want = round(total / 1000) * 1000
+            want = funding_total(total)
             if sum(got.values()) != want:
                 raise MasterError(f"{label}: 정부지원금·현금·현물의 합({sum(got.values()) // 1000:,}천원)이 "
                                   f"지금 {label}({want // 1000:,}천원)와 같아야 합니다.")
