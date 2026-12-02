@@ -32,22 +32,57 @@ function dialogDrag(dlg) {
   const end = () => { d = null; };
   head.addEventListener("pointerup", end);
   head.addEventListener("pointercancel", end);
-  // 크기 조정(2026-12-02 사용자 요청): 오른쪽 아래 모서리(CSS resize)를 누르면 왼쪽 위를 그 자리에 고정해 모서리가 마우스를 따라가게 하고,
+  // 크기 조정(2026-12-02 사용자 요청: 오른쪽 아래만이 아니라 보통 창처럼 네 변과 네 모서리 어디서나). 가장자리(안쪽 DLG_EDGE, 바깥 DLG_OUT 화소)에
+  // 마우스를 대면 커서가 그 방향의 화살표로 바뀌고(data-edge), 끌면 그 변이 마우스를 따라간다(맞은편 변은 그대로). 모서리는 DLG_CORNER 화소까지 넓게 잡는다.
   // 놓을 때 크기가 바뀌었으면 이 브라우저에 창마다 기억한다(다음에 열 때 그 크기, 화면보다 크면 화면에 맞춘다).
   // 머리글을 두 번 누르면 기억을 지우고 원래 크기·자리로 돌린다
-  let rs = null;
-  dlg.addEventListener("pointerdown", (ev) => {
-    const r = dlg.getBoundingClientRect();
-    if (ev.button !== 0 || ev.clientX < r.right - 18 || ev.clientY < r.bottom - 18) return;
-    rs = { w: r.width, h: r.height };
-    Object.assign(dlg.style, { margin: "0", left: r.left + "px", top: r.top + "px", right: "auto", bottom: "auto" });
+  let rs = null, rsClick = false;
+  const edgeAt = (ev) => {
+    const r = dlg.getBoundingClientRect(), x = ev.clientX, y = ev.clientY;
+    if (x < r.left - DLG_OUT || x > r.right + DLG_OUT || y < r.top - DLG_OUT || y > r.bottom + DLG_OUT) return "";
+    let n = y - r.top < DLG_EDGE, s = !n && r.bottom - y < DLG_EDGE, w = x - r.left < DLG_EDGE, e = !w && r.right - x < DLG_EDGE;
+    if ((n || s) && !(w || e)) { w = x - r.left < DLG_CORNER; e = !w && r.right - x < DLG_CORNER; }
+    else if ((w || e) && !(n || s)) { n = y - r.top < DLG_CORNER; s = !n && r.bottom - y < DLG_CORNER; }
+    return (n ? "n" : s ? "s" : "") + (w ? "w" : e ? "e" : "");
+  };
+  dlg.addEventListener("pointermove", (ev) => {
+    if (rs) {
+      const a = rs.r, dx = ev.clientX - rs.x, dy = ev.clientY - rs.y;
+      const minW = parseFloat(getComputedStyle(dlg).minWidth) || 280, minH = parseFloat(getComputedStyle(dlg).minHeight) || 120;
+      let left = a.left, top = a.top, width = a.width, height = a.height;
+      if (rs.dir.includes("e")) width = Math.min(innerWidth - a.left, Math.max(minW, a.width + dx));
+      if (rs.dir.includes("w")) { width = Math.min(a.right, Math.max(minW, a.width - dx)); left = a.right - width; }
+      if (rs.dir.includes("s")) height = Math.min(innerHeight - a.top, Math.max(minH, a.height + dy));
+      if (rs.dir.includes("n")) { height = Math.min(a.bottom, Math.max(minH, a.height - dy)); top = a.bottom - height; }
+      Object.assign(dlg.style, { left: left + "px", top: top + "px", width: width + "px", height: height + "px" });
+      return;
+    }
+    if (d || ev.buttons) return;                   // 옮기는 중이거나 다른 것을 끄는 중에는 커서를 바꾸지 않는다
+    const dir = edgeAt(ev);
+    if (dir) dlg.dataset.edge = dir; else delete dlg.dataset.edge;
   });
-  window.addEventListener("pointerup", () => {
+  dlg.addEventListener("pointerleave", () => { if (!rs) delete dlg.dataset.edge; });
+  dlg.addEventListener("pointerdown", (ev) => {     // 캡처 단계: 가장자리를 누르면 안쪽 요소(머리글 옮기기, 칸, 단추)보다 먼저 크기 조정으로 잡는다
+    const dir = ev.button === 0 ? edgeAt(ev) : "";
+    if (!dir) return;
+    ev.preventDefault(); ev.stopPropagation();
+    const r = dlg.getBoundingClientRect();
+    rs = { dir, x: ev.clientX, y: ev.clientY, r };
+    dlg.dataset.edge = dir;
+    Object.assign(dlg.style, { margin: "0", left: r.left + "px", top: r.top + "px", right: "auto", bottom: "auto", width: r.width + "px", height: r.height + "px" });
+    dlg.setPointerCapture(ev.pointerId);
+  }, true);
+  const resized = () => {
     if (!rs) return;
     const r = dlg.getBoundingClientRect();
-    if (Math.abs(r.width - rs.w) > 2 || Math.abs(r.height - rs.h) > 2) dlgSizeSave(dlg.id, { w: Math.round(r.width), h: Math.round(r.height) });
+    if (Math.abs(r.width - rs.r.width) > 2 || Math.abs(r.height - rs.r.height) > 2) dlgSizeSave(dlg.id, { w: Math.round(r.width), h: Math.round(r.height) });
     rs = null;
-  });
+    delete dlg.dataset.edge;
+    rsClick = true; setTimeout(() => { rsClick = false; });   // 뒤따르는 click 은 안쪽 단추 누르기가 아니다
+  };
+  dlg.addEventListener("pointerup", resized);
+  dlg.addEventListener("pointercancel", resized);
+  dlg.addEventListener("click", (ev) => { if (rsClick) { rsClick = false; ev.stopPropagation(); ev.preventDefault(); } }, true);
   head.addEventListener("dblclick", (ev) => {
     if (ev.target.closest("button, input, select, a, label")) return;
     dlgSizeSave(dlg.id, null);
@@ -55,13 +90,14 @@ function dialogDrag(dlg) {
   });
   // close 이벤트는 늦게 와서, 닫고 곧바로 다시 열면 옮긴 자리에 뜬다(Chrome). open 속성이 빠지는 즉시 자리·크기를 지우고, 열 때 기억한 크기를 넣는다
   new MutationObserver(() => {
-    if (!dlg.open) { d = null; rs = null; for (const k of DLG_STYLE) dlg.style[k] = ""; return; }
+    if (!dlg.open) { d = null; rs = null; delete dlg.dataset.edge; for (const k of DLG_STYLE) dlg.style[k] = ""; return; }
     const s = dlgSizes()[dlg.id];
     // data-auto-height 인 창은 높이를 내용에 맞추므로 기억한 너비만 쓴다(설비 표 창, 2026-12-02 사용자 요청: 기본 높이는 도면·설비 중 긴 쪽)
     if (s) Object.assign(dlg.style, { width: Math.min(s.w, innerWidth - 24) + "px", height: "autoHeight" in dlg.dataset ? "" : Math.min(s.h, innerHeight - 24) + "px" });
   }).observe(dlg, { attributes: true, attributeFilter: ["open"] });
 }
 const DLG_STYLE = ["margin", "left", "top", "right", "bottom", "width", "height"];
+const DLG_EDGE = 4, DLG_OUT = 6, DLG_CORNER = 16;     // 크기 조정으로 잡는 가장자리: 창 안쪽·바깥 폭, 모서리로 보는 길이(px)
 const DLG_SIZE_KEY = "bpa.dlgSize";                // {창 id: {w, h}} 이 브라우저에만 남는다(사용자마다 따로)
 function dlgSizes() { try { return JSON.parse(localStorage.getItem(DLG_SIZE_KEY)) || {}; } catch (e) { return {}; } }
 function dlgSizeSave(id, v) {

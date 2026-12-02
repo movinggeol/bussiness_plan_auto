@@ -66,7 +66,16 @@ import EqDialog from "./EqDialog.vue";
   dialog > h2 small { margin-left:var(--sp-5); color:var(--sub); font-size:var(--fs-sm); font-weight:normal; }
   dialog h2.dlgHead { cursor:move; user-select:none; touch-action:none; }   /* 머리글을 끌어 창을 옮긴다(dialogDrag) */
   /* 창 크기 조정(2026-12-02 사용자 요청): 오른쪽 아래 모서리를 끌어 크기를 바꾼다. 바꾼 크기는 이 브라우저에 창마다 기억한다(dialogDrag) */
-  dialog[open] { resize:both; min-width:280px; min-height:120px; }
+  dialog[open] { min-width:280px; min-height:120px; }
+  /* 크기 조정(2026-12-02 사용자 요청: 보통 창처럼 네 변·네 모서리 어디서나, dialogDrag). 가장자리에서는 안쪽 요소의 커서보다 방향 화살표가 앞선다 */
+  dialog[data-edge="n"], dialog[data-edge="n"] *, dialog[data-edge="n"]::backdrop,
+  dialog[data-edge="s"], dialog[data-edge="s"] *, dialog[data-edge="s"]::backdrop { cursor:ns-resize !important; }
+  dialog[data-edge="e"], dialog[data-edge="e"] *, dialog[data-edge="e"]::backdrop,
+  dialog[data-edge="w"], dialog[data-edge="w"] *, dialog[data-edge="w"]::backdrop { cursor:ew-resize !important; }
+  dialog[data-edge="ne"], dialog[data-edge="ne"] *, dialog[data-edge="ne"]::backdrop,
+  dialog[data-edge="sw"], dialog[data-edge="sw"] *, dialog[data-edge="sw"]::backdrop { cursor:nesw-resize !important; }
+  dialog[data-edge="nw"], dialog[data-edge="nw"] *, dialog[data-edge="nw"]::backdrop,
+  dialog[data-edge="se"], dialog[data-edge="se"] *, dialog[data-edge="se"]::backdrop { cursor:nwse-resize !important; }
   dialog > .qbody, dialog > .dbody, dialog > .lbody, dialog > .colWrap, dialog > .syncCols { flex:1 1 auto; min-height:0; overflow:auto; }
   .foot { flex:none; display:flex; align-items:center; gap:var(--sp-4); padding:var(--sp-4) var(--sp-6); border-top:1px solid var(--line2); background:var(--panel2); }
   .foot > span:first-child, .msgtxt { flex:1; min-width:0; color:var(--warn); font-size:var(--fs-md); }   /* 안내 글자가 남는 너비를 차지해 단추는 오른쪽에 모인다 */

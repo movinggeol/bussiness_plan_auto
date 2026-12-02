@@ -769,12 +769,31 @@ async function main() {
     await evaluate("localStorage.removeItem('bpa.dlgSize'); openLocDlg(); 0");
     await until("document.getElementById('locDlg').open", "설치 위치 창");
     const r0 = await rect();
-    if ((await evaluate("getComputedStyle(document.getElementById('locDlg')).resize")) !== "both") throw new Error("창 크기 조정이 꺼져 있습니다");
-    const x = r0[0] + r0[2] - 3, y = r0[1] + r0[3] - 3;
+    // 2026-12-02 사용자 요청: 보통 창처럼 네 변·네 모서리 어디서나 커서가 방향 화살표로 바뀌고 끌 수 있다(오른쪽 아래만이 아니다)
+    const cursorAt = async (x, y) => { await mouse("mouseMoved", x, y, { button: "none", buttons: 0 }); await sleep(30);
+      return evaluate(`getComputedStyle(document.elementFromPoint(${x}, ${y})).cursor`); };
+    const mid = [r0[0] + r0[2] / 2, r0[1] + r0[3] / 2];
+    for (const [x, y, want] of [[r0[0] + 2, mid[1], "ew-resize"], [r0[0] + r0[2] - 2, mid[1], "ew-resize"], [mid[0], r0[1] + 2, "ns-resize"],
+      [mid[0], r0[1] + r0[3] - 2, "ns-resize"], [r0[0] + 2, r0[1] + 2, "nwse-resize"], [r0[0] + r0[2] - 2, r0[1] + 2, "nesw-resize"], [r0[0] + r0[2] - 2, r0[1] + r0[3] - 2, "nwse-resize"]]) {
+      const c = await cursorAt(x, y);
+      if (c !== want) throw new Error("가장자리 커서: " + JSON.stringify([x - r0[0], y - r0[1], c, want]));
+    }
+    if ((await cursorAt(mid[0], r0[1] + 40)) === "ns-resize") throw new Error("가장자리가 아닌 곳의 커서가 바뀌었습니다");
+    // 왼쪽 변: 오른쪽 변은 그대로이고 왼쪽 변이 마우스를 따라간다. 위 변도 같다
+    await dragMouse([r0[0] + 2, mid[1]], [r0[0] - 58, mid[1]]);
+    let r = await rect();
+    if (Math.abs(r[0] + r[2] - (r0[0] + r0[2])) > 2 || Math.abs(r[2] - r0[2] - 60) > 4 || Math.abs(r[3] - r0[3]) > 2) throw new Error("왼쪽 변 끌기: " + JSON.stringify([r0, r]));
+    const ra = r;
+    await dragMouse([mid[0], ra[1] + 2], [mid[0], ra[1] - 28]);
+    r = await rect();
+    if (Math.abs(r[1] + r[3] - (ra[1] + ra[3])) > 2 || Math.abs(r[3] - ra[3] - 30) > 4 || Math.abs(r[2] - ra[2]) > 2) throw new Error("위 변 끌기: " + JSON.stringify([ra, r]));
+    if (!(await evaluate("document.getElementById('locDlg').open"))) throw new Error("가장자리를 끌었더니 창이 닫혔습니다");
+    // 오른쪽 아래 모서리: 왼쪽 위는 그대로이고 모서리가 마우스를 따라간다
+    const rb = r, x = rb[0] + rb[2] - 3, y = rb[1] + rb[3] - 3;
     await dragMouse([x, y], [x + 120, y + 60]);
     const r1 = await rect();
-    if (Math.abs(r1[0] - r0[0]) > 2 || Math.abs(r1[1] - r0[1]) > 2 || Math.abs(r1[2] - r0[2] - 120) > 6 || Math.abs(r1[3] - r0[3] - 60) > 6)
-      throw new Error("모서리 끌기: " + JSON.stringify([r0, r1]));
+    if (Math.abs(r1[0] - rb[0]) > 2 || Math.abs(r1[1] - rb[1]) > 2 || Math.abs(r1[2] - rb[2] - 120) > 6 || Math.abs(r1[3] - rb[3] - 60) > 6)
+      throw new Error("모서리 끌기: " + JSON.stringify([rb, r1]));
     const kept = await evaluate("JSON.parse(localStorage.getItem('bpa.dlgSize') || '{}').locDlg || null");
     if (!kept || Math.abs(kept.w - r1[2]) > 2 || Math.abs(kept.h - r1[3]) > 2) throw new Error("크기 기억: " + JSON.stringify([kept, r1]));
     await evaluate("document.getElementById('locClose').click(); openLocDlg(); 0");
