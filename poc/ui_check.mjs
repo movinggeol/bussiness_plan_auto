@@ -225,8 +225,8 @@ async function main() {
     // 오른쪽 설비 표는 No.·설비·놓기만 보이고, 위치별 열은 "자세히" 창에서 본다(2026-11-26 사용자 요청)
     if (!(await evaluate(`[...document.querySelectorAll("#eqList thead th.loc, #eqList input.q")].every((x) => x.getClientRects().length === 0)`)))
       throw new Error("오른쪽 설비 표에 위치별 열이 보입니다");
-    // 설치 위치 단추는 자세히 창 아래에만 둔다(설치 위치도의 머리에는 없다, 2026-11-26 사용자 요청)
-    if (await evaluate("document.getElementById('locBtn').getClientRects().length > 0 || document.getElementById('eqFullLoc').textContent !== '설치 위치'"))
+    // 설치 위치 단추는 자세히 창 아래에만 둔다(설비 표 머리에는 없다, 2026-11-26 사용자 요청. 2026-12-01 집계 포인트 머리에서도 뺌)
+    if (await evaluate("!!document.getElementById('locBtn') || document.getElementById('eqFullLoc').textContent !== '설치 위치'"))
       throw new Error("설치 위치 단추가 설비 표 머리에 보입니다");
     await evaluate("document.getElementById('wideBtn').click(); 0");
     await until("document.getElementById('eqFullDlg').open && document.querySelectorAll('#eqFull input.q').length > 0", "자세히 창");
@@ -279,7 +279,7 @@ async function main() {
     const setCell = (name, v) => evaluate(`(() => { const i = document.querySelector('#eqList .eq[data-eq="${eq}"] input.q[data-col=${JSON.stringify(name)}][data-kind="existing"]');
       i.value = ${JSON.stringify(String(v))}; i.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
     const rename = async (from, to) => {
-      await evaluate("document.getElementById('locBtn').click(); 0");
+      await evaluate("openLocDlg(); 0");
       await until("document.getElementById('locDlg').open && document.querySelectorAll('#locList li').length === S.columns.length", "설치 위치 창");
       await evaluate(`(() => { const i = [...document.querySelectorAll('#locList li input')].find((x) => x.value === ${JSON.stringify(from)}); i.value = ${JSON.stringify(to)}; return 0; })()`);
       await evaluate("document.getElementById('locSave').click(); 0");
@@ -334,7 +334,7 @@ async function main() {
     await until(`(S.equipment.find((e) => e.id === "${eq}").by_process.existing[${JSON.stringify(col + "실")}] || 0) === ${before + 2}`, "수량 되돌리기(창)");
     // 수량이 있는 위치를 빼면 거부하지 않고(확인 창은 '확인') 그 수량을 '미정'으로 돌린다. 합계는 그대로다(2026-11-26 사용자 요청)
     const locSave = async (prep, cond, what) => {
-      await evaluate("document.getElementById('locBtn').click(); 0");
+      await evaluate("openLocDlg(); 0");
       await until("document.getElementById('locDlg').open", "설치 위치 창 다시");
       await evaluate(`(() => { ${prep} document.getElementById('locSave').click(); return 0; })()`);
       await until(cond, what);
@@ -371,10 +371,10 @@ async function main() {
     await until("!document.getElementById('upDlg').open && document.getElementById('colUpper').value.split(',')[0].trim() === '시험 상위'"
       + " && document.querySelector('#colUpperChips .tag').firstChild.textContent === '시험 상위'", "목록의 명칭");
     if ((await evaluate("JSON.stringify(S.collection.upper)")) !== before) throw new Error("저장 전에 서버 구성이 바뀌었습니다");
-    // 상위 시스템은 한 행에 하나, 행마다 사진 칸(2026-11-30 사용자 요청). 아래쪽 단추 줄에 '설비 이미지'가 없고 '새 창으로 띄우기'가 있다
+    // 상위 시스템은 한 행에 하나, 행마다 사진 칸(2026-11-30 사용자 요청). 아래쪽 단추 줄에 '설비 이미지'도 '새 창으로 띄우기'도 없다(2026-12-01: 미리 보기와 같은 그림)
     const rows = await evaluate(`(() => { const t = [...document.querySelectorAll('#colUpperChips .tag')], w = document.getElementById('colUpperChips').clientWidth;
       return { tops: new Set(t.map((e) => e.offsetTop)).size === t.length, wide: t.every((e) => e.offsetWidth > w * 0.8), pic: t.every((e) => e.querySelector('.uth')),
-        foot: !document.getElementById('colPicBtn').closest('.qfoot, footer, .foot') && document.getElementById('hwBtn').textContent === '새 창으로 띄우기' }; })()`);
+        foot: !document.getElementById('colPicBtn').closest('.qfoot, footer, .foot') && !document.getElementById('hwBtn') }; })()`);
     if (!rows.tops || !rows.wide || !rows.pic || !rows.foot) throw new Error("상위 시스템 행: " + JSON.stringify(rows));
     const n = await evaluate("document.querySelectorAll('#colUpperChips .tag').length");
     await evaluate("document.querySelectorAll('#colUpperChips .tag')[1].querySelector('button').click(); 0");
@@ -513,7 +513,7 @@ async function main() {
     await evaluate(`setNumber(S.equipment.find((e) => e.id === ${JSON.stringify(a)}), ${na}).then(() => 0)`);
     await until(`S.equipment.find((e) => e.id === ${JSON.stringify(a)}).number === ${na}`, "순서 되돌리기");
     // 설치 위치 창과 범례 창의 줄도 손잡이를 눌렀을 때만 끌린다
-    for (const [btn, list, close] of [["locBtn", "locList", "locClose"], ["lgBtn", "lgList", "lgClose"]]) {
+    for (const [btn, list, close] of [["eqFullLoc", "locList", "locClose"], ["lgBtn", "lgList", "lgClose"]]) {
       await evaluate(`document.getElementById("${btn}").click(); 0`);
       await until(`document.querySelectorAll("#${list} li").length > 0`, list + " 창");
       const s = await evaluate(`(() => { const li = document.querySelector("#${list} li"), before = li.draggable;
@@ -613,7 +613,7 @@ async function main() {
   // 설치 위치 창의 도면 읽기(2026-11-30 사용자 요청): 읽어 둔 장소(미리 넣은 rooms.json, 실제 Claude 는 부르지 않는다)를 행마다 고르고,
   // 고르면 이름 칸에 들어간다. 이름 칸은 직접 적어도 되고, 적은 이름이 읽은 장소면 선택 상자도 따라간다. 저장하지 않고 닫는다
   await check("location_names_from_drawing", async () => {
-    await evaluate("document.getElementById('locBtn').click(); 0");
+    await evaluate("openLocDlg(); 0");
     await until("document.getElementById('locDlg').open && document.getElementById('locList').classList.contains('rooms')", "읽은 장소 선택 상자");
     const names = await evaluate("[...document.querySelector('#locList li select.locPick').options].slice(1).map((o) => o.value)");
     if (!names.length || (await evaluate("document.getElementById('locRead').textContent")) !== "다시 읽기") throw new Error("읽은 장소: " + JSON.stringify(names));
@@ -632,18 +632,17 @@ async function main() {
     await evaluate("document.getElementById('locClose').click(); 0");
     if (await evaluate("S.columns.includes('직접 적은 곳')")) throw new Error("닫았는데 저장되었습니다");
   });
-  // 장소로 놓기(2026-11-25): 도면을 읽어 둔 결과(시험에서는 미리 넣은 rooms.json, 실제 Claude 는 부르지 않는다)로 설치 위치를 장소와
-  // 맞추고, "자동 배치"가 아직 놓지 않은 수량을 그 방(사각형) 안에 놓는다. 실행 취소 한 번으로 되돌린다
+  // 장소별 자동 배치(2026-11-25): 도면을 읽어 둔 결과(시험에서는 미리 넣은 rooms.json, 실제 Claude 는 부르지 않는다)로 설치 위치를 장소와
+  // 맞추고, 자세히 창 도면의 "자동 배치"가 아직 놓지 않은 수량을 그 방(사각형) 안에 놓는다. 실행 취소 한 번으로 되돌린다.
+  // 장소를 표로 고르던 '장소별 배치' 창은 같은 일이라 뺐다(2026-12-01 사용자 지시)
   await check("place_by_room_names", async () => {
     const before = await evaluate("JSON.stringify(S.layout.items)");
     await evaluate("S.layout.items = []; selected = null; changed(); 0");
-    await evaluate("document.getElementById('roomBtn').click(); 0");
-    await until("document.getElementById('roomDlg').open && document.querySelectorAll('#roomMap tbody select').length === S.columns.length", "장소로 놓기 창");
-    await until("document.getElementById('roomStep').textContent.startsWith('도면을 읽었습니다')", "읽어 둔 장소");
-    const picked = await evaluate(`document.querySelector('#roomMap select[data-loc="침지"]').value`);
-    if (picked !== "0") throw new Error("침지 맞춤: " + picked);
+    if (await evaluate("!!document.getElementById('roomDlg') || !!document.getElementById('roomBtn')")) throw new Error("'장소별 배치' 창이 남아 있습니다");
+    await evaluate("openEqFull(); 0");
+    await until("document.getElementById('eqFullDlg').open && document.getElementById('lpImg').naturalWidth > 0 && !!(lpRooms && lpRooms.found)", "자세히 창의 도면과 읽어 둔 장소");
     const want = await evaluate("S.equipment.filter((e) => !e.nw && e.in_legend).reduce((n, e) => n + (e.by_process.new['침지'] || 0) + (e.by_process.existing['침지'] || 0), 0)");
-    await evaluate("document.getElementById('roomPlace').click(); 0");
+    await evaluate("document.getElementById('lpPlace').click(); 0");
     await until(`S.layout.items.length === ${want}`, "자동 배치");
     const out = await evaluate("S.layout.items.filter((it) => !(it.x > 10 && it.x < 360 && it.y > 150 && it.y < 480)).length");
     if (out) throw new Error("방 밖에 놓인 표시 " + out + "개");
@@ -651,13 +650,9 @@ async function main() {
     if ((await evaluate("selItems().length")) !== 0) throw new Error("자동 배치 뒤에 설비가 선택되어 있습니다: " + await evaluate("selItems().length"));
     // 이미 다 놓였어도 "자동 배치"는 방 밖으로 옮긴 표시를 다시 방 안에 놓는다(2026-11-26 사용자 요청, 개수는 그대로)
     await evaluate("for (const it of S.layout.items) { it.x = 700; it.y = 60; } changed(); 0");
-    if (!(await evaluate("document.getElementById('roomDlg').open"))) {
-      await evaluate("document.getElementById('roomBtn').click(); 0");
-      await until("document.getElementById('roomDlg').open && document.querySelectorAll('#roomMap tbody select').length === S.columns.length", "장소로 놓기 창 다시");
-    }
-    await evaluate("document.getElementById('roomPlace').click(); 0");
+    await evaluate("document.getElementById('lpPlace').click(); 0");
     await until(`S.layout.items.length === ${want} && S.layout.items.every((it) => it.x > 10 && it.x < 360 && it.y > 150 && it.y < 480)`, "다시 배치");
-    if (await evaluate("document.getElementById('roomDlg').open")) await evaluate("document.getElementById('roomClose').click(); 0");
+    await evaluate("document.getElementById('eqFullClose').click(); 0");
     await evaluate("undo(); 0");
     if (!(await evaluate("S.layout.items.every((it) => it.x === 700 && it.y === 60)"))) throw new Error("다시 배치를 실행 취소 한 번으로 되돌리지 못했습니다");
     await evaluate("undo(); undo(); 0");
@@ -1356,7 +1351,10 @@ async function main() {
     if (start.length !== 1 || start[0].type !== "key") throw new Error("처음에는 신규·기존 범례 하나가 있어야 합니다: " + JSON.stringify(start));
     await until(`!!document.querySelector('[data-el="0"]').getAttribute("href")`, "신규·기존 범례 그림");
     // 여백 버튼은 없고, 도면 둘레에 기본 여백(도면 긴 변의 15%, 최소 80)이 있는 흰 캔버스가 있다.
-    if (await evaluate("!!document.getElementById('marginBtn') || !!document.getElementById('modeZone') || !!document.getElementById('applyQty')")) throw new Error("없앤 기능의 단추가 남아 있습니다");
+    // 없앤 단추가 다시 생기지 않는다(2026-12-01 사용자 지시로 뺀 것: 설비 표 머리 '설치 위치', '장소별 배치' 창, 집계 포인트 '선택 해제',
+    // 수정 창 '선택 상자 자동 자리'·'새 창으로 띄우기', 표준연계 창 '새 창으로 띄우기', 설비 색상 창 R·G·B 칸)
+    if (await evaluate("['marginBtn', 'modeZone', 'applyQty', 'locBtn', 'roomDlg', 'roomBtn', 'colZoneClear', 'colAutoSel', 'hwBtn', 'stdOpen', 'cR', 'cG', 'cB'].some((id) => !!document.getElementById(id))"))
+      throw new Error("없앤 기능의 단추가 남아 있습니다");
     const size = await evaluate("[S.drawing.w, S.drawing.h]");
     const m = Math.max(80, Math.round(0.15 * Math.max(...size)));
     if (JSON.stringify(await evaluate("ws")) !== JSON.stringify([-m, -m, size[0] + m, size[1] + m])) throw new Error("기본 여백: " + JSON.stringify([await evaluate("ws"), m]));
@@ -1845,6 +1843,9 @@ async function main() {
     await until("board === 'hw' && HW && HW.boxes.some((b) => b.id === 'group:g1/collector') && document.getElementById('hwImg').naturalWidth > 0", "HW 구성도 작업판");
     if (!(await evaluate("!document.getElementById('hwStage').hidden && document.getElementById('stage').hidden && document.getElementById('layTools').hidden && document.getElementById('boardName').textContent.includes('HW')")))
       throw new Error("작업판 전환");
+    // 보기 전용 작업판에는 고를 것이 없어 '선택 항목' 칸이 없고, 설비 목록에 끌어 놓을 곳 없는 신규·기존 칩(구분 열)도 없다(2026-12-01 사용자 지시)
+    if (await evaluate("document.getElementById('infoBox').getClientRects().length > 0 || !!document.querySelector('#eqList .compact .chip') || [...document.querySelectorAll('#eqList thead th')].some((t) => t.textContent === '구분')"))
+      throw new Error("보기 전용 HW 작업판에 선택 항목 칸이나 신규·기존 칩이 있습니다");
     // 기본 작업판은 보기만 한다(2026-11-27 사용자 요청): 상자를 끌어도 위치가 바뀌지 않고, 자동 정렬 묶음도 없다
     await until("HW && HW.slots === false && document.getElementById('hwImg').naturalWidth > 0", "HW 구성도 그림");
     {
@@ -2345,7 +2346,7 @@ async function main() {
     await evaluate("flushSave(); 0");
     await until("document.getElementById('colDlg').open && hwInDialog() && !unsaved", "데이터 집계 포인트 수정 창");
     const mode = await evaluate(`[document.getElementById("colTitle").textContent, document.getElementById("cgType").closest(".cgrid > *").hidden,
-      document.getElementById("colSecCols").hidden && document.getElementById("colSecOffice").hidden, document.getElementById("colUpperChips").hidden, document.getElementById("hwBtn").hidden,
+      document.getElementById("colSecCols").hidden && document.getElementById("colSecOffice").hidden, document.getElementById("colUpperChips").hidden, !document.getElementById("hwBtn"),
       document.getElementById("cgStandard").closest(".cgrid > *").hidden, document.getElementById("cgLink").closest(".cgrid > *").hidden]`);
     if (mode[0] !== "데이터 집계 포인트 수정" || !mode[1] || !mode[2] || mode[3] || !mode[4]) throw new Error("집계 포인트 모양: " + JSON.stringify(mode));
     // 집계 원은 이 창에서 만든다(2026-11-26 사용자 요청): 이 모양에는 수집 그룹·사무실 기기 칸 대신 집계 원 목록이 있다
@@ -3124,6 +3125,8 @@ async function main() {
     await until(`!S.plans.some((p) => p.id === "${pid}")`, "사업계획서 삭제");
     // 2) 도면: "2층"을 추가하면 그 도면이 열리고, 거기 놓은 설비는 다른 도면의 배치 수에 합쳐진다.
     const d1 = await evaluate("S.drawing_id");
+    // 도면이 하나면 순서 단추(▲ 앞으로·▼ 뒤로)가 없다(2026-12-01 사용자 지시: 쓸 수 없는 단추는 두지 않는다)
+    if (await evaluate("[...document.querySelectorAll('#drList li .acts button')].some((b) => /앞으로|뒤로/.test(b.textContent))")) throw new Error("도면이 하나인데 순서 단추가 있습니다");
     await click("#drAdd");
     // 이름 기본값은 "도면n"이다(2026-12-02 사용자 요청. 11-27 에는 "도면 (n)")
     if ((await evaluate("document.getElementById('drName').value")) !== "도면" + ((await evaluate("S.drawings.length")) + 1)) throw new Error("도면 이름 기본값: " + await evaluate("document.getElementById('drName').value"));
@@ -3159,6 +3162,8 @@ async function main() {
     // 이름 바꾸기, 순서 바꾸기, 지우기
     await click(`#drList li[data-dr="${d2}"]`);
     await until(`S.drawing_id === "${d2}"`, "2층 열기");
+    const order = await evaluate(`[...document.querySelectorAll('#drList li[data-dr="${d2}"] .acts button')].map((b) => b.textContent).filter((t) => /앞으로|뒤로/.test(t)).join()`);
+    if (order !== "▲ 앞으로") throw new Error("마지막 도면의 순서 단추: " + order);
     await btnIn(`#drList li[data-dr="${d2}"]`, "이름 수정");
     await setVal("drName", "2층 사무실");
     await click("#drOk");
