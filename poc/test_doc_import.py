@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from doc_import import MARK_PREFIX, DocImportError, _split_group, _split_spec, _state, apply, candidates, doc_mark
+from doc_import import MARK_PREFIX, DocImportError, _split_group, _split_spec, _state, apply, candidates, doc_mark, read_values
 from equipment import MANUAL_SOURCE, Equipment, Project
 from master_edit import MasterError, add_equipment, apply_edits, list_backups, list_removed, update_equipment
 
@@ -124,6 +124,36 @@ class TestPulip(unittest.TestCase):
         def fn(doc, t22, t43, row):
             set_cell_text(t22.cell(row(t22, 0, name), process_cols(t22)[norm(process)]), str(value))
         return fn
+
+    def test_same_name_43_rows_pair_by_model(self):
+        """회귀(2026-12-02 전사 점검): 값 가져오기가 4.3 의 같은 명칭 행을 규격 칸의 모델명이 아니라 행 순서로 짝지어, 두 행의 순서가
+        기준정보와 다르면(반영은 문서의 행 순서를 지킨다) 서로 다른 설비의 단가·규격을 가져왔다. 반영처럼 모델명으로 짝짓는다."""
+        import copy as _copy
+        from form_config import open_doc
+        from hwpx_doc import norm, set_cell_text
+        from sync_run import run_sync
+        prj = self.prj()
+        base = prj.find("데이터 수집장치")
+        twin = _copy.deepcopy(base)
+        twin.id, twin.model, twin.spec, twin.unit_price = "eq_twin", "TWIN-100", "- 통신: LTE", 777_000
+        twin.qty_new, twin.qty_existing = {prj.columns[0]: 1}, {}
+        prj.equipment.insert(prj.equipment.index(base) + 1, twin)
+        prj.save(self.dir / "project.json")
+        run_sync(self.dir, self.dir / "plan_v5.hwpx", self.out, only=["tables", "t16"])
+
+        def swap(doc, t22, t43, row):                    # 두 행의 값을 맞바꾼다 = 문서의 행 순서가 기준정보와 반대
+            name_col = self.col43(t43, "품명")
+            rows = [c.row for c in t43.cells() if c.col == name_col and norm(c.text) == norm(base.name)]
+            cols = [self.col43(t43, h) for h in ("규격", "단가", "수량", "소계")]
+            a, b = [t43.cell(rows[0], c).text for c in cols], [t43.cell(rows[1], c).text for c in cols]
+            for c, x, y in zip(cols, a, b):
+                set_cell_text(t43.cell(rows[0], c), y)
+                set_cell_text(t43.cell(rows[1], c), x)
+        doc = open_doc(self.edit(swap), self.dir)
+        v = read_values(doc, self.prj())["rows"]
+        self.assertIn("TWIN-100", v["eq_twin"]["spec43"])
+        self.assertNotIn("TWIN-100", v[base.id]["spec43"])
+        self.assertEqual(v["eq_twin"]["p43"], 777)
 
     def test_right_after_sync_nothing_to_import(self):
         from form_config import open_doc

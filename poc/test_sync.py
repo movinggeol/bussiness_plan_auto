@@ -53,6 +53,17 @@ class TestDeleteRow(unittest.TestCase):
         self.assertEqual([t.cell(r, 1).text for r in (1, 2)], ["관제 모니터", "데이터 수집장치"])
 
 
+class TestRowKeysModel(unittest.TestCase):
+    def test_model_is_matched_as_a_whole_token(self):
+        """회귀(2026-12-02 전사 점검): 같은 명칭 설비의 행을 규격 칸의 모델명으로 짝지을 때 부분 문자열로 견주어 'XGB-10' 행이
+        'XGB-1' 설비와 짝지어졌다(4.3 두 행이 서로 바뀌어 거짓 변경이 남았다). 앞뒤에 영문·숫자가 붙지 않은 곳만 보고, 긴 것을 고른다."""
+        from equipment import Equipment, RowKeys
+        a, b = Equipment("a", "PLC", model="XGB-1"), Equipment("b", "PLC", model="XGB-10")
+        rk = RowKeys([a, b])
+        key = rk.doc_keyer()
+        self.assertEqual([key("PLC", "- 모델명: XGB-10"), key("PLC", "- 모델명: XGB-1" + chr(10) + "- 제조사: LS")], [rk.of(b), rk.of(a)])
+
+
 class TestSpecForDoc(unittest.TestCase):
     def test_adds_model_and_maker_for_q_code(self):
         e = Equipment("b", "콩 자동 투입기", model="Q-EC-IP-0002", spec="-전원: 220V")

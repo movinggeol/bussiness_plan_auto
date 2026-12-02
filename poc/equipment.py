@@ -256,6 +256,11 @@ def spec_for_doc(e: "Equipment", base: str | None = None) -> list[str]:
 UNIT_DIV = {"원": 1, "천원": 1_000, "만원": 10_000, "백만원": 1_000_000}
 
 
+def _model_in(model: str, text: str) -> bool:
+    """text 에 model 이 앞뒤로 영문·숫자가 붙지 않은 채 들어 있는가(대소문자 무시). 'XGB-1' 은 'XGB-10' 안에서 맞지 않는다."""
+    return re.search(rf"(?<![0-9A-Za-z]){re.escape(model)}(?![0-9A-Za-z])", text, re.I) is not None
+
+
 class RowKeys:
     """설비와 사업계획서 표 행을 짝짓는 열쇠(2026-11-26 사용자 결정: 명칭이 같아도 모델명·규격·제조사·단가가 다른 설비를 여러 개 둔다).
 
@@ -300,7 +305,10 @@ class RowKeys:
                 return k
             same = [e for e in self.items if norm(e.name) == k and self.by_id[e.id] not in used]
             h = norm(hint)
-            pick = next((e for e in same if h and e.model.strip() and norm(e.model) in h), None) or (same[0] if same else None)
+            # 모델명은 앞뒤에 영문·숫자가 붙지 않은 곳만 보고, 여럿이 맞으면 긴 것을 고른다(2026-12-02 전사 점검: 부분 문자열로 견주어
+            # 'XGB-10' 행이 'XGB-1' 설비와 짝지어졌다)
+            hit = [e for e in same if h and e.model.strip() and _model_in(norm(e.model), h)]
+            pick = max(hit, key=lambda e: len(norm(e.model)), default=None) or (same[0] if same else None)
             if pick is None:
                 extra[k] = extra.get(k, 0) + 1
                 return f"{k}#+{extra[k]}"

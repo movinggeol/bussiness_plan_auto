@@ -133,17 +133,33 @@ def _table43(doc, notes: list[str]):
     return t, col, unit, col["품명"], rows
 
 
-def _match(texts: dict[int, str], items: list[Equipment], base: dict, amap: dict, same) -> tuple[dict, dict, dict]:
+def _match(texts: dict[int, str], items: list[Equipment], base: dict, amap: dict, same,
+           hints: dict[int, str] | None = None) -> tuple[dict, dict, dict]:
     """문서 행과 기준정보 설비 맞추기(4.1). 반환: ({설비 id: 행}, {설비 id: 맞춘 방법}, {남은 행: 글자}).
-    1) 기준정보 이름·별칭(띄어쓰기 무시) 2) 기준 값의 명칭(그 뒤 기준정보에서 이름을 바꾼 경우) 3) 한 글자 차이 또는 단가·금액이 같은 행."""
+    1) 기준정보 이름·별칭(띄어쓰기 무시) 2) 기준 값의 명칭(그 뒤 기준정보에서 이름을 바꾼 경우) 3) 한 글자 차이 또는 단가·금액이 같은 행.
+    hints({행: 글자}, 4.3 규격 칸)를 주면 같은 명칭 행은 반영과 같이 그 글자의 모델명으로 짝짓는다(equipment.RowKeys)."""
+    from equipment import RowKeys
     from name_match import one_edit_apart
     left = dict(texts)
+    matched, how = {}, {}
+    if hints is not None:
+        # 4.3: 반영(sync_43)과 같은 짝짓기(2026-12-02 전사 점검: 같은 명칭 설비의 4.3 행 순서가 기준정보와 다르면 행 순서로 짝지어
+        # 서로 다른 설비의 단가·규격을 가져왔다)
+        rk = RowKeys(items)
+        keyer, by_key = rk.doc_keyer(), {rk.of(e): e for e in items}
+        for r in sorted(left):
+            e = by_key.get(keyer(amap.get(norm(left[r]), norm(left[r])), hints.get(r, "")))
+            if e is not None and e.id not in matched:
+                matched[e.id] = r
+        for r in matched.values():
+            left.pop(r, None)
     by_name: dict[str, list[int]] = {}       # 같은 명칭 행이 여럿이면(같은 명칭 설비, 2026-11-26) 행 순서대로 하나씩 짝짓는다
     for r, text in left.items():
         k = amap.get(norm(text), norm(text))
         by_name.setdefault(k, []).append(r)
-    matched, how = {}, {}
     for e in items:
+        if e.id in matched:
+            continue
         r = next((r for r in by_name.get(norm(e.name), []) if r in left), None)
         if r is not None:
             matched[e.id] = r
@@ -210,7 +226,7 @@ def read_values(doc, prj: Project, base: dict | None = None) -> dict:
             return bool(e.amount) and _num_eq(cell_number(t.cell(r, col["단가"]).text), _written(e.unit_price, unit)) and \
                 _num_eq(cell_number(t.cell(r, col["소계"]).text), _written(e.amount, unit))
         texts = {r: t.cell(r, col["품명"]).text for r in data_rows}
-        matched, how43, left = _match(texts, items, base, amap, same43)
+        matched, how43, left = _match(texts, items, base, amap, same43, {r: t.cell(r, col["규격"]).text for r in data_rows})
         for k, m in how43.items():
             how.setdefault(k, m)
         for key, r in [*matched.items(), *((f"doc:{norm(text)}", r) for r, text in left.items())]:
