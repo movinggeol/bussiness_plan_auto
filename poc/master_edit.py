@@ -693,7 +693,7 @@ def catalog_file() -> Path:
 def _overrides(pdir: Path) -> dict:
     ov_path = pdir / "overrides.json"
     if not ov_path.exists():
-        raise MasterError("이 고객사에는 overrides.json이 없어 견적서를 등록할 수 없습니다.")
+        raise MasterError("이 고객사에는 기준정보 보충 파일(overrides.json)이 없어 견적서를 등록할 수 없습니다.")
     return json.loads(ov_path.read_text(encoding="utf-8"))
 
 

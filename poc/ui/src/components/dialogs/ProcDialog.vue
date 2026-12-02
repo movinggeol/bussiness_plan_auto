@@ -3,7 +3,7 @@
 <dialog id="procDlg">
   <h2>공정</h2>
   <div class="qbody">
-    <p class="sub">HW 구성도를 공정별 열로 그릴 때의 열입니다. 공정마다 '+ 집계 장치'·'+ 입력 장치' 자리가 생깁니다. 왼쪽 손잡이를 끌어 순서를 바꿉니다.</p>
+    <p class="sub">고객사의 공정 목록입니다. 수집 그룹의 공정으로 선택하고, 공정별 그림에는 그룹이 쓰는 공정이 이 순서로 나옵니다. 왼쪽 손잡이를 끌어 순서를 바꿉니다.</p>
     <ul id="procList"></ul>
     <div class="row"><button id="procAdd" title="공정을 추가합니다">공정 추가</button></div>
   </div>

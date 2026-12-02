@@ -299,7 +299,7 @@ $("planOk").addEventListener("click", async () => {
   if (!r.ok) { $("planMsg").textContent = errorText(r); return; }
   $("planDlg").close();
   await refreshPlans();
-  setStatus(planEdit ? "사업계획서를 수정했습니다" : (r.status === "converting" ? "한글로 바꾸는 중입니다" : "사업계획서를 등록했습니다"));
+  setStatus(planEdit ? "사업계획서를 수정했습니다" : (r.status === "converting" ? ".hwpx로 변환하는 중입니다" : "사업계획서를 등록했습니다"));
 });
 async function deletePlan(id) {
   const p = S.plans.find((x) => x.id === id);

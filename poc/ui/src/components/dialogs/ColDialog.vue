@@ -15,7 +15,7 @@
       </div>
     </section>
     <section class="csec" id="colSecOffice">
-      <div class="csh"><h3>연결 기기</h3><span class="hint">상위 시스템에 선으로 바로 잇는 기기(관제 모니터, PC 등). 그림 오른쪽 열에 배치됩니다.</span></div>
+      <div class="csh"><h3>연결 기기</h3><span class="hint">상위 시스템에 선으로 바로 잇는 기기(관제 모니터, PC 등). 붙일 곳을 정하지 않으면 그림 오른쪽 열에 배치됩니다.</span></div>
       <div class="cgrid">
         <label>기기</label><div class="chips" id="colOfficeChips"></div>
         <label for="colOfficeLink">선 표기</label><input id="colOfficeLink" maxlength="60" placeholder="예: TCP-IP">

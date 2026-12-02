@@ -157,7 +157,7 @@ function openUpperFromStd(i) {
 }
 async function upOkStd() {
   const { i } = upStd, old = stdDraft.chain[i].name, name = $("upName").value.trim().replace(/\s+/g, " ");
-  if (!name) { $("upMsg").textContent = "명칭을 적으십시오."; return; }
+  if (!name) { $("upMsg").textContent = "명칭을 입력하십시오."; return; }
   if (stdDraft.chain.some((c, j) => j !== i && c.name.replace(/\s+/g, "") === name.replace(/\s+/g, ""))) { $("upMsg").textContent = "같은 명칭이 이미 있습니다."; return; }
   if (upFile) {
     const id = masterRef(name);

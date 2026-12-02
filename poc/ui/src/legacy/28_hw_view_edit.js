@@ -37,7 +37,7 @@ $("stdSave").addEventListener("click", async () => {
   $("stdMsg").textContent = "저장했습니다.";
 });
 $("stdAuto").addEventListener("click", async () => {
-  if (!confirm("표준연계를 수집 그룹의 자동 구성으로 되돌릴까요? 수정한 시스템과 설비 목록은 삭제됩니다.")) return;
+  if (!confirm("표준연계를 수집 그룹의 자동 구성으로 되돌리시겠습니까? 수정한 시스템과 설비 목록은 삭제됩니다.")) return;
   const r = await postJson("/api/std", { std: null });
   if (!r.ok) { $("stdMsg").textContent = r.offline ? OFFLINE : errorText(r); return; }
   await load(false);
@@ -48,12 +48,12 @@ $("stdAuto").addEventListener("click", async () => {
   $("stdMsg").textContent = "자동 구성으로 되돌렸습니다.";
 });
 $("stdClose").addEventListener("click", () => {
-  if (stdSaved && stdDirty() && !confirm("저장하지 않은 변경이 있습니다. 닫을까요?")) return;
+  if (stdSaved && stdDirty() && !confirm("저장하지 않은 변경이 있습니다. 닫으시겠습니까?")) return;
   $("stdDlg").close();
 });
 async function upOkCol() {
   const { i, list } = upCol, old = list[i], name = $("upName").value.trim().replace(/\s+/g, " ");
-  if (!name) { $("upMsg").textContent = "명칭을 적으십시오."; return; }
+  if (!name) { $("upMsg").textContent = "명칭을 입력하십시오."; return; }
   if (list.some((u, j) => j !== i && u.replace(/\s+/g, "") === name.replace(/\s+/g, ""))) { $("upMsg").textContent = "같은 명칭이 이미 있습니다."; return; }
   const post = (body, fname) => api(masterRef(name) ? "/api/equipment/" + encodeURIComponent(masterRef(name)) + "/image" : "/api/collection/picture",
     { method: "POST", body, headers: { "X-Filename": encodeURIComponent(fname), "X-Name": encodeURIComponent(name) } }, true);
@@ -81,7 +81,7 @@ $("upOk").addEventListener("click", async () => {
   if (upStd) { await upOkStd(); return; }
   if (upCol) { await upOkCol(); return; }
   const col = clone(S.collection), old = col.upper[upEdit], name = $("upName").value.trim();
-  if (!name) { $("upMsg").textContent = "명칭을 적으십시오."; return; }
+  if (!name) { $("upMsg").textContent = "명칭을 입력하십시오."; return; }
   if (col.upper.some((u, j) => j !== upEdit && u.replace(/\s+/g, "") === name.replace(/\s+/g, ""))) { $("upMsg").textContent = "같은 명칭이 이미 있습니다."; return; }
   if (name !== old) {
     col.upper[upEdit] = name;
@@ -525,7 +525,7 @@ async function hwEditPort(gid, rect) {
 }
 function hwRemove(id) {                            // 고른 상자를 그림에서 뺀다(Delete, 도구줄의 빼기)
   const gid = hwGroupOf(id), m = id.match(/\d+$/);
-  if (/^ilink:\d+$/.test(id)) { hwSel = []; return hwRun({ op: "remove_inner_link", index: +m[0] }, "선을 지웠습니다"); }   // 요소 잇는 선(2026-12-02)
+  if (/^ilink:\d+$/.test(id)) { hwSel = []; return hwRun({ op: "remove_inner_link", index: +m[0] }, "선을 삭제했습니다"); }   // 요소 잇는 선(2026-12-02)
   if (/\/target:\d+$/.test(id)) return hwRun({ op: "remove_target", id: gid, index: +m[0] }, "대상 설비를 제외했습니다");
   if (/\/input:\d+$/.test(id)) return hwRun({ op: "remove_group_input", id: gid, index: +m[0] }, "입력 장치를 제외했습니다");
   if (/^office:\d+$/.test(id)) return hwRun({ op: "remove_office", index: +m[0] }, "연결 기기를 제외했습니다");

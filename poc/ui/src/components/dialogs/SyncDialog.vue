@@ -48,7 +48,7 @@
         <div id="fundBox" hidden>
           <p id="fundHead"></p>
           <table id="fundTbl"><thead><tr><th>천원</th><th>정부지원금</th><th>현금</th><th>현물</th><th>합계</th></tr></thead><tbody></tbody></table>
-          <p class="sub">세 칸의 합이 지금 금액과 같으면 저장합니다. 비우면 문서의 현금·현물을 두고 나머지를 정부지원금으로 씁니다.</p>
+          <p class="sub">정부지원금·현금·현물의 합이 이 행의 금액과 같아야 저장됩니다. 비워 두면 문서의 현금·현물을 그대로 두고 나머지를 정부지원금으로 넣습니다.</p>
           <p id="fundMsg" class="msgtxt"></p>
         </div>
       </div>

@@ -268,7 +268,7 @@ function renderWorkspace() {
     if (p.status !== "ready") {
       const st = document.createElement("small");
       st.className = p.status === "error" ? "bad" : "";
-      st.textContent = p.status === "error" ? p.error : "한글로 바꾸는 중…";
+      st.textContent = p.status === "error" ? p.error : ".hwpx로 변환하는 중…";
       li.append(st);
     }
     rowActs(li, [...(p.status === "ready" ? [["설비 찾기", "설비 관련 부분을 찾습니다", () => openReview(p.id)]] : []),

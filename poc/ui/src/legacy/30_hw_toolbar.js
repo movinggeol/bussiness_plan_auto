@@ -5,9 +5,9 @@ function hwMiniButtons(id) {
   if (ilm) {                                         // 요소 잇는 선(2026-12-02): 화살표, 방향 바꾸기, 제외
     const k = +ilm[1], il = (S.collection.inner_links || [])[k];
     if (!il) return btn;
-    btn.push([il.arrow ? "화살표 빼기" : "화살표", "끝에 화살촉을 붙이거나 뺍니다", () => hwRun({ op: "set_inner_link", index: k, arrow: !il.arrow }, "선을 수정했습니다")]);
+    btn.push([il.arrow ? "화살표 삭제" : "화살표 추가", "선 끝의 화살촉을 추가·삭제합니다", () => hwRun({ op: "set_inner_link", index: k, arrow: !il.arrow }, "선을 수정했습니다")]);
     btn.push(["방향 바꾸기", "선의 처음과 끝을 바꿉니다", () => hwRun({ op: "set_inner_link", index: k, flip: true }, "선의 방향을 바꿨습니다")]);
-    btn.push(["제외", "이 선을 지웁니다", () => { hwSel = []; hwRun({ op: "remove_inner_link", index: k }, "선을 지웠습니다"); }, true]);
+    btn.push(["삭제", "이 선을 삭제합니다", () => { hwSel = []; hwRun({ op: "remove_inner_link", index: k }, "선을 삭제했습니다"); }, true]);
     return btn;
   }
   if (/^zone:z\d+$/.test(id)) return hwCtx ? [] : hwZoneButtons(id);   // 구역(2026-11-30)

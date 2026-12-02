@@ -2614,7 +2614,7 @@ async function main() {
       await evaluate(`document.querySelector('#hwMini button').click(); 0`);
       await until(`(S.collection.inner_links || []).length === 1 && S.collection.inner_links[0].from === ${JSON.stringify(pairOk[0][0])} && HW.boxes.some((b) => b.id === "ilink:0")`, "선으로 이음", 20000);
       const lk = await evaluate(`(() => { hwSel = ["ilink:0"]; drawHw(); hwDialogMini("ilink:0"); return hwMiniButtons("ilink:0").map((x) => x[0]); })()`);
-      if (lk.join() !== "화살표,방향 바꾸기,제외") throw new Error("선 도구줄: " + JSON.stringify(lk));
+      if (lk.join() !== "화살표 추가,방향 바꾸기,삭제") throw new Error("선 도구줄: " + JSON.stringify(lk));
       await evaluate(`hwMiniButtons("ilink:0")[0][2](); 0`);
       await until("S.collection.inner_links[0].arrow === true", "화살표", 20000);
       await evaluate(`hwMiniButtons("ilink:0")[1][2](); 0`);
@@ -2626,13 +2626,13 @@ async function main() {
       await until("!S.collection.inner_links && !HW.boxes.some((b) => b.kind === 'ilink')", "선 지우기", 20000);
       await evaluate("hwSel = []; drawHw(); 0");
       // 왼쪽 행을 눌러도 미리 보기 도구줄과 같은 단추가 모두 있다(2026-12-01 사용자 요청: 왼쪽은 미리 보기에서 할 수 있는 것을 다 포함한다).
-      // 연결 기기 행: 연결 팝업 끝 "고치기"에 도구줄 단추('연결 설정'·'제외' 빼고), 상위 시스템 행: 같은 단추 팝업
+      // 연결 기기 행: 연결 팝업 끝 "수정"에 도구줄 단추('연결 설정'·'제외' 빼고), 상위 시스템 행: 같은 단추 팝업
       for (const [rowSel, boxId, skip] of [[`#colOfficeChips .tag`, `office:${oi}`, ["연결 설정", "제외"]], [`#colUpperChips .tag`, "upper:0", ["제외"]]]) {
         await until("hwInDialog() && !hwCtx", "작업판 그림");
         const want = await evaluate(`hwBoxActions(${JSON.stringify(boxId)}).map((a) => a[0]).filter((t) => !${JSON.stringify(skip)}.includes(t))`);
         const rc = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(rowSel)}).getBoundingClientRect(); return [r.x + 60, r.y + r.height / 2]; })()`);
         await mouse("mousePressed", rc[0], rc[1]); await mouse("mouseReleased", rc[0], rc[1], { buttons: 0 });
-        await until("[...document.querySelectorAll('.hwPop .sec')].some((x) => x.textContent === '고치기')", "왼쪽 행 팝업의 고치기 " + boxId);
+        await until("[...document.querySelectorAll('.hwPop .sec')].some((x) => x.textContent === '수정')", "왼쪽 행 팝업의 수정 " + boxId);
         const got = await evaluate(`[...document.querySelectorAll('.hwPop .opt[data-v^="act:"]')].map((b) => b.dataset.full)`);
         // 크기·위치 되돌리기는 '원복 ▾' 하나로 묶고, 누르면 그 아래에 '크기'·'위치'가 펼쳐진다(2026-12-02 사용자 요청)
         const back = want.filter((t) => t === "크기 원래대로" || t === "원래 위치로");
@@ -3849,7 +3849,7 @@ async function main() {
       await until("!document.getElementById('ended').hidden && programEnded", "끝냄 안내");
       const r = await evaluate(`[window.__asked, getComputedStyle(document.getElementById('ended')).position,
         document.elementFromPoint(innerWidth / 2, innerHeight / 2).id]`);
-      if (!r[0].includes("끝낼까요")) throw new Error("확인 문구: " + r[0]);
+      if (!r[0].includes("끝내시겠습니까")) throw new Error("확인 문구: " + r[0]);
       if (r[1] !== "fixed" || r[2] !== "ended") throw new Error("안내가 화면을 덮지 않습니다: " + JSON.stringify(r));
       await shot("_program_exit");
       return r[0];

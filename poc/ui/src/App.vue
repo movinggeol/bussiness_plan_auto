@@ -11,7 +11,7 @@ import AppDialogs from "./components/dialogs/AppDialogs.vue";
 <template>
 <AppHeader />
 <div id="ended" hidden>프로그램을 끝냈습니다. 이 탭은 닫아도 됩니다. 다시 쓰려면 설비편집을 실행하십시오.</div>
-<div id="offline" hidden>서버에 연결하지 못해 변경 내용을 저장하지 못했습니다. 서버(bpa.py layout)가 실행 중인지 확인하십시오. 5초마다 다시 시도합니다.</div>
+<div id="offline" hidden>서버에 연결하지 못해 변경 내용을 저장하지 못했습니다. 설비편집 프로그램이 실행 중인지 확인하십시오. 5초마다 다시 시도합니다.</div>
 <main>
   <WorkspacePanel />
   <StageBox />

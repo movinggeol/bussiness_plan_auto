@@ -119,7 +119,7 @@ function drawLpSpots() {
   const hint = $("lpHint");
   hint.classList.toggle("armed", !!lpArm);
   hint.textContent = lpArm ? "'" + lpArm + "'의 자리를 도면에서 누르십시오." : cols.length ? "도면을 누르면 그 자리에 위치를 추가합니다. 위치를 누른 뒤 도면을 누르면 자리를 옮깁니다."
-    : "도면에서 설치 위치(방)를 누르고 이름을 넣으십시오.";
+    : "도면에서 설치 위치(방)를 누르고 이름을 입력하십시오.";
 }
 $("lpImg").addEventListener("load", drawLpSpots);
 $("lpMap").addEventListener("click", (ev) => {

@@ -28,7 +28,7 @@ function openEquipment(id) {
   $("eqSpec").value = e ? e.spec : "";
   for (const f of EQ_FIELDS) $(f).disabled = !editable && !(f === "eqName" && !e.nw);
   $("eqSrc").textContent = !e ? "견적서에 없는 설비를 직접 추가합니다. H/W 구입비 항목으로 들어갑니다."
-    : e.nw ? "N/W 구축비 항목입니다. 값은 overrides.json의 network에서 수정하고, 여기서는 이미지만 업로드합니다."
+    : e.nw ? "N/W 구축비 항목입니다. 값은 화면에서 수정할 수 없고(관리자가 기준정보 파일에서 수정), 여기서는 이미지만 업로드합니다."
     : e.manual ? "화면에서 추가한 설비입니다."
     : "견적서에서 가져온 설비입니다. 명칭은 문서에 쓰는 표기로 수정할 수 있습니다. 모델명·단가·규격은 견적서를 수정한 뒤 '견적서' 창에서 다시 만듭니다."
       + (e.quote_name ? " 견적서의 명칭: " + e.quote_name : "");
@@ -272,7 +272,7 @@ $("eqLibFile").addEventListener("change", async () => {
   $("eqLibFile").value = "";
   if (!f) return;
   const name = $("eqLibName").value.trim();
-  if (!name) { $("eqLibMsg").textContent = "명칭을 넣으십시오."; return; }
+  if (!name) { $("eqLibMsg").textContent = "명칭을 입력하십시오."; return; }
   $("eqLibMsg").textContent = "추가하는 중입니다.";
   const r = await api("/api/library/add", { method: "POST", headers: { "X-Name": encodeURIComponent(name), "X-Filename": encodeURIComponent(f.name) },
     body: f }, true);

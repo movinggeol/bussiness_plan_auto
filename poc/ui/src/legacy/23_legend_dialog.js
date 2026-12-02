@@ -119,7 +119,7 @@ $("lgTake").addEventListener("click", () => {
   if (!Object.keys(st).length) { $("lgMsg").textContent = "문서 범례에서 모양을 읽지 못했습니다."; return; }
   Object.assign(lgEdit.legend, st);
   drawLegendForm(); previewLegend();
-  $("lgMsg").textContent = st.frame ? "문서 범례의 표 모양과 색을 가져왔습니다. 번호 원은 신규·기존 설비 색으로 그립니다(빨간색 금지)."
+  $("lgMsg").textContent = st.frame ? "문서 범례의 표 모양과 색을 가져왔습니다. 번호 원은 신규·기존 설비 색으로 그립니다."
     : "문서 범례의 " + (st.header ? "머리줄 색과 " : "") + "단 수를 가져왔습니다. 번호 원 색은 직접 선택하십시오.";
 });
 $("lgReset").addEventListener("click", () => { lgEdit.legend = { ...S.legend_defaults }; drawLegendForm(); previewLegend(); });

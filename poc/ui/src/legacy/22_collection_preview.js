@@ -643,7 +643,7 @@ $("colSave").addEventListener("click", async () => {
 async function colSaveNow() {
   if (!$("colForm").hidden) { $("colMsg").textContent = "수정 중인 그룹을 먼저 \"그룹 적용\" 또는 \"취소\"하십시오."; return false; }
   const form = readColForm();
-  if (form.lines.some((ln) => !ln.name)) { $("colMsg").textContent = "라인 이름을 적으십시오."; return false; }
+  if (form.lines.some((ln) => !ln.name)) { $("colMsg").textContent = "라인 이름을 입력하십시오."; return false; }
   colEdit = form;
   if (!(await flushSave())) { $("colMsg").textContent = saveFailText(); return false; }
   const data = await api("/api/collection", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(colEdit) }, true);

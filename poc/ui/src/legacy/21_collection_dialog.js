@@ -377,7 +377,7 @@ async function officePlacePick(i, ref, rect, more) {   // more: 왼쪽 행에서
     let h = "<h4>" + hwEsc(hwEqName(ref)) + " 연결</h4><div class=\"pair q4\"><label><span class=\"sec\">붙일 곳</span><select class=\"place\" data-k=\"at\">" + o("||", "붙이지 않음(오른쪽 열)")
       + gs.filter((x) => !x.manual).map((g) => o(g.id + "||", "그룹 " + (gs.indexOf(g) + 1) + " · " + hwEqName(g.collector))).join("")
       + colSpaces().map((p) => o("||" + p, "공정 공간 · " + p)).join("") + "</select></label>"
-      + "<label><span class=\"sec\">배치할 자리</span><select class=\"place\" data-k=\"place\"" + (on ? "" : " disabled title=\"붙일 곳을 정하면 고릅니다\"") + ">"
+      + "<label><span class=\"sec\">배치할 자리</span><select class=\"place\" data-k=\"place\"" + (on ? "" : " disabled title=\"붙일 곳을 정하면 선택할 수 있습니다\"") + ">"
       + so("place:in", "틀 안", at.place === "below" ? "" : "place:in") + so("place:below", "틀 아래(틀은 감싸지 않음)", at.place === "below" ? "place:below" : "") + "</select></label>"
       + "<label><span class=\"sec\">선 붙는 쪽</span><select class=\"place\" data-k=\"side\">"
       + [["", "자동"], ["top", "위"], ["bottom", "아래"], ["left", "왼쪽"], ["right", "오른쪽"]].map(([k, l]) => so("side:" + k, l, "side:" + side)).join("") + "</select></label>"
@@ -420,7 +420,7 @@ async function manualPlacePick(m, rect) {
       for (const t of g.targets) at += o(g.id + "|" + t, no(g) + " · " + hwEqName(t) + " 아래", now);
     }
     box.innerHTML = "<h4>" + hwEsc(hwEqName(m.collector)) + " 연결</h4><div class=\"pair q2\"><label><span class=\"sec\">붙일 곳</span><select class=\"place\" data-k=\"at\">" + at + "</select></label>"
-      + "<label><span class=\"sec\">배치할 자리</span><select class=\"place\" data-k=\"place\"" + (m.host ? "" : " disabled title=\"붙일 곳을 정하면 고릅니다\"") + ">"
+      + "<label><span class=\"sec\">배치할 자리</span><select class=\"place\" data-k=\"place\"" + (m.host ? "" : " disabled title=\"붙일 곳을 정하면 선택할 수 있습니다\"") + ">"
       + o("place:in", "틀 안", below ? "" : "place:in") + o("place:below", "틀 아래(틀은 감싸지 않음)", below ? "place:below" : "") + "</select></label></div>"
       + "<p class=\"sub\">공정별 그림에서는 그룹의 공정 공간에 배치됩니다.</p>";
     box.classList.add("wide");

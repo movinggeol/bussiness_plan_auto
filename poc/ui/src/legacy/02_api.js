@@ -58,7 +58,7 @@ async function adoptLocations(data) {
 async function load(resetHistory) {
   const w = await api("/api/workspace", undefined, true);
   if (w.ok !== false && w.api_version !== API_VERSION || w.ok === false && !w.offline) {   // 화면과 서버의 판이 다른 경우
-    showChecks(["화면과 서버의 판이 다릅니다. 서버(bpa.py layout)를 끄고 다시 실행한 뒤 새로 고치십시오."], true);
+    showChecks(["화면과 프로그램의 판이 다릅니다. 설비편집을 끝내고 다시 실행한 뒤 이 화면을 새로 고치십시오."], true);
     return false;
   }
   if (w.ok === false) { showChecks(w.errors, true); return false; }

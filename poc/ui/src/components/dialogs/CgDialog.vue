@@ -9,7 +9,7 @@
         <label for="cgCollector">집계 장치</label><div class="pair"><select id="cgCollector"></select><select id="cgKind" title="집계 장치의 신규·기존"><option value="new">신규</option><option value="existing">기존</option></select></div>   <!-- 구분은 집계 장치의 신규·기존이므로 같은 줄 옆에(2026-11-27 사용자 요청) -->
         <label for="cgLink">연결</label><select id="cgLink"><option value="유선">유선</option><option value="무선">무선</option></select>
         <label for="cgProcess">공정</label><select id="cgProcess"></select>
-        <label for="cgLocation">설치 위치</label><input id="cgLocation" maxlength="60" placeholder="실 이름, 쉼표로 구분 (예: 입고실). 공정별 열에 적습니다">
+        <label for="cgLocation">설치 위치</label><input id="cgLocation" maxlength="60" placeholder="실 이름, 쉼표로 구분(예: 입고실). 공정별 그림의 공정명 아래에 적습니다">
         <label>대상 설비</label><div class="chips" id="cgTargetChips"></div>
         <div hidden><div class="ticks" id="cgTargets"></div><input id="cgFree" maxlength="300"></div>   <!-- 값 보관(화면에는 cgTargetChips 만): 기준정보 설비는 체크, 그 밖은 쉼표 목록 -->
         <label>PLC</label><div class="ticks"><label><input type="checkbox" id="cgPlc"> PLC를 거쳐 수집</label></div>

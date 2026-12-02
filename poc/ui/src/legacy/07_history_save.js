@@ -85,7 +85,7 @@ window.addEventListener("beforeunload", (ev) => { if (unsaved) { ev.preventDefau
 // 프로그램 끝내기(docs/local_exe.md 5.3절): 저장하지 못한 배치를 먼저 저장한다. 실행 중인 작업이 있으면 서버가 거부하고 그 이유를 머리 줄에 보인다
 let programEnded = false;
 async function exitProgram() {
-  if (!confirm("프로그램을 끝낼까요? 다시 쓰려면 설비편집을 실행합니다.")) return;
+  if (!confirm("프로그램을 끝내시겠습니까? 다시 쓰려면 설비편집을 실행하십시오.")) return;
   if (unsaved && !(await flushSave())) { setStatus("저장하지 못해 끝내지 않았습니다", true); return; }
   const r = await api("/api/shutdown", { method: "POST" }, true);
   if (r.ok === false) { setStatus(errorText(r), true); return; }

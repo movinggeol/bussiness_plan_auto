@@ -7,7 +7,7 @@ const DOT_R = 13;          // 번호 점의 반지름(BASE 기준). layout.py �
 const ZOOM_MIN = 0.5, ZOOM_MAX = 8, ZOOM_STEP = 1.25;
 const HISTORY_MAX = 100;
 const RETRY_MS = 5000;     // 저장에 실패했을 때 다시 시도하는 간격
-const OFFLINE = "서버에 연결하지 못했습니다. 서버(bpa.py layout)가 실행 중인지 확인하십시오.";
+const OFFLINE = "서버에 연결하지 못했습니다. 설비편집 프로그램이 실행 중인지 확인하십시오.";
 let S = null;              // 서버 상태
 let selected = null;       // null | {type:"el", index} | {type:"item", items:[번호…]} (마지막이 방금 고른 것)
 let drag = null;           // 끌기 정보

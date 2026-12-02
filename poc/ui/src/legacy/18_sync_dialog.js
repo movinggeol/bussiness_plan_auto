@@ -96,7 +96,7 @@ function showFunding(info) {
   const saved = info.saved || {}, before = info.before || {};
   const rows = FUND_ROWS.filter(([k]) => k === "hw" || info.nw_total || saved[k] || (before[k] && before[k].sum));
   $("fundHead").textContent = "재원: 지금 " + rows.map(([k, label]) => label + " " + kwon(info[k + "_total"] / 1000) + "천원").join(", ")
-    + ". 정부지원금·현금·현물을 천원 단위로 적으십시오.";
+    + ". 정부지원금·현금·현물을 천원 단위로 입력하십시오.";
   for (const [k, label] of rows) {
     const tr = body.insertRow(), was = before[k] || {}, s = saved[k];
     tr.dataset.row = k;
@@ -133,7 +133,7 @@ async function saveFunding() {
     const k = tr.dataset.row, label = FUND_ROWS.find((r) => r[0] === k)[1], ins = [...tr.querySelectorAll("input")];
     if (ins.every((i) => !i.value.trim())) continue;                       // 비운 행: 문서의 현금·현물을 둔다
     const nums = ins.map((i) => +i.value || 0);
-    if (nums.some((n) => n < 0 || !Number.isInteger(n))) { bad.push(label + ": 0 이상의 정수(천원)로 적으십시오."); continue; }
+    if (nums.some((n) => n < 0 || !Number.isInteger(n))) { bad.push(label + ": 0 이상의 정수(천원)로 입력하십시오."); continue; }
     const want = Math.round(fundInfo[k + "_total"] / 1000), got = nums.reduce((a, b) => a + b, 0);
     if (got !== want) { bad.push(label + ": 합 " + kwon(got) + "천원이 지금 금액 " + kwon(want) + "천원과 다릅니다."); continue; }
     out[k] = Object.fromEntries(ins.map((i, n) => [i.dataset.k, nums[n] * 1000]));

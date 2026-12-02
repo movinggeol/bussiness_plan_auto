@@ -9,7 +9,7 @@
     <p id="rvStep"></p>
     <ul id="rvList" class="rv"></ul>
     <h3>도구 대조</h3>
-    <p class="sub">기준정보와 설비 표를 규칙으로 대조한 결과입니다(몇 초, 비용 없음). Claude가 짚지 않은 차이는 "도구 대조만"으로 표시합니다.</p>
+    <p class="sub">기준정보와 사업계획서의 설비 표를 규칙으로 대조한 결과입니다(몇 초, 비용 없음). Claude가 짚지 않은 차이는 "도구 대조만"으로 표시합니다.</p>
     <div id="rvForm" class="formLine"></div>
     <p id="rvCheckNote" class="sub"></p>
     <ul id="rvCheck" class="rv"></ul>

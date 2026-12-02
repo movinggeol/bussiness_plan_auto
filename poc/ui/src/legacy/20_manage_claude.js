@@ -31,7 +31,7 @@ async function openManage() {
     for (const r of data.removed) {
       if (r.restorable) manageRow(removed, r.name, r.deleted_at + " 삭제" + (r.manual ? ", 화면에서 추가한 설비" : ""), "복원", "기준정보에 다시 넣습니다",
         () => manageAction("restore-equipment", { trash_id: r.trash_id }, () => '"' + r.name + '" 설비를 복원했습니다. 도면의 표시는 다시 배치해야 합니다.'));
-      else manageRow(removed, r.name, "값이 남아 있지 않아 overrides.json의 removed에서 삭제한 뒤 기준정보를 다시 만들어야 합니다");
+      else manageRow(removed, r.name, "삭제 기록에 값이 없어 화면에서 복원할 수 없습니다(관리자가 기준정보 파일의 삭제 기록을 지운 뒤 다시 만들어야 합니다)");
     }
     if (!data.removed.length) manageRow(removed, "삭제한 설비가 없습니다.");
     if (data.external_images.length) manageRow(images, "고객사 폴더 밖의 이미지 " + data.external_images.length + "개", data.external_images.join(", "),

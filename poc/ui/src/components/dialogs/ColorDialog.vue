@@ -11,7 +11,7 @@
     <div id="targets">
       <label class="target"><input type="radio" name="ctarget" value="existing"><span>기존</span><i id="barExisting"></i><input type="text" id="hexExisting" maxlength="7" spellcheck="false"></label>
       <label class="target"><input type="radio" name="ctarget" value="new"><span>신규</span><i id="barNew"></i><input type="text" id="hexNew" maxlength="7" spellcheck="false"></label>
-      <p>바꿀 대상(기존·신규)을 선택한 뒤 색을 누르거나 코드를 입력하십시오. 빨간색 계열은 도면에 쓰지 않으므로 선택할 수 없습니다.</p>
+      <p>바꿀 대상(기존·신규)을 선택한 뒤 색을 누르거나 코드를 입력하십시오. 빨간색 계열은 도면에 쓰지 않는 색이라, 선택하면 옆에 알림이 뜹니다.</p>
     </div>
   </div>
   <div class="foot"><span id="colorMsg"></span><button id="colorApply" class="primary">저장</button><button id="colorClose">닫기</button></div>

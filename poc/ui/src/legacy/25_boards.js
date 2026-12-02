@@ -40,7 +40,7 @@ function applyBoard() {
   $("viewZones").checked = viewZones;
   $("hwRenderLay").hidden = board !== "collect";
   $("hwRender").textContent = board === "collect" ? "새 창으로 띄우기 · 데이터 집계 포인트" : "새 창으로 띄우기";
-  $("hwRender").title = hw ? "HW 구성도 그림을 만듭니다" : "설치 위치도와 집계 그림을 만듭니다";
+  $("hwRender").title = hw ? "HW 구성도 그림을 만듭니다" : "설치 위치도와 데이터 집계 포인트 그림을 만듭니다";
   $("boardName").textContent = hw ? "HW 구성도" + (HW && HW.mode ? " · " + (HW.mode === "process" ? "공정별" : "그룹별") : "") : (S && S.drawing_name ? S.drawing_name : "도면");
   // 오른쪽 설비 목록: HW 구성도·집계 포인트에서는 좁은 목록(drawCompactList)과 그 작업판의 안내
   const wasSb = document.body.classList.contains("sbBoard");
@@ -305,7 +305,7 @@ function hwDrawSelection() {
   const where = board === "hw" ? "HW 구성도" : "데이터 집계 포인트";
   info.textContent = picked.length ? picked.map((b) => b.label).join(", ") + " 선택"
     : hwReadOnly() ? "보기 전용입니다. " + (board === "collect" ? "집계 포인트와 위치" : "구성과 위치") + "는 도구 줄의 '수정'에서 수정합니다."
-    : board === "collect" ? "원·설비·상위 시스템을 끌어 옮깁니다. 선 위의 통신 표기는 눌러서 수정합니다."
+    : board === "collect" ? "집계 포인트·설비·상위 시스템을 끌어 옮깁니다. 선 위의 통신 표기는 눌러서 수정합니다."
     : hwBuild(board) ? (hwArm ? "배치할 점선 자리를 누르십시오. Esc로 그만둡니다."
       : "설비 목록의 신규·기존 표를 끌어 점선 자리에 놓습니다. 상자를 누르면 수정 단추가 나옵니다.")
     : hwReadOnly() ? "보기 전용입니다. 구성과 위치는 도구 줄의 '수정'에서 수정합니다."

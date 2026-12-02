@@ -298,7 +298,7 @@ function colActsHtml(acts) {
       + hwEsc(HW_GROUPS[i][0]) + " ▾</button>");
     sub += "<div class=\"opts sub\" data-grp=\"" + i + "\" hidden>" + list.map(([a, k]) => btn(a, k, HW_GROUPS[i][2](a[0]))).join("") + "</div>";
   });
-  return "<p class=\"sec\">고치기</p><div class=\"opts\">" + main.concat(danger).join("") + "</div>" + sub;
+  return "<p class=\"sec\">수정</p><div class=\"opts\">" + main.concat(danger).join("") + "</div>" + sub;
 }
 const HW_GROUP_ALWAYS = { "원복": 1 };
 function colActsWire(box, close) {                 // colActsHtml 의 단추: 묶음 단추는 하위 단추를 펼치고 접는다
@@ -319,7 +319,7 @@ function hwNoteInline(id, which, k, nt) {
   if (!node || !m) return;
   hwCloseMini();
   const r = node.getBoundingClientRect(), ta = document.createElement("textarea");
-  ta.className = "noteEdit"; ta.value = nt.lines.join("\n"); ta.title = "한 줄에 하나씩. Ctrl+Enter 저장, Esc 취소";
+  ta.className = "noteEdit"; ta.value = nt.lines.join("\n"); ta.title = "한 줄에 하나씩, Ctrl+Enter 저장";
   const bg = nt.fill && nt.fill !== "none" ? nt.fill : nt.fill === "none" ? "#ffffff" : nt.style === "memo" || which === "office" ? "#fff200" : "#ffffff";
   Object.assign(ta.style, { left: r.left + "px", top: r.top + "px", width: Math.max(120, r.width) + "px", height: Math.max(48, r.height) + "px",
     fontSize: Math.max(11, (nt.size || 26) * m.a) + "px", color: nt.ink || "#262626", background: bg });
@@ -412,7 +412,7 @@ function hwLinkMini() {
   if (!pair) return;
   const node = $("hwSvg").querySelector('.hb[data-hw="' + pair[1].id + '"]');
   const done = (S.collection.inner_links || []).some((x) => x.fig === HW.mode && [x.from, x.to].sort().join() === [pair[0].key, pair[1].key].sort().join());
-  if (node && !done) hwMiniBar(node, [["선으로 잇기", "먼저 고른 상자에서 나중 상자로 잇습니다",
+  if (node && !done) hwMiniBar(node, [["선으로 잇기", "먼저 선택한 상자에서 나중 상자로 잇습니다",
     () => hwRun({ op: "add_inner_link", fig: HW.mode, from: pair[0].key, to: pair[1].key }, "선으로 이었습니다")]]);
 }
 // ---- 도면에서 추가하는 메모(2026-12-02 사용자 지시, docs/hw_notes.md) ----
@@ -457,10 +457,10 @@ function hwMultiMini() {                             // 둘 이상 고른 상자
   const boxes = hwSel.map((id) => HW.boxes.find((x) => x.id === id)).filter(Boolean), keys = boxes.map((b) => b.key).filter(Boolean);
   const btn = [], pair = hwLinkPair();
   if (pair && !(S.collection.inner_links || []).some((x) => x.fig === HW.mode && [x.from, x.to].sort().join() === [pair[0].key, pair[1].key].sort().join()))
-    btn.push(["선으로 잇기", "먼저 고른 상자에서 나중 상자로 잇습니다", () => hwRun({ op: "add_inner_link", fig: HW.mode, from: pair[0].key, to: pair[1].key }, "선으로 이었습니다")]);
+    btn.push(["선으로 잇기", "먼저 선택한 상자에서 나중 상자로 잇습니다", () => hwRun({ op: "add_inner_link", fig: HW.mode, from: pair[0].key, to: pair[1].key }, "선으로 이었습니다")]);
   const grp = (S.collection.obj_groups || []).find((g) => g.fig === HW.mode && g.keys.length === keys.length && g.keys.every((k) => keys.includes(k)));
-  if (grp) btn.push(["그룹 해제", "묶은 상자를 따로 고르고 옮깁니다", () => hwRun({ op: "remove_obj_group", fig: HW.mode, key: grp.keys[0] }, "그룹을 해제했습니다")]);
-  else if (keys.length >= 2 && keys.length === boxes.length) btn.push(["그룹", "함께 고르고 함께 옮깁니다", () => hwRun({ op: "add_obj_group", fig: HW.mode, keys }, "그룹으로 묶었습니다")]);
+  if (grp) btn.push(["그룹 해제", "묶은 상자를 따로 선택하고 옮깁니다", () => hwRun({ op: "remove_obj_group", fig: HW.mode, key: grp.keys[0] }, "그룹을 해제했습니다")]);
+  else if (keys.length >= 2 && keys.length === boxes.length) btn.push(["그룹", "함께 선택하고 함께 옮깁니다", () => hwRun({ op: "add_obj_group", fig: HW.mode, keys }, "그룹으로 묶었습니다")]);
   const node = $("hwSvg").querySelector('.hb[data-hw="' + hwSel[hwSel.length - 1] + '"]');
   if (node && btn.length) hwMiniBar(node, btn);
 }
@@ -525,13 +525,13 @@ function hwNoteRich(id, nt) {
   const host = document.querySelector("dialog[open]") || document.body, r = node.getBoundingClientRect();
   const ed = document.createElement("div"), bar = document.createElement("div");
   ed.className = "noteRich"; ed.contentEditable = "true"; ed.spellcheck = false; ed.innerHTML = noteRichHtml(nt);
-  ed.title = "글을 고른 뒤 위 막대에서 색·굵게. Ctrl+Enter 저장, Esc 취소";
+  ed.title = "글을 선택해 색·굵게, Ctrl+Enter 저장";
   const bg = nt.fill && nt.fill !== "none" ? nt.fill : nt.fill === "none" || nt.style === "box" ? "#ffffff" : "#fff200";
   Object.assign(ed.style, { left: r.left + "px", top: r.top + "px", width: Math.max(160, r.width) + "px", minHeight: Math.max(48, r.height) + "px",
     fontSize: Math.max(11, (nt.size || 26) * m.a) + "px", background: bg, borderRadius: (nt.round ?? nt.style === "box") ? "10px" : "0",
     color: noteBase(nt, 0).c });                     // 새로 적는 줄도 메모의 기본 글자색(색 범위로 저장하지 않게)
   bar.className = "noteBar";
-  bar.innerHTML = "<span class=\"lbl\">고른 글자</span>" + NOTE_SWATCHES.map(([c, l]) => "<button type=\"button\" class=\"sw\" data-c=\"" + c + "\" title=\"" + l + "\" style=\"background:" + c + "\"></button>").join("")
+  bar.innerHTML = "<span class=\"lbl\">선택한 글자</span>" + NOTE_SWATCHES.map(([c, l]) => "<button type=\"button\" class=\"sw\" data-c=\"" + c + "\" title=\"" + l + "\" style=\"background:" + c + "\"></button>").join("")
     + "<input type=\"color\" value=\"#2e75b6\" title=\"다른 색\" aria-label=\"다른 색\"><button type=\"button\" data-c=\"\" title=\"줄의 기본 색으로\">기본</button>"
     + "<button type=\"button\" data-bold=\"1\" title=\"굵게(다시 누르면 풂)\"><b>굵게</b></button>";
   host.append(ed, bar);
@@ -617,15 +617,15 @@ function drawNoteMgr() {
       if (x.from !== key && x.to !== key) return;
       const s = document.createElement("span"), del = document.createElement("button");
       s.className = "lk"; s.textContent = noteLinkLabel(x.from === key ? x.to : x.from) + (Object.keys(nt.pos).length > 1 ? "(" + NOTE_FIG[x.fig] + ")" : "");
-      del.type = "button"; del.textContent = "×"; del.title = "이 지시선을 지웁니다";
-      del.addEventListener("click", async () => { if (await hwRun({ op: "remove_inner_link", index: k }, "지시선을 지웠습니다")) drawNoteMgr(); });
+      del.type = "button"; del.textContent = "×"; del.title = "이 지시선을 삭제합니다";
+      del.addEventListener("click", async () => { if (await hwRun({ op: "remove_inner_link", index: k }, "지시선을 삭제했습니다")) drawNoteMgr(); });
       s.append(del); lk.append(s);
     });
     if (!lk.childNodes.length) lk.textContent = "없음";
     const act = tr.insertCell(), rm = document.createElement("button");
     rm.type = "button"; rm.className = "danger"; rm.textContent = "삭제"; rm.title = "이 메모를 삭제합니다";
     rm.addEventListener("click", async () => {
-      if (!confirm("메모 '" + nt.lines[0] + "'을(를) 삭제하시겠습니까? 이은 지시선도 함께 지워집니다.")) return;
+      if (!confirm("메모 '" + nt.lines[0] + "'을(를) 삭제하시겠습니까? 이은 지시선도 함께 삭제됩니다.")) return;
       if (await hwRun({ op: "remove_note", id: nt.id }, "메모를 삭제했습니다")) drawNoteMgr();
     });
     act.append(rm);
