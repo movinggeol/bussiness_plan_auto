@@ -805,11 +805,17 @@ backup/
 `Origin`이 없는 요청(명령줄, 시험)은 받는다. 서버에 올려 다른 주소로 열 때는 환경변수 `BPA_ALLOWED_HOSTS`(쉼표)에 브라우저가 보내는 주소를
 그대로(포트가 있으면 `이름:포트`) 더한다(`Handler._refuse`, 회귀 테스트 `test_workspace.TestRequestOrigin`).
 
-**쓰기 요청의 고객사·도면 확인**(2026-11-24): 화면은 모든 POST(고객사 고르기·만들기 제외)에 이 화면이 보던 고객사와 도면을 머리글 `X-Company`,
-`X-Drawing`(encodeURIComponent)으로 붙인다. 서버의 "지금 고객사·도면"은 창마다 따로가 아니라 하나뿐이므로, 다르면 쓰지 않고
-`409 {"ok": false, "stale": true, "errors": ["… 화면을 새로 고치십시오."]}`를 돌려준다(`Studio.stale`). 머리글이 없는 요청(명령줄, 시험)은 확인하지 않는다.
-계기: 고객사를 바꾸는 사이(연속 클릭, 창 두 개, 늦게 도는 저장)에 티니호박 화면의 배치가 담꽃 `layout.json`에 저장되었다. 고객사 전환(`switchCompany`)도
-겹쳐 실행되지 않게 막았다. 회귀 시험: `test_workspace.TestStudio.test_save_from_screen_of_other_company_is_refused`.
+**요청마다 고객사·도면 지정**(2026-11-24 쓰기 확인, 2026-12-02 요청마다 처리로 바꿈): 화면은 이 창이 보는 고객사와 도면(`view`, `02_api.js`)을
+모든 요청(GET 포함, 고객사 고르기·만들기·`/api/workspace` 제외)에 머리글 `X-Company`, `X-Drawing`(encodeURIComponent)으로 붙이고, 머리글을 붙일 수
+없는 그림·새 창·내려받기 주소(`<img src>`, `window.open`, `location.href`)에는 `viewUrl()`로 주소 끝에 `co`, `dr`을 붙인다. 서버는 그 고객사의
+`App`으로 처리하고 도면도 그것으로 바꾼다(`Studio.bind`, 요청은 `studio.lock`으로 하나씩 처리한다). 그래서 창 두 개가 서로 다른 고객사를 열어도
+각자 자기 고객사에 저장한다. 보낸 고객사가 없어졌거나(다른 창에서 삭제) 쓰기 요청의 도면이 없어졌으면 쓰지 않고
+`409 {"ok": false, "stale": true, "errors": ["… 화면을 새로 고치십시오."]}`를 돌려준다. 고객사를 보내지 않은 요청(명령줄, 시험, 창을 처음 열 때)은
+마지막으로 고른 고객사(`Studio.current`, `/api/select`)를 쓴다.
+계기: 고객사를 바꾸는 사이(연속 클릭, 창 두 개, 늦게 도는 저장)에 티니호박 화면의 배치가 담꽃 `layout.json`에 저장되었다(2026-11-24). 그 뒤 쓰기만
+확인하자 창 두 개를 쓰면 한쪽 저장이 계속 거부되었고, 다른 고객사 상태를 읽은 창에서 되돌리기를 하면 고객사 확인을 지나 "기준정보에 없는 설비"
+오류가 났다(2026-12-02 사용자 점검). 같은 고객사를 두 창에서 고치면 나중에 저장한 쪽이 덮어쓰는 것은 그대로다.
+회귀 시험: `test_workspace.TestStudio.test_each_window_saves_to_its_own_company`.
 
 | 방식 | 주소 | 보내는 것 | 동작 |
 |---|---|---|---|
@@ -1218,3 +1224,4 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | 2026-12-02 | 사용자 요청: 설비 표(자세히) 창 높이를 도면과 표 중 긴 쪽으로(최대 설비 15개, 늘린 높이는 기억하지 않음), 15개를 넘으면 쪽 넘기기, '자동 배치'를 아래 단추 줄 '설비 추가' 왼쪽으로. 브라우저 점검 `equipment_full_size_paging` |
 | 2026-12-02 | 전사 점검 4단계(쓰이지 않는 코드): 늘 꺼져 있거나 누를 수 없던 화면 코드를 지움. 작업판의 옛 '구성' 모드와 '자동 정렬' 메뉴([collection.md](collection.md) 변경 이력), '수정' 창 미리 보기에서 상자를 누르던 `hwCtx`·`colDrawEdit`·`hwDrawSlot`, 집계 장치 후보 원(`drawCandidates`·`cgPick`·`colPins`·`draftPins`), 숨겨 두었던 라인 묶음 칸(`colLineBox`·`drawLines`, 왼쪽 목록의 '라인 N개'), 검증 결과 접기(`checkFold`), 켜지지 않던 `body.wideList` 규칙과 `#eqCount`, 좁은 설비 목록의 클릭 처리기, 같은 조건의 안내 문구, 쓰지 않는 CSS(`#qtyWarn`·`.mgrid`·`.gd`·`#hwMini .lbl`). `hwEqName` 은 `eqName` 을 부른다. 저장된 라인 묶음은 그대로 그린다. 남긴 것: `colTab`(다른 작업과 겹침), 상태 점(안내 문구에 쓰임) |
 | 2026-12-02 | 사용자 요청: 설비 표(자세히) 창에서 도면을 읽어 둔 방과 표의 설치 위치 열을 마우스로 서로 강조(`lpHot`, 표 칸의 `data-loc`). 브라우저 점검 `equipment_full_map_locations` 에 더함 |
+| 2026-12-02 | 사용자 점검: 창 두 개가 서로 다른 고객사를 열면 저장이 거부되거나 '기준정보에 없는 설비' 오류가 남. 모든 요청에 이 창의 고객사·도면을 붙이고(`view`, 그림 주소는 `viewUrl`의 `co`·`dr`) 서버가 그 고객사로 처리(`Studio.bind`, `Studio.stale` 없앰). 6장 "요청마다 고객사·도면 지정", 회귀 시험 `test_each_window_saves_to_its_own_company` |

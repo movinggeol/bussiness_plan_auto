@@ -248,7 +248,7 @@ $("procAdd").addEventListener("click", () => { const li = locRow("", null, "예:
 $("procClose").addEventListener("click", () => $("procDlg").close());
 $("procSave").addEventListener("click", async () => {
   const names = [...$("procList").children].map((li) => li.querySelector("input").value.trim()).filter(Boolean);
-  const r = await postJson("/api/companies/" + encodeURIComponent(WS.current), { processes: names });
+  const r = await postJson("/api/companies/" + encodeURIComponent(view.company), { processes: names });
   if (!r.ok) { $("procMsg").textContent = errorText(r); return; }
   $("procDlg").close();
   await load(false);

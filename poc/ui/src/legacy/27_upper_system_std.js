@@ -13,7 +13,7 @@ function openUpperFromCol(i, list) {
   upEdit = null; upFile = null;
   const name = list[i];
   $("upName").value = name;
-  $("upPic").src = upPicUrl(name) + "?t=" + Date.now();
+  $("upPic").src = viewUrl(upPicUrl(name) + "?t=" + Date.now());
   $("upMsg").textContent = "";
   $("upDlg").showModal();
 }
@@ -23,7 +23,7 @@ function openUpper(i) {
   upCol = null;
   upEdit = i; upFile = null;
   $("upName").value = name;
-  $("upPic").src = upPicUrl(name) + "?t=" + Date.now();
+  $("upPic").src = viewUrl(upPicUrl(name) + "?t=" + Date.now());
   $("upMsg").textContent = "";
   $("upDlg").showModal();
 }
@@ -99,7 +99,7 @@ function drawStd() {
     const li = document.createElement("li");
     li.draggable = true; li.dataset.i = i;
     const builtin = /^HUB$/i.test(c.name.replace(/\s+/g, "")) || /게이트웨이|gateway/i.test(c.name);
-    li.append(stdThumb(upPicUrl(c.name) + "?t=" + Date.now(), builtin ? "기본 이미지" : "이미지 없음"));
+    li.append(stdThumb(viewUrl(upPicUrl(c.name) + "?t=" + Date.now()), builtin ? "기본 이미지" : "이미지 없음"));
     const nm = Object.assign(document.createElement("span"), { className: "nm", textContent: c.name, title: "명칭·이미지를 수정합니다" });
     nm.addEventListener("click", () => openUpperFromStd(i));
     const sel = document.createElement("select");
@@ -124,7 +124,7 @@ function drawStd() {
   if (!stdDraft.chain.length) ch.append(Object.assign(document.createElement("li"), { className: "empty", textContent: "시스템이 없습니다. '추가…'로 추가합니다." }));
   stdDraft.targets.forEach((t, i) => {
     const li = document.createElement("li"), id = masterRef(t), e = id && S.equipment.find((x) => x.id === id);
-    li.append(stdThumb(e ? (e.has_image ? "/img/eq/" + encodeURIComponent(e.id) : "") : upPicUrl(t), "이미지 없음"),
+    li.append(stdThumb(e ? (e.has_image ? viewUrl("/img/eq/" + encodeURIComponent(e.id)) : "") : viewUrl(upPicUrl(t)), "이미지 없음"),
       Object.assign(document.createElement("span"), { className: "nm", textContent: e ? e.name : t }),
       stdRowButton("×", "이 설비를 제외합니다", () => { stdDraft.targets.splice(i, 1); drawStd(); stdPreview(); }));
     tg.append(li);
@@ -155,7 +155,7 @@ function openUpperFromStd(i) {
   upStd = { i }; upCol = null; upEdit = null; upFile = null;
   const name = stdDraft.chain[i].name;
   $("upName").value = name;
-  $("upPic").src = upPicUrl(name) + "?t=" + Date.now();
+  $("upPic").src = viewUrl(upPicUrl(name) + "?t=" + Date.now());
   $("upMsg").textContent = "";
   $("upDlg").showModal();
 }
@@ -183,7 +183,7 @@ function stdPreview(delay = 400) {                    // 저장 전 값으로 �
   stdTimer = setTimeout(async () => {
     const seq = ++stdSeq;
     try {
-      const res = await fetch("/api/std/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ std: stdDraft }) });
+      const res = await fetch("/api/std/preview", { method: "POST", headers: viewHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ std: stdDraft }) });
       if (!res.ok || seq !== stdSeq) return;
       const blob = await res.blob();
       if (stdUrl) URL.revokeObjectURL(stdUrl);

@@ -1,14 +1,24 @@
+// 이 창이 보는 고객사·도면. 서버의 '지금 고객사'는 하나뿐이라(창 두 개가 서로 다른 고객사를 열면 저장이 거부되거나 섞였다,
+// 2026-12-02 사용자 점검) 모든 요청에 붙여 서버가 이 고객사·도면으로 처리하게 한다(layout_server.py Studio.bind).
+// 고객사를 바꾸거나 만들 때 먼저 바꾸고, 상태를 받으면 받은 값으로 맞춘다(load). 도면을 비우면 서버가 고른 도면을 쓴다.
+const view = { company: "", drawing: "" };
+function viewHeaders(headers) {
+  if (!view.company) return headers || {};
+  return { ...(headers || {}), "X-Company": encodeURIComponent(view.company), "X-Drawing": encodeURIComponent(view.drawing || "") };
+}
+// 머리글을 붙일 수 없는 주소(그림 src, 새 창, 내려받기)에는 co·dr 로 붙인다
+function viewUrl(path) {
+  if (!view.company) return path;
+  const q = "co=" + encodeURIComponent(view.company) + (view.drawing ? "&dr=" + encodeURIComponent(view.drawing) : "");
+  return path + (path.includes("?") ? "&" : "?") + q;
+}
 // 서버 호출. 연결에 실패해도 예외를 내지 않고 {ok:false, offline:true} 를 돌려준다.
 // quiet 이 아니면 오류를 검증 결과 영역에 보여 준다(창 안에서 부를 때는 quiet 로 받아 창에 보여 준다).
 async function api(path, options, quiet) {
   let data;
   if (options && options.method === "POST") apiPosts++;   // 쓰기 요청을 센다(loadHw 가 그 앞의 그림 요청을 다시 쓰지 않게)
-  // 쓰기 요청에는 이 화면이 보던 고객사·도면을 붙인다. 서버의 '지금 고객사'가 다르면(다른 창, 연속 클릭) 서버가 거부한다
-  // (2026-11-24 티니호박 배치가 담꽃에 저장된 일). 고객사를 고르거나 만드는 요청은 붙이지 않는다.
-  if (options && options.method === "POST" && S && S.company_id && !/^\/api\/(select|companies)/.test(path)) {
-    options = { ...options, headers: { ...(options.headers || {}), "X-Company": encodeURIComponent(S.company_id),
-      "X-Drawing": encodeURIComponent(S.drawing_id || "") } };
-  }
+  // 이 창이 보는 고객사·도면을 붙인다(view). 고객사를 고르거나 만드는 요청과 작업 폴더 목록은 붙이지 않는다
+  if (!/^\/api\/(select|companies|workspace)/.test(path)) options = { ...(options || {}), headers: viewHeaders(options && options.headers) };
   try {
     const res = await fetch(path, options);
     data = await res.json();
@@ -28,7 +38,7 @@ function errorText(data) { return (data.errors || ["요청을 처리하지 못�
 // 그림은 한 번 받아 두고 쓴다. 받는 동안 화면을 막지 않고, 도착하면 이미 그려 둔 요소에 바로 넣는다.
 async function fetchImage(key, path) {
   let res;
-  try { res = await fetch(path); } catch (e) { return; }
+  try { res = await fetch(path, { headers: viewHeaders() }); } catch (e) { return; }
   if (!res.ok) return;
   const old = imgUrl[key];
   imgUrl[key] = URL.createObjectURL(await res.blob());
@@ -63,6 +73,8 @@ async function load(resetHistory) {
   }
   if (w.ok === false) { showChecks(w.errors, true); return false; }
   WS = w;
+  // 처음 열 때나 이 창이 보던 고객사가 없어졌으면(다른 창에서 삭제) 서버가 마지막으로 고른 고객사를 연다
+  if (!view.company || !(w.companies || []).some((c) => c.id === view.company)) { view.company = w.current || ""; view.drawing = ""; }
   let data = await api("/api/state", undefined, true);
   if (data.no_company) {                            // 고객사가 없으면 왼쪽의 고객사 등록만 쓸 수 있다
     S = null;
@@ -82,6 +94,7 @@ async function load(resetHistory) {
     if (again.ok !== false && !again.no_company) data = again;
   }
   S = data;
+  view.company = S.company_id || ""; view.drawing = S.drawing_id || "";
   if (resetHistory) ws = null;                      // 작업 영역을 다시 정한다
   if (placing && !S.equipment.some((e) => e.id === placing.eq)) placing = null;   // 놓던 설비가 삭제된 경우
   for (const e of S.equipment) if (e.has_image && !imgUrl["eq/" + e.id]) fetchImage("eq/" + e.id, "/img/eq/" + encodeURIComponent(e.id));

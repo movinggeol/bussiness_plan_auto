@@ -5,7 +5,7 @@ function fileLink(label, name, download) {
   const a = document.createElement("a");
   a.className = "btn";
   a.textContent = label;
-  a.href = "/out/" + encodeURIComponent(name) + (download ? "?download=1" : "");
+  a.href = viewUrl("/out/" + encodeURIComponent(name) + (download ? "?download=1" : ""));
   if (!download) a.target = "_blank";
   return a;
 }
@@ -160,7 +160,7 @@ async function nasSave() {
 async function nasFetchFile(file, dest) {
   let r;
   try {
-    r = await fetch("/api/nas/download", { method: "POST", headers: { "Content-Type": "application/json" },
+    r = await fetch("/api/nas/download", { method: "POST", headers: viewHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ id: nasPlan.id, file, dest }) });
   } catch (e) { r = null; }
   const cd = r && r.ok ? r.headers.get("Content-Disposition") || "" : "";

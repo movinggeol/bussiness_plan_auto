@@ -4,7 +4,8 @@
 브라우저에서 http://127.0.0.1:8765 를 연다. 이 PC 에서만 접속할 수 있다(127.0.0.1 에만 연다).
 
 작업 폴더 아래의 업체 폴더(project.json 이 있는 하위 폴더)를 업체로 본다. 업체 폴더를 주면 그 상위 폴더를 작업 폴더로 하고
-그 업체를 먼저 연다. 서버는 지금 보고 있는 업체와 도면을 기억하고(Studio.current, App.drawing_id), 업체별 기능은 그 업체에 한다.
+그 업체를 먼저 연다. 업체별 기능은 요청이 보낸 업체·도면(머리글 X-Company·X-Drawing 또는 주소의 co·dr, Studio.bind)에 하고,
+보내지 않은 요청은 마지막으로 고른 업체(Studio.current)와 그 업체의 도면(App.drawing_id)에 한다.
 업체 폴더의 파일: project.json(설비 마스터), overrides.json(보충 입력), drawings.json(도면 목록), layout.json·layouts/*.json(배치),
 drawing.*·drawings/*(도면), collection.json(수집 구성), hw_layout.json·collect_layout.json(HW 구성도·데이터 집계 포인트 위치 조정),
 images/(설비 그림), plans.json·plans/(사업계획서 버전), layout*.png·collect*.png·hw.png(만든 그림), out/(문서 반영 결과),
@@ -1663,13 +1664,35 @@ class Studio:
         self.last_seen = time.monotonic()    # 마지막 요청 시각. 실행 파일로 띄운 서버는 화면 알림이 오래 없으면 끝난다(start_idle_exit)
         self.rooms_runner = None             # 업체별 App 의 장소 찾기 함수(App.rooms_runner). 화면 점검이 실제 Claude 대신 끼운다
 
-    def app(self) -> App | None:
-        if not self.current or not (self.root / self.current / "project.json").exists():
+    def app(self, company: str | None = None) -> App | None:
+        """그 업체(주지 않으면 current)의 App. 업체 폴더가 없으면 None."""
+        cid = company or self.current
+        if not cid or not (self.root / cid / "project.json").exists():
             return None
-        if self.current not in self.apps:
-            self.apps[self.current] = App(self.root / self.current)
-            self.apps[self.current].rooms_runner = self.rooms_runner
-        return self.apps[self.current]
+        if cid not in self.apps:
+            self.apps[cid] = App(self.root / cid)
+            self.apps[cid].rooms_runner = self.rooms_runner
+        return self.apps[cid]
+
+    def bind(self, company: str, drawing: str, write: bool) -> tuple[App | None, str]:
+        """요청이 보낸 고객사·도면(머리글 X-Company·X-Drawing, 머리글을 못 붙이는 그림·내려받기 주소는 co·dr)으로 그 요청을 처리할
+        App 을 고른다. (App, 거부 이유). 거부 이유가 ""이 아니면 처리하지 않는다.
+
+        서버의 current 는 하나뿐이라, 창 두 개가 서로 다른 고객사를 열면 한 창의 저장이 거부되거나 다른 고객사 자료를 받았다
+        (2026-11-24 티니호박 배치가 담꽃에 저장된 일, 2026-12-02 사용자 점검). 그래서 요청마다 고객사를 받아 그 고객사에 처리한다.
+        요청은 studio.lock 으로 하나씩 처리하므로 도면도 요청이 보낸 것으로 바꿔 둔다(App.drawing_id). 고객사를 보내지 않은
+        요청(명령줄, 시험, 첫 화면의 /api/state)은 current 를 쓴다."""
+        if not company:
+            return self.app(), ""
+        app = self.app(company)
+        if app is None:
+            return None, "이 창이 보던 고객사가 없습니다(다른 창에서 삭제했습니다). 화면을 새로 고치십시오."
+        if drawing and drawing != app.drawing_id:
+            if drawing in [d["id"] for d in list_drawings(app.dir)]:
+                app.drawing_id = drawing
+            elif write:                                # 읽기는 첫 도면으로 보여 준다(App.meta)
+                return app, "이 창이 보던 도면이 없습니다(다른 창에서 삭제했습니다). 화면을 새로 고치십시오."
+        return app, ""
 
     def workspace(self) -> dict:
         return {"ok": True, "api_version": API_VERSION, "companies": companies(self.root), "current": self.current,
@@ -1732,22 +1755,6 @@ class Studio:
                 return {"ok": False, "errors": [f"없는 도면입니다: {drawing}"]}
             app.drawing_id = drawing
         return {"ok": True}
-
-    def stale(self, app, company: str, drawing: str) -> str:
-        """화면이 보낸 고객사·도면(머리글 X-Company, X-Drawing)이 서버가 지금 여는 것과 다르면 거부 이유, 같으면 "".
-
-        서버의 '지금 고객사·도면'은 창마다 따로가 아니라 하나뿐이다. 고객사를 바꾸는 사이(연속 클릭, 창 두 개, 늦게 도는 저장)에
-        이전 화면이 보낸 저장이 새 고객사에 쓰이면 안 된다(2026-11-24 티니호박 배치가 담꽃에 저장된 일). 머리글이 없으면(명령줄,
-        시험) 확인하지 않는다."""
-        if app is None or not company:
-            return ""
-        if company != app.dir.name:
-            return (f"화면은 '{company}' 고객사를, 서버는 '{app.dir.name}' 고객사를 열고 있어 저장하지 않았습니다"
-                    "(다른 창이나 연속 클릭으로 고객사가 바뀌었습니다). 화면을 새로 고치십시오.")
-        meta = app.meta()
-        if drawing and meta is not None and drawing != meta["id"]:
-            return ("화면과 서버가 여는 도면이 달라 저장하지 않았습니다(다른 창에서 도면을 바꿨습니다). 화면을 새로 고치십시오.")
-        return ""
 
     def create_company(self, data: dict) -> dict:
         cid = create_company(self.root, data)
@@ -1881,10 +1888,18 @@ def make_handler(studio: Studio):
                 studio.last_seen = time.monotonic()
                 self._post()
 
+        def _view(self, url) -> tuple[str, str]:
+            """이 요청을 보낸 창이 보는 (고객사, 도면). 머리글 X-Company·X-Drawing, 없으면 주소의 co·dr(그림·내려받기 주소). 없으면 빈 값."""
+            q = parse_qs(url.query)
+            pick = lambda h, k: unquote(self.headers.get(h, "")) or (q.get(k) or [""])[0]   # noqa: E731
+            return pick("X-Company", "co"), pick("X-Drawing", "dr")
+
         def _get(self) -> None:
             url = urlparse(self.path)
             path = url.path
-            app = studio.app()
+            app, why = studio.bind(*self._view(url), write=False)
+            if why:                                        # 이 창이 보던 고객사가 없어졌다
+                app = None
             try:
                 if path == "/":                            # 화면(poc/ui 빌드 결과). 원본이 바뀌었으면 먼저 빌드한다(ui_build.py)
                     try:
@@ -2053,7 +2068,7 @@ def make_handler(studio: Studio):
                 data = json.loads(body.decode("utf-8")) if body and self.headers.get("Content-Type", "").startswith("application/json") else {}
                 header = lambda k: unquote(self.headers.get(k, ""))     # noqa: E731  (한글은 encodeURIComponent 로 보낸다)
                 if path == "/api/select":
-                    self._json(studio.select(data.get("company"), data.get("drawing")))
+                    self._json(studio.select(data.get("company") or self._view(url)[0] or None, data.get("drawing")))
                     return
                 if path == "/api/shutdown":                 # 프로그램 끝내기: 답을 보낸 뒤 서버를 멈춘다(serve_forever 가 끝나 프로그램이 끝난다)
                     r = studio.shutdown_check()
@@ -2087,12 +2102,11 @@ def make_handler(studio: Studio):
                     else:
                         self._json({"ok": False, "errors": ["없는 주소입니다"]}, 404)
                     return
-                app = studio.app()
-                stale = studio.stale(app, header("X-Company"), header("X-Drawing"))
-                if app is None:
-                    self._json(NO_COMPANY)
-                elif stale:                                 # 다른 고객사·도면을 보던 화면의 쓰기는 받지 않는다
+                app, stale = studio.bind(*self._view(url), write=True)   # 이 창이 보는 고객사·도면에 쓴다(Studio.bind)
+                if stale:                                   # 이 창이 보던 고객사·도면이 다른 창에서 삭제됐다
                     self._json({"ok": False, "stale": True, "errors": [stale]}, 409)
+                elif app is None:
+                    self._json(NO_COMPANY)
                 elif path == "/api/drawings":
                     self._json(studio.drawing_action(app, None, "add", {"name": header("X-Name")}, header("X-Filename"), body))
                 elif path.startswith("/api/drawings/"):

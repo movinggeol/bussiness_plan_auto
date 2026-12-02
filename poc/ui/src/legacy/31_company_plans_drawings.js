@@ -95,7 +95,7 @@ $("coOk").addEventListener("click", async () => {
   const r = await postJson(coEdit ? "/api/companies/" + encodeURIComponent(coEdit) : "/api/companies", body);
   if (!r.ok) { $("coMsg").textContent = errorText(r); return; }
   $("coDlg").close();
-  if (!coEdit) { forgetImages(true); setPlacing(null); clipboard = []; quoteQty = {}; }
+  if (!coEdit) { view.company = r.id; view.drawing = ""; forgetImages(true); setPlacing(null); clipboard = []; quoteQty = {}; }   // 등록한 고객사를 연다
   await load(!coEdit);
   setStatus(coEdit ? "고객사 정보를 수정했습니다" : "고객사를 등록했습니다");
 });
@@ -103,7 +103,7 @@ $("coOk").addEventListener("click", async () => {
 // ---- 고객사 아래 두 단(입력 자료, 결과물) 접고 펴기(2026-11-30 사용자 요청). 고객사마다 이 브라우저에 기억한다 ----
 let secShut = (() => { try { return JSON.parse(localStorage.getItem("bpa.secShut")) || {}; } catch (e) { return {}; } })();
 function applySecShut() {
-  const mine = (WS && secShut[WS.current]) || {};
+  const mine = secShut[view.company] || {};
   for (const h of document.querySelectorAll("#coBox .coSec")) {
     const shut = !!mine[h.dataset.sec];
     h.classList.toggle("shut", shut);
@@ -112,8 +112,8 @@ function applySecShut() {
   }
 }
 function toggleSec(sec) {
-  if (!WS || !WS.current) return;
-  const mine = secShut[WS.current] = secShut[WS.current] || {};
+  if (!view.company) return;
+  const mine = secShut[view.company] = secShut[view.company] || {};
   mine[sec] = !mine[sec];
   try { localStorage.setItem("bpa.secShut", JSON.stringify(secShut)); } catch (e) { /* 기억하지 못해도 화면은 바뀐다 */ }
   applySecShut();
@@ -250,6 +250,7 @@ async function deleteCompany(id) {
   if (S && !(await flushSave())) return;
   const r = await postJson("/api/companies/" + encodeURIComponent(id) + "/delete");
   if (!r.ok) { showChecks(r.errors, true); return; }
+  if (id === view.company) view.company = "";       // 보던 고객사를 지웠으면 서버가 고른 고객사를 연다(load)
   forgetImages(true);
   setPlacing(null); clipboard = []; quoteQty = {};
   board = "layout"; HW = null; hwSel = []; hwUndoStack = []; hwRedoStack = [];
@@ -335,7 +336,7 @@ $("drOk").addEventListener("click", async () => {
   }
   if (!r.ok) { $("drMsg").textContent = errorText(r); return; }
   $("drDlg").close();
-  if (!drEdit) forgetImages(false);
+  if (!drEdit) { view.drawing = r.id || ""; forgetImages(false); }   // 추가한 도면을 연다
   await load(!drEdit);
   setStatus(drEdit ? "도면 이름을 바꿨습니다" : "도면을 추가했습니다");
   if (!drEdit) autoReadRooms();                    // 장소를 읽어 둔다(2026-12-02 사용자 결정, 15_locations.js)
@@ -351,6 +352,7 @@ async function deleteDrawing(id) {
   if (!(await flushSave())) return;
   const r = await postJson("/api/drawings/" + encodeURIComponent(id) + "/delete");
   if (!r.ok) { showChecks(r.errors, true); return; }
+  if (id === view.drawing) view.drawing = "";       // 보던 도면을 지웠으면 서버가 고른 도면을 연다
   forgetImages(false);
   await load(true);
   setStatus("도면을 삭제했습니다");

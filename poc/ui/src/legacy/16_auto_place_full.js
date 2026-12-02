@@ -74,7 +74,7 @@ function drawLocPane() {
   $("lpPlace").hidden = !has;                       // 자동 배치는 도면이 있을 때만(아래 단추 줄)
   if (!has) return;
   $("lpDrawing").textContent = S.drawing_name || "";
-  const img = $("lpImg"), src = imgUrl.drawing || "/img/drawing";
+  const img = $("lpImg"), src = imgUrl.drawing || viewUrl("/img/drawing");
   if (img.getAttribute("src") !== src) img.src = src;
   drawLpDots();
   lpLoadRooms();

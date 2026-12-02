@@ -253,14 +253,15 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 
 ## 6. 서버 주소
 
-응답 형식은 [layout_tool.md](layout_tool.md) 6장과 같다. 아래 주소 말고는 모두 **지금 보는 업체**(`Studio.current`)의
-`App`이 처리하고, 업체가 없으면 `{"ok": false, "no_company": true, …}`를 돌려준다.
+응답 형식은 [layout_tool.md](layout_tool.md) 6장과 같다. 아래 주소 말고는 모두 **요청을 보낸 창이 보는 업체**(머리글 `X-Company`·`X-Drawing`
+또는 주소의 `co`·`dr`, `Studio.bind`, 보내지 않으면 마지막으로 고른 업체 `Studio.current`)의 `App`이 처리하고, 업체가 없으면
+`{"ok": false, "no_company": true, …}`를 돌려준다(2026-12-02, [layout_tool.md](layout_tool.md) 6장 "요청마다 고객사·도면 지정").
 
 | 방식 | 주소 | 보내는 것 | 동작 |
 |---|---|---|---|
 | GET | `/api/workspace` | | `api_version`, `companies`(`[{id, name, business}]`), `current`, `groups`(`[{name, companies}]`) |
 | POST | `/api/company-groups` | `{action: "assign", company, group}` \| `{action: "create", group, companies}` \| `{action: "members", group, companies}` \| `{action: "rename", group, name}` \| `{action: "ungroup", group}` | 고객사 그룹 지정(빈 `group`은 빼기)·이름 바꾸기(같은 이름이면 합침)·풀기. `groups`를 돌려준다(고객사가 없어도 받는다) |
-| POST | `/api/select` | `{company, drawing}` | 보는 업체·도면을 바꾼다. `company`만 주면 그 업체에서 이전에 보던 도면(없으면 첫 도면) |
+| POST | `/api/select` | `{company, drawing}` | 마지막으로 고른 업체·도면(`current`, 새 창이 처음 여는 업체)을 바꾼다. `company`만 주면 그 업체에서 이전에 보던 도면(없으면 첫 도면). `drawing`만 주면 머리글의 업체 |
 | POST | `/api/companies` | `{name, business, processes}` | 업체 등록. 새 업체로 바뀐다. `id`를 돌려준다 |
 | POST | `/api/companies/<id>` | `{name, business, processes}` | 업체 정보 수정 |
 | POST | `/api/companies/<id>/delete` | | 업체 삭제(작업 폴더의 `trash/`로). 옮긴 폴더 `trash`(작업 폴더 기준)를 돌려준다 |
@@ -285,13 +286,13 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 | 이름 | 역할 |
 |---|---|
 | `workspace.py` | 업체(`companies`, `create_company`, `update_company`, `delete_company`, `folder_name`), 도면(`list_drawings`, `find_drawing`, `layouts`, `add_drawing`, `save_drawing_image`, `rename_drawing`, `move_drawing`, `delete_drawing`), 사업계획서(`list_plans`, `find_plan`, `plan_hwpx`, `add_plan`, `convert_plan`, `update_plan`, `delete_plan`), `to_trash`. 입력 오류는 `WorkspaceError`(화면에 그대로 보여 준다) |
-| `layout_server.Studio` | 작업 폴더 하나. 업체 목록, 지금 업체(`current`), 업체별 `App`, 요청 잠금(`lock`). `delete_company`는 실행 중인 작업을 확인하고 지운 업체의 `App`을 버린다 |
+| `layout_server.Studio` | 작업 폴더 하나. 업체 목록, 마지막으로 고른 업체(`current`), 업체별 `App`, 요청 잠금(`lock`), 요청의 업체·도면 고르기(`bind`). `delete_company`는 실행 중인 작업을 확인하고 지운 업체의 `App`을 버린다 |
 | `layout_server.App` | 업체 하나. `drawing_id`(지금 도면), `meta()`, `load()`, `drawing_file()`, `out_name(view)`(첫 도면은 `layout.png`·`collect.png`, 그 밖은 `layout_<id>.png`) |
 | `layout_server.make_studio` | 주어진 폴더가 업체 폴더인지 작업 폴더인지 가린다 |
 | `hwpx_doc.HwpxDoc.pictures_in_section`, `slot_picture` | 절 안의 그림 찾기, 도면 순서별 그림 자리 |
 | `sync_run.run_sync`, `_apply_collection` | 모든 도면 반영 |
 | 화면 `renderWorkspace()` | 왼쪽 패널 그리기 |
-| 화면 `switchCompany()`, `switchDrawing()` | 저장 → 서버에 선택 알림 → 상태 다시 읽기 → 이력·그림 비우기 |
+| 화면 `switchCompany()`, `switchDrawing()` | 저장 → 서버에 선택 알림 → 이 창의 업체·도면(`view`) 바꾸기 → 상태 다시 읽기 → 이력·그림 비우기 |
 | 화면 `deleteCompany()` | 확인 → 저장 → 삭제 요청 → 이력·그림 비우기 → 상태 다시 읽기 |
 | 화면 `refreshPlans()`, `readyPlans()` | 바꾸는 중인 버전이 있으면 3초마다 목록 다시 묻기, 쓸 수 있는 버전 |
 | 화면 `postJson()`, `forgetImages()` | JSON 보내기, 받아 둔 그림 비우기 |
@@ -331,7 +332,8 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 - `trash/`에서 되살리기는 화면에 없다. 폴더에서 파일을 꺼내 목록 파일(`drawings.json`, `plans.json`)에 직접 넣는다.
   지운 업체는 작업 폴더의 `trash/<…>_고객사_<업체명>/` 안의 업체 폴더를 작업 폴더로 다시 옮기면 목록에 나온다.
 - 2.3 절이 아닌 곳의 설치 위치도 그림은 찾지 않는다. 양식이 다른 공고는 제목 찾기 기준을 설정으로 바꿔야 한다(P4).
-- 한 사람이 한 PC에서 쓰는 것을 전제로 한다. 두 창에서 같은 업체를 열면 나중에 저장한 쪽이 덮어쓴다.
+- 한 사람이 한 PC에서 쓰는 것을 전제로 한다. 두 창에서 서로 다른 업체를 열면 각자 자기 업체에 저장한다(2026-12-02). 두 창에서 같은 업체를 열면
+  나중에 저장한 쪽이 덮어쓴다.
 - `.hwp` 변환은 한글 2024(32비트)와 보안 승인 모듈이 있는 PC에서만 된다. 없으면 "바꾸지 못함"으로 남는다.
 
 ## 11. 변경 이력
@@ -363,3 +365,4 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 | 2026-11-30 | '작성 그림'을 '결과물'로, 입력 자료·결과물 단을 고객사마다 접고 펴기(사용자 요청). 표준연계 수정 창의 사진 없음 표시가 넘치던 것 고침 |
 | 2026-12-01 | 공정 창은 HW 구성도 '수정' 창의 "공정 목록"으로 연다(작업판 도구 줄의 "공정" 단추를 옮김, 사용자 요청) |
 | 2026-12-02 | 고객사 머리글 '등록'을 고르는 창 대신 단추 아래 펼침 메뉴(고객사·그룹)로(사용자 요청) |
+| 2026-12-02 | 사용자 점검: 서버는 요청이 보낸 업체·도면으로 처리한다(`Studio.bind`). 창 두 개가 서로 다른 업체를 열어도 섞이지 않음. `current`는 마지막으로 고른 업체(새 창이 처음 여는 업체) |

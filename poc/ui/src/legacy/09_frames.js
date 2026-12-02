@@ -34,7 +34,7 @@ function drawFrames(cv) {
     const [x0, y0, x1, y1] = o.box;
     el("rect", { x: x0, y: y0, width: x1 - x0, height: y1 - y0, fill: "#fff" }, fg);
     el("image", { x: x0, y: y0, width: x1 - x0, height: y1 - y0, preserveAspectRatio: "none", "pointer-events": "none",
-      href: "/img/drawview/" + encodeURIComponent(o.id) + "?s=" + (o.sig || "") }, fg);
+      href: viewUrl("/img/drawview/" + encodeURIComponent(o.id) + "?s=" + (o.sig || "")) }, fg);
     const hit = el("rect", { x: x0, y: y0, width: x1 - x0, height: y1 - y0, class: "frBox", "data-frame": o.id }, fg);
     const t = document.createElementNS(NS, "title"); t.textContent = o.name + " · 누르면 이 도면을 편집합니다"; hit.append(t);
     el("text", { x: x0, y: y0, class: "frLabel", "data-frame": o.id }, fg).textContent = o.name;

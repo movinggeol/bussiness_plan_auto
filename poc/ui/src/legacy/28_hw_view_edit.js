@@ -73,7 +73,7 @@ async function upOkCol() {
     const r = await post(upFile, upFile.name);
     if (!r.ok) { $("upMsg").textContent = errorText(r); return; }
   } else if (name !== old && !masterRef(old) && !masterRef(name) && (S.collection.pictures || {})[old] && !(S.collection.pictures || {})[name]) {
-    const res = await fetch(upPicUrl(old));      // 올려 둔 사진을 새 명칭으로 옮긴다(옛 명칭의 사진은 남는다)
+    const res = await fetch(upPicUrl(old), { headers: viewHeaders() });      // 올려 둔 사진을 새 명칭으로 옮긴다(옛 명칭의 사진은 남는다)
     if (res.ok) {
       const blob = await res.blob();
       const r = await post(blob, /jpe?g/.test(blob.type) ? "picture.jpg" : "picture.png");
@@ -214,7 +214,7 @@ $("hwRender").addEventListener("click", async () => {  // 데이터 집계 포�
   const r = await postJson(b === "collect" ? "/api/render" : "/api/hw/render", {});
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
   setStatus("그림을 만들었습니다: " + (r.files ? r.files.join(", ") : r.file));
-  window.open(SB[b].img + "?t=" + Date.now(), "_blank");
+  window.open(viewUrl(SB[b].img + "?t=" + Date.now()), "_blank");
 });
 new ResizeObserver(() => { if (sbOn()) drawHw(); }).observe($("stageWrap"));
 function hwKey(ev) {                               // HW 구성도 작업판의 단축키
@@ -254,7 +254,7 @@ async function hwNudgeFlush() {
 // ---- 구성 고치기 도우미('수정' 창 도구줄이 쓴다) ----
 // 서버(collection.apply_edit)가 고치고, 실행 취소는 고치기 전 구성과 위치 조정을 되돌린다. 작업판에서 빈 자리에 설비를 놓고 끌어 구성을
 // 바꾸던 옛 '구성' 모드(2026-11-25)는 2026-11-27 부터 늘 꺼져 있어 2026-12-02 전사 점검 4단계에서 지웠다
-function hwImgSrc(b) { return SB[b].img + (b === "collect" ? "?items=0&" : "?") + (hwFigQ(b) ? hwFigQ(b) + "&" : "") + "t=" + Date.now(); }
+function hwImgSrc(b) { return viewUrl(SB[b].img + (b === "collect" ? "?items=0&" : "?") + (hwFigQ(b) ? hwFigQ(b) + "&" : "") + "t=" + Date.now()); }
 function hwArmSet(a) {
   hwArm = a;
   if (S) for (const c of document.querySelectorAll("#eqList .chip")) markChip(c);

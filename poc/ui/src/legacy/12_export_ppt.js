@@ -3,7 +3,7 @@
 async function openFigure(which) {
   if (!(await flushSave())) return;
   const data = await api("/api/render", { method: "POST" });
-  if (data.ok) { setStatus("그림을 만들었습니다: " + (data.files || [data.file]).join(", ")); window.open("/img/" + which + "?t=" + Date.now(), "_blank"); }
+  if (data.ok) { setStatus("그림을 만들었습니다: " + (data.files || [data.file]).join(", ")); window.open(viewUrl("/img/" + which + "?t=" + Date.now()), "_blank"); }
 }
 $("render").addEventListener("click", () => openFigure("layout"));
 $("renderCol").addEventListener("click", () => openFigure("collect"));
@@ -27,7 +27,7 @@ for (const b of document.querySelectorAll(".pptBtn")) b.addEventListener("click"
   const r = await postJson("/api/export/pptx", { key: figureKey() });
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
   setStatus("PPT를 만들었습니다: " + r.slides.join(", "));
-  location.href = "/out/" + encodeURIComponent(r.file) + "?download=1";
+  location.href = viewUrl("/out/" + encodeURIComponent(r.file) + "?download=1");
 });
 // ---- PPT 올리기(고친 PPT 를 도구 자료로 되돌림)와 그림 버전(2026-11-26 사용자 결정, docs/ppt_roundtrip.md)
 let pptImport = null, pptTimer = null, pptKey = "";

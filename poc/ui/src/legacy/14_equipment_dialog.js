@@ -61,7 +61,7 @@ function openEquipment(id) {
   if (e && e.has_image) {
     const img = document.createElement("img");
     img.alt = e.name;
-    img.src = "/img/eq/" + encodeURIComponent(e.id) + "?t=" + Date.now();
+    img.src = viewUrl("/img/eq/" + encodeURIComponent(e.id) + "?t=" + Date.now());
     pic.append(img);
   } else pic.textContent = "이미지 없음";
   // 새 설비도 저장 전에 그림을 고른다(2026-11-24 사용자 요청). 고른 것은 eqPending 에 두고 "저장"할 때 추가한 뒤 바로 올린다
@@ -70,7 +70,7 @@ function openEquipment(id) {
   $("eqLibBtn").hidden = false;
   $("eqLib").hidden = true;
   $("eqDown").hidden = !(e && e.has_image);
-  if (e) $("eqDown").href = "/img/eq/" + encodeURIComponent(e.id) + "?download=1";
+  if (e) $("eqDown").href = viewUrl("/img/eq/" + encodeURIComponent(e.id) + "?download=1");
   $("eqPicNote").textContent = e ? "" : "이미지를 선택하면 저장할 때 함께 업로드합니다.";
   $("eqDelete").hidden = !e || e.nw;
   $("eqSave").hidden = !!(e && e.nw);
@@ -102,7 +102,7 @@ async function eqMapLoad(did) {
   $("eqMapName").textContent = r.drawings.length < 2 ? r.name : "";
   const img = $("eqMapImg"), [W, H] = r.size;
   img.width = W; img.height = H;
-  img.src = "/img/drawing/" + encodeURIComponent(r.drawing_id) + "?t=" + Date.now();
+  img.src = viewUrl("/img/drawing/" + encodeURIComponent(r.drawing_id) + "?t=" + Date.now());
   const sv = $("eqMapSvg");
   sv.setAttribute("width", W); sv.setAttribute("height", H); sv.setAttribute("viewBox", "0 0 " + W + " " + H);
   sv.innerHTML = "";

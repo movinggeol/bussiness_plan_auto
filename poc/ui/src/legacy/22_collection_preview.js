@@ -330,7 +330,7 @@ const colPlain = (c) => { const x = clone(c); delete x.pictures; delete x.headin
 const offKey = (o) => JSON.stringify(Object.entries(o || {}).sort((a, b) => (a[0] < b[0] ? -1 : 1)));
 async function colKeepShot(snap, f, url) {           // 그림(f)을 받아 두고 크기를 잰다. 받지 못하면 '수정 전' 보기만 쓰지 못한다
   try {
-    const res = await fetch(url);
+    const res = await fetch(url, { headers: viewHeaders() });
     if (!res.ok) return;
     const u = URL.createObjectURL(await res.blob());
     if (colOpenSnap !== snap) { URL.revokeObjectURL(u); return; }

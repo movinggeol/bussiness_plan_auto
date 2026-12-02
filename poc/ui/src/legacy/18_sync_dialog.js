@@ -58,7 +58,7 @@ async function loadSyncPlan() {
       note.className = "picnote";
       note.textContent = it.picture.confirmed ? "전에 확인한 그림입니다." : "처음 바꾸는 그림입니다. 이 그림이 맞으면 선택하십시오.";
       const img = document.createElement("img");
-      img.alt = it.label; img.src = "/plans/" + encodeURIComponent(pid) + "/bin/" + it.picture.href;
+      img.alt = it.label; img.src = viewUrl("/plans/" + encodeURIComponent(pid) + "/bin/" + it.picture.href);
       li.append(note, img);
     }
     ul.append(li);

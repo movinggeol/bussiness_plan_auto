@@ -283,7 +283,7 @@ function drawColPics() {
       li.classList.toggle("nopic", !has);
       if (has) {
         const im = document.createElement("img");
-        im.className = "thumb"; im.alt = ""; im.src = "/img/free/" + encodeURIComponent(name) + "?t=" + Date.now();
+        im.className = "thumb"; im.alt = ""; im.src = viewUrl("/img/free/" + encodeURIComponent(name) + "?t=" + Date.now());
         li.prepend(im);
         // 이 창에서도 이미지를 삭제한다(2026-12-01 사용자 요청). 상위 시스템 창의 '이미지 삭제'와 같은 서버 기능(수집 구성의 이미지만, 사본을 남긴다)
         const del = Object.assign(document.createElement("button"), { className: "danger", textContent: "이미지 삭제", title: "이 설비의 이미지를 삭제합니다" });
@@ -432,7 +432,7 @@ function drawOfficeChips() {
     // 상위 시스템 행과 같이 사진을 작게. 사진이 없으면 이름만(2026-12-02 사용자 지시: '없음' 칸을 두지 않는다)
     if (!e || e.has_image) {
       const th = document.createElement("img");
-      th.className = "uth"; th.alt = ""; th.src = e ? "/img/eq/" + encodeURIComponent(e.id) : upPicUrl(ref);
+      th.className = "uth"; th.alt = ""; th.src = viewUrl(e ? "/img/eq/" + encodeURIComponent(e.id) : upPicUrl(ref));
       th.addEventListener("error", () => th.remove());
       c.append(th);
     }
@@ -526,7 +526,7 @@ function drawChips(id) {
       c.classList.add("pick");
       // 한 행에 하나, 사진 작게(2026-11-30 사용자 요청: 상위 시스템마다 눌러 이름·사진을 관리하므로 한 행씩. 수정 창의 '설비 이미지' 단추 대신)
       const th = document.createElement("img");
-      th.className = "uth"; th.alt = ""; th.src = upPicUrl(t) + "?t=" + Date.now();
+      th.className = "uth"; th.alt = ""; th.src = viewUrl(upPicUrl(t) + "?t=" + Date.now());
       th.addEventListener("error", () => th.remove());   // 사진이 없으면 이름만(2026-12-02 사용자 지시: '없음' 칸을 두지 않는다)
       c.append(th);
       // 누르면 상위 시스템 창(명칭·사진, 2026-11-27 사용자 요청: HW 구성도 작업판과 같게). 명칭은 이 창의 목록만 고친다

@@ -82,7 +82,7 @@ function previewLegend() {                 // 고칠 때마다 서버에 그려 
   clearTimeout(lgTimer);
   lgTimer = setTimeout(async () => {
     try {
-      const r = await fetch("/api/legend/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(legendBody()) });
+      const r = await fetch("/api/legend/preview", { method: "POST", headers: viewHeaders({ "Content-Type": "application/json" }), body: JSON.stringify(legendBody()) });
       if (!r.ok) return;
       const url = URL.createObjectURL(await r.blob());
       const old = $("lgPreview").src;
@@ -100,7 +100,7 @@ async function showDocLegend() {           // 고른 사업계획서 버전의 �
   if (!r.ok) { $("lgDoc").alt = errorText(r); $("lgTake").disabled = true; return; }
   $("lgTake").disabled = false;
   $("lgDoc").dataset.style = JSON.stringify(r.style || {});
-  $("lgDoc").src = "/plans/" + encodeURIComponent(pid) + "/bin/" + r.href;
+  $("lgDoc").src = viewUrl("/plans/" + encodeURIComponent(pid) + "/bin/" + r.href);
 }
 for (const [id, key, conv] of [["lgCols", "columns", (v) => +v], ["lgHeader", "header", (v) => v.toUpperCase()], ["lgBadge", "badge", (v) => v],
   ["lgBadgeColor", "badge_color", (v) => v.toUpperCase()], ["lgSpace", "qty_space", (v) => v === "1"]]) {

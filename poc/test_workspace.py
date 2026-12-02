@@ -359,21 +359,25 @@ class TestStudio(_Root):
         with self.assertRaises(WorkspaceError):                                  # 화면에는 처리기가 오류 문장으로 돌려준다
             st.delete_company("없음")
 
-    def test_save_from_screen_of_other_company_is_refused(self):
-        """회귀(2026-11-24): 티니호박 화면의 배치가 담꽃 폴더에 저장되었다. 서버의 '지금 고객사'는 하나뿐이어서, 고객사를 바꾸는 사이
-        (연속 클릭, 창 두 개, 늦게 도는 저장)에 이전 화면이 보낸 저장이 새 고객사에 쓰였다. 화면이 보낸 고객사·도면이 지금과 다르면 거부한다."""
+    def test_each_window_saves_to_its_own_company(self):
+        """회귀(2026-11-24, 2026-12-02): 서버의 '지금 고객사'가 하나뿐이어서 창 두 개가 서로 다른 고객사를 열면, 한 창의 저장이 다른
+        고객사에 쓰이거나(티니호박 배치가 담꽃에 저장) 거부되고, 다른 고객사 상태를 받은 뒤 되돌리기를 하면 '기준정보에 없는 설비'
+        오류가 났다. 요청마다 보낸 고객사·도면(머리글, 그림 주소는 co·dr)으로 처리한다(Studio.bind)."""
+        import shutil
         import threading
         import urllib.request
         from layout_server import serve
-        self.legacy_company("가업체")
+        a = self.legacy_company("가업체")
         b = self.legacy_company("나업체")
-        before = (b / "layout.json").read_bytes()
+        before_b = (b / "layout.json").read_bytes()
         srv = serve(str(self.root), 0)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_address[1]}"
+        win_a = {"X-Company": urllib.parse.quote("가업체"), "X-Drawing": "d1"}
 
-        def post(path, obj, headers=None):
-            req = urllib.request.Request(base + path, data=json.dumps(obj).encode("utf-8"), method="POST",
+        def call(path, obj=None, headers=None):
+            data = json.dumps(obj).encode("utf-8") if obj is not None else None
+            req = urllib.request.Request(base + path, data=data, method="POST" if obj is not None else "GET",
                                          headers={"Content-Type": "application/json", **(headers or {})})
             try:
                 with urllib.request.urlopen(req) as r:
@@ -382,17 +386,23 @@ class TestStudio(_Root):
                 with e:
                     return json.loads(e.read().decode("utf-8"))
         try:
-            post("/api/select", {"company": "나업체"})                       # 다른 창(또는 앞선 클릭)이 고객사를 바꿨다
-            stale = {"X-Company": urllib.parse.quote("가업체"), "X-Drawing": "d1"}
-            r = post("/api/layout", {"zones": [], "items": [{"eq": "col", "kind": "new", "x": 99, "y": 99}]}, stale)
+            call("/api/select", {"company": "나업체"})                       # 다른 창(창 B)이 나업체를 열었다
+            st = call("/api/state", headers=win_a)                               # 창 A 는 여전히 가업체를 받는다
+            self.assertEqual(st["company_id"], "가업체")
+            self.assertEqual(call("/api/state?co=" + urllib.parse.quote("가업체"))["company_id"], "가업체")   # 그림 주소 방식
+            self.assertEqual(call("/api/state")["company_id"], "나업체")         # 고객사를 보내지 않으면 마지막으로 고른 고객사
+            r = call("/api/layout", {"zones": [], "items": [{"eq": "col", "kind": "new", "x": 99, "y": 99}]}, win_a)
+            self.assertTrue(r["ok"], r)                                          # 창 A 의 저장은 가업체에 된다
+            self.assertEqual(json.loads((a / "layout.json").read_text(encoding="utf-8"))["items"][0]["x"], 99)
+            self.assertEqual((b / "layout.json").read_bytes(), before_b)         # 나업체 배치는 그대로
+            r = call("/api/layout", {"zones": [], "items": [{"eq": "col", "kind": "new", "x": 1, "y": 1}]},
+                     {**win_a, "X-Drawing": "gone"})                       # 다른 창에서 지운 도면에는 쓰지 않는다
             self.assertFalse(r["ok"])
             self.assertIn("새로 고치십시오", r["errors"][0])
-            self.assertEqual((b / "layout.json").read_bytes(), before)           # 나업체 배치는 그대로
-            r = post("/api/equipment/col", {"qty_new": {"침지": 5}}, stale)       # 배치 밖의 쓰기도 같다
+            shutil.rmtree(a)                                                     # 다른 창에서 고객사를 지웠다
+            r = call("/api/equipment/col", {"qty_new": {"침지": 5}}, win_a)
             self.assertFalse(r["ok"])
-            ok = post("/api/layout", {"zones": [], "items": [{"eq": "col", "kind": "new", "x": 50, "y": 50}]},
-                      {"X-Company": urllib.parse.quote("나업체"), "X-Drawing": "d1"})
-            self.assertTrue(ok["ok"], ok)                                        # 맞는 화면의 저장은 된다
+            self.assertIn("새로 고치십시오", r["errors"][0])
         finally:
             srv.shutdown()
             srv.server_close()

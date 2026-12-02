@@ -230,7 +230,7 @@ function renderWorkspace() {
   kids.remove();
   co.innerHTML = ""; pl.innerHTML = ""; dr.innerHTML = "";
   const companyRow = (c, grouped) => {
-    const on = c.id === WS.current;
+    const on = c.id === view.company;
     // 지금 고객사 줄을 누르면 그 아래를 접고 편다(2026-11-26 사용자 요청: 연 고객사를 접으려면 다른 고객사를 열어야 했다)
     const li = rowItem(co, on, c.name, c.business, () => { if (on) setCoShut(!coShut); else switchCompany(c.id); });
     li.dataset.co = c.id;
@@ -309,7 +309,7 @@ function renderWorkspace() {
       li.append(st);
     }
     rowActs(li, [...(p.status === "ready" ? [["설비 찾기", "설비 관련 부분을 찾습니다", () => openReview(p.id)]] : []),
-      ["다운로드", "이 버전의 파일을 다운로드합니다", null, "/plans/" + encodeURIComponent(p.id)],
+      ["다운로드", "이 버전의 파일을 다운로드합니다", null, viewUrl("/plans/" + encodeURIComponent(p.id))],
       ["수정", "버전 이름과 메모를 수정합니다", () => openPlan(p.id)], ["삭제", "이 버전을 삭제합니다", () => deletePlan(p.id)]]);
     li.title = [p.version, sub].filter(Boolean).join(" · ");   // 긴 이름·설명은 줄여 보이고 마우스를 올리면 전체
     addMore(li, pl);
@@ -371,12 +371,13 @@ function forgetImages(all) {                       // 고객사·도면을 바�
 }
 let switching = false;           // 고객사를 바꾸는 중(연속 클릭으로 겹쳐 실행하지 않는다)
 async function switchCompany(id) {
-  if (switching || (WS && id === WS.current)) return;
+  if (switching || id === view.company) return;
   switching = true;
   try {
     if (S && !(await flushSave())) return;
     const r = await postJson("/api/select", { company: id });
     if (!r.ok) { showChecks(r.errors, true); return; }
+    view.company = id; view.drawing = "";            // 이 창이 보는 고객사(02_api.js view). 도면은 서버가 고른다
     forgetImages(true);
     coShut = false;                                  // 바꾼 고객사는 펼친 채로 연다(왼쪽 트리)
     try { localStorage.setItem("bpa.coShut", ""); } catch (e) { /* 기억하지 못해도 화면은 바뀐다 */ }
@@ -392,8 +393,9 @@ async function switchDrawing(id) {
   if (board === "hw") setBoard("layout");
   if (id === S.drawing_id) return;
   if (!(await flushSave())) return;
-  const r = await postJson("/api/select", { drawing: id });
+  const r = await postJson("/api/select", { company: view.company, drawing: id });
   if (!r.ok) { showChecks(r.errors, true); return; }
+  view.drawing = id;
   forgetImages(false);
   if (board === "collect") { HW = null; hwSel = []; hwUndoStack = []; hwRedoStack = []; }   // 집계 탭은 도면마다 따로다
   await load(true);
