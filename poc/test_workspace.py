@@ -403,6 +403,8 @@ class TestStudio(_Root):
         """회귀(2026-11-30): 화면이 HW 구성도 그림(/img/hw)을 새로 부르면 브라우저는 아직 받는 중인 앞 요청을 끊는다. 서버는 끊긴 연결에
         쓰다 난 오류(WinError 10053)를 화면에 알릴 오류로 보고 같은 연결에 500 응답을 다시 쓰다 또 실패해, 콘솔에 오류 기록을 남겼다.
         끊긴 연결에는 더 쓰지 않고 연결을 닫는다(모든 응답이 쓰는 _send 의 문제라 가벼운 주소로 확인한다)."""
+        from types import SimpleNamespace
+
         from layout_server import make_handler
 
         class Gone:                                                              # 브라우저가 끊은 연결: 쓰면 오류가 난다
@@ -422,6 +424,7 @@ class TestStudio(_Root):
             with self.subTest(err=err.__name__):
                 h = handler.__new__(handler)                                     # 소켓 없이 처리기만 만든다
                 h.wfile, h.close_connection = Gone(err), False
+                h.server, h.headers = SimpleNamespace(server_address=("127.0.0.1", 8765)), {"Host": "127.0.0.1:8765"}   # 요청 주소 확인(_refuse)
                 h.command, h.path, h.request_version = "GET", "/api/alive", "HTTP/1.1"
                 h.requestline = "GET /api/alive HTTP/1.1"
                 h.do_GET()                                                       # 고치기 전: 두 번째 쓰기의 오류가 밖으로 나왔다
@@ -573,6 +576,61 @@ class TestMultiDrawingSync(unittest.TestCase):
         set_picture_tag(sec[1][0], "bpa:legend")
         set_picture_tag(sec[0][0], "bpa:layout")
         self.assertIsNone(doc.slot_picture("bpa:layout", "주요 장비 설치 위치도", 1))   # 범례는 두 번째 자리로 쓰지 않는다
+
+
+class TestRequestOrigin(unittest.TestCase):
+    """회귀(2026-12-02 전사 점검): 서버가 요청 주소(Host)·출처(Origin)를 보지 않아, 도구를 켠 채 다른 사이트를 열면 그 사이트가 쓰기
+    요청을 보낼 수 있었고 DNS 재바인딩이면 응답도 읽혔다. 이 PC 주소만, 쓰기는 같은 출처만 받는다(layout_server Handler._refuse)."""
+
+    def setUp(self):
+        import tempfile
+        import threading
+        from http.server import ThreadingHTTPServer
+        from layout_server import Studio, make_handler
+        self._tmp = tempfile.TemporaryDirectory()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(Studio(self._tmp.name)))
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        self._tmp.cleanup()
+
+    def status(self, method, path, headers):
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.putrequest(method, path, skip_host=True)
+        for k, v in headers.items():
+            c.putheader(k, v)
+        body = b"{}" if method == "POST" else b""
+        c.putheader("Content-Length", str(len(body)))
+        c.endheaders(body)
+        res = c.getresponse()
+        res.read()
+        return res.status
+
+    def test_host_and_origin(self):
+        import os
+        me = f"127.0.0.1:{self.port}"
+        self.assertNotEqual(self.status("GET", "/api/workspace", {"Host": me}), 403)
+        self.assertNotEqual(self.status("GET", "/api/workspace", {"Host": f"localhost:{self.port}"}), 403)
+        self.assertEqual(self.status("GET", "/api/workspace", {"Host": "evil.example"}), 403)          # DNS 재바인딩
+        self.assertEqual(self.status("GET", "/api/workspace", {"Host": "127.0.0.1:1"}), 403)           # 다른 포트
+        post = "/api/rooms/spot"
+        self.assertNotEqual(self.status("POST", post, {"Host": me}), 403)                               # 출처 없는 도구·시험
+        self.assertNotEqual(self.status("POST", post, {"Host": me, "Origin": "http://" + me}), 403)     # 화면(같은 출처)
+        self.assertEqual(self.status("POST", post, {"Host": me, "Origin": "http://evil.example"}), 403)
+        self.assertEqual(self.status("POST", post, {"Host": me, "Origin": "null"}), 403)
+        self.assertEqual(self.status("POST", post, {"Host": me, "Sec-Fetch-Site": "cross-site"}), 403)
+        os.environ["BPA_ALLOWED_HOSTS"] = "plan.example.com"                                             # 서버에 올릴 때 더하는 주소
+        try:
+            self.assertNotEqual(self.status("GET", "/api/workspace", {"Host": "plan.example.com"}), 403)
+            self.assertNotEqual(self.status("POST", post, {"Host": "plan.example.com", "Origin": "http://plan.example.com"}), 403)
+            self.assertNotEqual(self.status("POST", post, {"Host": "plan.example.com", "Origin": "https://plan.example.com"}), 403)
+            self.assertEqual(self.status("POST", post, {"Host": "plan.example.com", "Origin": "https://evil.example"}), 403)
+        finally:
+            del os.environ["BPA_ALLOWED_HOSTS"]
 
 
 if __name__ == "__main__":

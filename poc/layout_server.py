@@ -17,6 +17,7 @@ import copy
 import io
 import json
 import mimetypes
+import os
 import re
 import sys
 import threading
@@ -1684,12 +1685,38 @@ def make_handler(studio: Studio):
             self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
         # 요청은 한 번에 하나씩 처리한다(studio.lock). 자동 저장과 조회가 같은 순간에 겹치지 않게 한다.
+        def _refuse(self, write: bool) -> str:
+            """다른 웹 페이지가 이 서버를 부르지 못하게 한다(2026-12-02 전사 점검: 주소·출처를 보지 않아, 도구를 켠 채 다른 사이트를 열면
+            그 사이트가 문서 삭제·수집 구성 덮어쓰기·Claude 호출을 요청할 수 있었고, DNS 재바인딩이면 응답도 읽혔다).
+            요청 주소(Host)는 이 PC 의 주소와 포트만(서버에 올릴 때는 BPA_ALLOWED_HOSTS 로 더한다), 쓰기 요청(POST)은 출처(Origin)가
+            같은 주소일 때만 받는다. 출처가 없는 요청(브라우저 밖의 도구·시험)은 주소만 본다. 막을 때 그 이유, 아니면 ""."""
+            port = self.server.server_address[1]
+            hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+            hosts |= {h.strip().lower() for h in os.environ.get("BPA_ALLOWED_HOSTS", "").split(",") if h.strip()}
+            if (self.headers.get("Host") or "").strip().lower() not in hosts:
+                return "이 주소로는 열 수 없습니다. 화면은 http://127.0.0.1:" + str(port) + " 로 여십시오."
+            if write:
+                origin = (self.headers.get("Origin") or "").strip().lower()
+                if origin and origin.partition("://")[2] not in hosts:          # http·https 모두, "null" 은 막는다
+                    return "다른 페이지에서 보낸 요청은 받지 않습니다."
+                if (self.headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
+                    return "다른 사이트에서 보낸 요청은 받지 않습니다."
+            return ""
+
         def do_GET(self):  # noqa: N802 (표준 라이브러리 규약 이름)
+            why = self._refuse(False)
+            if why:
+                self._json({"ok": False, "errors": [why]}, 403)
+                return
             with studio.lock:
                 studio.last_seen = time.monotonic()
                 self._get()
 
         def do_POST(self):  # noqa: N802
+            why = self._refuse(True)
+            if why:
+                self._json({"ok": False, "errors": [why]}, 403)
+                return
             with studio.lock:
                 studio.last_seen = time.monotonic()
                 self._post()
