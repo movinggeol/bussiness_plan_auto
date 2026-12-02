@@ -12,7 +12,7 @@ import json
 import shutil
 from pathlib import Path
 
-from collection import load_collection, save_input
+from collection import check_input, load_collection, save_input
 from equipment import Project
 from hw_diagram import HW_LAYOUT_FILE, NOTE_KEYS, layout_hw, load_offsets, save_offsets
 
@@ -24,16 +24,14 @@ def needs_migration(col: dict) -> bool:
 
 
 def migrate_notes(pdir: str | Path, prj: Project) -> dict | None:
-    """옛 메모가 있으면 새 메모로 바꾸고 바꾼 결과 {"notes": n, "links": n} 를 돌려준다. 없으면 None."""
+    """옛 메모가 있으면 새 메모로 바꾸고 바꾼 결과 {"notes": n, "links": n} 를 돌려준다. 없으면 None.
+    바꾼 구성이 지금 검사에 걸리면 사본을 남기거나 저장하지 않고 CollectionError 를 낸다(요청마다 사본이 쌓이지 않게, 2026-12-02 점검)."""
     from master_edit import backup_master
 
     pdir = Path(pdir)
     col = load_collection(pdir)
     if not needs_migration(col):
         return None
-    saved = backup_master(pdir, "메모 자동 변환")
-    if saved is not None and (pdir / HW_LAYOUT_FILE).exists():
-        shutil.copy2(pdir / HW_LAYOUT_FILE, Path(saved) / HW_LAYOUT_FILE)
     # 옛 메모의 그림별 자리(그림 맞춤 전 좌표)와 크기 조정
     rects: dict[str, dict] = {}
     offsets = {f: load_offsets(pdir, f) for f in FIGS}
@@ -69,6 +67,10 @@ def migrate_notes(pdir: str | Path, prj: Project) -> dict | None:
     data["notes"] = notes
     if links:
         data["inner_links"] = links
+    check_input(data, prj)                             # 검사에 걸리면 여기서 멈춘다(사본·저장 없음)
+    saved = backup_master(pdir, "메모 자동 변환")
+    if saved is not None and (pdir / HW_LAYOUT_FILE).exists():
+        shutil.copy2(pdir / HW_LAYOUT_FILE, Path(saved) / HW_LAYOUT_FILE)
     save_input(pdir, data, prj)
     for f in FIGS:                                    # 자리에 넣은 위치 조정은 지우고 크기 조정은 새 이름으로
         off = dict(offsets[f])

@@ -116,7 +116,12 @@ class App:
         col = load_collection(self.dir)
         if col.get("upper_notes") or col.get("office_notes"):   # 옛 메모를 새 메모로 한 번 바꾼다(2026-12-02 사용자 결정, docs/hw_notes.md 4장)
             from hw_notes import migrate_notes
-            migrate_notes(self.dir, self.project())
+            try:
+                migrate_notes(self.dir, self.project())
+            except CollectionError:
+                # 지금 검사에 걸리는 저장본(예: 그룹이 쓰는 공정을 공정 목록에서 뺐다)은 바꾸지 않고 옛 메모로 그린다. '수정'에서 고쳐
+                # 저장하면 다음에 바꾼다(2026-12-02 점검: 예외로 그 고객사 화면이 열리지 않았다)
+                return col
             col = load_collection(self.dir)
         return col
 

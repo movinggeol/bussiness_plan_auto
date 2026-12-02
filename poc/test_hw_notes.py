@@ -105,6 +105,18 @@ class TestNoteDrawing(unittest.TestCase):
             return img.getpixel((int(nb["x"] * k) + 2, int(nb["y"] * k) + 2))
         self.assertNotEqual(corner(True), corner(False))                              # 둥글면 꼭짓점 안쪽이 바탕색이 아니다
 
+    def test_document_figure_keeps_screen_layout_with_notes(self):
+        """회귀(2026-12-02 점검): 문서 칸에 맞춰 그릴 때(render_hw_fit) 위치 조정이 없으면 칸 수·너비·세로 배율을 바꿔 다시 배치하는데,
+        도면에서 둔 메모는 작업판 배치의 좌표라 메모만 제자리에 남았다. 메모가 있으면 작업판과 같은 배치로 그린다(여백만 자른다)."""
+        from diagrams import render_hw, render_hw_fit, trim_white
+        prj = _project()
+        with tempfile.TemporaryDirectory() as d:
+            prj.base_dir = Path(d)                                               # 위치 조정(hw_layout.json) 없음
+            plain = _collection()
+            self.assertNotEqual(render_hw_fit(prj, plain, 3.0).size, trim_white(render_hw(prj, plain)).size)   # 메모가 없으면 칸에 맞춰 다시 배치
+            col = _with_notes()
+            self.assertEqual(render_hw_fit(prj, col, 3.0).size, trim_white(render_hw(prj, col)).size)
+
     def test_ppt_runs(self):
         from pptx_writer import Deck
         d = Deck()
@@ -149,6 +161,24 @@ class TestMigration(unittest.TestCase):
             self.assertEqual(after["note:n3"], before["onote:0"])
             self.assertTrue(list((Path(d) / "backup").glob("*메모 자동 변환*")))           # 바꾸기 전 사본
             self.assertIsNone(migrate_notes(d, prj))                                     # 두 번 바꾸지 않는다
+
+    def test_migration_failing_checks_keeps_old_notes_without_backup(self):
+        """회귀(2026-12-02 점검): 옛 메모가 있는 저장본이 지금 검사에 걸리면(그룹이 쓰는 공정을 공정 목록에서 뺐다) 변환이 예외를 내어
+        그 고객사 화면(App.collection 을 쓰는 모든 요청)이 열리지 않았고, 요청마다 backup/ 에 사본이 쌓였다."""
+        from hw_notes import migrate_notes
+        from layout_server import App
+        prj = _project()
+        col = normalize({**_collection(), "upper_notes": [{"upper": "MES", "lines": ["메모"], "style": "box"}]})
+        col["groups"][0]["process"] = "없는 공정"
+        with tempfile.TemporaryDirectory() as d:
+            prj.base_dir = Path(d)
+            prj.save(Path(d) / "project.json")
+            (Path(d) / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+            with self.assertRaises(CollectionError):
+                migrate_notes(d, prj)
+            got = App(d).collection()                                                # 예외 없이 옛 메모 그대로
+            self.assertEqual(got["upper_notes"][0]["lines"], ["메모"])
+            self.assertFalse(list((Path(d) / "backup").glob("*")) if (Path(d) / "backup").exists() else [])
 
 
 if __name__ == "__main__":

@@ -174,11 +174,12 @@ def render_hw_fit(prj: Project, col: dict, ratio: float | None, color: str | Non
       높이는 stretch 에 거의 비례해 늘므로, 1배와 2배로 그려 본 높이 차이로 필요한 배율을 정한다.
     HW 구성도에서 상자를 옮겼으면(hw_layout.json) 칸 수를 바꾸거나 늘리지 않고 작업판과 같은 배치를 그린다(여백만 자른다). 옮긴 거리는
     작업판 배치에서 잰 값이라, 다른 배치에 더하면 모양이 달라진다(2026-11-25 풀잎라인: TCP-IP 선이 아래 줄 청소기 틀을 가로질렀다).
+    도면에서 둔 메모(notes 의 그 그림 pos)가 있어도 같다: 메모 자리는 작업판 배치의 좌표라 다른 배치에서는 메모만 제자리에 남았다(2026-12-02 점검).
     남는 칸은 흰색으로 채운다(layout.fit_into).
     """
     from hw_diagram import figure_mode, load_offsets
     mode = figure_mode(col)
-    moved = bool(load_offsets(prj.base_dir, mode))
+    moved = bool(load_offsets(prj.base_dir, mode)) or any((n.get("pos") or {}).get(mode) for n in col.get("notes") or [])
     key = "process_per_row" if mode == "process" else "per_row"
     lw = None
     base0 = trim_white(render_hw(prj, col, color))

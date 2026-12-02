@@ -554,6 +554,18 @@ class TestCarryOffsets(unittest.TestCase):
         self.assertEqual(m2["y"], fr2["y"] + FRAME_IN)
         self.assertGreaterEqual(fr2["y"] + fr2["h"], m2["y"] + m2["h"])
 
+    def test_removed_note_drops_its_offsets(self):
+        """회귀(2026-12-02 점검): 메모를 지우고 새로 더하면 같은 번호(n1)를 다시 써서, 지운 메모의 위치 조정·크기가 새 메모에 붙었다."""
+        import copy
+        from collection import apply_edit
+        from hw_diagram import carry_offsets
+        prj = _project()
+        old = normalize({**_collection(), "notes": [{"id": "n1", "pos": {"group": [200, 150]}, "lines": ["메모"]}]})
+        new = normalize(apply_edit(copy.deepcopy(old), prj, {"op": "remove_note", "id": "n1"}))
+        off = {"note:n1": {"dx": 300, "dy": 120}, "size:note:n1": {"dx": 40, "dy": 10}, "upper:0": {"dx": 5, "dy": 5}}
+        self.assertEqual(carry_offsets(prj, old, new, off, "group"), {"upper:0": {"dx": 5, "dy": 5}})
+        self.assertEqual(carry_offsets(prj, old, old, off, "group"), off)          # 메모가 그대로면 남는다
+
 
 class TestQuantityText(unittest.TestCase):
     def test_new_and_existing_quantity_text(self):

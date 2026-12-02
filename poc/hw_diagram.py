@@ -148,11 +148,14 @@ def remap_offsets(offsets: dict, old: dict, new: dict) -> dict:
     zo = {z["id"]: z.get("items") or [] for z in old.get("zones") or []}
     zn = {z["id"]: z.get("items") or [] for z in new.get("zones") or []}
     zmap = {zid: zmapping(zo[zid], zn[zid]) for zid in zo if zid in zn}
+    note_gone = {n["id"] for n in old.get("notes") or []} - {n["id"] for n in new.get("notes") or []}
     res = {}
     for key, v in offsets.items():
         base, sep, part = key.partition("#")
         pre = "size:" if base.startswith("size:") and not base.startswith("size:zone:") else ""   # 설비 상자 크기도 순번을 따라간다(2026-12-01)
         base = base[len(pre):]
+        if base.startswith("note:") and base[5:] in note_gone:   # 지운 메모(같은 번호의 새 메모에 옛 자리·크기가 붙지 않게, 2026-12-02 점검)
+            continue
         m = re.fullmatch(r"(upper|office):(\d+)", base)
         t = re.fullmatch(r"group:([^/]+)/target:(\d+)", base)
         z = re.fullmatch(r"(size:|wire:)?zone:(z\d+)(/item:(\d+))?", base)
