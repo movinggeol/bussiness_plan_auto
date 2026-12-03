@@ -26,6 +26,13 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
     inp.addEventListener("keydown", (ev) => locDropKey(ev, li));
     inp.addEventListener("blur", locDropHide);
   }
+  else inp.addEventListener("keydown", (ev) => {     // 공정 목록: Enter 로 바로 아래에 새 줄(2026-12-03 사용자 점검)
+    if (ev.key !== "Enter" || ev.isComposing || !inp.value.trim()) return;
+    ev.preventDefault();
+    const next = locRow("", null, ph, what);
+    li.after(next);
+    next.querySelector("input").focus();
+  });
   const info = combo ? Object.assign(document.createElement("span"), { className: "locInfo" }) : null;   // 수량·읽은 장소 맞춤(locNotes)
   li.append(grip, ...(combo ? [inp, info] : [inp]), del);
   if (combo) locSyncPick(li);

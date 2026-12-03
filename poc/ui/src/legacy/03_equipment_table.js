@@ -276,7 +276,9 @@ function drawFullTable(box, slim) {
     // 수량 칸: 위치별 칸(data-col=위치)과 합계 칸(data-col=TOTAL_COL). 합계가 설비의 신규·기존 수량이고, 위치 칸은 그것을 나눈다(saveTableQty)
     const qtyInput = (k, kind, n, title) => {
       const inp = document.createElement("input");
-      inp.type = "number"; inp.min = 0; inp.step = 1; inp.className = "q" + (k === TOTAL_COL ? " tot" : "");
+      // 숫자 글 칸(2026-12-03 사용자 점검: number 칸은 위아래 단추가 누름을 가로채고, 누르는 즉시 저장·다시 그리기가 돌아 치던 값과 포커스를 잃었다).
+      // 숫자만 남기고, 저장은 칸을 떠나거나 Enter 일 때(change)
+      inp.type = "text"; inp.inputMode = "numeric"; inp.maxLength = 5; inp.autocomplete = "off"; inp.className = "q" + (k === TOTAL_COL ? " tot" : "");
       inp.value = n ? n : ""; inp.placeholder = k === TOTAL_COL ? "0" : "";   // 위치 칸의 0 은 비워 두어 넣은 수량만 눈에 띄게 한다
       inp.dataset.col = k; inp.dataset.kind = kind;
       inp.title = title + " " + (kind === "new" ? "신규" : "기존");
@@ -286,7 +288,7 @@ function drawFullTable(box, slim) {
       inp.addEventListener("keydown", (ev) => qtyKey(ev, inp));
       // 칸에 들어오면(누르기, Tab, 화살표) 값 전체를 골라 둔다. 숫자를 치면 그 값으로 바뀐다(표 계산기처럼, 2026-11-27 시연 회의)
       inp.addEventListener("focus", () => { inp.select(); inp.dataset.allsel = "1"; });
-      inp.addEventListener("input", () => { delete inp.dataset.allsel; });   // 친 뒤에는 '모두 고름'이 아니다(다시 그릴 때 커서를 끝에 둔다)
+      inp.addEventListener("input", () => { delete inp.dataset.allsel; if (/[^0-9]/.test(inp.value)) inp.value = inp.value.replace(/[^0-9]/g, ""); });   // 친 뒤에는 '모두 고름'이 아니다(다시 그릴 때 커서를 끝에 둔다)
       inp.addEventListener("mouseup", (ev) => { if (document.activeElement === inp && !inp.dataset.picked) { inp.dataset.picked = "1"; ev.preventDefault(); } });
       inp.addEventListener("blur", () => { delete inp.dataset.picked; });
       inp.style.setProperty("--k", colorOf(kind));
