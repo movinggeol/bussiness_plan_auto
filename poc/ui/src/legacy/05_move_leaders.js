@@ -93,9 +93,9 @@ function leaderSegments(list) {
   }
   return out;
 }
-function alignItems(axis) {
+function alignItems(axis, far = false) {          // far: 오른쪽·아래쪽(가장 큰 값)에 맞춘다(2026-12-03)
   const list = selItems().map((i) => S.layout.items[i]);
-  const target = Math.min(...list.map((it) => shown(it)[axis]));
+  const target = (far ? Math.max : Math.min)(...list.map((it) => shown(it)[axis]));
   for (const it of list) { const d = target - shown(it)[axis]; moveShown(it, axis === "x" ? d : 0, axis === "y" ? d : 0); }
   changed();
 }

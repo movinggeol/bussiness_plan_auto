@@ -201,6 +201,32 @@ function drawSelection() {
     if (label === "삭제") b.className = "danger";
     box.append(b);
   };
+  // 묶음 단추(▾): 누르면 세부 단추가 단추 아래(자리가 없으면 위)에 뜬다. 모양과 닫기는 머리줄의 묶음 단추(.mnu, 12_export_ppt.js)와 같다.
+  // 선택 항목 칸은 오른쪽 아래에 있어 칸 밖으로 펼치려고 화면 기준 자리(fixed)에 둔다(2026-12-03 사용자 지시: 정렬·동일 간격 묶기)
+  const addMenu = (label, title, items) => {
+    const m = document.createElement("span"), b = document.createElement("button"), pop = document.createElement("div");
+    m.className = "mnu"; b.className = "mbtn"; pop.className = "mpop"; pop.hidden = true;
+    b.textContent = label + " ▾"; b.title = title; b.setAttribute("aria-haspopup", "true"); b.setAttribute("aria-expanded", "false");
+    for (const [name, tip, fn] of items) {
+      const o = document.createElement("button");
+      o.textContent = name; o.title = tip;
+      o.addEventListener("click", (ev) => { ev.stopPropagation(); closeMenus(); fn(); });
+      pop.append(o);
+    }
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const open = pop.hidden;
+      closeMenus(m);
+      pop.hidden = !open; b.setAttribute("aria-expanded", String(open));
+      if (!open) return;
+      const r = b.getBoundingClientRect(), h = pop.offsetHeight, w = pop.offsetWidth;
+      pop.style.position = "fixed";
+      pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + "px";
+      pop.style.top = (r.bottom + 4 + h > innerHeight - 8 ? Math.max(8, r.top - 4 - h) : r.bottom + 4) + "px";
+    });
+    m.append(b, pop);
+    box.append(m);
+  };
   // 고른 것이 없으면 범위 고르기를 알리고, 배치가 둘 이상이면 '모두 선택'을 둔다(2026-12-02 사용자 점검: 배치 13개를 하나씩 지웠다).
   // 모두 고른 뒤의 '삭제'는 확인을 받는다(removeSelected)
   if (!selected) {
@@ -266,10 +292,16 @@ function drawSelection() {
   } else {
     info.textContent = [picked.length ? "설비 " + picked.length + "개" : "", els.length ? "요소 " + els.length + "개" : ""].filter(Boolean).join(", ") + " 선택";
     if (picked.length > 1) {
-      addBtn("왼쪽 맞춤", "가장 왼쪽 설비에 맞춥니다", () => alignItems("x"));
-      addBtn("위쪽 맞춤", "가장 위쪽 설비에 맞춥니다", () => alignItems("y"));
-      addBtn("가로 간격", "가로 간격을 같게 합니다", () => spreadItems("x"));
-      addBtn("세로 간격", "세로 간격을 같게 합니다", () => spreadItems("y"));
+      // 정렬·동일 간격은 묶음 단추로(2026-12-03 사용자 지시). 메뉴 안 이름은 한글·PowerPoint 의 맞춤과 같은 말(왼쪽·오른쪽·위쪽·아래쪽)
+      addMenu("정렬", "고른 설비를 한쪽 끝에 맞춥니다", [
+        ["왼쪽", "가장 왼쪽 설비에 맞춥니다", () => alignItems("x")],
+        ["오른쪽", "가장 오른쪽 설비에 맞춥니다", () => alignItems("x", true)],
+        ["위쪽", "가장 위쪽 설비에 맞춥니다", () => alignItems("y")],
+        ["아래쪽", "가장 아래쪽 설비에 맞춥니다", () => alignItems("y", true)]]);
+      // 양 끝 설비는 두고 가운데 설비를 같은 간격으로 놓는다. 셋 이상일 때만 뜻이 있어 그때만 보인다(쓸 수 없는 단추는 숨긴다, ui_guide 5장)
+      if (picked.length > 2) addMenu("동일 간격", "양 끝 사이를 같은 간격으로 놓습니다", [
+        ["가로 간격", "양 끝은 두고 가로 간격을 같게 합니다", () => spreadItems("x")],
+        ["세로 간격", "양 끝은 두고 세로 간격을 같게 합니다", () => spreadItems("y")]]);
       const withCard = picked.map((i) => S.layout.items[i]).filter((it) => it.cx != null);
       if (isCard() && withCard.length > 1) {
         if (withCard.some((it) => it.bends)) addBtn("지시선 자동", "지시선을 자동 모양으로 되돌립니다", () => { for (const it of withCard) delete it.bends; changed(); });

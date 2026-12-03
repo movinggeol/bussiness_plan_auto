@@ -1222,14 +1222,35 @@ async function main() {
     await key("KeyZ", "z", 90, CTRL);
     now = await xy();
     if (now[1][0] !== before[1][0] || now[1][1] !== before[1][1]) throw new Error("방향키 이동이 한 번에 취소되지 않았습니다: " + JSON.stringify(now[1]));
-    // 전체 선택 후 왼쪽 맞춤
+    // 전체 선택 후 정렬: '정렬 ▾'을 누르면 왼쪽·오른쪽·위쪽·아래쪽이 뜨고(2026-12-03 사용자 지시), 셋 이상이면 '동일 간격 ▾'도 있다.
+    // 왼쪽은 가장 왼쪽, 아래쪽은 가장 아래쪽 설비에 맞춘다. 펼친 메뉴는 화면 안에 보인다
     await key("KeyA", "a", 65, CTRL);
     if ((await picked()).length !== n) throw new Error("전체 선택이 되지 않았습니다");
-    await evaluate(`[...document.querySelectorAll("#sel button")].find((b) => b.textContent === "왼쪽 맞춤").click(); 0`);
+    const selBtn = (t) => `[...document.querySelectorAll("#sel button")].find((b) => b.textContent === ${JSON.stringify(t)})`;
+    const menu = async (group, item) => {
+      await evaluate(`${selBtn(group + " ▾")}.click(); 0`);
+      const r = await evaluate(`(() => { const p = ${selBtn(group + " ▾")}.nextElementSibling, b = p.getBoundingClientRect();
+        return [p.hidden, [...p.children].map((x) => x.textContent).join(","), b.top >= 0 && b.bottom <= innerHeight && b.left >= 0 && b.right <= innerWidth]; })()`);
+      if (r[0] || !r[2]) throw new Error(group + " 펼침: " + JSON.stringify(r));
+      await evaluate(`${selBtn(item)}.click(); 0`);
+      return r[1];
+    };
+    if (await evaluate(`[...document.querySelectorAll("#sel > button")].some((b) => ["왼쪽 맞춤", "위쪽 맞춤", "가로 간격", "세로 간격"].includes(b.textContent))`))
+      throw new Error("정렬·간격 단추가 묶이지 않았습니다");
+    if ((await menu("정렬", "왼쪽")) !== "왼쪽,오른쪽,위쪽,아래쪽") throw new Error("정렬 메뉴 항목");
     now = await xy();
     const left = Math.min(...before.map((p) => p[0]));
-    if (!now.every((p) => p[0] === left)) throw new Error("왼쪽 맞춤 결과: " + JSON.stringify(now));
+    if (!now.every((p) => p[0] === left)) throw new Error("왼쪽 정렬 결과: " + JSON.stringify(now));
     await key("KeyZ", "z", 90, CTRL);
+    await key("KeyA", "a", 65, CTRL);                // 실행 취소 뒤에는 다시 고른다
+    await menu("정렬", "아래쪽");
+    now = await xy();
+    const bottom = Math.max(...before.map((p) => p[1]));
+    if (!now.every((p) => p[1] === bottom)) throw new Error("아래쪽 정렬 결과: " + JSON.stringify(now));
+    await key("KeyZ", "z", 90, CTRL);
+    await key("KeyA", "a", 65, CTRL);
+    if (n > 2 && (await menu("동일 간격", "가로 간격")) !== "가로 간격,세로 간격") throw new Error("동일 간격 메뉴 항목");
+    if (n > 2) await key("KeyZ", "z", 90, CTRL);
     await key("Escape", "Escape", 27);
     if ((await picked()).length) throw new Error("Esc 로 선택이 풀리지 않았습니다");
   });
