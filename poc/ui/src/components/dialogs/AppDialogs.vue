@@ -87,6 +87,7 @@ import AskDialog from "./AskDialog.vue";
   #mgHistory { max-height:220px; overflow-y:auto; }   /* 관리 창의 변경 기록: 길어지면 목록 안에서 넘긴다 */
   .foot { flex:none; display:flex; align-items:center; gap:var(--sp-4); padding:var(--sp-4) var(--sp-6); border-top:1px solid var(--line2); background:var(--panel2); }
   .foot > span:first-child, .msgtxt { flex:1; min-width:0; color:var(--warn); font-size:var(--fs-md); }   /* 안내 글자가 남는 너비를 차지해 단추는 오른쪽에 모인다 */
+  .foot > span.bad, #colPrevNote.bad { color:var(--bad); font-weight:bold; }   /* 실패 알림(failText, 2026-12-03) */
   .foot .fill { flex:1; }
   .qbody { padding:var(--sp-4) var(--sp-6); }
   .qbody p { margin:0 0 var(--sp-4); line-height:1.45; }

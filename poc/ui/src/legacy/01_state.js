@@ -75,6 +75,15 @@ function setStatus(text, bad) {
   $("status").classList.toggle("bad", bad === true);
   $("status").classList.toggle("guide", bad === "guide");
 }
+// 창 안 안내 칸에 실패를 굵은 빨강으로 보인다(2026-12-03 사용자 지적: '사업계획서에서 가져오기' 실패가 창 맨 아래 작은 글씨라 알아차리지 못했다).
+// 그 칸의 글이 다음에 바뀌면 보통 모양으로 돌아간다
+function failText(id, text) {
+  const e = $(id);
+  e.textContent = text;
+  e.classList.add("bad");
+  const mo = new MutationObserver(() => { e.classList.remove("bad"); mo.disconnect(); });
+  mo.observe(e, { childList: true, characterData: true, subtree: true });
+}
 function colorOf(kind) { return kind === "new" ? S.new_color : S.existing_color; }
 function cardSize() { return S.layout.card || autoCard(); }          // 표시 크기(번호 점 지름의 기준). 정하지 않았으면 자동 크기
 // 자동 크기(layout.auto_card 와 같다, 2026-11-27 사용자 요청): 도면 너비에 비례한 크기(S.auto_card)에서 시작해, 자동 배치가 방 크기에
@@ -195,3 +204,12 @@ function pt(evt) {
   const q = p.matrixTransform(svg.getScreenCTM().inverse());
   return { x: Math.round(q.x), y: Math.round(q.y) };
 }
+// 한글 조합 중 Enter(2026-12-03 사용자 지적: 직접 입력 칸에 한글을 적으면 Enter 를 두 번 눌러야 들어갔다). 조합 중의 Enter 는 칸의 처리기에
+// 넘기지 않고, 조합이 끝나 글자가 확정된 뒤 같은 Enter 를 한 번 다시 보낸다. 글 칸(input)에만 쓴다(여러 줄 칸의 줄바꿈은 그대로)
+document.addEventListener("keydown", (ev) => {
+  const t = ev.target;
+  if (ev.key !== "Enter" || !ev.isComposing || !(t instanceof HTMLInputElement)) return;
+  ev.stopImmediatePropagation();
+  const opts = { key: "Enter", code: ev.code, shiftKey: ev.shiftKey, ctrlKey: ev.ctrlKey, altKey: ev.altKey, metaKey: ev.metaKey, bubbles: true, cancelable: true };
+  t.addEventListener("compositionend", () => setTimeout(() => { if (t.isConnected) t.dispatchEvent(new KeyboardEvent("keydown", opts)); }, 0), { once: true });
+}, true);

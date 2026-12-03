@@ -10,7 +10,7 @@ async function openImport(pid) {
   $("impBase").textContent = "읽는 중…";
   $("impDlg").showModal();
   const r = await api("/api/plan/import?doc=" + encodeURIComponent(pid), undefined, true);
-  if (!r.ok) { $("impBase").textContent = ""; $("impMsg").textContent = errorText(r); return; }
+  if (!r.ok) { $("impBase").textContent = ""; failText("impMsg", errorText(r)); return; }
   impItems = r.items;
   $("impBase").textContent = r.base
     ? "비교 기준: " + r.base.at + " 반영 결과(" + r.base.doc + ")를 수정한 문서입니다. 문서에서 수정한 값을 미리 선택했습니다."
@@ -58,7 +58,7 @@ $("impOk").addEventListener("click", async () => {
   const r = await api("/api/plan/import", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ doc: impDoc, picks: picks.map((it) => ({ key: it.key, value: it.value })) }) }, true);
   $("impOk").disabled = false;
-  if (!r.ok) { $("impMsg").textContent = errorText(r); return; }
+  if (!r.ok) { failText("impMsg", errorText(r)); return; }
   $("impDlg").close();
   await load(false);                 // 설비 목록·수량이 바뀌었다
   await loadSyncPlan();              // 반영 전 점검과 알림을 다시 읽는다
