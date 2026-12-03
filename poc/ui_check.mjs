@@ -266,7 +266,7 @@ async function main() {
     }
   });
   // 설치 위치도의 배치를 한꺼번에 지우기(2026-12-02 사용자 점검: 13개를 하나씩 지웠다): 고른 것이 없으면 선택 항목 칸에 '모두 선택',
-  // 모두 고른 뒤 '삭제'는 확인을 받고(취소하면 그대로), 실행 취소로 되돌린다
+  // 모두 고른 뒤 '삭제'는 확인을 받고(취소하면 그대로), 관리 창 '변경 기록'에 남으며, 실행 취소로 되돌린다
   await check("layout_select_all_delete", async () => {
     await evaluate("select(null); 0");
     const count = () => evaluate("JSON.stringify([S.layout.items.length, S.layout.elements.length])");
@@ -282,6 +282,13 @@ async function main() {
     if (!asked.includes("모두 삭제하시겠습니까") || (await count()) !== n) throw new Error("모두 지우기 확인(취소): " + JSON.stringify([asked, n, await count()]));
     await evaluate(`${btn("삭제")}.click(); 0`);                  // 앱 안의 확인 창에 '확인'으로 답한다(처음 연 뒤 단 MutationObserver)
     await until("S.layout.items.length === 0 && S.layout.elements.length === 0", "모두 지우기");
+    // 변경 기록(2026-12-03): 저장하면 누가·어느 창에서 지웠는지와 지우기 전 사본이 남고, 관리 창에 '되돌리기'가 보인다
+    const hist = await evaluate(`(async () => { await flushSave(); const m = await api("/api/manage", undefined, true);
+      await openManage(); const row = [...document.querySelectorAll("#mgHistory li")][0];
+      const out = [m.history[0].action, m.history[0].window === clientId, !!m.history[0].backup, row ? row.textContent : ""];
+      $("manageDlg").close(); return JSON.stringify(out); })()`);
+    const [act, mine, kept, row] = JSON.parse(hist);
+    if (act !== "배치 삭제" || !mine || !kept || !row.includes("되돌리기")) throw new Error("변경 기록: " + hist);
     await evaluate("document.getElementById('undo').click(); 0");
     await until(`JSON.stringify([S.layout.items.length, S.layout.elements.length]) === '${n}'`, "실행 취소로 되돌리기");
   });

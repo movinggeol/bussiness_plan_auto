@@ -246,7 +246,8 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 - **여러 개 고르기**: Shift(또는 Ctrl)를 누른 채 설비나 요소를 누르면 고른 목록에 넣거나 뺀다. Ctrl+A 는 도면의 모든 설비와 요소를 고른다.
 - **모두 선택·모두 지우기**(2026-12-02 사용자 점검: 배치 13개를 하나씩 지웠다): 고른 것이 없으면 선택 항목 칸이 범위 고르기를 알리고
   (배치가 둘 이상이면) "모두 선택"을 둔다(Ctrl+A 와 같다). 도면의 배치를 모두 고른 채 삭제(단추·Delete)하면 "이 도면의 설비 n개와 요소 m개를
-  모두 삭제하시겠습니까?"로 묻고, 실행 취소로 되돌릴 수 있다. 일부만 지울 때는 묻지 않는다.
+  모두 삭제하시겠습니까?"로 묻고, 실행 취소로 되돌릴 수 있다. 일부만 지울 때는 설비 표시를 5개(`BIG_DELETE`) 이상 지울 때만 "선택한 설비 n개를
+  삭제하시겠습니까?"로 묻는다(2026-12-03). 지운 표시는 저장할 때 관리 창의 '변경 기록'에 남고, 5개 이상(또는 모두) 지우면 지우기 전 사본도 남는다(4.12).
 - **범위 고르기**(2026-11-18 사용자 요청): 빈 곳을 끌면 점선 사각형이 그려지고, 놓으면 그 안의 설비(대표로 보이는 자리: 번호 원 또는
   사진 카드의 가운데)와 요소(상자가 범위에 걸치면)를 고른다. Shift·Ctrl 과 함께 끌면 이미 고른 것에 더한다. 누르기만 하면 선택을 푼다.
 - **요소와 함께 옮기기**: 설비와 요소를 함께 골랐을 때 그중 하나를 끌면 모두 같은 거리만큼 옮겨진다(실행 취소 한 단계). 방향키·Delete 도 함께 적용된다.
@@ -616,9 +617,22 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 같은 값(기준정보의 `numbering`)을 바꾸며, 서버의 `/api/legend`로 저장하고 사본을 남긴다. Esc 는 취소다. 1부터 번호 있는 설비 수까지만
 넣을 수 있고, 범위 밖이면 머리줄에 알린다. 범례에서 뺐거나 수량이 없어 번호가 없는 설비("-")는 고칠 수 없다(범례 창에서 넣는다).
 
-### 4.12 관리: 삭제한 설비, 설비 그림, 마스터 사본
+### 4.12 관리: 변경 기록, 삭제한 설비, 설비 그림, 마스터 사본
 
 머리줄의 "관리"가 창을 연다.
+
+- **변경 기록**(2026-12-03 사용자 점검: 지운 기록에 누가·어느 창에서 지웠는지가 없었고, 한꺼번에 지운 배치를 되돌릴 방법이 없었다. `history.py`)
+  - 지우거나 크게 바꾼 작업을 고객사 폴더의 `history.jsonl`에 한 줄씩 남긴다: 시각, 작업, 내용, 수, 직전 사본 이름(있으면),
+    PC 이름(`COMPUTERNAME`), Windows 사용자, 창 식별자.
+  - 창 식별자: 화면이 창(탭)마다 네 글자 식별자를 정해(`clientId`, `sessionStorage`의 `bpa.client`) 모든 요청에 머리글 `X-Client`로 붙인다.
+    서버는 요청마다 그 값을 이 스레드의 창으로 정한다(`history.set_window`). 명령줄에서 한 작업은 창이 비어 있다.
+  - 남기는 작업: 도면 표시 삭제(배치를 저장할 때 줄어든 설비 표시, `App.save_layout`), 설비 삭제·되살리기, 수량 0 설비의 표시 삭제,
+    설치 위치 삭제(수량을 미정으로)·이름 변경(수량 옮김), 견적서로 다시 만들기(빠진 설비, 지운 표시), 사본 복원, 도면·사업계획서 삭제(휴지통 폴더 이름).
+    다른 고객사에서 복사([company_copy.md](company_copy.md)). 고객사 삭제는 작업 폴더의 `history.jsonl`에 남긴다(관리 창에는 나오지 않는다).
+  - 큰 삭제: 도면 표시를 한 번에 5개(`history.BIG_LAYOUT`) 이상 또는 모두 지우면 저장 전에 사본("배치 삭제")을 남긴다. 그보다 적으면 기록만 남기고
+    실행 취소로 되돌린다. 화면도 5개 이상 지울 때 확인한다(4.3).
+  - 창에는 새것부터 100개까지 "월-일 시:분 작업: 내용"과 "사용자 @ PC (창 xxxx)"가 나온다(목록 안에서 넘긴다). 직전 사본이 남아 있는 작업에는
+    "되돌리기"가 있어, 확인을 거쳐 그 사본으로 되돌린다(아래 "마스터 사본"의 복원과 같다. 그 뒤에 한 작업도 함께 되돌아간다).
 
 - **삭제한 설비 되살리기**
   - 화면에서 삭제한 설비가 삭제 시각과 함께 나온다. "되살리기"를 누르면 삭제할 때의 값 그대로 마스터의 H/W 항목 끝에 넣고,
@@ -633,13 +647,15 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
   - 모은 뒤에는 NAS 가 끊기거나 프로젝트 폴더를 옮겨도 그림이 유지된다. 원본을 찾지 못한 설비는 건드리지 않고 알린다.
   - 명령줄에서는 `bpa.py images <프로젝트 폴더>`가 같은 일을 한다.
 - **마스터 사본**
-  - 마스터를 바꾸는 작업(업체 정보 수정, 설비 추가·수정·삭제·되살리기, 그림 올리기·모으기, 색 변경, 수집 구성 변경, 사본 복원)
-    직전의 `project.json`, `overrides.json`, `drawings.json`, 모든 도면의 배치(`layout.json`, `layouts/*.json`), `collection.json`을 `backup/<YYYYMMDD-HHMMSS-mmm>_<작업>/`에
-    자동으로 남긴다(그때 있던 것만).
-  - 창에는 새것부터 "시각, 어떤 작업 전"으로 나온다. "복원"은 확인을 거쳐 그 시점의 사본 파일로 되돌린다.
+  - 마스터를 바꾸는 작업(업체 정보 수정, 설비 추가·수정·삭제·되살리기, 그림 올리기·모으기, 색 변경, 수집 구성 변경, 사본 복원)과
+    도면 표시를 많이 지우는 저장(위 "큰 삭제")
+    직전의 `project.json`, `overrides.json`, `drawings.json`, 모든 도면의 배치(`layout.json`, `layouts/*.json`), `collection.json`, HW 구성도 배치
+    (`hw_layout.json`, `hw_canvas.json`), 2.7.1 그림 배치(`collect_layout.json`, 2026-12-03 추가)를 `backup/<YYYYMMDD-HHMMSS-mmm>_<작업>/`에
+    자동으로 남긴다(그때 있던 것만). 사본을 남긴 사람·PC·창은 같은 폴더의 `who.json`에 둔다(되돌릴 때 복사하지 않는다).
+  - 창에는 새것부터 "시각, 어떤 작업 전, 남긴 사람"으로 나온다. "복원"은 확인을 거쳐 그 시점의 사본 파일로 되돌린다.
     사본에 없는 파일(예: 수집 구성을 만들기 전 사본의 `collection.json`)은 지우지 않고 그대로 둔다.
     되돌리기 직전의 상태도 사본("사본 복원 전")으로 남기므로 되돌린 것을 다시 되돌릴 수 있다.
-  - 배치만 바꾸는 작업(자동 저장)은 사본을 남기지 않는다. 배치는 실행 취소로 되돌린다.
+  - 배치만 바꾸는 작업(자동 저장)은 사본을 남기지 않는다(큰 삭제는 예외). 배치는 실행 취소로 되돌린다.
   - 사본은 도구가 지우지 않는다(파일이 작다). 필요 없으면 `backup` 폴더에서 직접 지운다.
   - 모을 그림이 없는 그림 모으기는 사본을 남기지 않는다.
 
@@ -719,7 +735,8 @@ python bpa.py layout <작업 폴더 또는 업체 폴더> [--port 8765]
 | `sync_state.json` | 사업계획서 반영 기록(버전별로 확인한 그림) | 사업계획서 반영 |
 | `plans/` | 등록한 사업계획서 버전(원본, 바꾸지 않는다). 이전 판에서 폴더에 둔 `*.hwpx`도 읽는다 | 배치 화면(사업계획서 등록) |
 | `out/` | 문서 반영 결과(`_synced.hwpx`, `.pdf`, `_대비표.hwpx`, `_변경내역.txt`) | 배치 화면(문서 반영) |
-| `backup/` | 마스터를 바꾸기 전 사본 | 배치 화면 |
+| `backup/` | 마스터를 바꾸기 전 사본(폴더마다 남긴 사람 `who.json`) | 배치 화면 |
+| `history.jsonl` | 변경 기록: 지우거나 크게 바꾼 작업, 누가·어느 창에서(4.12) | 배치 화면, 명령 |
 | `change_table_template.hwpx` | 수정전후 대비표 양식(선택). 없으면 저장소의 `samples/templates`를 쓴다 | 사람 |
 
 ### 5.1 `layout.json`
@@ -831,6 +848,7 @@ backup/
 각자 자기 고객사에 저장한다. 보낸 고객사가 없어졌거나(다른 창에서 삭제) 쓰기 요청의 도면이 없어졌으면 쓰지 않고
 `409 {"ok": false, "stale": true, "errors": ["… 화면을 새로 고치십시오."]}`를 돌려준다. 고객사를 보내지 않은 요청(명령줄, 시험, 창을 처음 열 때)은
 마지막으로 고른 고객사(`Studio.current`, `/api/select`)를 쓴다.
+모든 요청에는 창 식별자 `X-Client`도 붙는다(고객사 고르기·만들기·`/api/workspace` 포함, 변경 기록용, 4.12).
 계기: 고객사를 바꾸는 사이(연속 클릭, 창 두 개, 늦게 도는 저장)에 티니호박 화면의 배치가 담꽃 `layout.json`에 저장되었다(2026-11-24). 그 뒤 쓰기만
 확인하자 창 두 개를 쓰면 한쪽 저장이 계속 거부되었고, 다른 고객사 상태를 읽은 창에서 되돌리기를 하면 고객사 확인을 지나 "기준정보에 없는 설비"
 오류가 났다(2026-12-02 사용자 점검). 같은 고객사를 두 창에서 고치면 나중에 저장한 쪽이 덮어쓰는 것은 그대로다.
@@ -842,7 +860,7 @@ backup/
 | GET | `/ui/<파일>` | | 화면의 스크립트·양식(빌드 결과의 `ui/` 폴더) |
 | GET | `/api/state` | | 화면에 필요한 전체 상태(아래) |
 | GET | `/api/quote-qty` | | 견적서의 설비별 수량 `{quote_qty: {식별자: 수량}}` |
-| GET | `/api/manage` | | 관리 창의 내용: `removed`(삭제한 설비), `backups`(사본), `external_images`(그림이 밖에 있는 설비 명칭) |
+| GET | `/api/manage` | | 관리 창의 내용: `history`(변경 기록, 새것부터, `who` 포함), `removed`(삭제한 설비), `backups`(사본, `who` 포함), `external_images`(그림이 밖에 있는 설비 명칭) |
 | GET | `/api/sync` | | 문서 반영의 상태: `state`(`idle`, `running`, `done`, `error`), `step`, `result`, `error` |
 | GET | `/api/rooms` | | 장소별 자동 배치(4.15): 도면 읽기 상태 `state`·`step`·`error`, 지금 도면에서 찾아 둔 장소 `found`, 설치 위치 `names`, 자동 맞춤 `mapping` |
 | POST | `/api/rooms/find` | `{"auto": true}`(선택) | 지금 도면을 Claude 로 읽는다(누를 때, 따로 실행. [location_table.md](location_table.md) 8.3). `auto`: 도면을 올린 뒤 화면이 부른다. 이미 읽은 그림·읽는 중·로그인 전이면 넘어간다(`started: false`) |
@@ -926,6 +944,7 @@ backup/
 | `collect_diagram.py` | 데이터 집계 포인트: 그룹과 설비 표시 짝짓기, 집계 영역, 자동 배치·도면별 위치 조정·그리기([collect_point_plan.md](collect_point_plan.md) 7장) |
 | `legend.py` | 범례 번호 순서(`legend_items`), 범례 포함, 범례 모양과 그림, 문서 범례 분석([hw_diagram_legend_plan.md](hw_diagram_legend_plan.md) 7.2) |
 | `sync_plan.py` | 사업계획서 반영 계획: 반영 항목, 그림 자리, 확인한 그림 기록(7.3) |
+| `history.py` | 변경 기록(`record`, `read`, 요청마다 창 식별자 `set_window`, 큰 삭제 기준 `BIG_LAYOUT`, 4.12) |
 | `master_edit.py` | 화면에서 하는 마스터 편집(추가·수정·삭제·되살리기·그림), 사본(`backup_master`, `list_backups`, `restore_backup`), 그림 모으기(`collect_images`), `overrides.json` 기록(`save_master`), 견적서 목록·올리기(`list_quotes`, `add_quote`, `set_quote_sheet`, `remove_quote`)와 기준정보 다시 만들기(`rebuild_master`, `master_diff`, 설비규격 위치 `catalog_file`) |
 | `sync_run.py` | 문서 반영 실행(`run_sync`). 명령줄과 화면이 함께 쓴다 |
 | `workspace.py` | 업체·도면·사업계획서 관리([workspace.md](workspace.md)) |
@@ -1046,6 +1065,7 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | `test_sync_plan.py` | 처음 반영 항목, 고른 항목만 반영(고르지 않은 범례 그림 보존), 다시 반영할 때의 미리 고름(지난 반영과 비교하지 않음), 1.6 행 삭제 제한 |
 | `test_layout.py` | 놓은 수 세기와 마스터 수량 점검(여러 도면 합산), 형식 확인, 그림의 색(빨간색 없음), 숫자원 방식(설비 그림 없음)과 크기, 카드 방식(카드·위치점·직각 점선, 겹친 지시선이 한 줄로 그려지는 점선 무늬, 지시선 점선·직선), 카드 미포함 설비의 숫자원, 자동 꺾임과 경로, 이전 자료의 위치점 변환, 도면 밖에 놓은 것에 맞춘 그림 영역(`canvas_bounds`)과 그림 크기, 꾸밈 요소(크기, 줄바꿈, 색, 식별 값)와 이전 판 여백이 들어간 그림 |
 | `test_workspace.py` | 업체·도면·사업계획서 관리와 여러 도면의 문서 반영([workspace.md](workspace.md) 8장) |
+| `test_history.py` | 변경 기록: 배치 저장에서 지운 표시와 창 식별자, 큰 삭제 전 사본과 그 직전으로 되돌리기, 설비 삭제·설치 위치 삭제 기록, 사본에 HW 구성도 배치 포함·`who.json` 제외 |
 | `test_master_edit.py` | 설비 추가·수정·삭제·되살리기·그림, 삭제 때 수집 구성의 참조 빼기와 되살릴 때 다시 넣기·남은 참조 알림(`TestDeleteCleansCollection`, 2026-11-30 회귀), 사본 남기기·되돌리기, 그림 모으기와 상대 경로, `overrides.json` 기록, 마스터 재생성 시 `added`·`removed`·`quote_qty`, 견적서 올리기·시트·빼기와 화면의 기준정보 다시 만들기(미리 보기, 적용, 배치 정리, 설비규격 없을 때 거부), 색 확인 규칙, 서버 기능(도면 크기, 표시 크기 저장, 문서 반영 입력 확인, 견적 수량), 문서 반영 실행(`run_sync`) |
 | `test_ui.py` + `ui_check.mjs` | 실제 브라우저(머리 없는 Chrome, Edge)에서 화면을 조작한다 |
 
@@ -1248,3 +1268,4 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | 2026-12-02 | 사용자 점검(d2 세션 전달) 4건: 자주 쓰는 설비는 빈 칸만 채우고 값이 다른 고객사가 여럿이면 '값 출처'로 고름(`sources`), 설비 추가 저장은 창을 닫고 알리며 저장 중 단추를 막음, 라이브러리 창에 다른 고객사의 설비 그림(4.8), 설치 위치 이름 바꾸기 확인([location_table.md](location_table.md)). 회귀 시험 `test_library.TestPresets`(`test_sources_by_company_newest_first`, `test_other_company_pictures`), `test_master_edit.TestLocations.test_rename_reports_moved_and_merged`, 브라우저 점검 `equipment_presets_pick`·`equipment_add_edit_image_delete`·`equipment_table_locations` |
 | 2026-12-02 | 사용자 점검: 창 두 개가 서로 다른 고객사를 열면 저장이 거부되거나 '기준정보에 없는 설비' 오류가 남. 모든 요청에 이 창의 고객사·도면을 붙이고(`view`, 그림 주소는 `viewUrl`의 `co`·`dr`) 서버가 그 고객사로 처리(`Studio.bind`, `Studio.stale` 없앰). 6장 "요청마다 고객사·도면 지정", 회귀 시험 `test_each_window_saves_to_its_own_company` |
 | 2026-12-02 | 반응 지연 점검(사용자 점검, d2 세션 전달. 일반 Chrome·pulip 사본 측정: 수정 창 '저장'부터 창이 닫히기까지 0.34초, 그 뒤 HW 그림을 두 번 받아 약 1초): 주 실행 단추의 공용 처리 중 표시([ui_guide.md](ui_guide.md) 3장 '처리 중'), `flushSave` 는 바뀐 배치가 있을 때만(4.10, `saveSeq`), 수정 창 '저장'은 처음부터 작업판 그림으로 다시 받음(`colSaveNow(closing)`), 다시 불러올 때 없는 번호의 선택을 버림(`load`). 브라우저 점검 `flush_save_only_when_changed`, `load_drops_missing_selection`, `save_button_busy` |
+| 2026-12-03 | 사용자 점검: 지운 기록에 누가·어느 창에서 지웠는지가 없고 한꺼번에 지운 배치를 되돌릴 수 없음. 변경 기록(`history.jsonl`, `history.py`)과 창 식별자(`X-Client`), 도면 표시 5개 이상 삭제 시 확인과 지우기 전 사본, 관리 창 '변경 기록'의 되돌리기, 사본에 `hw_canvas.json`·`collect_layout.json` 추가와 남긴 사람(`who.json`)(4.3, 4.12, 5장, 6장). 회귀 시험 `test_history` |

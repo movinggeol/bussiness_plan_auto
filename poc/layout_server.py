@@ -23,6 +23,7 @@ import re
 import sys
 import threading
 import time
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -44,8 +45,9 @@ from workspace import (WorkspaceError, add_drawing, add_plan, companies, company
                        delete_drawing, delete_plan, find_drawing, find_plan, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
                        set_drawing_pos,
                        rename_drawing, save_drawing_image, update_company, update_plan)
-from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, catalog_file, collect_images, delete_equipment,
-                         external_images, group_choices, is_manual, list_backups, list_quotes, list_removed, rebuild_master,
+from history import BIG_LAYOUT, read as read_history, record, set_window, who
+from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, backup_master, catalog_file, collect_images,
+                         delete_equipment, external_images, group_choices, is_manual, list_backups, list_quotes, list_removed, rebuild_master,
                          remove_quote, restore_backup, restore_equipment, save_master, set_equipment_image, set_legend,
                          set_quote_sheet, update_equipment)
 
@@ -225,6 +227,15 @@ class App:
         errs = validate_layout(new, prj)
         if errs:
             return {"ok": False, "errors": errs}
+        gone = Counter(it["eq"] for it in cur.get("items", [])) - Counter(it["eq"] for it in new["items"])
+        folder = None
+        if gone:                                     # 지운 표시를 변경 기록에 남긴다. 많이(또는 모두) 지우면 지우기 전 사본도(2026-12-03)
+            n = sum(gone.values())
+            if n >= BIG_LAYOUT or not new["items"]:
+                folder = backup_master(self.dir, "배치 삭제")
+            names = {e.id: e.name for e in prj.equipment}
+            what = ", ".join(f"{names.get(k, k)}{'' if c == 1 else f' {c}개'}" for k, c in list(gone.items())[:5])
+            record(self.dir, "배치 삭제", f"{meta['name']}: {what}{' 등' if len(gone) > 5 else ''}", n, folder)
         save_layout(self.dir, new, meta["layout"])
         st = self.state()
         return {"ok": True, "checks": st["checks"], "element_boxes": st["element_boxes"], "bounds": st["bounds"]}
@@ -1215,7 +1226,8 @@ class App:
     # ---- 관리: 삭제한 설비, 마스터 사본, 설비 그림 모으기
     def manage(self) -> dict:
         prj = self.project()
-        return {"ok": True, "removed": list_removed(self.dir), "backups": list_backups(self.dir),
+        hist = [{**h, "who": who(h)} for h in read_history(self.dir)]    # 변경 기록(history.py, 2026-12-03)
+        return {"ok": True, "removed": list_removed(self.dir), "backups": list_backups(self.dir), "history": hist,
                 "external_images": [e.name for e in external_images(prj)]}
 
     def manage_action(self, action: str, data: dict) -> dict:
@@ -1791,6 +1803,7 @@ class Studio:
         if app is not None and "running" in (app._sync["state"], app._review["state"], app._rooms["state"]):
             return {"ok": False, "errors": ["이 고객사에서 실행 중인 작업(문서 반영, 설비 찾기, 도면 읽기)이 있습니다. 끝난 뒤 다시 하십시오."]}
         trash = delete_company(self.root, cid)
+        record(self.root, "고객사 삭제", f"{cid}(휴지통 {trash.name})")     # 작업 폴더의 history.jsonl
         self.apps.pop(cid, None)
         if self.current == cid:
             ids = [c["id"] for c in companies(self.root)]
@@ -1809,7 +1822,9 @@ class Studio:
         elif action == "pos":                    # 작업판의 도면 틀 자리(2026-12-02)
             set_drawing_pos(app.dir, did, data.get("x"), data.get("y"))
         elif action == "delete":
-            delete_drawing(app.dir, did)
+            name = next((d["name"] for d in list_drawings(app.dir) if d["id"] == did), did)
+            trash = delete_drawing(app.dir, did)
+            record(app.dir, "도면 삭제", f"{name}(휴지통 {trash.name})")
             if app.drawing_id == did:
                 app.drawing_id = None
         else:
@@ -1827,7 +1842,8 @@ class Studio:
         if action == "update":
             update_plan(app.dir, pid, data)
         elif action == "delete":
-            delete_plan(app.dir, pid)
+            trash = delete_plan(app.dir, pid)
+            record(app.dir, "사업계획서 삭제", f"휴지통 {trash.name}")
         else:
             return {"ok": False, "errors": ["없는 주소입니다"]}
         return {"ok": True}
@@ -1894,6 +1910,7 @@ def make_handler(studio: Studio):
                 return
             with studio.lock:
                 studio.last_seen = time.monotonic()
+                set_window(self.headers.get("X-Client", ""))    # 변경 기록에 적을 창(history.py)
                 self._get()
 
         def do_POST(self):  # noqa: N802
@@ -1903,6 +1920,7 @@ def make_handler(studio: Studio):
                 return
             with studio.lock:
                 studio.last_seen = time.monotonic()
+                set_window(self.headers.get("X-Client", ""))
                 self._post()
 
         def _view(self, url) -> tuple[str, str]:

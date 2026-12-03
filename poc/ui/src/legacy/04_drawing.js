@@ -280,13 +280,16 @@ function drawSelection() {
   addBtn("삭제", "선택한 것을 삭제합니다", removeSelected);
 }
 function selectAll() { toggleSelected(S.layout.items.map((it, i) => i), S.layout.elements.map((e, i) => i)); }
+const BIG_DELETE = 5;      // 한 번에 이만큼 이상 지우면 묻는다. 서버도 이 수부터 지우기 전 사본을 남긴다(history.BIG_LAYOUT)
 async function removeSelected() {
   if (!selected) return;
-  // 도면의 배치를 모두 지울 때는 묻는다(2026-12-02 사용자 점검, 앱 안의 확인 창 ask). 실행 취소로 되돌릴 수 있다
+  // 도면의 배치를 모두 지울 때(2026-12-02 사용자 점검, 앱 안의 확인 창 ask)와 설비 표시를 많이 지울 때(2026-12-03) 묻는다.
+  // 실행 취소로 되돌릴 수 있고, 저장하면 관리 창 '변경 기록'에 남는다
   const its = selItems().slice(), els = selEls().slice();
-  if (its.length + els.length > 1 && its.length === S.layout.items.length && els.length === S.layout.elements.length) {
+  const all = its.length + els.length > 1 && its.length === S.layout.items.length && els.length === S.layout.elements.length;
+  if (all || its.length >= BIG_DELETE) {
     const what = [its.length ? "설비 " + its.length + "개" : "", els.length ? "요소 " + els.length + "개" : ""].filter(Boolean).join("와 ");
-    if (!(await ask("이 도면의 " + what + "를 모두 삭제하시겠습니까? 실행 취소로 되돌릴 수 있습니다."))) return;
+    if (!(await ask((all ? "이 도면의 " + what + "를 모두" : "선택한 " + what + "를") + " 삭제하시겠습니까? 실행 취소로 되돌릴 수 있습니다."))) return;
   }
   for (const i of els.sort((a, b) => b - a)) S.layout.elements.splice(i, 1);
   for (const i of its.sort((a, b) => b - a)) S.layout.items.splice(i, 1);

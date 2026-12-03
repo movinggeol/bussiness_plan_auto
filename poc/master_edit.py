@@ -33,7 +33,10 @@ from layout import load_layout, save_layout
 
 IMAGE_DIR = "images"                # 올린 설비 그림을 두는 폴더(프로젝트 폴더 아래)
 BACKUP_DIR = "backup"               # 마스터를 바꾸기 전 사본을 두는 폴더(프로젝트 폴더 아래)
-BACKUP_FILES = ("project.json", "overrides.json", "layout.json", "collection.json", "drawings.json", "hw_layout.json")
+# HW 구성도 좌표 배치(hw_canvas.json)와 2.7.1 그림 배치(collect_layout.json)도 넣는다(2026-12-03, 변경 기록에서 되돌릴 때 함께 돌아오게)
+BACKUP_FILES = ("project.json", "overrides.json", "layout.json", "collection.json", "drawings.json", "hw_layout.json",
+                "hw_canvas.json", "collect_layout.json")
+WHO_FILE = "who.json"               # 사본 폴더 안: 사본을 남긴 사람·PC·창(history.actor). 되돌릴 때 복사하지 않는다
 
 
 def backup_files(pdir: Path) -> list[str]:
@@ -179,11 +182,13 @@ def backup_master(pdir: Path, reason: str) -> Path | None:
     for f in files:
         (folder / f).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(pdir / f, folder / f)
+    from history import actor
+    (folder / WHO_FILE).write_text(json.dumps(actor(), ensure_ascii=False), encoding="utf-8")
     return folder
 
 
 def list_backups(pdir: Path) -> list[dict]:
-    """사본 목록(새것부터): [{"name": 폴더 이름, "time": "2026-11-17 09:30:12", "reason": 작업}]."""
+    """사본 목록(새것부터): [{"name": 폴더 이름, "time": "2026-11-17 09:30:12", "reason": 작업, "who": 남긴 사람(없으면 빈 값)}]."""
     root = pdir / BACKUP_DIR
     out = []
     for d in sorted((p for p in root.iterdir() if p.is_dir()), key=lambda p: p.name, reverse=True) if root.exists() else []:
@@ -192,8 +197,16 @@ def list_backups(pdir: Path) -> list[dict]:
             when = datetime.strptime(stamp[:15], "%Y%m%d-%H%M%S").strftime("%Y-%m-%d %H:%M:%S")
         except ValueError:
             continue
-        out.append({"name": d.name, "time": when, "reason": reason})
+        out.append({"name": d.name, "time": when, "reason": reason, "who": _who(d)})
     return out
+
+
+def _who(folder: Path) -> str:
+    from history import who
+    try:
+        return who(json.loads((folder / WHO_FILE).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return ""
 
 
 def restore_backup(pdir: Path, name: str) -> list[str]:
@@ -201,7 +214,7 @@ def restore_backup(pdir: Path, name: str) -> list[str]:
     folder = pdir / BACKUP_DIR / name
     if not name or Path(name).name != name or not folder.is_dir():      # 사본 폴더 이름만 받는다(경로·빈 값 거부)
         raise MasterError(f"없는 사본입니다: {name}")
-    backup_master(pdir, "사본 복원")
+    before = backup_master(pdir, "사본 복원")
     done = []
     for src in sorted(p for p in folder.rglob("*.json")):
         f = src.relative_to(folder).as_posix()
@@ -209,21 +222,30 @@ def restore_backup(pdir: Path, name: str) -> list[str]:
             (pdir / f).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, pdir / f)
             done.append(f)
+    from history import record
+    stamp, _, reason = name.partition("_")
+    record(pdir, "사본 복원", f"{reason} 직전({_stamp_text(stamp)})으로 되돌림", backup=before)
     return done
 
 
-def save_master(pdir: Path, prj: Project, reason: str | None = None, edit=None) -> None:
+def _stamp_text(stamp: str) -> str:
+    try:
+        return datetime.strptime(stamp[:15], "%Y%m%d-%H%M%S").strftime("%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return stamp
+
+
+def save_master(pdir: Path, prj: Project, reason: str | None = None, edit=None) -> Path | None:
     """project.json 을 저장하고, 화면에서 정한 값(수량·그림·추가·색)을 overrides.json 에도 적는다.
 
     reason 을 주면 바꾸기 전에 사본을 남긴다(backup_master). edit(ov) 는 overrides.json 내용을 더 고칠 때 쓴다
-    (삭제 기록 추가·제거).
+    (삭제 기록 추가·제거). 남긴 사본 폴더를 돌려준다(없으면 None).
     """
-    if reason:
-        backup_master(pdir, reason)
+    folder = backup_master(pdir, reason) if reason else None
     prj.save(pdir / "project.json")
     ov_path = pdir / "overrides.json"
     if not ov_path.exists():
-        return
+        return folder
     ov = json.loads(ov_path.read_text(encoding="utf-8"))
     entries = ov.setdefault("equipment", {})
     by_key = {norm(k): v for k, v in entries.items()}
@@ -293,6 +315,7 @@ def save_master(pdir: Path, prj: Project, reason: str | None = None, edit=None) 
     if edit:
         edit(ov)
     atomic_write(ov_path, json.dumps(ov, ensure_ascii=False, indent=2))
+    return folder
 
 
 LOCATION_MAX = 30          # 설치 위치 이름 글자 수
@@ -351,7 +374,13 @@ def set_locations(pdir: Path, names, renamed=None, unassigned: dict | None = Non
     if unassigned is not None:
         unassigned.update(moved)
     prj.locations = clean
-    save_master(pdir, prj, "설치 위치")
+    folder = save_master(pdir, prj, "설치 위치")
+    from history import record
+    for old, r in report.items():                    # 이름을 바꿔 수량이 옮겨 간 것과 뺀 위치의 수량을 '미정'으로 돌린 것을 남긴다
+        if r["qty"]:
+            record(pdir, "설치 위치 이름 변경", f"{old} → {r['to']}(수량 {r['qty']}대 옮김)", r["qty"], folder)
+    for k, n in moved.items():
+        record(pdir, "설치 위치 삭제", f"{k}(수량 {n}대를 미정으로)", n, folder)
     return prj
 
 
@@ -387,6 +416,10 @@ def drop_zero_placements(pdir: Path, eq_id: str) -> int:
         return 0
     changes, placed, _, _ = _removal(pdir, [e])            # 수량 0 은 지운 것이 아니므로 수집 구성은 그대로 둔다
     _drop_placements(pdir, changes)
+    if placed[e.id]:
+        from history import record
+        last = list_backups(pdir)                           # 수량을 고칠 때 바로 앞에 남긴 사본(설비 수정)
+        record(pdir, "도면 표시 삭제", f"{e.name}(수량 0, 표시 {placed[e.id]}개)", placed[e.id], last[0]["name"] if last else None)
     return placed[e.id]
 
 
@@ -408,9 +441,11 @@ def delete_equipment(pdir: Path, eq_id: str) -> int:
     e = _find(prj, eq_id)
     prj.equipment.remove(e)
     changes, placed, edit, col = _removal(pdir, [e])
-    save_master(pdir, prj, "설비 삭제", edit)        # 사본에는 지우기 전의 배치·수집 구성이 들어간다
+    folder = save_master(pdir, prj, "설비 삭제", edit)   # 사본에는 지우기 전의 배치·수집 구성이 들어간다
     _drop_placements(pdir, changes)
     _save_collection(pdir, col)
+    from history import record
+    record(pdir, "설비 삭제", e.name + (f"(도면 표시 {placed[e.id]}개 함께 지움)" if placed[e.id] else ""), placed[e.id], folder)
     return placed[e.id]
 
 
@@ -541,7 +576,9 @@ def restore_equipment(pdir: Path, trash_id: str) -> Equipment:
             if not o[key]:
                 o.pop(key)
 
-    save_master(pdir, prj, "설비 되살리기", edit)
+    folder = save_master(pdir, prj, "설비 되살리기", edit)
+    from history import record
+    record(pdir, "설비 되살리기", e.name, backup=folder)
     if hit.get("collection") and (pdir / "collection.json").exists():
         from collection import load_collection, restore_refs, save_collection
         save_collection(pdir, restore_refs(load_collection(pdir), hit["collection"], e.id))
@@ -887,8 +924,14 @@ def rebuild_master(pdir: Path, apply: bool = False) -> dict:
             drops.append((meta["layout"], lay, kept))
     dropped = sum(len(lay["items"]) - len(kept) for _, lay, kept in drops)
     if apply and changes:
-        save_master(pdir, new, "견적서로 다시 만들기")   # 사본에는 다시 만들기 전의 배치가 들어간다
+        folder = save_master(pdir, new, "견적서로 다시 만들기")   # 사본에는 다시 만들기 전의 배치가 들어간다
         for file, lay, kept in drops:
             lay["items"] = kept
             save_layout(pdir, lay, file)
+        from history import record
+        gone = [e.name for e in old.equipment if e.id not in keep]
+        detail = f"빠진 설비 {len(gone)}개: {', '.join(gone[:5])}{' 등' if len(gone) > 5 else ''}" if gone else f"바뀐 항목 {len(changes)}개"
+        if dropped:
+            detail += f", 도면 표시 {dropped}개 지움"
+        record(pdir, "견적서로 다시 만들기", detail, len(gone) + dropped, folder)
     return {"changes": changes, "notes": notes, "dropped": dropped, "applied": bool(apply and changes)}

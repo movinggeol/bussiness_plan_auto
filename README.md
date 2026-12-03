@@ -125,7 +125,7 @@ npm --prefix ui ci
 npm --prefix ui run proto
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_hw_canvas test_ui_build
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_hw_canvas test_ui_build test_history
 ```
 
 ## 규칙
@@ -246,6 +246,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `draft.py` | 공고 양식 알아보기, 양식 초안(2.2 공정 열, 예시 글자 모양 정리) |
 | `hwp_com.ps1`, `hwp_auto.py` | 한글 자동화(변환, PDF 출력), PDF에서 인쇄 쪽 번호 찾기 |
 | `equipment.py`, `p1_build_master.py` | 설비 마스터, 견적서 가져오기, 규격 분류, 색 확인(형식, 빨간색 판정) |
+| `history.py` | 변경 기록(`history.jsonl`): 지우거나 크게 바꾼 작업을 누가(PC·사용자)·어느 창에서 했는지와 직전 사본([docs/layout_tool.md](docs/layout_tool.md) 4.12) |
 | `master_edit.py` | 배치 화면에서 하는 마스터 편집(설비 추가·수정·삭제·되살리기, 그림 올리기·모으기), 마스터 사본, `overrides.json` 기록, 견적서 올리기와 견적서로 기준정보 다시 만들기 |
 | `sync_run.py` | 문서 반영 실행(명령줄 `sync`와 배치 화면의 "문서 반영"이 함께 쓴다) |
 | `picture_text.py`, `ocr_win.ps1` | 그림 속 설비명 대조: 도구가 그리지 않은 2.1·범례 그림을 Windows 내장 OCR(한국어)로 읽어 빠진 설비를 알린다([docs/picture_check.md](docs/picture_check.md)) |

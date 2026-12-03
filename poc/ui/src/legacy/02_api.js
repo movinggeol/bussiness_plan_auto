@@ -2,9 +2,20 @@
 // 2026-12-02 사용자 점검) 모든 요청에 붙여 서버가 이 고객사·도면으로 처리하게 한다(layout_server.py Studio.bind).
 // 고객사를 바꾸거나 만들 때 먼저 바꾸고, 상태를 받으면 받은 값으로 맞춘다(load). 도면을 비우면 서버가 고른 도면을 쓴다.
 const view = { company: "", drawing: "" };
+// 창(탭) 식별자: 변경 기록(history.jsonl)에 어느 창에서 지웠는지 적게 모든 요청에 X-Client 로 붙인다(2026-12-03)
+const clientId = (() => {
+  let id = "";
+  try { id = sessionStorage.getItem("bpa.client") || ""; } catch (e) { /* 저장소를 못 쓰면 이 창에서만 쓴다 */ }
+  if (!id) {
+    id = Math.random().toString(36).slice(2, 6);
+    try { sessionStorage.setItem("bpa.client", id); } catch (e) { /* 위와 같다 */ }
+  }
+  return id;
+})();
 function viewHeaders(headers) {
-  if (!view.company) return headers || {};
-  return { ...(headers || {}), "X-Company": encodeURIComponent(view.company), "X-Drawing": encodeURIComponent(view.drawing || "") };
+  const h = { ...(headers || {}), "X-Client": clientId };
+  if (!view.company) return h;
+  return { ...h, "X-Company": encodeURIComponent(view.company), "X-Drawing": encodeURIComponent(view.drawing || "") };
 }
 // 머리글을 붙일 수 없는 주소(그림 src, 새 창, 내려받기)에는 co·dr 로 붙인다
 function viewUrl(path) {
@@ -17,8 +28,9 @@ function viewUrl(path) {
 async function api(path, options, quiet) {
   let data;
   if (options && options.method === "POST") apiPosts++;   // 쓰기 요청을 센다(loadHw 가 그 앞의 그림 요청을 다시 쓰지 않게)
-  // 이 창이 보는 고객사·도면을 붙인다(view). 고객사를 고르거나 만드는 요청과 작업 폴더 목록은 붙이지 않는다
-  if (!/^\/api\/(select|companies|workspace)/.test(path)) options = { ...(options || {}), headers: viewHeaders(options && options.headers) };
+  // 이 창이 보는 고객사·도면을 붙인다(view). 고객사를 고르거나 만드는 요청과 작업 폴더 목록은 창 식별자만 붙인다
+  const mine = options && options.headers;
+  options = { ...(options || {}), headers: /^\/api\/(select|companies|workspace)/.test(path) ? { ...(mine || {}), "X-Client": clientId } : viewHeaders(mine) };
   try {
     const res = await fetch(path, options);
     data = await res.json();

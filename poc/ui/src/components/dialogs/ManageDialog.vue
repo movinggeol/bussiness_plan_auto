@@ -3,6 +3,8 @@
 <dialog id="manageDlg">
   <h2>데이터 관리</h2>
   <div class="qbody">
+    <h3>변경 기록(지운 것, 누가·어느 창에서)</h3>
+    <ul id="mgHistory" class="msg rows"></ul>
     <h3>삭제한 설비</h3>
     <ul id="mgRemoved" class="msg rows"></ul>
     <h3>설비 이미지</h3>

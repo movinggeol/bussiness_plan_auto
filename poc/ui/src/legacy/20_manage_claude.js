@@ -1,4 +1,5 @@
-// 관리 창: 삭제한 설비 복원, 설비 그림을 고객사 폴더로 모으기, 기준정보 백업으로 되돌리기.
+// 관리 창: 변경 기록(누가·어느 창에서 지웠는지, 그 직전으로 되돌리기), 삭제한 설비 복원, 설비 그림을 고객사 폴더로 모으기,
+// 기준정보 백업으로 되돌리기.
 function manageRow(ul, text, small, label, title, fn) {
   const li = document.createElement("li");
   const sp = document.createElement("span");
@@ -25,9 +26,21 @@ async function manageAction(action, body, done) {
 async function openManage() {
   const data = await api("/api/manage", undefined, true);
   $("manageMsg").textContent = data.ok ? "" : errorText(data);
-  const removed = $("mgRemoved"), images = $("mgImages"), backups = $("mgBackups");
-  removed.innerHTML = ""; images.innerHTML = ""; backups.innerHTML = "";
+  const removed = $("mgRemoved"), images = $("mgImages"), backups = $("mgBackups"), hist = $("mgHistory");
+  removed.innerHTML = ""; images.innerHTML = ""; backups.innerHTML = ""; hist.innerHTML = "";
   if (data.ok) {
+    // 변경 기록(history.py): 지우기 전 사본이 남은 작업은 그 직전으로 되돌린다(사본 복원과 같다, 2026-12-03)
+    const kept = new Set(data.backups.map((b) => b.name));
+    for (const h of data.history || []) {
+      const text = h.time.slice(5, 16) + " " + h.action + (h.detail ? ": " + h.detail : "");
+      if (h.backup && kept.has(h.backup)) manageRow(hist, text, h.who, "되돌리기", "이 작업 직전으로 되돌립니다", async () => {
+        if (await ask(h.time + " " + h.action + "(" + h.who + ") 직전의 기준정보와 배치로 되돌립니다. 그 뒤에 한 작업도 함께 되돌아갑니다. "
+          + "현재 상태는 백업으로 남깁니다. 계속하시겠습니까?"))
+          manageAction("restore-backup", { name: h.backup }, () => h.action + " 직전으로 되돌렸습니다.");
+      });
+      else manageRow(hist, text, h.who);
+    }
+    if (!(data.history || []).length) manageRow(hist, "기록이 없습니다.");
     for (const r of data.removed) {
       if (r.restorable) manageRow(removed, r.name, r.deleted_at + " 삭제" + (r.manual ? ", 화면에서 추가한 설비" : ""), "복원", "기준정보에 다시 넣습니다",
         () => manageAction("restore-equipment", { trash_id: r.trash_id }, () => '"' + r.name + '" 설비를 복원했습니다. 도면의 표시는 다시 배치해야 합니다.'));
@@ -38,7 +51,7 @@ async function openManage() {
       "고객사 폴더로 모으기", "images 폴더로 복사합니다",
       () => manageAction("collect-images", {}, (d) => "이미지 " + d.copied.length + "개를 모았습니다." + (d.missing.length ? " 원본을 찾지 못한 설비: " + d.missing.join(", ") : "")));
     else manageRow(images, "모든 설비 이미지가 고객사 폴더 안에 있습니다.");
-    for (const b of data.backups) manageRow(backups, b.time, b.reason + " 전", "복원", "이 시점의 기준정보와 배치로 복원합니다", async () => {
+    for (const b of data.backups) manageRow(backups, b.time, b.reason + " 전" + (b.who ? ", " + b.who : ""), "복원", "이 시점의 기준정보와 배치로 복원합니다", async () => {
       if (await ask(b.time + " (" + b.reason + " 전)의 기준정보와 배치로 복원합니다. 현재 상태도 백업으로 남깁니다. 계속하시겠습니까?"))
         manageAction("restore-backup", { name: b.name }, () => b.time + "의 상태로 복원했습니다.");
     });
