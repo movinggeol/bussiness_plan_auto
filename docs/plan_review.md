@@ -20,6 +20,7 @@
 | 2026-11-20 | 공식 패키지 `anthropic`을 설치한다 | 이 PC에 2.11.0 설치. API 키는 환경변수 `ANTHROPIC_API_KEY`(키 값은 저장소에 두지 않는다) |
 | 2026-11-20 | API(크레딧 차감) 대신 구독 중인 Claude Code CLI 로 실행한다(가안) | 기본 실행 방식을 `cli`로 한다. API 방식은 `REVIEW_BACKEND=api`로 남긴다(6절) |
 | 2026-11-23 | 기본 모델을 Sonnet 5.5 로 한다 | 정답표 채점(8절) 1위, 구독 사용량은 Opus 의 약 56%. `plan_review.MODEL` |
+| 2026-12-03 | 한글이 없어 PDF 를 만들 수 없는 PC(Q-MES 운영 서버 등)에서는 HWPX 의 글과 문서 안 그림을 보낸다 | `plan_text.py`, 요청문 `cli.text`·`api.text.ask`. 캡처 없이 절·찾은 글로 보이고, 미리 보기는 결과 PDF 없이 만든다([no_office.md](no_office.md) 4절) |
 
 ## 3. 흐름
 
@@ -268,3 +269,4 @@ CLI 방식(`plan_review.call_claude_cli`):
 | 2026-11-23 | 찾기 창에 도구 대조(check)를 합침: 묶음별 차이, Claude도 찾음/도구 대조만 표시, 묶음 골라 고치기 |
 | 2026-11-23 | 다른 고객사·양식 3건(담꽃, 지디알, 메딕프로코리아) 실측, 고치기 전 캡처의 쪽 범위 제한(`page_window`) |
 | 2026-12-02 | 사업계획서 버전 id 검사(10절, 전사 점검). 회귀 테스트 `test_review.TestReview.test_plan_id_stays_inside_review_folder`, `test_workspace.TestStudio.test_review_id_outside_folder_is_refused` |
+| 2026-12-03 | 한글이 없는 PC: PDF 대신 HWPX 의 글과 그림을 보내는 방식(`plan_text.py`, [no_office.md](no_office.md)). 테스트 `test_no_office` |

@@ -358,8 +358,13 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
              "사업비(반영 전 -> 후)"] + [f"  {b['item']}: {b['before'] or '-'} -> {b['after'] or '-'}" for b in budget] + \
             [f"변경 {len(changes)}건"] + [f"  {c}" for c in changes]
     extra = []
-    if pdf or change_table:
-        from hwp_auto import hwp_convert
+    from hwp_auto import NO_HANGUL_PDF, has_hangul, hwp_convert
+    if (pdf or change_table) and pdf_convert is None and not has_hangul():
+        # 한글이 없는 PC(서버 등, 2026-12-03 사용자 결정): PDF 와 대비표의 그림·쪽 번호는 빼고 글자 대비표는 만든다
+        if pdf_required:
+            raise RuntimeError(NO_HANGUL_PDF)
+        notes.append(f"{NO_HANGUL_PDF}" + ("(수정전후 대비표는 그림과 쪽 번호 없이 만듭니다)" if change_table else ""))
+    elif pdf or change_table:
         say("한글로 PDF를 만드는 중(1~2분 걸릴 수 있습니다)")
         target = out.with_suffix(".pdf")
         try:

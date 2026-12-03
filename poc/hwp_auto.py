@@ -1,9 +1,12 @@
-"""한글 자동화 호출(변환·PDF 출력)과 PDF 쪽 번호 찾기.
+"""한글 자동화 호출(변환·PDF 출력)과 PDF 쪽 번호 찾기, 한글·PowerPoint 설치 확인.
 
 한글 2024 는 32비트이므로 32비트 PowerShell 로 hwp_com.ps1 을 실행한다(보안 승인 모듈 등록 필요, README 참고).
+한글·PowerPoint 가 없는 PC(Q-MES 운영 서버 등, 2026-12-03 사용자 결정)에서는 그 프로그램이 필요한 기능을 하지 않고 안내한다
+(has_hangul, has_powerpoint, docs/no_office.md).
 """
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import tempfile
@@ -18,6 +21,40 @@ PS32 = r"C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe"
 SCRIPT = Path(__file__).resolve().parent / "hwp_com.ps1"
 FOOTER_RE = re.compile(r"^\s*-\s*(\d+)\s*-\s*$", re.M)   # 바닥글 한 줄 전체가 '- 64 -'
 PRINT_METHOD_RE = re.compile(rb'(<config:config-item name="PrintMethod"[^>]*>)(\d+)(<)')   # 0: 한 장에 한 쪽, 그 밖: 모아 찍기 등
+# 이 PC에 있어도 없는 것으로 본다(한글·PowerPoint 가 없는 서버의 동작을 이 PC에서 확인할 때). 값: hangul, powerpoint, all(쉼표로 여럿)
+NO_OFFICE_ENV = "BPA_NO_OFFICE"
+NO_HANGUL_HWP = "이 PC에는 한글이 없어 .hwp 파일을 받을 수 없습니다. 한글에서 .hwpx로 저장한 파일을 올리십시오."
+NO_HANGUL_PDF = "이 PC에는 한글이 없어 PDF를 만들지 않았습니다"
+
+
+def _turned_off(app: str) -> bool:
+    v = {x.strip().lower() for x in os.environ.get(NO_OFFICE_ENV, "").split(",")}
+    return bool(v & {app, "all", "1", "true"})
+
+
+def _registered(progid: str) -> bool:
+    """COM 프로그램 이름(ProgID)이 이 PC에 등록되어 있는가(윈도가 아니면 False)."""
+    try:
+        import winreg
+        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, progid))
+        return True
+    except (ImportError, OSError):
+        return False
+
+
+def has_hangul() -> bool:
+    """한글 자동화(.hwp 변환, PDF 만들기)를 쓸 수 있는가: 한글(HWPFrame.HwpObject)과 32비트 PowerShell 이 있다."""
+    return not _turned_off("hangul") and Path(PS32).exists() and _registered("HWPFrame.HwpObject")
+
+
+def has_powerpoint() -> bool:
+    """PowerPoint 로 슬라이드 그림을 만들 수 있는가(PowerPoint.Application)."""
+    return not _turned_off("powerpoint") and _registered("PowerPoint.Application")
+
+
+def office_apps() -> dict:
+    """화면에 알리는 설치 상태 {"hangul": bool, "powerpoint": bool}."""
+    return {"hangul": has_hangul(), "powerpoint": has_powerpoint()}
 
 
 def single_page_copy(src: str | Path, dst: str | Path) -> bool:

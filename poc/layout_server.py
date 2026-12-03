@@ -1451,7 +1451,7 @@ class App:
         """저장한 찾기 결과와 진행 상태. 찾은 곳마다 고칠 수 있는지(fixable)와 캡처 주소를 붙인다.
         도구 대조(check, 몇 초)는 창을 열 때(check=True)와 찾기가 끝났을 때만 다시 하고, 진행 상태를 묻는 동안에는 보관한 것을 쓴다.
         대조 항목마다 Claude 도 짚었는지(claude)를 붙인다."""
-        from plan_review import ReviewError, check_items, fixable, load_review, mark_claude
+        from plan_review import ReviewError, capture_dir, check_items, fixable, load_review, mark_claude
         try:
             rev = load_review(self.dir, doc)
         except ReviewError as e:                     # 버전 id 가 아닌 값(2026-12-02 전사 점검)
@@ -1463,11 +1463,14 @@ class App:
         view = None
         if rev is not None:
             base = f"/review/{doc}/"
-            view = {k: rev.get(k) for k in ("at", "model", "summary", "usage", "backend", "cost_usd", "seconds")}
-            view["findings"] = [{**f, "fixable": fixable(f), "image": base + f"b_{f['id']}.png"} for f in rev["findings"]]
+            view = {k: rev.get(k) for k in ("at", "model", "summary", "usage", "backend", "cost_usd", "seconds", "source")}
+            # 캡처는 PDF 로 찾은 경우에만 있다. 한글이 없는 PC 는 캡처 없이 절·인용 글로 보인다(docs/no_office.md)
+            shots = capture_dir(self.dir, doc)
+            img = lambda name: base + name if (shots / name).is_file() else None   # noqa: E731
+            view["findings"] = [{**f, "fixable": fixable(f), "image": img(f"b_{f['id']}.png")} for f in rev["findings"]]
             pv = rev.get("preview")
             if pv:
-                view["preview"] = {**pv, "pairs": [{**p, "before": base + f"b_{p['id']}.png", "after": base + f"a_{p['id']}.png"}
+                view["preview"] = {**pv, "pairs": [{**p, "before": img(f"b_{p['id']}.png"), "after": img(f"a_{p['id']}.png")}
                                                    for p in pv["pairs"]]}
         job = dict(self._review) if self._review.get("doc") == doc else {"state": "idle", "step": "", "error": ""}
         job = self._job_view(job)                                      # 화면에 경과 시간과 진행률을 보인다
@@ -1749,8 +1752,9 @@ class Studio:
         return app, ""
 
     def workspace(self) -> dict:
+        from hwp_auto import office_apps
         return {"ok": True, "api_version": API_VERSION, "companies": companies(self.root), "current": self.current,
-                "groups": company_groups(self.root)}
+                "groups": company_groups(self.root), "office": office_apps()}   # 한글·PowerPoint 가 없으면 그 기능을 끄고 안내한다(docs/no_office.md)
 
     # 프로그램 끝내기(docs/local_exe.md 5.3절): 연 고객사에서 오래 걸리는 작업이 실행 중이면 끝내지 않는다
     JOBS = (("_sync", "사업계획서 반영"), ("_review", "설비 관련 부분 찾기"), ("_rooms", "도면에서 장소 찾기"), ("_pptx", "PPT 새 도형 읽기"))

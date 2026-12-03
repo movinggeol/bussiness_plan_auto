@@ -3,7 +3,7 @@
 <dialog id="reviewDlg">
   <h2>설비 부분 찾기</h2>
   <div class="qbody">
-    <p class="sub">'찾기 실행'은 사업계획서 PDF(글자와 쪽 그림)를 Claude(이 PC의 Claude Code 구독)로 보냅니다.
+    <p class="sub"><span id="rvSends">'찾기 실행'은 사업계획서 PDF(글자와 쪽 그림)를 Claude(이 PC의 Claude Code 구독)로 보냅니다.</span>
       수정할 곳을 선택해 "수정 결과 보기"로 확인한 뒤 새 버전으로 등록합니다.</p>
     <p id="rvDoc" class="sub"></p>
     <p id="rvStep"></p>

@@ -15,17 +15,20 @@ P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성,
 | 폴더 | 내용 |
 |---|---|
 | `poc/` | 코드와 테스트 |
-| `docs/` | 설계 문서. 설치 위치도 배치 도구는 [docs/layout_tool.md](docs/layout_tool.md), 화면 공용 규격과 용어는 [docs/ui_guide.md](docs/ui_guide.md), 화면의 Vue 구성과 빌드는 [docs/vue_ui.md](docs/vue_ui.md), 데이터 수집 구성과 2.1 HW 구성도는 [docs/collection.md](docs/collection.md), 번호·범례·반영 규칙은 [docs/hw_diagram_legend_plan.md](docs/hw_diagram_legend_plan.md), 공고 양식에서 초안 만들기는 [docs/form_draft.md](docs/form_draft.md), 다른 사업 양식 설정(`form.json`)은 [docs/form_config.md](docs/form_config.md), 2.7.1 데이터 집계 포인트 그림은 [docs/collect_point_plan.md](docs/collect_point_plan.md), 설치 위치별 설비 표와 도면 장소 이름으로 자동 배치는 [docs/location_table.md](docs/location_table.md), 설비 부분 찾기(Claude Code 구독 또는 API)는 [docs/plan_review.md](docs/plan_review.md), 도면 PPT 내보내기는 [docs/ppt_export.md](docs/ppt_export.md), 고친 PPT 다시 올리기와 그림 버전은 [docs/ppt_roundtrip.md](docs/ppt_roundtrip.md), 2.1·2.7.1 그림 편집 화면의 시안 비교(아직 도구에 넣지 않음)는 [docs/diagram_editor_design.md](docs/diagram_editor_design.md), Q-MES-PlanMgr-Cloud 서버에 붙이는 설계안(결정 대기)은 [docs/qmes_integration.md](docs/qmes_integration.md), 서버 대신 각자 PC에서 실행 파일로 쓰는 설계안(결정 대기)은 [docs/local_exe.md](docs/local_exe.md), 협의 항목은 [docs/open_issues.md](docs/open_issues.md) |
+| `docs/` | 설계 문서. 설치 위치도 배치 도구는 [docs/layout_tool.md](docs/layout_tool.md), 화면 공용 규격과 용어는 [docs/ui_guide.md](docs/ui_guide.md), 화면의 Vue 구성과 빌드는 [docs/vue_ui.md](docs/vue_ui.md), 데이터 수집 구성과 2.1 HW 구성도는 [docs/collection.md](docs/collection.md), 번호·범례·반영 규칙은 [docs/hw_diagram_legend_plan.md](docs/hw_diagram_legend_plan.md), 공고 양식에서 초안 만들기는 [docs/form_draft.md](docs/form_draft.md), 다른 사업 양식 설정(`form.json`)은 [docs/form_config.md](docs/form_config.md), 2.7.1 데이터 집계 포인트 그림은 [docs/collect_point_plan.md](docs/collect_point_plan.md), 설치 위치별 설비 표와 도면 장소 이름으로 자동 배치는 [docs/location_table.md](docs/location_table.md), 설비 부분 찾기(Claude Code 구독 또는 API)는 [docs/plan_review.md](docs/plan_review.md), 도면 PPT 내보내기는 [docs/ppt_export.md](docs/ppt_export.md), 고친 PPT 다시 올리기와 그림 버전은 [docs/ppt_roundtrip.md](docs/ppt_roundtrip.md), 2.1·2.7.1 그림 편집 화면의 시안 비교(아직 도구에 넣지 않음)는 [docs/diagram_editor_design.md](docs/diagram_editor_design.md), Q-MES-PlanMgr-Cloud 서버에 붙이는 설계안(결정 대기)은 [docs/qmes_integration.md](docs/qmes_integration.md), 서버 대신 각자 PC에서 실행 파일로 쓰는 설계안(결정 대기)은 [docs/local_exe.md](docs/local_exe.md), 한글·PowerPoint 가 없는 PC(Q-MES 운영 서버 등)의 동작은 [docs/no_office.md](docs/no_office.md), 협의 항목은 [docs/open_issues.md](docs/open_issues.md) |
 | `samples/pulip/` | 검증용 사본(풀잎라인 v4.0·v5.0 사업계획서, 견적서, 도면)과 설비 마스터·배치 자료 |
 | `samples/templates/` | 라이브러리 양식 사본(수정전후 대비표), 공고 양식 사본(`forms/2026/<사업>_2026/form.hwpx`: 제조AI특화, 전북지역특화형, 정부일반형, 경기도형 유형1, 충남 소기업형 사업계획서 양식을 HWPX로 바꾼 것. 폴더 이름 앞에 번호가 붙은 것도 있다. 2027 양식은 `forms/2027/`) |
 | `out/` | 실행 산출물(HWPX, PDF, 확인용 그림). 다시 만들 수 있으므로 지워도 된다 |
 
 `samples/`와 `out/`에는 도입기업 자료가 들어 있으므로 외부 저장소에 올리지 않는다. 원본은 NAS에 있고 이 폴더는 사본이다.
 예외로 화면의 "설비 부분 찾기"는 사용자가 실행할 때 그 사업계획서의 PDF(글자와 쪽 그림)를 Claude(기본은 Claude Code 구독, 설정에 따라 Claude API)로 보낸다(2026-11-20 사용자 결정).
+한글이 없어 PDF 를 만들 수 없는 PC 에서는 PDF 대신 HWPX 의 글과 문서 안 그림을 보낸다(2026-12-03 사용자 결정, [docs/no_office.md](docs/no_office.md)).
 
 ## 사전 준비
 
 1. **한글 2024 (32비트)**: `.hwp`를 `.hwpx`로 바꾸거나 결과를 PDF로 확인할 때만 쓴다. HWPX 읽기·수정에는 필요하지 않다.
+   한글·PowerPoint 가 없는 PC(Q-MES 운영 서버 등)에서는 `.hwpx`만 받고 PDF·대비표 그림·슬라이드 그림을 빼고 안내한다.
+   이 PC에서 그 동작을 보려면 환경변수 `BPA_NO_OFFICE=all`을 둔다([docs/no_office.md](docs/no_office.md)).
 2. **한글 보안 승인 모듈**: 한글 자동화로 파일을 열 때 뜨는 보안 확인 창을 없앤다. PC마다 한 번 설정한다.
    - 배포처: 한컴 공식 보관소 `hancom-io/devcenter-archive`의 `hwp-automation/보안모듈(Automation).zip`
    - DLL 위치: `%LOCALAPPDATA%\HwpAutomation\FilePathCheckerModuleExample.dll`
@@ -125,7 +128,7 @@ npm --prefix ui ci
 npm --prefix ui run proto
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_hw_canvas test_ui_build test_history test_company_copy
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_hw_canvas test_ui_build test_history test_company_copy test_no_office
 ```
 
 ## 규칙
@@ -244,7 +247,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `bpa.py` | 명령줄 진입점 |
 | `hwpx_doc.py` | HWPX 읽기·쓰기(표, 행 추가·삭제, 열 삭제·복제와 열 너비, 계산식 계산, 그림·표시, 누름틀 필드, 글자 묶음 경계를 넘는 글자 바꾸기, 예시 글자 모양을 본문 글자로) |
 | `draft.py` | 공고 양식 알아보기, 양식 초안(2.2 공정 열, 예시 글자 모양 정리) |
-| `hwp_com.ps1`, `hwp_auto.py` | 한글 자동화(변환, PDF 출력), PDF에서 인쇄 쪽 번호 찾기 |
+| `hwp_com.ps1`, `hwp_auto.py` | 한글 자동화(변환, PDF 출력), PDF에서 인쇄 쪽 번호 찾기, 한글·PowerPoint 설치 확인(`has_hangul`, `has_powerpoint`) |
 | `equipment.py`, `p1_build_master.py` | 설비 마스터, 견적서 가져오기, 규격 분류, 색 확인(형식, 빨간색 판정) |
 | `company_copy.py` | 다른 고객사에서 복사: 설비 기준정보와 (고르면) 도면·HW 구성도를 가져온다([docs/company_copy.md](docs/company_copy.md)) |
 | `history.py` | 변경 기록(`history.jsonl`): 지우거나 크게 바꾼 작업을 누가(PC·사용자)·어느 창에서 했는지와 직전 사본([docs/layout_tool.md](docs/layout_tool.md) 4.12) |
@@ -265,6 +268,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `legend.py` | 범례 번호 순서·범례 포함·모양, 범례 그림, 문서 범례 분석 |
 | `sync_plan.py` | 사업계획서 반영 계획(반영 항목, 그림 자리, 확인한 그림 기록과 반영 때 쓴 설비 값 `sync_state.json`) |
 | `plan_review.py`, `review_prompt.md` | 설비 부분 찾기: Claude 호출(Claude Code CLI 또는 API)과 지침, 위치 찾기·캡처, 고친 결과 미리 보기, 새 버전 등록 |
+| `plan_text.py` | 사업계획서 HWPX 를 글(문단·표)과 그림 파일로 옮김: 한글이 없는 PC 에서 설비 부분 찾기가 PDF 대신 보낸다([docs/no_office.md](docs/no_office.md)) |
 | `biz_forms.py` | 고객사 등록 창의 사업명: NAS 사업 폴더(`\\RoemKY\work_210608\00_스마트사업\<연도>_스마트사업`, 읽기만, 올해부터)에서 사업명과 사업계획서 양식(.hwp·.hwpx)을 찾아 고르고 내려받게 한다. 위치는 환경변수 `BPA_BIZ_DIR`, 연도는 `BPA_BIZ_YEARS`(쉼표)로 바꾼다([docs/workspace.md](docs/workspace.md) 4.1) |
 | `nas_store.py` | 결과물 저장: 수정본·PDF·변경 내역·대비표·도면 그림·PPT·견적서·기준정보·설비 그림(에셋)을 NAS 의 `\\RoemKY\기획팀\2. 라이브러리\ㅎ.자동화 프로그램 파일\<사업명>\<업체명>\<분류>`에, 공용 자료(양식·아이콘)를 `0. 공용 자료`에 새 파일로 넣거나 이 PC 로 내려받는다(화면은 하나면 브라우저 내려받기, 여럿이면 고른 폴더에 `<업체명>_결과물_<날짜>` 폴더, 명령줄 `--pc`는 `<내려받을 폴더>\<업체명>`에 모음. 목록 뒤 복사, 덮어쓰지 않음, 기록 `nas_log.txt`). 경로는 화면에서 바꾸고(`%APPDATA%\설비편집\nas.json`), 환경변수 `BPA_NAS_SAVE_DIR`·`BPA_DOWNLOAD_DIR`도 쓴다([docs/nas_store.md](docs/nas_store.md)) |
 | `room_find.py`, `room_prompt.md`, `card_arrange.py` | 장소별 자동 배치: 도면에서 장소 이름·자리 찾기(Claude Code CLI, 누를 때와 도면을 올릴 때만, 요청문은 `room_prompt.md`), 설치 위치와 맞추기, 방 영역 찾기, 설치 위치대로 다시 놓을 자리(`rooms.json`), 카드 정돈(도면 밖 변마다 한 줄, 곧은 지시선, 벽을 덜 지나는 꺾임)([docs/location_table.md](docs/location_table.md)) |

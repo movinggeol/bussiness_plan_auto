@@ -12,6 +12,8 @@
 3. adopt: 미리 본 결과를 새 사업계획서 버전으로 등록한다.
 
 자료를 보내는 범위: 사용자 결정(2026-11-20)으로 PDF의 글자와 쪽 그림을 함께 보낸다(저장소 CLAUDE.md 의 예외).
+한글이 없어 PDF 를 만들 수 없는 PC(Q-MES 운영 서버 등, 2026-12-03 사용자 결정)에서는 PDF 대신 HWPX 의 글(문단·표)과 문서 안
+그림을 보내고(plan_text.py), 캡처 없이 절·인용 글로 보인다. 미리 보기도 결과 PDF 없이 고친 문서만 만든다(docs/no_office.md).
 실행 방식(REVIEW_BACKEND): cli(기본)는 이 PC에 로그인된 Claude Code 를 claude -p 로 불러 구독으로 처리한다(추가 비용 없음).
 api 는 API 키로 보내며 크레딧이 차감된다. 모델은 ANTHROPIC_MODEL, 없으면 claude-sonnet-5-5. 설계: docs/plan_review.md
 """
@@ -120,6 +122,25 @@ def plan_pdf(pdir: Path, pid: str, convert=None) -> Path:
         else:
             convert(src, pdf)
     return pdf
+
+
+def can_pdf(convert=None) -> bool:
+    """결과 PDF 를 만들 수 있는가: 시험의 convert 가 있거나 이 PC에 한글이 있다."""
+    from hwp_auto import has_hangul
+    return convert is not None or has_hangul()
+
+
+def review_source(pdir: Path, pid: str, convert=None) -> tuple[str, Path]:
+    """찾기에 보낼 자료: ("pdf", PDF) 또는 ("text", HWPX). 한글이 없는 PC(서버 등, 2026-12-03 사용자 결정)에서는 이미 만든 PDF 가
+    없으면 HWPX 의 글과 그림을 보낸다(plan_text.py)."""
+    from workspace import plan_hwpx
+    src = plan_hwpx(pdir, pid)
+    if src is None:
+        raise ReviewError("한글 변환을 마친 사업계획서 버전을 선택하십시오.")
+    pdf = src.with_suffix(".pdf")
+    if can_pdf(convert) or (pdf.exists() and pdf.stat().st_mtime >= src.stat().st_mtime):
+        return "pdf", plan_pdf(pdir, pid, convert)
+    return "text", src
 
 
 def load_env(path: Path | None = None) -> None:
@@ -310,6 +331,15 @@ def _cli_prompt(parts: list[tuple[str, int, int]], summary: dict) -> str:
                        summary=json.dumps(summary, ensure_ascii=False, indent=1))
 
 
+def _cli_text_prompt(parts: list[tuple[str, int, int]], images: list[str], summary: dict) -> str:
+    """CLI 방식에서 PDF 대신 HWPX 의 글과 그림을 보낼 때의 요청문. 글은 PROMPT_FILE 의 cli.text·cli.text.part 절."""
+    from plan_text import PART_LINES
+    part = prompt_parts(PROMPT_FILE)
+    lines = "\n".join(fill_prompt(part["cli.text.part"], name=n, first=a, last=b) for n, a, b in parts)
+    return fill_prompt(part["cli.text"], total=parts[-1][2] if parts else 0, lines=PART_LINES, parts=lines,
+                       images=len(images), summary=json.dumps(summary, ensure_ascii=False, indent=1))
+
+
 def _cli_error(text: str) -> str:
     t = (text or "").lower()
     if "login" in t or "log in" in t or "authenticat" in t:
@@ -320,8 +350,9 @@ def _cli_error(text: str) -> str:
     return ""
 
 
-def cli_step(ev: dict, parts: list[tuple[str, int, int]], seen: set) -> str | None:
-    """stream-json 한 줄(ev)에서 화면에 보일 진행 문구. 바뀔 것이 없으면 None. seen: 읽기 시작한 묶음 번호."""
+def cli_step(ev: dict, parts: list[tuple[str, int, int]], seen: set, unit: str = "쪽") -> str | None:
+    """stream-json 한 줄(ev)에서 화면에 보일 진행 문구. 바뀔 것이 없으면 None. seen: 읽기 시작한 묶음 번호.
+    unit: 묶음의 범위 단위(PDF 는 쪽, HWPX 글은 줄). HWPX 글과 함께 보낸 그림(img_*)을 읽으면 그림을 읽는다고 알린다."""
     if ev.get("type") != "assistant":
         return None
     n = len(parts)
@@ -335,7 +366,9 @@ def cli_step(ev: dict, parts: list[tuple[str, int, int]], seen: set) -> str | No
             for k, (part, a, b) in enumerate(parts, start=1):
                 if part == name:
                     seen.add(k)
-                    return f"Claude Code가 문서를 읽는 중 {len(seen)}/{n}(원본 {a}~{b}쪽)"
+                    return f"Claude Code가 문서를 읽는 중 {len(seen)}/{n}(원본 {a}~{b}{unit})"
+            if name.startswith("img_"):
+                return f"Claude Code가 문서의 그림을 보는 중({name})"
     if parts and len(seen) >= n:
         return "Claude Code가 기준정보와 비교해 찾은 곳을 정리하는 중"
     return None
@@ -398,9 +431,10 @@ def run_cli(cmd: list[str], prompt: str, cwd: str, env: dict, on_event=None, pop
 
 
 def call_claude_cli(pdf: Path, summary: dict, model: str | None = None, popen=None,
-                    progress=None) -> tuple[dict, dict, str, float]:
+                    progress=None, hwpx: Path | None = None) -> tuple[dict, dict, str, float]:
     """Claude Code CLI(claude -p, 구독 로그인)로 찾는다. (결과, 사용량, 답한 모델, API 환산 비용 참고값)을 돌려준다.
     PDF 는 저장소 밖 임시 폴더에 10쪽씩 나눠 두고 그 폴더만 읽게 한다(저장소 CLAUDE.md 를 읽지 않고, 대화 기록도 남기지 않는다).
+    hwpx 를 주면 PDF 대신 그 문서의 글과 그림을 같은 임시 폴더에 두고 읽게 한다(한글이 없는 PC, plan_text.export_text).
     출력은 stream-json 으로 받아 몇 번째 묶음을 읽는지 progress(문구)로 알린다.
     popen: subprocess.Popen 과 같은 함수(시험에서 바꿔 끼운다)."""
     model = model or model_name()
@@ -415,18 +449,24 @@ def call_claude_cli(pdf: Path, summary: dict, model: str | None = None, popen=No
                "--json-schema", json.dumps(SCHEMA)]
         if MODELS.get(model, {}).get("effort", True):
             cmd += ["--effort", EFFORT]
-        parts = split_pdf(pdf, Path(tmp))
+        if hwpx is not None:
+            from plan_text import export_text
+            parts, images = export_text(hwpx, Path(tmp))
+            prompt, unit = _cli_text_prompt(parts, images, summary), "줄"
+        else:
+            parts = split_pdf(pdf, Path(tmp))
+            prompt, unit = _cli_prompt(parts, summary), "쪽"
         seen: set = set()
         last = [""]
 
         def on_event(ev: dict) -> None:
-            text = cli_step(ev, parts, seen)
+            text = cli_step(ev, parts, seen, unit)
             if text and text != last[0]:
                 last[0] = text
                 say(text)
 
         say("Claude Code를 시작하는 중")
-        out, err = run_cli(cmd, _cli_prompt(parts, summary), tmp, cli_env(), on_event, popen)
+        out, err = run_cli(cmd, prompt, tmp, cli_env(), on_event, popen)
     if not isinstance(out, dict):
         raise ReviewError(f"Claude Code 실행이 실패했습니다({model}). {_cli_error(err)} {err}".strip())
     if out.get("is_error") or out.get("subtype") != "success":
@@ -468,19 +508,45 @@ def load_review(pdir: Path, pid: str) -> dict | None:
         return None
 
 
-def call_claude(pdf: Path, summary: dict, client=None, model: str | None = None) -> tuple[dict, dict, str]:
+def _text_content(hwpx: Path) -> list[dict]:
+    """API 방식에서 PDF 대신 보내는 HWPX 의 글(문서 한 개)과 그림(파일 이름 글 다음에 그림)."""
+    from plan_text import plan_lines
+    from hwpx_doc import HwpxDoc
+    media = {".png": "image/png", ".jpg": "image/jpeg", ".gif": "image/gif"}
+    with tempfile.TemporaryDirectory(prefix="bpa_review_") as tmp:
+        lines, images = plan_lines(HwpxDoc(str(hwpx)), Path(tmp))
+        content = [{"type": "document", "source": {"type": "text", "media_type": "text/plain", "data": "\n".join(lines)},
+                    "title": hwpx.name}]
+        for name in images:
+            data = (Path(tmp) / name).read_bytes()
+            content += [{"type": "text", "text": f"[{name}]"},
+                        {"type": "image", "source": {"type": "base64", "media_type": media[Path(name).suffix],
+                                                     "data": base64.standard_b64encode(data).decode("ascii")}}]
+    if sum(len(json.dumps(c)) for c in content) > MAX_PDF:
+        raise ReviewError("사업계획서의 글과 그림이 한 번에 보낼 수 있는 크기(32MB)를 넘습니다.")
+    return content
+
+
+def call_claude(pdf: Path, summary: dict, client=None, model: str | None = None,
+                hwpx: Path | None = None) -> tuple[dict, dict, str]:
     """PDF 와 기준정보 요약을 보내 (결과, 사용량, 실제 답한 모델)을 돌려준다. 거절·잘림·형식 오류는 ReviewError.
-    model: 없으면 model_name()(ANTHROPIC_MODEL, 없으면 claude-sonnet-5-5)."""
+    model: 없으면 model_name()(ANTHROPIC_MODEL, 없으면 claude-sonnet-5-5).
+    hwpx 를 주면 PDF 대신 그 문서의 글과 그림을 보낸다(한글이 없는 PC, 요청문은 PROMPT_FILE 의 api.text.ask 절)."""
     model = model or model_name()
-    data = pdf.read_bytes()
-    if len(data) > MAX_PDF:
-        raise ReviewError(f"PDF가 {len(data) // (1024 * 1024)}MB로 한 번에 보낼 수 있는 크기(32MB)를 넘습니다.")
+    if hwpx is not None:
+        texts = api_texts(summary)
+        content = [*_text_content(hwpx), {"type": "text", "text": texts[0]},
+                   {"type": "text", "text": fill_prompt(prompt_parts(PROMPT_FILE)["api.text.ask"])}]
+    else:
+        data = pdf.read_bytes()
+        if len(data) > MAX_PDF:
+            raise ReviewError(f"PDF가 {len(data) // (1024 * 1024)}MB로 한 번에 보낼 수 있는 크기(32MB)를 넘습니다.")
+        content = [
+            {"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                            "data": base64.standard_b64encode(data).decode("ascii")}, "title": pdf.name},
+            *({"type": "text", "text": t} for t in api_texts(summary)),
+        ]
     client = client or _client()
-    content = [
-        {"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
-                                        "data": base64.standard_b64encode(data).decode("ascii")}, "title": pdf.name},
-        *({"type": "text", "text": t} for t in api_texts(summary)),
-    ]
     try:
         with client.beta.messages.stream(
             **request_args(model),
@@ -542,26 +608,32 @@ def analyze(pdir: Path, pid: str, client=None, convert=None, progress=None, mode
     from collection import load_collection
     say = progress or (lambda text: None)
     pdir = Path(pdir)
-    say("PDF를 준비하는 중(한글 변환 1~2분)")
-    pdf = plan_pdf(pdir, pid, convert)
+    say("PDF를 준비하는 중(한글 변환 1~2분)" if can_pdf(convert) else "사업계획서의 글과 그림을 준비하는 중")
+    kind, src = review_source(pdir, pid, convert)
+    pdf, hwpx = (src, None) if kind == "pdf" else (None, src)
     prj = Project.load(pdir / "project.json")
     asked = model or model_name()
     mode = backend()
     summary = master_summary(prj, load_collection(pdir))
     t0 = time.monotonic()
     if mode == "cli":
-        result, usage, model, cost = call_claude_cli(pdf, summary, asked, popen, say)
+        result, usage, model, cost = call_claude_cli(pdf, summary, asked, popen, say, hwpx=hwpx)
     else:
         say("Claude가 문서를 읽는 중(1~5분)")
-        result, usage, model = call_claude(pdf, summary, client, asked)
+        result, usage, model = call_claude(pdf, summary, client, asked, hwpx=hwpx)
         cost = cost_usd(usage, asked)
     seconds = round(time.monotonic() - t0, 1)
     findings = [{**f, "id": f"f{n}"} for n, f in enumerate(result.get("findings", []), start=1)]
     guard_boundary(findings, [e.name for e in prj.equipment])
-    say("캡처를 만드는 중")
-    for f in findings:
-        f["pdf_page"], f["found"] = make_captures(pdir, pid, pdf, [f], "b")[f["id"]]
-    out = {"at": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "model": model, "pdf": pdf.name, "summary": result.get("summary", ""),
+    if pdf is not None:
+        say("캡처를 만드는 중")
+        for f in findings:
+            f["pdf_page"], f["found"] = make_captures(pdir, pid, pdf, [f], "b")[f["id"]]
+    else:                                             # PDF 가 없으면 캡처 없이 절·인용 글로 보인다
+        for f in findings:
+            f["pdf_page"], f["found"] = None, ""
+    out = {"at": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "model": model, "pdf": pdf.name if pdf else "", "source": kind,
+           "summary": result.get("summary", ""),
            "usage": usage, "backend": mode, "cost_usd": cost, "seconds": seconds, "findings": findings}
     review_path(pdir, pid).parent.mkdir(parents=True, exist_ok=True)
     atomic_write(review_path(pdir, pid), json.dumps(out, ensure_ascii=False, indent=1))
@@ -784,16 +856,21 @@ def preview(pdir: Path, pid: str, ids: list[str], convert=None, progress=None) -
     plan = find_plan(pdir, pid)
     stem = re.sub(r'[<>:"/\\|?*\s]+', "_", plan["version"] if plan else pid)
     out = pdir / "out" / f"{stem}_검토반영.hwpx"
-    r = run_sync(pdir, src, out, pdf=True, only=only, state_key=pid, text_fixes=fixes, progress=say,
+    with_pdf = can_pdf(convert)                       # 한글이 없는 PC 는 결과 PDF 와 고친 뒤 캡처 없이 고친 문서만 만든다
+    r = run_sync(pdir, src, out, pdf=with_pdf, only=only, state_key=pid, text_fixes=fixes, progress=say,
                  pdf_convert=convert)
-    say("고친 뒤 캡처를 만드는 중")
-    texts = {f["id"]: (f["after"] if f.get("tool_item") == "none" and f.get("after") else f.get("quote", "")) for f in picked}
-    after = make_captures(pdir, pid, r["files"]["pdf"], picked, "a", texts)
+    after = {}
+    if with_pdf:
+        say("고친 뒤 캡처를 만드는 중")
+        texts = {f["id"]: (f["after"] if f.get("tool_item") == "none" and f.get("after") else f.get("quote", "")) for f in picked}
+        after = make_captures(pdir, pid, r["files"]["pdf"], picked, "a", texts)
     pairs = [{"id": f["id"], "topic": f["topic"], "section": f["section"], "before_page": f.get("pdf_page"),
-              "after_page": after[f["id"]][0], "after_found": after[f["id"]][1]} for f in picked]
+              "after_page": after.get(f["id"], (None, ""))[0], "after_found": after.get(f["id"], (None, ""))[1]}
+             for f in picked]
     state = {"at": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "ids": [f["id"] for f in picked] + [CHECK_PREFIX + k for k in checked],
              "only": only,
-             "hwpx": out.name, "pdf": Path(r["files"]["pdf"]).name, "report": Path(r["files"]["report"]).name,
+             "hwpx": out.name, "pdf": Path(r["files"]["pdf"]).name if r["files"]["pdf"] else "",
+             "report": Path(r["files"]["report"]).name,
              "changes": r["changes"], "notes": r["notes"], "pairs": pairs}
     rev["preview"] = state
     atomic_write(review_path(pdir, pid), json.dumps(rev, ensure_ascii=False, indent=1))

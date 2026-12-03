@@ -8,7 +8,7 @@
       <label>메모 <input id="planNote" maxlength="200"></label>
       <label id="planFileRow">파일 <input id="planFile" type="file" accept=".hwpx,.hwp"></label>
     </div>
-    <p class="sub">.hwp는 .hwpx로 변환합니다(1~2분). 파일을 이 창에 끌어 놓아도 됩니다.</p>
+    <p id="planHint" class="sub">.hwp는 .hwpx로 변환합니다(1~2분). 파일을 이 창에 끌어 놓아도 됩니다.</p>
   </div>
   <div class="foot"><span id="planMsg" class="msgtxt"></span><button id="planOk" class="primary">저장</button><button id="planClose">닫기</button></div>
 </dialog>

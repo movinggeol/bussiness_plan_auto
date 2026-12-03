@@ -278,6 +278,10 @@ function openPlan(id) {
   $("planNote").value = p ? p.note || "" : "";
   $("planFile").value = "";
   $("planFileRow").hidden = !!id;
+  // 한글이 없는 PC(서버 등)는 .hwp 를 바꿀 수 없어 .hwpx 만 받는다(docs/no_office.md)
+  $("planFile").accept = office().hangul ? ".hwpx,.hwp" : ".hwpx";
+  $("planHint").textContent = office().hangul ? ".hwp는 .hwpx로 변환합니다(1~2분). 파일을 이 창에 끌어 놓아도 됩니다."
+    : "이 PC에는 한글이 없어 .hwpx만 받습니다. .hwp는 한글에서 .hwpx로 저장해 올리십시오. 파일을 이 창에 끌어 놓아도 됩니다.";
   $("planMsg").textContent = "";
   $("planDlg").showModal();
 }

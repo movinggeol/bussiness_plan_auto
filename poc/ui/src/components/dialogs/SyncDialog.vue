@@ -25,8 +25,8 @@
       </div>
       <div class="step">
         <h3 class="stepHead"><i>3</i>선택 사항</h3>
-        <label class="chk"><input type="checkbox" id="syncPdf"> PDF로도 저장(한글 필요, 1~2분)</label>
-        <label class="chk"><input type="checkbox" id="syncCt"> 수정전후 대비표 초안 만들기(원본·결과 PDF 변환, 2~4분)</label>
+        <label class="chk"><input type="checkbox" id="syncPdf"> <span id="syncPdfText">PDF로도 저장(한글 필요, 1~2분)</span></label>
+        <label class="chk"><input type="checkbox" id="syncCt"> <span id="syncCtText">수정전후 대비표 초안 만들기(원본·결과 PDF 변환, 2~4분)</span></label>
         <!-- 결과물 저장(docs/nas_store.md): 반영이 끝나면 고른 분류의 파일 목록을 보이고, 파일을 골라 NAS 에 저장하거나 이 PC 에 내려받는다 -->
         <p class="sub">저장할 결과물(반영 후 파일을 선택해 NAS 저장 또는 다운로드)</p>
         <div id="nasCats">

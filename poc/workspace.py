@@ -428,11 +428,16 @@ def plan_hwpx(pdir: Path, pid: str) -> Path | None:
 
 
 def add_plan(pdir: Path, version: str, filename: str, body: bytes, note: str = "") -> dict:
-    """사업계획서 버전을 등록한다. .hwpx 는 바로 쓸 수 있고, .hwp 는 status 가 "converting"이다(convert_plan 으로 바꾼다)."""
+    """사업계획서 버전을 등록한다. .hwpx 는 바로 쓸 수 있고, .hwp 는 status 가 "converting"이다(convert_plan 으로 바꾼다).
+    한글이 없는 PC(서버 등, 2026-12-03 사용자 결정)에서는 .hwp 를 받지 않는다(hwp_auto.has_hangul)."""
     pdir = Path(pdir)
     ext = Path(filename).suffix.lower()
     if ext not in PLAN_EXT:
         raise WorkspaceError("사업계획서는 .hwpx 또는 .hwp 파일만 등록할 수 있습니다.")
+    if ext == ".hwp":
+        from hwp_auto import NO_HANGUL_HWP, has_hangul
+        if not has_hangul():
+            raise WorkspaceError(NO_HANGUL_HWP)
     if ext == ".hwpx" and not body.startswith(b"PK"):
         raise WorkspaceError("올바른 .hwpx 파일이 아닙니다.")
     if ext == ".hwp" and not body.startswith(b"\xd0\xcf\x11\xe0"):

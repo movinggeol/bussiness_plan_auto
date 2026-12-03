@@ -68,6 +68,8 @@ function wantImage(key, path) {                    // 아직 없고 받는 중�
   fetchImage(key, path).finally(() => fetching.delete(key));
 }
 let WS = null;              // 작업 폴더: {companies: [{id, name, business}], current: 지금 보는 고객사 id}
+// 이 PC의 한글·PowerPoint 설치 상태(/api/workspace 의 office). 없으면 그 기능을 끄고 안내한다(docs/no_office.md)
+function office() { return (WS && WS.office) || { hangul: true, powerpoint: true }; }
 // 받은 상태(data)의 고객사에 지금 열을 설치 위치로 정한다. api() 는 이전 화면의 고객사(S)를 머리글에 붙이므로 받은 상태의 고객사를 직접 붙인다
 async function adoptLocations(data) {
   try {

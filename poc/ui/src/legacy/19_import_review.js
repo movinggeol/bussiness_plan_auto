@@ -69,7 +69,12 @@ $("impOk").addEventListener("click", async () => {
 // 찾기 결과는 버전마다 저장되어(review/<버전 id>.json) 다시 열 때 비용이 들지 않는다.
 let rvDoc = null, rvTimer = null;
 const RV_REL = { tool_item: "도구가 수정", equipment_value: "설비 값만 수정", needs_rewrite: "사람이 다시 작성", reference_only: "확인만" };
-function rvImg(src, alt) {
+function rvImg(src, alt, quote) {
+  if (!src) {                                   // 캡처가 없다(한글이 없어 PDF 없이 찾은 경우, docs/no_office.md): 찾은 글자를 보인다
+    const s = document.createElement("div"); s.className = "sub";
+    s.textContent = quote ? "찾은 글: " + quote : "캡처 없음(PDF 없이 찾음)";
+    return s;
+  }
   const img = document.createElement("img");
   img.src = src + "?t=" + Date.now(); img.alt = alt;
   img.addEventListener("click", () => window.open(img.src, "_blank"));
@@ -107,7 +112,7 @@ function rvShow(r) {
     cb.checked = f.fixable && (keep.size ? keep.has(f.id) : f.issue !== "일치");
     const where = document.createElement("span");
     where.className = "where";
-    where.textContent = " PDF " + f.pdf_page + "쪽" + (f.printed_page ? "(인쇄 " + f.printed_page + "쪽)" : "") + " · " + f.section;
+    where.textContent = (f.pdf_page ? " PDF " + f.pdf_page + "쪽" + (f.printed_page ? "(인쇄 " + f.printed_page + "쪽)" : "") + " · " : " ") + f.section;
     lab.append(cb, " " + f.topic, where);
     const info = document.createElement("div");
     info.className = "issue";
@@ -120,7 +125,7 @@ function rvShow(r) {
       fx.append(del, " → " + f.after);
       li.append(fx);
     }
-    li.append(rvImg(f.image, f.topic));
+    li.append(rvImg(f.image, f.topic, f.quote));
     ul.append(li);
   }
   const pv = rv.preview;
@@ -135,7 +140,7 @@ function rvShow(r) {
     const grid = document.createElement("div"); grid.className = "pair";
     for (const [label, src, page] of [["수정 전", p.before, p.before_page], ["수정 후", p.after, p.after_page]]) {
       const cell = document.createElement("div");
-      const sm = document.createElement("small"); sm.textContent = label + " (PDF " + page + "쪽)";
+      const sm = document.createElement("small"); sm.textContent = label + (page ? " (PDF " + page + "쪽)" : "");
       cell.append(sm, rvImg(src, label));
       grid.append(cell);
     }
@@ -221,6 +226,8 @@ function openReview(id) {
   $("rvList").innerHTML = ""; $("rvVersion").value = ""; $("rvMsg").textContent = ""; $("rvStep").textContent = "";
   $("rvCheck").innerHTML = ""; delete $("rvCheck").dataset.shown; $("rvCheckNote").textContent = "기준정보와 대조하는 중…";
   $("rvForm").innerHTML = "";
+  $("rvSends").textContent = office().hangul ? "'찾기 실행'은 사업계획서 PDF(글자와 쪽 그림)를 Claude(이 PC의 Claude Code 구독)로 보냅니다."
+    : "'찾기 실행'은 사업계획서의 글과 문서 안 그림을 Claude(이 PC의 Claude Code 구독)로 보냅니다(한글이 없어 PDF 대신).";
   $("reviewDlg").showModal();
   rvPoll(true);
 }

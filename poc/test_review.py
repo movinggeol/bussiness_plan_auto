@@ -675,7 +675,8 @@ class TestPromptFiles(unittest.TestCase):
 
     def test_review_prompt(self):
         import plan_review as pr
-        self.assertEqual(set(pr.prompt_parts(pr.PROMPT_FILE)), {"system", "cli", "cli.part", "api.summary", "api.ask"})
+        self.assertEqual(set(pr.prompt_parts(pr.PROMPT_FILE)), {"system", "cli", "cli.part", "cli.text", "cli.text.part",
+                                                            "api.summary", "api.ask", "api.text.ask"})
         system = pr.system_prompt()
         self.assertTrue(system.startswith("# 사업계획서 설비 관련 부분 찾기 지침"))
         self.assertIn("\n## 담당 경계\n", system)                              # 한글 제목은 절이 아니라 지침의 일부

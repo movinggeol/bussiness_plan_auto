@@ -462,8 +462,12 @@ CLAUDE_SCHEMA = {"type": "object", "required": ["proposals"], "properties": {"pr
 
 
 def slide_png(pptx, index: int, out_png) -> bool:
-    """PowerPoint 로 슬라이드 한 장을 그림으로 만든다. PowerPoint 가 없거나 실패하면 False(도형 목록만 보낸다)."""
+    """PowerPoint 로 슬라이드 한 장을 그림으로 만든다. PowerPoint 가 없거나 실패하면 False(도형 목록만 보낸다).
+    PowerPoint 가 설치되지 않은 PC(서버 등)에서는 실행해 보지 않고 바로 False 다(hwp_auto.has_powerpoint)."""
     import subprocess
+    from hwp_auto import has_powerpoint
+    if not has_powerpoint():
+        return False
     cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(SCRIPT), "-In", str(Path(pptx).resolve()),
            "-Index", str(int(index)), "-Out", str(Path(out_png).resolve())]
     try:

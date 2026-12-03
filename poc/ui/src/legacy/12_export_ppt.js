@@ -113,6 +113,9 @@ for (const b of document.querySelectorAll(".pptInBtn")) b.addEventListener("clic
   pptKey = figureKey();                            // 올린 PPT 는 이 그림에만 반영한다(2026-11-27)
   $("pptFig").textContent = pptLabel();
   drawPpt();
+  // PowerPoint 가 없는 PC(서버 등)는 슬라이드 그림 없이 도형 목록만 보낸다(docs/no_office.md)
+  $("pptSends").textContent = office().powerpoint ? "'Claude로 읽기'를 누를 때만 슬라이드 그림과 도형 목록을 Claude로 보냅니다."
+    : "'Claude로 읽기'를 누를 때만 도형 목록을 Claude로 보냅니다(이 PC에는 PowerPoint가 없어 슬라이드 그림은 보내지 않습니다).";
   $("pptDlg").showModal();
 });
 $("pptFile").addEventListener("change", async () => {
