@@ -376,7 +376,7 @@ class TestServerApi(unittest.TestCase):
             self.assertNotIn("fixed", app.hw_geometry(False, "group"))
 
     def test_drop_changes_membership_only_inside_another_frame(self):
-        """끌어 놓기(docs/hw_canvas_plan.md 4.4): 다른 틀 안에 놓을 때만 소속이 바뀐다. 빈 곳에 놓으면 자리만 옮기고, 멀리 놓아도 붙일 곳을 떼지 않는다."""
+        """끌어 놓기(docs/hw_canvas_plan.md 4.4, 2026-12-03 사용자 결정): 놓은 자리가 소속을 정한다. 다른 틀 안이면 붙이고, 모든 틀 밖이면 뗀다."""
         import json
         from layout_server import App
         with tempfile.TemporaryDirectory() as tmp:
@@ -387,10 +387,10 @@ class TestServerApi(unittest.TestCase):
             box = lambda r, i: next(b for b in r["boxes"] if b["id"] == i)   # noqa: E731
             r = app.hw_canvas({"figure": "group", "do": "open"})
             mon, g2 = box(r, "office:0"), box(r, "frame:g2")
-            far = app.hw_canvas({"figure": "group", "do": "drop", "id": "office:0", "dx": 0, "dy": 900})   # 틀 아래 멀리: 떼지 않는다
-            self.assertTrue(far["ok"] and far["changed"] is False, far)
-            self.assertEqual(app.collection()["office_at"]["mon"]["host"], "g1")
-            self.assertEqual(box(far, "office:0")["y"], mon["y"] + 900)
+            far = app.hw_canvas({"figure": "group", "do": "drop", "id": "office:0", "dx": 0, "dy": 900})   # 모든 틀 밖: 붙일 곳을 뗀다(12-03 사용자 결정)
+            self.assertTrue(far["ok"] and far["changed"] is True, far)
+            self.assertNotIn("mon", app.collection().get("office_at") or {})
+            self.assertEqual(box(far, "office:0")["y"], mon["y"] + 900)                      # 놓은 자리 그대로(떼어도 오른쪽 열로 가지 않는다)
             mon = box(far, "office:0")
             dx, dy = g2["x"] + g2["w"] / 2 - (mon["x"] + mon["w"] / 2), g2["y"] + g2["h"] / 2 - (mon["y"] + mon["h"] / 2)
             into = app.hw_canvas({"figure": "group", "do": "drop", "id": "office:0", "dx": dx, "dy": dy})    # 다른 그룹 틀 안: 붙일 곳이 바뀐다
@@ -423,6 +423,31 @@ class TestServerApi(unittest.TestCase):
             self.assertEqual(box(whole, "group:g1/target:0")["y"], t0["y"])
             self.assertEqual(whole["on"], auto["on"])
 
+    def test_z_order_front_back(self):
+        """앞뒤 순서(2026-12-03 사용자 요청): 맨 앞으로·뒤로·앞으로·뒤로. 그림·화면·PPT 가 z 가 작은 것부터 그린다(틀은 늘 아래)."""
+        from hw_diagram import geometry_for_screen, z_order
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        geo = layout(prj, col, "group", fig)
+        ids = [b["id"] for b in geo["boxes"] if b["kind"] in ("target", "office")][:2]
+        a, b = ids
+        f1 = hw_canvas.order(prj, col, "group", fig, [a], "front")
+        order_ = [x["id"] for x in z_order(layout(prj, col, "group", f1)["boxes"])]
+        self.assertEqual(order_[-1], a)                                     # 맨 앞으로: 가장 나중에 그린다
+        f2 = hw_canvas.order(prj, col, "group", f1, [a], "back")
+        self.assertEqual([x["id"] for x in z_order(layout(prj, col, "group", f2)["boxes"])][0], a)
+        f3 = hw_canvas.order(prj, col, "group", f2, [a], "front")
+        f3 = hw_canvas.order(prj, col, "group", f3, [b], "front")
+        last = [x["id"] for x in z_order(layout(prj, col, "group", f3)["boxes"])][-2:]
+        self.assertEqual(last, [a, b])
+        scr = [x["id"] for x in geometry_for_screen(prj, col, False, "group", {}, geo=layout(prj, col, "group", f3))["boxes"] if x["kind"] != "part"]
+        self.assertLess(scr.index(a), scr.index(b))                          # 화면도 같은 순서(나중 것이 위)
+        self.assertEqual(clean_fig(f3), f3)                                  # z 는 저장된다
+        with self.assertRaises(CanvasError):
+            hw_canvas.order(prj, col, "group", fig, [a], "모름")
+        im1, im2 = draw_hw(prj, col, layout(prj, col, "group", f2)), draw_hw(prj, col, layout(prj, col, "group", f3))
+        self.assertEqual(im1.size, im2.size)
+
     def test_route_preview_and_versions(self):
         from diagram_versions import list_versions, restore_version, save_version
         with tempfile.TemporaryDirectory() as tmp:
@@ -434,6 +459,9 @@ class TestServerApi(unittest.TestCase):
             self.assertTrue(r["ok"] and r["lines"], r)                        # 옮긴 기기에 이어지는 선이 새 자리로 온다
             self.assertEqual((Path(tmp) / "hw_canvas.json").read_text(encoding="utf-8"), before)   # 파일은 바꾸지 않는다
             self.assertEqual(app.hw_canvas({"figure": "group", "do": "route", "move": {}, "ids": ["office:0"]})["lines"], [])
+            st = app.hw_canvas({"figure": "group", "do": "route", "move": {"office:0": {"dx": 0, "dy": 300}}, "ids": ["office:0"], "tol": 400})
+            self.assertIn("straight", st)                                       # 멈춘 자리: 이어진 선을 곧게 하는 옮김(12-03)
+            self.assertTrue(st["straight"]["x"] or st["straight"]["y"])
             # 그림 버전: 좌표 배치도 함께 저장하고 되돌린다. 배치가 없던 버전으로 돌리면 배치도 없앤다
             v0 = save_version(tmp, "hw", "수동", "배치 있음")
             app.hw_canvas({"figure": "group", "do": "move", "move": {"office:0": {"dx": 77, "dy": 0}}})

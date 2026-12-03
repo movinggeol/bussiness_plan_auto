@@ -504,9 +504,10 @@ class App:
         - move: 화면에서 옮긴 것을 더한다. {"move": {상자: {dx, dy}}, "size": {...}, "part": {"<상자>#<조각>": {...}}, "wire": {손잡이·표기: {...}}}
         - set: 배치를 통째로 바꾼다(실행 취소, 원복, 닫을 때 되돌리기). {"canvas": 배치 또는 null(지운다)}
         - use: 그 그림이 이 배치를 쓸지 정한다. {"on": true | false}. 켜면 작업판·문서·PPT 가 이 배치로 그린다.
-        - route: 끄는 동안 선의 예상 경로(파일은 바꾸지 않는다). move 와 같은 값에 "ids": 끄는 상자.
+        - route: 끄는 동안 선의 예상 경로(파일은 바꾸지 않는다). move 와 같은 값에 "ids": 끄는 상자. "tol" 을 주면 "straight"(선을 곧게 하는 옮김)도 준다.
         - drop: 상자 하나를 끌어 놓는다. {"id", "dx", "dy"}. 가운데가 다른 틀 안에 놓였으면 소속(공정, 붙일 곳)도 바꾼다(hw_canvas.drop_ops).
         - auto: 자동 정렬. {"ids": [상자]}(없으면 그림 전체를 초안 배치로). fit: 내용에 맞춤. {"id": 틀}
+        - order: 앞뒤 순서. {"ids": [상자], "how": front | back | forward | backward}
         돌려주는 값: {"ok", "canvas": 배치, "on", 상자 자리(hw_geometry 와 같은 모양)} 또는 {"ok": False, "errors"}."""
         import hw_canvas as hc
         from hw_diagram import figure_mode
@@ -535,6 +536,8 @@ class App:
                     fig, changed = hc.auto_place(prj, col, mode, fig, ids), True
                 elif do == "fit":
                     fig, changed = hc.fit_frame(prj, col, mode, fig, str(data.get("id") or "")), True
+                elif do == "order":                      # 앞뒤 순서 {ids, how: front|back|forward|backward}(2026-12-03)
+                    fig, changed = hc.order(prj, col, mode, fig, data.get("ids") or [], str(data.get("how") or "")), True
                 elif do == "drop":
                     return self._canvas_drop(prj, col, mode, fig, data)
                 elif do != "open":
@@ -604,8 +607,13 @@ class App:
                 if any(x0 <= r[2] and x1 >= r[0] and y0 <= r[3] and y1 >= r[1] for r in rects):
                     return True
             return False
-        return {"ok": True, "lines": [{"pts": [list(p) for p in key(ln, dx, dy)], "dash": bool(ln.get("dash"))}
-                                      for ln in geo["lines"] if key(ln, dx, dy) not in seen and (not ids or touches(ln))]}
+        out = {"ok": True, "lines": [{"pts": [list(p) for p in key(ln, dx, dy)], "dash": bool(ln.get("dash"))}
+                                     for ln in geo["lines"] if key(ln, dx, dy) not in seen and (not ids or touches(ln))]}
+        tol = data.get("tol")
+        if isinstance(tol, (int, float)) and 0 < tol <= 2000 and ids:   # 누른 채 멈춘 자리: 이어진 선을 곧게 하는 옮김(2026-12-03 사용자 요청)
+            from hw_diagram import straight_snap
+            out["straight"] = straight_snap(geo, ids, float(tol))
+        return out
 
     def hw_drop(self, data: dict) -> dict:
         """위치 탭에서 상자 하나를 끌어 놓았을 때 구성도 바꾼다(2026-11-30 사용자 요청). id: 끈 상자, dx·dy: 끈 거리, figure: group | process.

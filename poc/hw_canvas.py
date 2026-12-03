@@ -69,6 +69,8 @@ def clean_fig(raw) -> dict:
                 parts[name] = [_num(d[0], "조각 자리"), _num(d[1], "조각 자리")]
         if parts:
             pin["parts"] = parts
+        if p.get("z"):                                # 앞뒤 순서(정수, 클수록 위. 0 은 적지 않는다)
+            pin["z"] = int(_num(p["z"], "앞뒤 순서"))
         boxes[k] = pin
     wires = {}
     for k, v in (raw.get("wires") or {}).items() if isinstance(raw.get("wires"), dict) else ():
@@ -395,10 +397,50 @@ def fit_frame(prj: Project, col: dict, mode: str, fig: dict, bid: str) -> dict:
     return clean_fig(fig)
 
 
+def order(prj: Project, col: dict, mode: str, fig: dict, ids, how: str) -> dict:
+    """앞뒤 순서(2026-12-03 사용자 요청: 도형·이미지·상자 중 어느 것이 위이고 아래인지 정한다). how: front(맨 앞으로) | back(맨 뒤로) |
+    forward(앞으로, 겹친 상자 중 바로 위의 것보다 하나 위) | backward(뒤로, 겹친 상자 중 바로 아래 것보다 하나 아래).
+    값은 상자의 z(정수, 기본 0, 클수록 위에 그린다, hw_diagram.z_order). 틀은 순서와 관계없이 늘 상자 아래에 그린다."""
+    if how not in ("front", "back", "forward", "backward"):
+        raise CanvasError("알 수 없는 순서입니다")
+    mode = figure_mode(col, mode)
+    fig = fill(prj, col, mode, fig)
+    geo = layout(prj, col, mode, fig)
+    keys = canvas_keys(geo["boxes"])
+    by_id = {b["id"]: b for b in geo["boxes"]}
+    pick = [by_id[i] for i in dict.fromkeys(i.split("#")[0] for i in ids if isinstance(i, str)) if i in by_id and by_id[i]["kind"] not in PIN_SKIP]
+    if not pick:
+        raise CanvasError("상자를 선택하십시오")
+    zs = {b["id"]: int((fig["boxes"].get(keys[b["id"]]) or {}).get("z", 0)) for b in geo["boxes"]}
+    others = [b for b in geo["boxes"] if b not in pick and b["kind"] not in PIN_SKIP]
+
+    def over(a, b):
+        return a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
+    for b in pick:
+        z = zs[b["id"]]
+        if how == "front":
+            z = max([zs[o["id"]] for o in others] + [z - 1]) + 1
+        elif how == "back":
+            z = min([zs[o["id"]] for o in others] + [z + 1]) - 1
+        else:
+            near = [zs[o["id"]] for o in others if over(o, b) and (zs[o["id"]] >= z if how == "forward" else zs[o["id"]] <= z)]
+            z = (min(near) + 1 if near else z + 1) if how == "forward" else (max(near) - 1 if near else z - 1)
+        zs[b["id"]] = z
+        pin = fig["boxes"].setdefault(keys[b["id"]], {})
+        if z:
+            pin["z"] = z
+        else:
+            pin.pop("z", None)
+    return clean_fig(fig)
+
+
 def drop_ops(mode: str, boxes: list[dict], bid: str, dx: float, dy: float) -> tuple[list[dict], dict, str]:
-    """상자를 끌어 놓았을 때 소속을 바꿀 구성 작업(docs/hw_canvas_plan.md 4.4, 7장 결정 2): 가운데가 **다른 틀 안**에 놓였을 때만 바꾼다.
-    공정별 그림에서 다른 공정 공간에 놓으면 그 그룹의 공정(연결 기기는 붙일 공정), 그룹별 그림에서 다른 그룹 틀에 놓으면 붙일 곳.
-    빈 곳이나 제 틀 밖에 놓으면 소속은 그대로다(자리만 옮긴다). 돌려주는 값: (작업 목록, 함께 옮길 상자 {id: (dx, dy)}, 알림 글)."""
+    """상자를 끌어 놓았을 때 소속을 바꿀 구성 작업(docs/hw_canvas_plan.md 4.4). '수정2'에서는 **놓은 자리가 소속을 정한다**
+    (2026-12-03 사용자 결정: 연결 설정 창의 '붙일 곳'·'배치할 자리'를 빼고 놓은 자리로 정한다. 전에는 7장 결정 2로 다른 틀 안에 놓을 때만 바꿨다).
+    - 가운데가 다른 틀 안: 공정별 그림의 공정 공간이면 그 그룹의 공정(연결 기기는 그 공정에 붙임), 그룹별 그림의 그룹 틀이면 연결 기기·사람 입력
+      그룹을 그 그룹에 붙인다(틀 안).
+    - 가운데가 어느 틀에도 들지 않음: 붙여 둔 연결 기기·사람 입력 그룹(그룹별 그림)을 뗀다. 수집 그룹(집계 장치 등)의 공정은 그대로다.
+    돌려주는 값: (작업 목록, 함께 옮길 상자 {id: (dx, dy)}, 알림 글)."""
     box = next((b for b in boxes if b["id"] == bid), None)
     if box is None:
         return [], {}, ""
@@ -410,7 +452,14 @@ def drop_ops(mode: str, boxes: list[dict], bid: str, dx: float, dy: float) -> tu
     mm = re.fullmatch(r"manual:(.+)", bid)
     om = re.fullmatch(r"office:(\d+)", bid)
     ops, msg, together = [], "", {bid: (dx, dy)}
-    if hit is None or hit["id"] == box.get("frame"):
+    if hit is None:                                  # 모든 틀 밖: 붙여 둔 기기를 뗀다
+        attached = str(box.get("frame") or "").startswith(("frame:", "pframe:"))
+        if om and attached:
+            ops.append({"op": "set_office_at", "index": int(om.group(1))})
+        elif mm and attached and mode != "process":
+            ops.append({"op": "set_host", "id": mm.group(1), "host": ""})
+        return ops, together, "붙일 곳을 해제했습니다" if ops else msg
+    if hit["id"] == box.get("frame"):
         return ops, together, msg
     if mode == "process" and hit["id"].startswith("pframe:"):
         p = hit["id"][len("pframe:"):]

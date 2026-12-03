@@ -312,6 +312,8 @@ def apply_pins(boxes: list[dict], pins: dict) -> dict:
         if b["kind"] in PIN_SKIP:
             continue
         p = spots.get(keys[b["id"]])
+        if p and p.get("z"):                          # 앞뒤 순서(2026-12-03 사용자 요청): 클수록 위에 그린다(z_order). 틀은 늘 맨 아래
+            b["z"] = p["z"]
         if p:
             b["x"], b["y"] = float(p["x"]), float(p["y"])
             if "w" in p and "h" in p:
@@ -362,6 +364,11 @@ def saved_layout(prj: Project, col: dict, mode: str | None = None, slots: bool =
     if pins is not None:
         return layout_hw(prj, col, 1.0, None, False, mode, pins=pins)
     return layout_hw(prj, col, 1.0, load_offsets(prj.base_dir, mode), slots, mode)
+
+
+def z_order(boxes: list[dict]) -> list[dict]:
+    """그리는 순서: 앞뒤 순서 값(z, '수정2' 의 맨 앞으로·뒤로)이 작은 것부터. 같으면 배치 순서 그대로(정렬은 안정적). 그림·화면·PPT 가 같이 쓴다."""
+    return sorted(boxes, key=lambda b: b.get("z", 0))
 
 
 def note_runs(text: str, spans: list[dict]) -> list[tuple]:
@@ -1926,8 +1933,8 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
     d = ImageDraw.Draw(im)
     f_box, f_name, f_data, f_small = _font(FONT_B, 40), _font(FONT_B, 28), _font(FONT_R, 24), _font(FONT_B, 24)
     lw, dash = 4, 12
-    # 틀과 머리 띠를 먼저, 선을 그 위에, 상자를 맨 위에 그린다
-    for b in geo["boxes"]:
+    # 틀과 머리 띠를 먼저, 선을 그 위에, 상자를 맨 위에 그린다. 같은 층 안에서는 앞뒤 순서(z_order)대로
+    for b in z_order(geo["boxes"]):
         box = [b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]]
         if b["kind"] == "frame" and b.get("inner"):            # 라인 틀 안의 그룹 틀은 그리지 않는다(화면에서 그룹째 옮기는 손잡이)
             continue
@@ -1948,7 +1955,7 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
             d.polygon(arrow_head(ln["pts"], ln["arrow"]), fill=ln["color"])
     for wb in geo.get("wraps") or []:                           # 집계 장치·PLC 묶음 상자(속은 비워 선이 보이게)
         _dashed_rect(d, [wb["x"], wb["y"], wb["x"] + wb["w"], wb["y"] + wb["h"]], kc(wb["color"]), lw, dash)
-    for b in geo["boxes"]:
+    for b in z_order(geo["boxes"]):
         x0, y0, x1, y1 = b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]
         k = b["kind"]
         pt = b.get("parts") or part_boxes(b)                    # 사진·명칭·설명의 자리(개별 요소, 옮긴 거리 반영)
@@ -2199,7 +2206,7 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str 
     names = {"legend": "범례", "frame": "그룹 영역", "line": "라인명", "plc": "PLC", "phead": "공정명", "loc": "설치 위치",
              "zone": "구역", "ztext": "글 상자", "zlist": "데이터 목록"}
     out = []
-    for b in geo["boxes"]:
+    for b in z_order(geo["boxes"]):                    # 앞뒤 순서대로(나중 것이 화면에서도 위에 있어 먼저 눌린다)
         label = b.get("name") or names.get(b["kind"]) or display_name(prj, b.get("ref", "")) or b["id"]
         if b["kind"] == "collector":
             label = display_name(prj, b["ref"]) + "(집계)"

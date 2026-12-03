@@ -2520,6 +2520,8 @@ async function main() {
       await evaluate("document.getElementById('upFile').dispatchEvent(new Event('change')); 0");
       await evaluate("document.getElementById('upOk').click(); 0");
       await until("!document.getElementById('upDlg').open && S.collection.upper[0] === '시험 서버' && !!(S.collection.pictures || {})['시험 서버']", "이름·사진 저장");
+      // 앞 저장의 처리 중 표시(busy_buttons, 처리 중에는 다시 누름을 버린다)가 풀린 뒤 누른다(2026-12-03: Edge 에서 두 번째 누름이 버려졌다)
+      await until("!document.getElementById('upOk').hasAttribute('aria-busy')", "앞 저장 끝");
       await evaluate("openUpper(0); document.getElementById('upName').value = " + JSON.stringify(first) + "; document.getElementById('upOk').click(); 0");
       await until(`!document.getElementById('upDlg').open && S.collection.upper[0] === ${JSON.stringify(first)} && !!S.collection.pictures[${JSON.stringify(first)}]`, "이름 되돌리기(사진이 따라감)");
     }
@@ -2876,15 +2878,61 @@ async function main() {
       await evaluate("hwUndo(); 0");
       await until(`HW.boxes.find((b) => b.id === ${JSON.stringify(oid)}).y === ${s0[oid][1]}`, "실행 취소", 20000);
       // 좌우 대칭 맞춤: 든 틀(없으면 그림 세로축) 가운데 근처에서 멈추면 가운데에 맞추고 축 안내선을 긋는다. 가장자리 맞춤은 하지 않는다
-      const snap = await evaluate(`(() => { const b = HW.boxes.find((x) => x.id === ${JSON.stringify(oid)}), host = HW.boxes.find((x) => x.id === b.frame && /^(frame|pframe):/.test(x.id));
+      // 맞춤은 서버에 선을 곧게 하는 자리를 먼저 묻는다(이어진 선 우선). 이 단계들은 선이 없는 것으로 두고(hwCanvasPost 의 route 를 바꿔) 나머지 맞춤만 본다
+      await evaluate("window.__cp = hwCanvasPost; hwCanvasPost = async (body, f) => (body.do === 'route' ? (window.__routes = (window.__routes || 0) + (body.tol ? 1 : 0), { ok: true, lines: [], straight: (body.tol && window.__st) ? ((s) => (window.__st = null, s))(window.__st) : { x: null, y: null } }) : window.__cp(body, f)); 0");
+      const snap = await evaluate(`(async () => { const b = HW.boxes.find((x) => x.id === ${JSON.stringify(oid)}), host = HW.boxes.find((x) => x.id === b.frame && /^(frame|pframe):/.test(x.id));
         const ups = HW.boxes.filter((x) => /^upper:\\d+$/.test(x.id)), ax = host || (ups.length ? ups.reduce((a, c) => (c.y > a.y ? c : a)) : null);
         if (!ax) return [true, true, true];                // 상위 시스템도 틀도 없는 그림: 맞출 축이 없다
         const p = HW.boxes.find((x) => x.id === b.id + "#pic") || b, A = ax.x + ax.w / 2, off = A - (p.x + p.w / 2) + 5;
         const d = { type: "move", ids: [b.id], raw: [off, 0], dx: off, dy: 0, start: { x: 0, y: 0 } };
-        hwDrag = d; hwCanvasSnap(d, [b], SNAP_PX / document.getElementById('hwSvg').getScreenCTM().a);
+        hwDrag = d; await hwCanvasSnap(d, [b], SNAP_PX / document.getElementById('hwSvg').getScreenCTM().a);
         const got = p.x + p.w / 2 + d.dx, guide = !!document.getElementById('hwGuides');
         hwDrag = null; hwClearGuides(); drawHw(); return [Math.abs(got - A) < 0.01, guide, !!d.snapped]; })()`);
       if (snap.join() !== "true,true,true") throw new Error("좌우 대칭 맞춤: " + JSON.stringify(snap));
+      // 가까운 상자 맞춤(2026-12-03 사용자 요청): 가장 가까운 상자의 위쪽과 거의 같은 높이에서 멈추면 그 위쪽에 맞춘다
+      const edge = await evaluate(`(async () => { const b = HW.boxes.find((x) => x.id === ${JSON.stringify(oid)}), thr = SNAP_PX / document.getElementById('hwSvg').getScreenCTM().a;
+        const s = hwNearBoxes({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h }, [b.id])[0]; if (!s) return [true, true, true];
+        const dy = s.y - b.y + thr * 0.4, d = { type: "move", ids: [b.id], raw: [0, dy], dx: 0, dy, start: { x: 0, y: 0 } };
+        hwDrag = d; await hwCanvasSnap(d, [b], thr);
+        const y = b.y + d.dy, ok = !!d.snapped && [s.y, s.y + s.h / 2 - b.h / 2, s.y + s.h - b.h].some((v) => Math.abs(v - y) < 0.01) && !!document.getElementById('hwGuides');
+        // 끄는 동안(PPT 처럼, 12-03): 더 움직여 멀어지면 떨어져 마우스를 따라간다
+        d.raw = [0, dy + thr * 4]; hwCanvasLive(d);
+        const off = Math.abs(b.y + d.dy - y) > thr * 2;     // 붙은 자리에 남지 않고 따라간다(그 자리에서 다른 기준에 붙을 수는 있다)
+        hwDrag = null; hwClearGuides(); drawHw(); return [ok, Math.abs(y - (b.y + dy)) <= thr, off]; })()`);
+      if (edge.join() !== "true,true,true") throw new Error("가까운 상자 맞춤: " + JSON.stringify(edge));
+      // 이어진 선이 있으면 그것이 먼저다(2026-12-03 사용자 지시): 선을 곧게 하는 자리를 서버가 주면 가까운 상자·대칭보다 그 자리에 맞춘다
+      const line = await evaluate(`(async () => { const b = HW.boxes.find((x) => x.id === ${JSON.stringify(oid)}), thr = SNAP_PX / document.getElementById('hwSvg').getScreenCTM().a;
+        window.__st = { x: { d: thr * 1.5, at: 0 }, y: { d: -thr * 1.2, at: 0 } };   // 한 번만 준다(실제 서버는 맞춘 뒤 0 을 준다)
+        const d = { type: "move", ids: [b.id], raw: [0, 0], dx: 0, dy: 0, start: { x: 0, y: 0 } };
+        hwDrag = d; await hwCanvasSnap(d, [b], thr);
+        const r = [Math.abs(d.dx - thr * 1.5) < 0.01, Math.abs(d.dy + thr * 1.2) < 0.01];
+        hwDrag = null; hwClearGuides();
+        // 선이 이어지지 않은 상자(범례, 글 상자, 선 없는 메모)는 선 맞춤을 묻지도 쓰지도 않는다(2026-12-03 사용자 지시)
+        const lg = HW.boxes.find((x) => x.id === 'legend'), d2 = { type: "move", ids: ['legend'], raw: [0, 0], dx: 0, dy: 0, start: { x: 0, y: 0 } };
+        window.__routes = 0; hwDrag = d2; await hwCanvasSnap(d2, [lg], thr);
+        r.push(window.__routes === 0 && Math.abs(d2.dx - thr * 1.5) > 0.01);
+        window.__st = null; hwDrag = null; hwClearGuides(); drawHw(); return r; })()`);
+      await evaluate("hwCanvasPost = window.__cp; 0");
+      if (line.join() !== "true,true,true") throw new Error("이어진 선 우선 맞춤: " + JSON.stringify(line));
+      // 연결 설정 창: '수정2'는 놓은 자리가 붙일 곳을 정하므로 '붙일 곳'·'배치할 자리' 칸이 없다(선 붙는 쪽·수량만, 2026-12-03 사용자 결정)
+      const oi = await evaluate("HW.boxes.some((b) => b.id === 'office:0') ? 0 : -1");
+      if (oi === 0) {
+        await evaluate(`(() => { hwBoxActions('office:0').find((a) => a[0] === "연결 설정")[2](document.querySelector('.hb[data-hw="office:0"]').getBoundingClientRect()); return 0; })()`);
+        await until("!!document.querySelector('.hwPop select[data-k=\"side\"]')", "수정2 연결 설정 창");
+        const ks = await evaluate("[...document.querySelectorAll('.hwPop select.place')].map((s) => s.dataset.k).join()");
+        await evaluate("hwClosePop(); 0");
+        if (ks !== "side,qty") throw new Error("수정2 연결 설정 칸: " + ks);
+      }
+      // 크기 맞춤(2026-12-03 사용자 요청): 크기를 바꾸다 가장 가까운 상자의 너비(또는 오른쪽 가장자리)와 거의 같은 채 멈추면 그 값에 맞춘다
+      const size = await evaluate(`(() => { const f = HW.boxes.find((x) => x.kind === 'frame' && !x.inner) || HW.boxes.find((x) => x.id === ${JSON.stringify(oid)});
+        const thr = SNAP_PX / document.getElementById('hwSvg').getScreenCTM().a, kids = HW.boxes.filter((x) => hwCarried(x.id, [f.id])).map((x) => x.id);
+        const s = hwNearBoxes({ x0: f.x, y0: f.y, x1: f.x + f.w, y1: f.y + f.h }, [f.id].concat(kids))[0]; if (!s) return [true, true];
+        const w = s.w + thr * 0.4, d = { type: "fsize", id: f.id, dir: "e", start: { x: 0, y: 0 }, w0: f.w, h0: f.h, w, h: f.h };
+        hwDrag = d; hwCanvasSizeSnap(d);
+        const ok = !!d.snapped && hwNearBoxes({ x0: f.x, y0: f.y, x1: f.x + w, y1: f.y + f.h }, [f.id].concat(kids)).some((o) => Math.abs(o.w - d.w) < 0.01 || Math.abs(o.x + o.w - f.x - d.w) < 0.01);
+        const guide = !!document.getElementById('hwGuides');
+        hwDrag = null; hwClearGuides(); drawHw(); return [ok, guide]; })()`);
+      if (size.join() !== "true,true") throw new Error("크기 맞춤: " + JSON.stringify(size));
       // 정렬 ▾ > 위쪽: 고른 상자의 위쪽을 맞춘다
       const two = await evaluate("JSON.stringify(HW.boxes.filter((b) => /^upper:\\d+$/.test(b.id)).slice(0, 2).map((b) => b.id))");
       if (JSON.parse(two).length === 2) {
@@ -2893,17 +2941,23 @@ async function main() {
         await evaluate("hwUndo(); hwSel = []; 0");
         await until(`(() => { const a = ${two}.map((i) => HW.boxes.find((b) => b.id === i)); return a[0].x === ${s0[JSON.parse(two)[0]][0]} && a[1].x === ${s0[JSON.parse(two)[1]][0]}; })()`, "정렬 실행 취소", 20000);
       }
+      // 앞뒤 순서(2026-12-03 사용자 요청): 정렬 ▾ > 맨 앞으로. 그 상자의 순서 값이 생기고 화면에서도 가장 나중(위)에 온다. 실행 취소로 되돌린다
+      await evaluate(`hwSel = [${JSON.stringify(oid)}]; drawHw(); document.querySelector('#colAlignMnu [data-al="front"]').click(); 0`);
+      await until(`(() => { const b = HW.boxes.find((x) => x.id === ${JSON.stringify(oid)}), z = (HW.canvas.boxes[b.ckey] || {}).z;
+        const ids = HW.boxes.filter((x) => x.kind !== 'part' && x.kind !== 'link' && x.kind !== 'wire' && x.kind !== 'ilink').map((x) => x.id); return z > 0 && ids[ids.length - 1] === ${JSON.stringify(oid)}; })()`, "맨 앞으로", 20000);
+      await evaluate("hwUndo(); hwSel = []; 0");
+      await until(`!(HW.canvas.boxes[HW.boxes.find((x) => x.id === ${JSON.stringify(oid)}).ckey] || {}).z`, "순서 실행 취소", 20000);
       // 저장: 작업판도 수정2 배치. 이어서 기존 '수정'은 위치 조정 그림을 보고, 그 창의 저장이 수정2 배치를 끈다
       await evaluate(`(() => { const o = hwOffsets(); o[${JSON.stringify(oid)}] = { dx: 0, dy: 120 }; saveHw(o); return 0; })()`);
       await until(`HW.boxes.find((b) => b.id === ${JSON.stringify(oid)}).y === ${s0[oid][1] + 120}`, "저장 전 옮기기", 20000);
       await evaluate("document.getElementById('colSave').click(); 0");
-      await until("!document.getElementById('colDlg').open && !hwCanvas", "수정2 저장", 20000);
+      await until("!document.getElementById('colDlg').open && !hwCanvas && !document.getElementById('colSave').hasAttribute('aria-busy')", "수정2 저장", 20000);
       await until(`!!HW && HW.fixed === true && HW.boxes.find((b) => b.id === ${JSON.stringify(oid)}).y === ${s0[oid][1] + 120}`, "작업판의 수정2 배치", 20000);
       await evaluate("document.getElementById('colBtn').click(); 0");
       await until("document.getElementById('colDlg').open && !hwCanvas && !!HW && !HW.fixed && document.getElementById('colAlignMnu').hidden", "기존 수정 창(위치 조정 그림)", 20000);
       await evaluate("document.getElementById('colSave').click(); 0");
       await until("!document.getElementById('colDlg').open", "기존 수정 저장", 20000);
-      await until(`!!HW && !HW.fixed && HW.mode === ${JSON.stringify(fig)}`, "수정2 배치를 끔", 20000);
+      await until(`!!HW && !HW.fixed && HW.mode === ${JSON.stringify(fig)} && !document.getElementById('colSave').hasAttribute('aria-busy')`, "수정2 배치를 끔", 20000);
       // 여러 상자 한 번에 삭제: 대상 설비 둘을 골라 Delete, 실행 취소 한 번으로 모두 되돌린다
       await evaluate("document.getElementById('colBtn').click(); 0");
       await until("document.getElementById('colDlg').open && hwInDialog() && !!HW", "기존 수정 창", 20000);
@@ -2916,7 +2970,7 @@ async function main() {
         await until(`S.collection.groups.reduce((n, g) => n + g.targets.length, 0) === ${n0}`, "삭제 실행 취소(한 번)", 20000);
       }
     } finally {
-      await evaluate("if (document.getElementById('colDlg').open) document.getElementById('colDlg').close(); hwCanvas = false; 0");
+      await evaluate("if (window.__cp) { hwCanvasPost = window.__cp; window.__cp = null; } if (document.getElementById('colDlg').open) document.getElementById('colDlg').close(); hwCanvas = false; 0");
       if (board0 === "layout") { await evaluate(`document.querySelector('#drList li').click(); 0`); await until("board === 'layout'", "설치 위치도로 돌아가기"); }
     }
   });

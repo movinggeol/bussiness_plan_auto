@@ -119,47 +119,164 @@ function hwCanvasBackActs(id) {                       // 상자의 '원복 ▾'(
   if (a.w !== c.w || a.h !== c.h) out.push(["크기 원래대로", "최근 저장한 크기로 돌립니다", put(["w", "h"])]);
   return out;
 }
-// ---- 끄는 동안: 선의 예상 경로, 좌우 대칭 맞춤 ----
-function hwCanvasRouteBody(d) { return { do: "route", ...hwCanvasDelta(hwDragOffsets(d)), ids: d.ids }; }
-// 좌우 대칭(docs/hw_canvas_plan.md 4.6): 끄는 상자(하나 또는 함께 고른 것)의 가로 가운데를 ① 든 틀의 가운데(틀 밖이면 그림 세로축: 맨 아래
-// 상위 시스템 가운데)에, ② 같은 틀의 다른 상자와 그 축을 사이에 둔 짝 자리(같은 높이)에 맞춘다. 이미지가 있는 상자는 이미지 가운데로 잰다.
-// 그 밖의 가장자리 맞춤·선을 곧게 하는 맞춤은 하지 않는다(그 일은 '정렬 ▾')
-function hwCanvasSnap(d, mv, thr) {
+// ---- 끄는 동안: 선의 예상 경로와 맞춤 ----
+// 맞춤은 PPT 처럼 끄는 동안 바로 붙는다(2026-12-03 사용자 요청: 위치 조정은 PPT 처럼 부드럽게). 마우스를 따라가다 기준과 가까워지면 그 자리에
+// 붙고(안내선이 보인다), 더 움직이면 떨어진다. 매번 끈 거리(raw)에서 다시 재므로 맞춤이 쌓이지 않는다
+function hwCanvasRouteBody(d) {
+  d._rq = [d.dx || 0, d.dy || 0];                    // 이 요청을 보낸 때의 자리(돌아온 선 맞춤 값을 그 뒤에 움직인 만큼 고쳐 쓴다)
+  const top = HW.boxes.filter((b) => d.ids.includes(b.id) && !hwCarried(b.id, d.ids));
+  const tol = top.some(hwHasLine) ? 2 * SNAP_PX / $("hwSvg").getScreenCTM().a : null;
+  return { do: "route", ...hwCanvasDelta(hwDragOffsets(d)), ids: d.ids, ...(tol ? { tol } : {}) };
+}
+function hwCanvasGotRoute(d, r) {                     // 끄는 동안 받은 예상 경로에 실린 선 맞춤 값(이어진 선을 곧게 하는 옮김)
+  d.st = r.straight || null;
+  d.stAt = d._rq || [0, 0];
+  if (d.st && (d.st.x || d.st.y) && hwDrag === d && d.type === "move") {   // 받자마자 붙인다
+    const was = d.dx + "," + d.dy, again = d.routeAgain;
+    hwCanvasLive(d);
+    if (was === d.dx + "," + d.dy) d.routeAgain = again;   // 자리가 그대로면 경로를 다시 묻지 않는다(같은 요청을 되풀이하지 않게)
+  }
+}
+// 맞춤 기준이 될 가까운 상자: 고른 상자(와 실려 가는 것), 그 상자를 품은 틀은 빼고, 테두리 사이가 가까운 순서로 n 개
+function hwAncestors(id) {
+  const out = new Set();
+  let b = HW.boxes.find((x) => x.id === id), n = 0;
+  while (b && b.frame && n++ < 8) { out.add(b.frame); b = HW.boxes.find((x) => x.id === b.frame); }
+  return out;
+}
+function hwNearBoxes(r, ids, n = 3) {
+  const anc = new Set(ids.flatMap((id) => [...hwAncestors(id)]));
+  const gap = (b) => Math.hypot(Math.max(0, b.x - r.x1, r.x0 - (b.x + b.w)), Math.max(0, b.y - r.y1, r.y0 - (b.y + b.h)));
+  return HW.boxes.filter((b) => hwSnapRef(b, ids) && !anc.has(b.id) && b.kind !== "phead" && b.kind !== "legend")
+    .sort((a, b) => gap(a) - gap(b)).slice(0, n);
+}
+// 선이 이어지는 상자: 통신 선·집계 사슬이 닿는 설비·기기와 그것을 품은 틀, 요소 잇는 선·지시선(inner_links)이 걸린 상자.
+// 글 상자·데이터 목록·구역·범례·설치 장소·선 없는 메모는 아니다(그 안을 지나가는 선에 맞추지 않는다)
+const HW_LINE_KINDS = new Set(["upper", "device", "collector", "plc", "target", "input", "office", "zdev", "frame"]);
+function hwHasLine(b) {
+  if (b.kind === "frame" && b.id.startsWith("pframe:")) return HW.boxes.some((x) => x.frame === b.id && HW_LINE_KINDS.has(x.kind));
+  if (HW_LINE_KINDS.has(b.kind) || /^manual:/.test(b.id)) return true;
+  return !!b.key && (S.collection.inner_links || []).some((l) => l.fig === HW.mode && (l.from === b.key || l.to === b.key));
+}
+function hwGuideLayer() {
+  hwClearGuides();
+  const sv = $("hwSvg"), u = 1 / sv.getScreenCTM().a;
+  return [el("g", { id: "hwGuides", stroke: "#2e75b6", "stroke-width": 1.5 * u, "stroke-dasharray": 6 * u + " " + 4 * u, "pointer-events": "none" }, sv), u];
+}
+// 맞춤(docs/hw_canvas_plan.md 4.6). 끄는 상자에 선이 이어져 있으면 그 선을 먼저 본다:
+// ⓪ 이어진 선: 상자에 닿은 선을 곧게 하는 자리(가까운 선의 꺾이는 점·끝, 서버 straight_snap, 화면 32픽셀 이내)가 있으면 그 방향은 그것을 쓴다
+//    (2026-12-03 사용자 지시: 지시선이 있으면 그것을 기준으로 가까운 곳의 지시선에 맞춘다. 선이 없는 상자는 하지 않는다)
+// ① 좌우 대칭: 끄는 상자의 가로 가운데를 든 틀의 가운데(틀 밖이면 맨 아래 상위 시스템 가운데)에, 또는 같은 틀의 다른 상자와 축을 사이에 둔
+//    짝 자리(같은 높이)에. 이미지가 있는 상자는 이미지 가운데로 잰다
+// ② 가까운 상자: 가장 가까운 상자(셋까지)의 왼쪽·가운데·오른쪽, 위·가운데·아래와 거의 같으면 그 줄에(2026-12-03 사용자 요청)
+// ①·②는 화면 16픽셀 이내, 가로·세로를 따로 맞추고 더 가까운 것을 쓴다
+function hwCanvasApply(d, mv, thr, st, stAt) {
   const top = mv.filter((b) => !hwCarried(b.id, d.ids) && b.kind !== "part");
-  if (!top.length) return;
+  const raw = d.raw || [d.dx || 0, d.dy || 0];
+  d.adj = { x: 0, y: 0 };
+  if (!top.length) { hwMoveTo(d); return; }
   const cx = (b) => { const p = HW.boxes.find((x) => x.id === b.id + "#pic"); const r = p || b; return r.x + r.w / 2; };
-  const x0 = Math.min(...top.map((b) => b.x)), x1 = Math.max(...top.map((b) => b.x + b.w));
-  const c = (top.length === 1 ? cx(top[0]) : (x0 + x1) / 2) + d.dx, y = Math.min(...top.map((b) => b.y)) + d.dy;
+  const x0 = Math.min(...top.map((b) => b.x)) + raw[0], x1 = Math.max(...top.map((b) => b.x + b.w)) + raw[0];
+  const y0 = Math.min(...top.map((b) => b.y)) + raw[1], y1 = Math.max(...top.map((b) => b.y + b.h)) + raw[1];
+  const c = (top.length === 1 ? cx(top[0]) : (x0 - raw[0] + x1 - raw[0]) / 2) + raw[0];
   const fid = top.every((b) => b.frame === top[0].frame) ? top[0].frame : null;
   const host = fid && HW.boxes.find((b) => b.id === fid);
   const ups = HW.boxes.filter((b) => /^upper:\d+$/.test(b.id));
   const axisBox = host || (ups.length ? ups.reduce((a, b) => (b.y > a.y ? b : a)) : null);
-  if (!axisBox) return;
-  const A = axisBox.x + axisBox.w / 2, big = thr * 3;
-  let best = null;
-  const offer = (t, ty, why, other) => { if (Math.abs(t - c) <= big && (!best || Math.abs(t - c) < Math.abs(best.t - c))) best = { t, ty, why, other }; };
-  offer(A, null, "axis");
-  if (top.length === 1) {
-    for (const s of HW.boxes) {                     // 같은 틀(또는 둘 다 틀 밖)의 다른 상자와 짝
-      if (s.id === top[0].id || s.frame !== top[0].frame || !hwSnapRef(s, d.ids) || s.kind === "phead" || s.kind !== top[0].kind && !(s.kind in { office: 1, input: 1, target: 1, zdev: 1 })) continue;
-      offer(2 * A - cx(s), Math.abs(s.y - y) <= big ? s.y : null, "pair", s);
+  const line = st && top.some(hwHasLine) ? st : {}, at = stAt || raw;
+  // 선 맞춤 값은 요청한 자리 기준이므로 그 뒤에 움직인 만큼 뺀다(요청 자리 + d = 맞출 자리)
+  const lx = line.x ? line.x.d + at[0] - raw[0] : null, ly = line.y ? line.y.d + at[1] - raw[1] : null;
+  let bx = lx != null && Math.abs(lx) <= 2 * thr ? { d: lx, why: "line", fixed: true } : null;
+  let by = ly != null && Math.abs(ly) <= 2 * thr ? { d: ly, why: "line", fixed: true } : null;
+  const offerX = (dd, lim, why, extra) => { if (!(bx && bx.fixed) && Math.abs(dd) <= lim && (!bx || Math.abs(dd) < Math.abs(bx.d))) bx = { d: dd, why, ...extra }; };
+  const offerY = (dd, lim, why, extra) => { if (!(by && by.fixed) && Math.abs(dd) <= lim && (!by || Math.abs(dd) < Math.abs(by.d))) by = { d: dd, why, ...extra }; };
+  if (axisBox) {
+    const A = axisBox.x + axisBox.w / 2;
+    offerX(A - c, thr, "axis", { A });
+    if (top.length === 1) {
+      for (const s of HW.boxes) {                   // 같은 틀(또는 둘 다 틀 밖)의 다른 상자와 짝
+        if (s.id === top[0].id || s.frame !== top[0].frame || !hwSnapRef(s, d.ids) || s.kind === "phead" || s.kind !== top[0].kind && !(s.kind in { office: 1, input: 1, target: 1, zdev: 1 })) continue;
+        const before = bx;
+        offerX(2 * A - cx(s) - c, thr, "pair", { A, other: s });
+        if (bx !== before && Math.abs(s.y - y0) <= thr) offerY(s.y - y0, thr, "pair", { other: s });
+      }
     }
   }
-  if (!best) return;
-  d.adj = d.adj || { x: 0, y: 0 };
-  d.adj.x += best.t - c;
-  if (best.ty != null) d.adj.y += best.ty - y;
-  hwMoveTo(d);
-  d.snapped = true;
-  hwClearGuides();
-  const sv = $("hwSvg"), u = 1 / sv.getScreenCTM().a;
-  const g = el("g", { id: "hwGuides", stroke: "#2e75b6", "stroke-width": 1.5 * u, "stroke-dasharray": 6 * u + " " + 4 * u, "pointer-events": "none" }, sv);
-  const yy0 = Math.min(axisBox.y, y), yy1 = Math.max(axisBox.y + axisBox.h, Math.max(...top.map((b) => b.y + b.h)) + d.dy);
-  el("line", { x1: A, y1: yy0, x2: A, y2: yy1 }, g);    // 대칭 축
-  if (best.other) {                                     // 짝: 두 상자 가운데를 잇는 가로선
-    const o = best.other, oy = o.y + o.h / 2;
-    el("line", { x1: cx(o), y1: oy, x2: best.t, y2: oy }, g);
+  for (const s of hwNearBoxes({ x0, y0, x1, y1 }, d.ids)) {   // 가까운 상자의 가장자리·가운데
+    for (const [a, b] of [[x0, s.x], [(x0 + x1) / 2, s.x + s.w / 2], [x1, s.x + s.w]]) offerX(b - a, thr, "edge", { at: b, other: s });
+    for (const [a, b] of [[y0, s.y], [(y0 + y1) / 2, s.y + s.h / 2], [y1, s.y + s.h]]) offerY(b - a, thr, "edge", { at: b, other: s });
   }
+  d.adj = { x: bx ? bx.d : 0, y: by ? by.d : 0 };
+  hwMoveTo(d);
+  d.snapped = !!(bx || by);
+  hwClearGuides();
+  if (!d.snapped) return;
+  const [g] = hwGuideLayer();
+  const ny0 = y0 + (by ? by.d : 0), ny1 = y1 + (by ? by.d : 0), nx0 = x0 + (bx ? bx.d : 0), nx1 = x1 + (bx ? bx.d : 0);
+  if (bx && bx.A != null) {                          // 대칭 축과 짝
+    el("line", { x1: bx.A, y1: Math.min(axisBox.y, ny0), x2: bx.A, y2: Math.max(axisBox.y + axisBox.h, ny1) }, g);
+    if (bx.other) { const o = bx.other, oy = o.y + o.h / 2; el("line", { x1: cx(o), y1: oy, x2: c + bx.d, y2: oy }, g); }
+  } else if (bx && bx.other) {                       // 맞춘 세로줄: 두 상자 사이
+    const o = bx.other;
+    el("line", { x1: bx.at, y1: Math.min(ny0, o.y), x2: bx.at, y2: Math.max(ny1, o.y + o.h) }, g);
+  }
+  if (by && by.other) {                              // 맞춘 가로줄
+    const o = by.other;
+    el("line", { x1: Math.min(nx0, o.x), y1: by.at, x2: Math.max(nx1, o.x + o.w), y2: by.at }, g);
+  }
+  // 이어진 선으로 맞춘 방향은 안내선 대신 선의 예상 경로(파란 선)가 곧게 펴진 모습으로 보인다(hwRouteSoon)
+}
+function hwCanvasLive(d) {                            // 끄는 동안(pointermove): 그 자리에서 바로 맞춘다. 선 손잡이는 맞추지 않는다
+  const mv = HW.boxes.filter((b) => d.ids.includes(b.id));
+  if (!mv.length || mv.some((b) => b.kind === "wire")) { d.adj = { x: 0, y: 0 }; hwMoveTo(d); return; }
+  hwCanvasApply(d, mv, SNAP_PX / $("hwSvg").getScreenCTM().a, d.st, d.stAt);
+}
+async function hwCanvasSnap(d, mv, thr) {             // 한 번 맞추기(선 맞춤 값을 먼저 물어 본다. 점검·누른 채 멈춤에서 쓴다)
+  const top = mv.filter((b) => !hwCarried(b.id, d.ids) && b.kind !== "part");
+  if (!top.length) return;
+  let st = null;
+  if (top.some(hwHasLine)) {
+    const at0 = (d.dx || 0) + "," + (d.dy || 0);
+    const rr = await hwCanvasPost({ ...hwCanvasRouteBody(d), tol: thr * 2 });
+    if (hwDrag !== d || at0 !== (d.dx || 0) + "," + (d.dy || 0)) return;   // 그사이 놓았거나 움직였다
+    st = (rr.ok && rr.straight) || null;
+  }
+  d.raw = d.raw || [d.dx || 0, d.dy || 0];
+  hwCanvasApply(d, mv, thr, st, [d.dx || 0, d.dy || 0]);
+}
+// 크기 맞춤(2026-12-03 사용자 요청): 크기를 바꾸는 동안 가장 가까운 상자(셋까지)의 너비·높이, 또는 오른쪽·아래 가장자리와 화면 16픽셀 이내가 되면
+// 바로 그 값에 붙고, 더 움직이면 떨어진다(PPT 처럼). 끈 크기에서 매번 다시 잰다
+function hwSizeShow(d) {
+  const e = $("hwSvg").querySelector('.hb[data-hw="' + d.id + '"]');
+  if (e) { e.setAttribute("width", d.w); e.setAttribute("height", d.h); }
+}
+function hwCanvasSizeSnap(d) {
+  if (hwDrag !== d || d.type !== "fsize") return;
+  hwClearGuides();
+  const b = HW.boxes.find((x) => x.id === d.id);
+  if (!b) return;
+  const thr = SNAP_PX / $("hwSvg").getScreenCTM().a, r = { x0: b.x, y0: b.y, x1: b.x + d.w, y1: b.y + d.h };
+  const near = hwNearBoxes(r, [d.id].concat(HW.boxes.filter((x) => hwCarried(x.id, [d.id])).map((x) => x.id)));
+  let bw = null, bh = null;
+  for (const s of near) {
+    if (d.dir !== "s") for (const [w, why] of [[s.w, "size"], [s.x + s.w - b.x, "edge"]]) if (w > 0 && Math.abs(w - d.w) <= thr && (!bw || Math.abs(w - d.w) < Math.abs(bw.w - d.w))) bw = { w, why, s };
+    if (d.dir !== "e") for (const [h, why] of [[s.h, "size"], [s.y + s.h - b.y, "edge"]]) if (h > 0 && Math.abs(h - d.h) <= thr && (!bh || Math.abs(h - d.h) < Math.abs(bh.h - d.h))) bh = { h, why, s };
+  }
+  if (!bw && !bh) return;
+  if (bw) d.w = bw.w;
+  if (bh) d.h = bh.h;
+  d.snapped = true;
+  d.dx = d.w - d.w0; d.dy = d.h - d.h0;
+  hwSizeShow(d);
+  const [g, u] = hwGuideLayer();
+  const mark = (m) => {                              // 맞춘 상대: 같은 크기면 그 상자 테두리, 가장자리면 그 줄
+    const s = m.s;
+    if (m.why === "size") el("rect", { x: s.x, y: s.y, width: s.w, height: s.h, fill: "none" }, g);
+    else if ("w" in m) el("line", { x1: s.x + s.w, y1: Math.min(b.y, s.y) - 6 * u, x2: s.x + s.w, y2: Math.max(b.y + d.h, s.y + s.h) + 6 * u }, g);
+    else el("line", { x1: Math.min(b.x, s.x) - 6 * u, y1: s.y + s.h, x2: Math.max(b.x + d.w, s.x + s.w) + 6 * u, y2: s.y + s.h }, g);
+  };
+  if (bw) mark(bw);
+  if (bh && (!bw || bh.s !== bw.s || bh.why !== bw.why)) mark(bh);
 }
 // ---- 끌어 놓기: 다른 틀 안에 놓을 때만 소속이 바뀐다(빈 곳·제 틀 밖은 자리만) ----
 async function hwCanvasDrop(d) {
@@ -186,6 +303,10 @@ async function hwAlign(how) {
     hwSel = []; return hwCanvasDo({ do: "auto" }, true, "자동 정렬했습니다");
   }
   const bs = hwTopSel();
+  if (["front", "back", "forward", "backward"].includes(how)) {   // 앞뒤 순서(2026-12-03 사용자 요청): 겹친 상자 중 어느 것을 위에 그릴지
+    if (!bs.length) { setStatus("순서를 바꿀 상자를 선택하십시오", true); return; }
+    return hwCanvasDo({ do: "order", ids: bs.map((b) => b.id), how }, true, "순서를 바꿨습니다");
+  }
   if (how === "autoSel") {
     if (!bs.length) { setStatus("자동 정렬할 상자를 선택하십시오", true); return; }
     return hwCanvasDo({ do: "auto", ids: bs.map((b) => b.id) }, true, "선택한 상자를 자동 정렬했습니다");

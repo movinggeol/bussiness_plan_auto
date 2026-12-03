@@ -325,7 +325,7 @@ function officeWhere(ref) {                          // 항목 단추 뒤에 붙
   const at = (colEdit.office_at || {})[ref];
   if (!at) return "";
   const gs = colEdit.groups, g = gs.find((x) => x.id === at.host);
-  return " · " + (g ? "그룹 " + (gs.indexOf(g) + 1) + (at.under ? " " + hwEqName(at.under) + " 아래" : "") : at.space) + (at.place === "below" ? "(틀 아래)" : "");
+  return " · " + (g ? "그룹 " + (gs.indexOf(g) + 1) + (at.under ? " " + hwEqName(at.under) + " 아래" : "") : at.space) + (at.place === "below" && !hwCanvasOn() ? "(틀 아래)" : "");
 }
 async function officePlacePick(i, ref, rect, more) {   // more: 왼쪽 행에서 열었다(미리 보기 도구줄의 다른 단추도 "고치기"로 보인다)
   // 왼쪽 행에서 열면 미리 보기 도구줄과 같은 단추를 함께 보인다(2026-12-01 사용자 요청). '연결 설정'은 이 팝업이고 '제외'는 행의 × 와 같다
@@ -346,11 +346,13 @@ async function officePlacePick(i, ref, rect, more) {   // more: 왼쪽 행에서
     // 붙일 곳과 배치할 자리는 한 줄의 두 칸(2026-12-02 사용자 요청: 둘은 이어진 값이라 다른 줄이 아니라 같은 줄 다른 열에, 선택 상자로).
     // 선 붙는 쪽도 선택 상자. 붙이지 않았으면 배치할 자리는 고를 수 없다
     const on = !!(at.host || at.space), so = (value, label, cur) => "<option value=\"" + hwEsc(value) + "\"" + (value === cur ? " selected" : "") + ">" + hwEsc(label) + "</option>";
-    let h = "<h4>" + hwEsc(hwEqName(ref)) + " 연결</h4><div class=\"pair q4\"><label><span class=\"sec\">붙일 곳</span><select class=\"place\" data-k=\"at\">" + o("||", "붙이지 않음(오른쪽 열)")
+    // '수정2'는 놓은 자리가 붙일 곳·자리를 정하므로 두 칸을 두지 않는다(2026-12-03 사용자 결정: 틀 안에 놓으면 그 틀에 붙고, 모든 틀 밖이면 뗀다)
+    const cv = hwCanvasOn();
+    let h = "<h4>" + hwEsc(hwEqName(ref)) + " 연결</h4><div class=\"pair " + (cv ? "q2" : "q4") + "\">" + (cv ? "" : "<label><span class=\"sec\">붙일 곳</span><select class=\"place\" data-k=\"at\">" + o("||", "붙이지 않음(오른쪽 열)")
       + gs.filter((x) => !x.manual).map((g) => o(g.id + "||", "그룹 " + (gs.indexOf(g) + 1) + " · " + hwEqName(g.collector))).join("")
       + colSpaces().map((p) => o("||" + p, "공정 공간 · " + p)).join("") + "</select></label>"
       + "<label><span class=\"sec\">배치할 자리</span><select class=\"place\" data-k=\"place\"" + (on ? "" : " disabled title=\"붙일 곳을 정하면 선택할 수 있습니다\"") + ">"
-      + so("place:in", "틀 안", at.place === "below" ? "" : "place:in") + so("place:below", "틀 아래(틀은 감싸지 않음)", at.place === "below" ? "place:below" : "") + "</select></label>"
+      + so("place:in", "틀 안", at.place === "below" ? "" : "place:in") + so("place:below", "틀 아래(틀은 감싸지 않음)", at.place === "below" ? "place:below" : "") + "</select></label>")
       + "<label><span class=\"sec\">선 붙는 쪽</span><select class=\"place\" data-k=\"side\">"
       + [["", "자동"], ["top", "위"], ["bottom", "아래"], ["left", "왼쪽"], ["right", "오른쪽"]].map(([k, l]) => so("side:" + k, l, "side:" + side)).join("") + "</select></label>"
       + "<label><span class=\"sec\">수량</span><select class=\"place\" data-k=\"qty\">"

@@ -251,6 +251,7 @@ $("hwSvg").addEventListener("pointermove", (ev) => {
     hwDrag.w = Math.max(40, hwDrag.w0 + (k !== "s" ? dx : 0)); hwDrag.h = Math.max(40, hwDrag.h0 + (k !== "e" ? dy : 0));
     const e = $("hwSvg").querySelector('.hb[data-hw="' + hwDrag.id + '"]');
     if (e) { e.setAttribute("width", hwDrag.w); e.setAttribute("height", hwDrag.h); e.classList.add("on"); }
+    if (hwCanvasOn()) hwCanvasSizeSnap(hwDrag);    // '수정2': 끄는 동안 가까운 상자의 너비·높이·가장자리에 바로 붙는다(33_hw_canvas.js)
     return;
   }
   if (hwDrag.type === "resize") {                  // 집계 원 크기: 끈 쪽의 반지름만 바꾼다
@@ -293,6 +294,10 @@ $("hwSvg").addEventListener("pointermove", (ev) => {
       for (const v of $("hwSvg").querySelectorAll('[data-cv="' + hwDrag.i + ":" + hwDrag.part + '"]'))
         v.setAttribute("transform", (v.dataset.base ??= v.getAttribute("transform") || "") + " " + tr);
     }
+  }
+  else if (hwDrag.type === "move" && hwCanvasOn()) {   // '수정2': 끄는 동안 바로 맞춘다(PPT 처럼, 누른 채 멈출 필요 없음, 33_hw_canvas.js)
+    hwDrag.raw = [dx, dy];
+    hwCanvasLive(hwDrag);
   }
   else if (hwDrag.type === "move") {
     // 맞춘 뒤에는 손 떨림(화면 3픽셀 미만)으로 다시 어긋나지 않게 둔다. 그보다 움직이면 다시 따라가고 멈춤 시간을 새로 잰다(설치 위치도와 같다)
@@ -346,6 +351,7 @@ async function hwRouteSoon(d) {
         : await postJson("/api/hw/route", { boxes: hwDragOffsets(d), figure: hwFig || undefined, ids: d.ids });   // 끄는 상자에 닿는 선만
       if (hwDrag !== d) return;                    // 이미 놓았다
       if (!r.ok) continue;
+      if (hwCanvasOn()) hwCanvasGotRoute(d, r);    // '수정2': 실려 온 선 맞춤 값(이어진 선을 곧게)
       hwClearRoute();
       d.routeN = r.lines.length;
       const sv = $("hwSvg"), u = 1 / sv.getScreenCTM().a;
@@ -379,7 +385,7 @@ async function hwSnapDrag() {
   const mv = HW.boxes.filter((b) => d.ids.includes(b.id));
   if (!mv.length) return;
   const thr = SNAP_PX / $("hwSvg").getScreenCTM().a;
-  if (board === "hw" && hwCanvasOn()) { hwCanvasSnap(d, mv, thr); return; }   // '수정2': 좌우 대칭 맞춤만(docs/hw_canvas_plan.md 4.6)
+  if (board === "hw" && hwCanvasOn()) { await hwCanvasSnap(d, mv, thr); return; }   // '수정2': 좌우 대칭 맞춤만(docs/hw_canvas_plan.md 4.6)
   // 선을 곧게(2026-11-30 사용자 요청: 누른 채 멈추면 지시선대로 맞추되 꺾인 선 없이 곧은 선이 되게). 멈춘 자리에서 끄는 상자에 닿은 선을
   // 곧게 하는 옮김을 서버가 구한다(hw_diagram.straight_snap, 화면 32픽셀 이내). 일반 맞춤보다 먼저 쓴다
   let lx = null, ly = null;

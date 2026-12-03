@@ -235,7 +235,8 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
     geo = saved_layout(prj, col)                       # 저장한 배치(좌표 방식 '수정2' 를 쓰는 그림이면 그 좌표, 아니면 위치 조정)
     s = deck.slide(geo["w"], geo["h"], "HW 구성도")
     lw = 4
-    for b in geo["boxes"]:
+    from hw_diagram import z_order
+    for b in z_order(geo["boxes"]):
         if b["kind"] == "frame" and not b.get("inner"):      # 라인 틀 안의 그룹 틀(inner)은 그리지 않는다(그림과 같다)
             s.shape("round2DiagRect", b["x"], b["y"], b["w"], b["h"], fill="#FFFFFF", line=FRAME, line_w=lw,     # 양식의 공간 틀
                     radius=b.get("r", frame_radius(b["w"], b["h"])), shadow=True, name="그룹 영역", tag=f"box:{b['id']}")
@@ -249,7 +250,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
             s.ellipse(x - 9, y - 9, 18, 18, fill=ln["color"], name="연결점")
     for wb in geo.get("wraps") or []:
         s.rect(wb["x"], wb["y"], wb["w"], wb["h"], line=kc(wb["color"]), line_w=lw, dash=True, name="집계 장치·PLC 묶음")
-    for b in geo["boxes"]:
+    for b in z_order(geo["boxes"]):                    # 앞뒤 순서(그림과 같다)
         x0, y0, w, h = b["x"], b["y"], b["w"], b["h"]
         x1, y1 = x0 + w, y0 + h
         k = b["kind"]

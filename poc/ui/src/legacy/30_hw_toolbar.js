@@ -60,7 +60,7 @@ function hwMiniButtons(id) {
   if (om && hwInDialog()) {               // 연결 기기: 연결 설정(붙일 곳, 배치할 자리, 선 붙는 쪽. 2026-11-30 사용자 요청)
     const i = +om[1], ref = readColForm().office[i];
     // 단추 하나로 연결 팝업을 연다(2026-12-01 사용자 요청: '붙일 곳: 그룹 2' 대신 설정 이름으로, 팝업의 '배치할 자리'와 겹치는 '틀 아래로' 단추는 뺐다)
-    if (ref != null) btn.push(["연결 설정", "붙일 곳·자리·선·수량을 정합니다", (r) => officePlacePick(i, ref, r)]);
+    if (ref != null) btn.push(["연결 설정", hwCanvasOn() ? "선 붙는 쪽·수량을 정합니다" : "붙일 곳·자리·선·수량을 정합니다", (r) => officePlacePick(i, ref, r)]);
     // 메모는 설비에 붙이지 않고 미리 보기 머리의 '메모 ▾ › 메모 추가'로 도면에 둔다(2026-12-02 사용자 지시, docs/hw_notes.md)
     // 이미지만 골라 상자 안에서 옮긴다(2026-12-01 사용자 요청. 사진을 한 번 더 눌러도 되지만 알기 어려웠다). 선은 이미지에 닿는다
     if (HW && HW.boxes.some((b) => b.id === id + "#pic")) btn.push(["이미지 선택", "이미지와 명칭을 함께 옮깁니다", () => { hwSel = hwPartGroup(id + "#pic"); drawHw(); }]);
@@ -72,7 +72,8 @@ function hwMiniButtons(id) {
     // 붙일 곳(2026-11-30 시연 회의 조치: 바깥 TCP-IP 기기를 그룹·공정에 맞춘다). 수집 그룹 또는 그 그룹의 대상 설비 아래
     // 붙일 곳·배치할 자리는 '연결 설정' 창 하나(2026-12-02 사용자 지시: 도구줄 항목 4개 이하, manualPlacePick)
     const m = hwGroup(id.slice(7));
-    if (m) btn.push(["연결 설정", "붙일 곳·자리를 정합니다", (r) => manualPlacePick(m, r)]);
+    // '수정2'는 놓은 자리가 붙일 곳을 정하므로 사람 입력 그룹의 연결 설정(붙일 곳·자리)은 두지 않는다(2026-12-03 사용자 결정)
+    if (m && !hwCanvasOn()) btn.push(["연결 설정", "붙일 곳·자리를 정합니다", (r) => manualPlacePick(m, r)]);
     btn.push(["제외", "그림에서 제외합니다", () => hwRemove(id), true]);
   }
   else if (/^upper:\d+$/.test(id)) {
