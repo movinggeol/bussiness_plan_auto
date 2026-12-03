@@ -311,13 +311,16 @@ Figma 정리본의 2.2 표: 풀잎라인은 설치 수량 열이 공정(입고, 
 - 방 영역(`room_region(image, box, outline)`): 경계가 있으면 경계 안의 시작점부터 채운다. 채운 영역이 경계의 두 배를 넘으면(문으로 옆 방까지 샘)
   경계를 조금(줄인 그림 긴 변의 1%) 넓혀 자른다. 바깥까지 새거나 시작점이 없으면 경계 안의 밝은 곳을 방으로 본다. 경계가 없으면(예전에 읽은 도면) 이전과 같다.
   자동 배치(`room_points`, `plan_placements`, `replace_placements`, `room_fit`)도 같은 영역을 쓴다.
+  채우기(`_fill`)는 같은 그림의 같은 밝은 덩어리를 한 번만 하고 결과를 기억해 둔다(그림 4장까지, 2026-12-03 도면읽기 테스트: 스캔 도면은
+  벽선이 옅고 끊겨 방마다 시작점 다섯 곳이 모두 도면 전체로 새었고, 그 채우기를 다시 해 방 하나에 20~30초, 18곳에 몇 분이 걸려 화면에 구역이
+  나오지 않았다. 고친 뒤 18곳 약 4초). 결과는 다시 채운 것과 같다.
 - 방 모양(`room_shape`): 채우기로 찾은 방은 바깥 둘레를 따라가(무어 이웃) 꼭짓점을 줄인다(더글러스-포이커, 1화소). 받은 경계만 있으면 그 경계,
   둘 다 없으면 이름 둘레 사각형. 예전에 읽은 도면도 다시 읽지 않고 방 모양으로 그린다(풀잎라인: 외포장실 7점, 떡 제조실 10점, 휴게실 15점).
 - 화면: `GET /api/rooms/regions` 의 `outlines` {위치: [[x, y], ...]}로 다각형을 그린다(`regions` 는 그 상자). 도면 위에는 위치 이름과
   마우스를 대면 뜨던 이름(`title`)을 두지 않는다. 어느 위치인지는 경계에 커서를 두면 표의 줄이 강조되어 안다.
 - 시험: `test_room_find` 의 `test_room_shape_follows_l_shaped_and_diagonal_walls`(ㄱ자·대각선 벽), `test_outline_from_claude_cuts_leak_and_covers_open_room`
   (문으로 새는 방을 경계로 자름, 벽 없는 방은 경계 안), `test_cli_sends_reduced_drawing_and_scales_boxes_back`(경계 되돌리기·버리기, 요청문의 대각선 안내),
-  `test_old_spots_are_not_used_and_regions_follow_room_shape`(남은 고른 자리를 쓰지 않음, 경계는 방 모양). 브라우저 `equipment_dialog_location_map`(다각형, 글씨 없음),
+  `test_old_spots_are_not_used_and_regions_follow_room_shape`(남은 고른 자리를 쓰지 않음, 경계는 방 모양), `test_leaking_fill_is_done_once_per_drawing`(새는 채우기는 그림마다 한 번). 브라우저 `equipment_dialog_location_map`(다각형, 글씨 없음),
   `equipment_full_map_locations`(도면을 눌러도 위치가 늘지 않음). 실제 Claude 로 경계를 받는 것은 시험하지 않았다(시험에서는 부르지 않는다).
 
 ## 9. 변경 이력
@@ -354,3 +357,4 @@ Figma 정리본의 2.2 표: 풀잎라인은 설치 수량 열이 공정(입고, 
 | 2026-12-02 | 사용자 점검(d2 세션 전달): 설치 위치 이름 바꾸기·합쳐짐을 저장 전에 확인하고 저장 뒤 옮긴 수량을 알림, '미정' 안내 정정(`set_locations` 의 `moved_out`, 응답 `renamed`). 회귀 시험 `test_master_edit.TestLocations.test_rename_reports_moved_and_merged` |
 | 2026-12-03 | 사용자 요청: 설비 정보 창의 도면에 이 설비의 놓인 자리와 위치별 수량의 자동 배치 자리를 점으로 보임(8.3, `preview_points`, `/api/rooms/preview`). 회귀 시험 `test_room_find` 의 `test_preview_points_shows_placed_and_planned`·`test_preview_route_does_not_change_layout`, 브라우저 `equipment_dialog_location_map` |
 | 2026-12-03 | 사용자 점검: 설비 정보에서 위치 수량을 줄여 저장해도 도면의 표시가 남음. 저장할 때 설비 정보 창의 도면과 같은 계산으로 넘치는 표시를 지우고(`removes`) 다른 위치로 옮긴 수량도 놓음(8.3). 회귀 시험 `test_preview_points_drops_markers_of_reduced_location`·`test_place_only_adds_and_removes_by_location`, 브라우저 `equipment_save_reduces_location` |
+| 2026-12-03 | 도면읽기 테스트(스캔 도면)에서 방 경계 계산이 몇 분 걸려 구역이 나오지 않던 것: 같은 덩어리 채우기를 한 번만(8.6) |

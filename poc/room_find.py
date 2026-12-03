@@ -22,6 +22,7 @@ import hashlib
 import json
 import math
 import tempfile
+import threading
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -246,11 +247,7 @@ def _room_mask(image: Image.Image, box, outline=None):
         p = (int(round(sx)), int(round(sy)))
         if not (0 <= p[0] < sw and 0 <= p[1] < sh) or bw.getpixel(p) != 255:
             continue
-        work = bw.copy()
-        ImageDraw.floodfill(work, p, 128, thresh=0)
-        mask = work.point(lambda v: 255 if v == 128 else 0)
-        area = mask.histogram()[255]
-        bb = mask.getbbox()
+        mask, area, bb = _fill(bw, p)
         edges = sum((bb[0] <= 0, bb[1] <= 0, bb[2] >= sw, bb[3] >= sh)) if bb else 0   # 바깥(도면 둘레 여백)으로 샜다
         leaked = area > LEAK_FRAC * sw * sh or edges >= 3
         if leaked or area < 4:                         # 바깥으로 샜다(벽이 열린 방): 다음 시작점, 끝내 없으면 받은 경계 안(아래)
@@ -270,6 +267,37 @@ def _room_mask(image: Image.Image, box, outline=None):
         if bb:
             return [round(bb[0] / k), round(bb[1] / k), round(bb[2] / k), round(bb[3] / k)], mask, k, "outline"
     return fallback, None, k, None
+
+
+_FILLS: dict[str, list] = {}       # 흑백 그림(SHA1) -> 채운 덩어리 [(마스크, 넓이, 경계 상자)]. _fill 이 쓴다
+FILL_KEEP = 4                      # 기억해 두는 그림 수
+_FILL_LOCK = threading.Lock()      # 서버는 요청마다 스레드가 다르다(같은 덩어리를 두 번 채우지 않게 채우는 동안도 잡는다)
+
+
+def _fill(bw: Image.Image, p: tuple[int, int]) -> tuple[Image.Image, int, tuple | None]:
+    """흑백 그림 bw(밝은 곳 255)에서 점 p 가 있는 밝은 덩어리: (마스크(255), 넓이, 경계 상자). 마스크는 읽기만 한다.
+    같은 그림의 같은 덩어리는 다시 채우지 않는다(2026-12-03 도면읽기 테스트: 스캔 도면은 벽선이 끊겨 방마다 시작점 다섯 곳이 모두
+    도면 전체로 새었고, 그 채우기를 방마다 다시 해 방 하나에 20~30초, 장소 18곳의 경계에 몇 분이 걸려 화면에 구역이 나오지 않았다).
+    결과는 다시 채운 것과 같다(같은 덩어리 안의 어느 점에서 채워도 같은 영역이다)."""
+    key = hashlib.sha1(bw.tobytes()).hexdigest() + f"{bw.size}"
+    with _FILL_LOCK:
+        return _fill_locked(key, bw, p)
+
+
+def _fill_locked(key: str, bw: Image.Image, p: tuple[int, int]) -> tuple[Image.Image, int, tuple | None]:
+    comps = _FILLS.pop(key, [])
+    _FILLS[key] = comps                            # 맨 뒤(가장 최근)로
+    while len(_FILLS) > FILL_KEEP:
+        _FILLS.pop(next(iter(_FILLS)))
+    for c in comps:
+        if c[0].getpixel(p) == 255:
+            return c
+    work = bw.copy()
+    ImageDraw.floodfill(work, p, 128, thresh=0)
+    mask = work.point(lambda v: 255 if v == 128 else 0)
+    c = (mask, mask.histogram()[255], mask.getbbox())
+    comps.append(c)
+    return c
 
 
 def _outline_mask(outline, k: float, size: tuple[int, int]) -> Image.Image:

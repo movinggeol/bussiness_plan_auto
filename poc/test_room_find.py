@@ -122,6 +122,23 @@ class TestRoomFind(unittest.TestCase):
         self.assertTrue(all(abs(a - b) <= 3 for a, b in zip(box, (20, 20, 200, 380))), box)
         self.assertEqual(room_shape(open_im, LABEL_A, outline), outline)
 
+    def test_leaking_fill_is_done_once_per_drawing(self):
+        """회귀(2026-12-03 도면읽기 테스트): 스캔 도면은 벽선이 끊겨 채우기가 도면 전체로 샌다. 방마다 시작점 다섯 곳을 모두 다시
+        채워 방 하나에 20~30초, 장소 18곳의 경계에 몇 분이 걸려 화면에 구역이 나오지 않았다. 같은 덩어리는 한 번만 채우고 결과는 같다."""
+        import room_find
+        from PIL import ImageDraw as D
+        room_find.__dict__.get("_FILLS", {}).clear()
+        open_im = Image.new("RGB", (600, 400), "white")                  # 벽이 없다: 어느 시작점도 바깥으로 샌다
+        outline = [[20, 20], [200, 20], [200, 380], [20, 380]]
+        with mock.patch.object(D, "floodfill", wraps=D.floodfill) as fill:
+            first = room_find.room_shape(open_im, LABEL_A, outline)
+            second = room_find.room_shape(open_im, LABEL_B, [[300, 20], [580, 20], [580, 380], [300, 380]])
+            again = room_find.room_shape(open_im.copy(), LABEL_A, outline)     # 같은 그림을 다시 연 것(서버는 요청마다 연다)
+        self.assertEqual(fill.call_count, 1)
+        self.assertEqual(first, outline)
+        self.assertEqual(again, first)
+        self.assertEqual(second, [[300, 20], [580, 20], [580, 380], [300, 380]])
+
     def test_plan_placements_only_one_equipment(self):
         """설비 정보에서 설치 위치 수량을 정하고 저장하면 그 설비만 놓는다(2026-11-30 사용자 요청): only 로 고른 설비의 남은 수량만,
         이미 놓인 표시는 옮기지 않는다(moves 없음)."""
