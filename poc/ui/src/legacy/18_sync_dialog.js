@@ -71,11 +71,13 @@ $("syncBtn").addEventListener("click", () => {
   for (const p of readyPlans().slice().reverse()) doc.add(new Option(p.version + (p.source && p.source !== p.version ? " (" + p.source + ")" : ""), p.id));
   loadSyncPlan();
   $("syncCt").disabled = !S.has_template;
-  // 한글이 없는 PC(서버 등): PDF 는 만들 수 없고, 대비표는 그림·쪽 번호 없이 만든다(docs/no_office.md)
+  // 한글이 없는 PC(서버 등): PDF 는 만들 수 없고, 대비표는 그림·쪽 번호 없이 만든다(docs/no_office.md).
+  // 2026-12-04 사용자 결정: 'PDF로도 저장'과 결과물 저장의 'PDF' 분류는 꺼 두지 않고 숨긴다(고른 상태도 푼다)
   const hangul = office().hangul;
-  $("syncPdf").disabled = !hangul;
-  if (!hangul) $("syncPdf").checked = false;
-  $("syncPdfText").textContent = hangul ? "PDF로도 저장(한글 필요, 1~2분)" : "PDF로도 저장(이 PC에는 한글이 없어 만들 수 없음)";
+  for (const box of [$("syncPdf"), $("nasCats").querySelector("input[value=pdf]")]) {
+    if (!hangul) box.checked = false;
+    box.closest("label").hidden = !hangul;
+  }
   $("syncCtText").textContent = hangul ? "수정전후 대비표 초안 만들기(원본·결과 PDF 변환, 2~4분)"
     : "수정전후 대비표 초안 만들기(한글이 없어 그림·쪽 번호 없이)";
   $("syncResult").hidden = true;

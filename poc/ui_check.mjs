@@ -1915,6 +1915,32 @@ async function main() {
     await key("KeyY", "y", 89, CTRL);
   });
 
+  // 한글이 없는 PC(서버 등)의 반영 창: 'PDF로도 저장'과 결과물 저장의 'PDF' 분류를 숨기고 고른 상태를 푼다(2026-12-04 사용자 결정).
+  // 한글이 있으면 그대로 보인다. 설치 여부는 WS.office 를 바꿔 흉내 낸다(docs/no_office.md)
+  await check("sync_pdf_hidden_without_hangul", async () => {
+    const state = `(() => { const pdf = document.getElementById("syncPdf"), cat = document.querySelector("#nasCats input[value=pdf]");
+      return [pdf.closest("label").hidden, pdf.checked, cat.closest("label").hidden, cat.checked]; })()`;
+    const open = async (hangul) => {
+      await evaluate(`WS.office = { hangul: ${hangul}, powerpoint: true }; document.getElementById("syncPdf").checked = true;
+        document.querySelector("#nasCats input[value=pdf]").checked = true; document.getElementById("syncBtn").click(); 0`);
+      await until("document.getElementById('syncDlg').open", "사업계획서 반영 창");
+      const got = await evaluate(state);
+      await evaluate("document.getElementById('syncClose').click(); 0");
+      await until("!document.getElementById('syncDlg').open", "반영 창 닫기");
+      return got;
+    };
+    const saved = await evaluate(`JSON.stringify([WS.office || null, document.getElementById("syncPdf").checked,
+      document.querySelector("#nasCats input[value=pdf]").checked])`);
+    try {
+      const none = await open(false), with_ = await open(true);
+      if (JSON.stringify(none) !== "[true,false,true,false]") throw new Error("한글 없음: " + JSON.stringify(none));
+      if (JSON.stringify(with_) !== "[false,true,false,true]") throw new Error("한글 있음: " + JSON.stringify(with_));
+    } finally {
+      await evaluate(`(() => { const [o, pdf, cat] = JSON.parse(${JSON.stringify(saved)}); if (o) WS.office = o; else delete WS.office;
+        document.getElementById("syncPdf").checked = pdf; document.querySelector("#nasCats input[value=pdf]").checked = cat; return 0; })()`);
+    }
+  });
+
   // 사업계획서 반영: 화면에서 실행하고 결과 파일을 받는다(PDF 없이).
   await check("sync_document", async () => {
     await evaluate("document.getElementById('syncBtn').click(); 0");
