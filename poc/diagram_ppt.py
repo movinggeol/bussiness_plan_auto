@@ -243,14 +243,21 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
         elif b["kind"] == "line":
             s.rect(b["x"], b["y"], b["w"], b["h"], fill=_tint(new_hex), text=b["name"], size=40, bold=True, color=INK, name="라인명",
                    tag=f"box:{b['id']}")
-    for ln in geo["lines"]:
+    def line_shape(ln):
         s.polyline(ln["pts"], ln["color"], width=ln.get("w", lw), dash=ln["dash"], name="연결선", arrow=ln.get("arrow"))   # 공정 순서 화살촉(2026-12-02)
         if ln.get("dot"):
             x, y = ln["dot"]
             s.ellipse(x - 9, y - 9, 18, 18, fill=ln["color"], name="연결점")
+    for ln in geo["lines"]:
+        if "z" not in ln:                              # 앞뒤 값이 있는 지시선은 상자와 함께 아래에서(그림과 같다, hw_diagram.draw_stack)
+            line_shape(ln)
     for wb in geo.get("wraps") or []:
         s.rect(wb["x"], wb["y"], wb["w"], wb["h"], line=kc(wb["color"]), line_w=lw, dash=True, name="집계 장치·PLC 묶음")
-    for b in z_order(geo["boxes"]):                    # 앞뒤 순서(그림과 같다)
+    from hw_diagram import draw_stack
+    for what, b in draw_stack(geo["boxes"], geo["lines"]):   # 앞뒤 순서(그림과 같다)
+        if what == "line":
+            line_shape(b)
+            continue
         x0, y0, w, h = b["x"], b["y"], b["w"], b["h"]
         x1, y1 = x0 + w, y0 + h
         k = b["kind"]

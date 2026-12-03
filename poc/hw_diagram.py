@@ -371,6 +371,31 @@ def z_order(boxes: list[dict]) -> list[dict]:
     return sorted(boxes, key=lambda b: b.get("z", 0))
 
 
+def draw_stack(boxes: list[dict], lines: list[dict]) -> list[tuple[str, dict]]:
+    """상자와 지시선을 함께 앞뒤 판정한 그리는 순서 [("box" | "line", 값)](2026-12-03 사용자 요청). 앞뒤 값(z)이 있는 선(좌표 방식의
+    지시선, layout_hw)만 넣는다. 그런 선은 z 로 상자 사이에 끼고, z 가 같으면 두 끝 상자 중 나중에 그리는 것 바로 뒤(두 끝 위)에 둔다.
+    z 가 없는 선은 넣지 않는다(지금처럼 상자 아래에 따로 그린다). 그림·PPT 가 같이 쓴다."""
+    idx = {b["id"]: i for i, b in enumerate(boxes)}
+    items = [((b.get("z", 0), i, 0), "box", b) for i, b in enumerate(boxes)]
+    for ln in lines:
+        if "z" in ln:
+            i = max((idx.get(e, -1) for e in ln.get("ends") or ()), default=-1)
+            items.append(((ln["z"], i, 1), "line", ln))
+    return [(k, v) for _, k, v in sorted(items, key=lambda t: t[0])]
+
+
+def pic_seen(prj: Project, col: dict, b: dict) -> list | None:
+    """상자에 실제로 그린 그림의 자리(사진 칸 안에 비율을 지켜 가운데, paint 와 같은 그림). 사진 칸이나 그림이 없으면 None."""
+    from diagrams import fit_box
+    slot = (b.get("parts") or {}).get("pic")
+    if not slot:
+        return None
+    k = b["kind"]
+    path = (b.get("pic") if k in ("device", "zdev") else _pic(prj, col, "PLC") if k == "plc"
+            else _pic(prj, col, b["ref"]) if k in ("collector", "target", "input", "office") and b.get("ref") else None)
+    return fit_box(path, slot)
+
+
 def note_runs(text: str, spans: list[dict]) -> list[tuple]:
     """메모 한 줄을 색·굵게가 같은 조각으로 나눈다: [(글, 색 또는 None, 굵게)]. 범위가 겹치면 뒤의 것이 이긴다(docs/hw_notes.md 2장)."""
     if not text:
@@ -397,11 +422,13 @@ def note_line_width(probe, text: str, spans: list[dict], font) -> float:
     return sum(probe.textlength(t, font=fb if bo else font) for t, _, bo in note_runs(text, spans))
 
 
-def link_path(a: dict, b: dict) -> list:
+def link_path(a: dict, b: dict, seen: dict | None = None) -> list:
     """두 상자를 잇는 선(공정 안 요소 잇기). 위아래로 떨어져 있으면 위 상자의 아래 가운데에서 아래 상자의 위 가운데로 꺾고, 같은 높이면
-    마주 보는 옆면 가운데끼리. 이미지가 있는 상자는 이미지에 닿는다(통신 선과 같다). 처음 점이 a 쪽이다"""
+    마주 보는 옆면 가운데끼리. 이미지가 있는 상자는 이미지에 닿는다(통신 선과 같다). 처음 점이 a 쪽이다.
+    seen: 상자 id → 실제로 그린 그림 자리(pic_seen). 주면 사진 칸 대신 그 자리에 닿는다(2026-12-03 사용자 점검: 상자를 넓히면 사진 칸이
+    상자 너비만큼 커져 선이 그림 없는 칸 끝에서 멈췄다)"""
     def rect(x: dict) -> tuple:
-        p = (x.get("parts") or {}).get("pic")
+        p = (seen or {}).get(x["id"]) or (x.get("parts") or {}).get("pic")
         return tuple(p) if p else (x["x"], x["y"], x["x"] + x["w"], x["y"] + x["h"])
     (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = rect(a), rect(b)
     acx, bcx, acy, bcy = (ax0 + ax1) / 2, (bx0 + bx1) / 2, (ay0 + ay1) / 2, (by0 + by1) / 2
@@ -1690,11 +1717,19 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         if k_:
             b["key"] = k_
             by_key.setdefault(k_, b)
+    # 좌표 방식이면 선도 상자와 함께 앞뒤를 판정한다(2026-12-03 사용자 요청, draw_stack): 선의 z 는 정한 값(pins["line_z"], 열쇠 "<처음>><끝>"),
+    # 없으면 두 끝 상자 중 큰 z
+    line_z = (pins or {}).get("line_z") or {}
     for n, il in enumerate(col.get("inner_links") or []):
         a_, b_ = by_key.get(il["from"]), by_key.get(il["to"])
         if il.get("fig", "process") == fig_now and a_ is not None and b_ is not None:
-            lines_out.append({"pts": link_path(a_, b_), "color": INK, "dash": True, "w": LINK_W,
-                              "arrow": "end" if il.get("arrow") else None, "ilink": n})
+            seen = {x["id"]: r for x in (a_, b_) if (r := pic_seen(prj, col, x))}
+            ln_ = {"pts": link_path(a_, b_, seen), "color": INK, "dash": True, "w": LINK_W,
+                   "arrow": "end" if il.get("arrow") else None, "ilink": n}
+            if fixed:
+                ln_["z"] = line_z.get(f"{il['from']}>{il['to']}", max(a_.get("z", 0), b_.get("z", 0)))
+                ln_["ends"] = [a_["id"], b_["id"]]
+            lines_out.append(ln_)
     # 입력 장치·사무실 기기: TCP-IP 선(줄마다 입력 장치 위를 지나 오른쪽 사무실 선에 잇는다)
     inputs = [b for b in boxes if b["kind"] == "input"]
     loose_in = [b for b in inputs if b.get("row") is None]
@@ -1933,7 +1968,8 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
     d = ImageDraw.Draw(im)
     f_box, f_name, f_data, f_small = _font(FONT_B, 40), _font(FONT_B, 28), _font(FONT_R, 24), _font(FONT_B, 24)
     lw, dash = 4, 12
-    # 틀과 머리 띠를 먼저, 선을 그 위에, 상자를 맨 위에 그린다. 같은 층 안에서는 앞뒤 순서(z_order)대로
+    # 틀과 머리 띠를 먼저, 선을 그 위에, 상자를 맨 위에 그린다. 같은 층 안에서는 앞뒤 순서(z_order)대로.
+    # 좌표 방식의 지시선(앞뒤 값 z 가 있는 선)은 상자 층에서 상자와 함께 앞뒤 순서대로 그린다(draw_stack)
     for b in z_order(geo["boxes"]):
         box = [b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]]
         if b["kind"] == "frame" and b.get("inner"):            # 라인 틀 안의 그룹 틀은 그리지 않는다(화면에서 그룹째 옮기는 손잡이)
@@ -1946,16 +1982,22 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
         elif b["kind"] == "line":
             d.rectangle(box, fill=_tint(new_hex))
             _center_text(d, box, b["name"], f_box, INK)
-    for ln in geo["lines"]:
+    def draw_line(ln):
         _polyline(d, ln["pts"], ln["color"], ln.get("w", lw), ln["dash"], 9 if ln.get("w", lw) >= lw else 6)
         if ln.get("dot"):
             x, y = ln["dot"]
             d.ellipse([x - 9, y - 9, x + 9, y + 9], fill=ln["color"])
         if ln.get("arrow"):
             d.polygon(arrow_head(ln["pts"], ln["arrow"]), fill=ln["color"])
+    for ln in geo["lines"]:
+        if "z" not in ln:                                       # 앞뒤 값이 있는 선(좌표 방식의 지시선)은 상자와 함께 아래에서 그린다
+            draw_line(ln)
     for wb in geo.get("wraps") or []:                           # 집계 장치·PLC 묶음 상자(속은 비워 선이 보이게)
         _dashed_rect(d, [wb["x"], wb["y"], wb["x"] + wb["w"], wb["y"] + wb["h"]], kc(wb["color"]), lw, dash)
-    for b in z_order(geo["boxes"]):
+    for what, b in draw_stack(geo["boxes"], geo["lines"]):     # 상자와 지시선을 함께 앞뒤 순서대로(2026-12-03 사용자 요청)
+        if what == "line":
+            draw_line(b)
+            continue
         x0, y0, x1, y1 = b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]
         k = b["kind"]
         pt = b.get("parts") or part_boxes(b)                    # 사진·명칭·설명의 자리(개별 요소, 옮긴 거리 반영)
@@ -2240,13 +2282,15 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str 
         x0, y0, x1, y1 = link_pill(lb, probe.textlength(lb["text"], font=_font(FONT_B, 28)))
         out.append({"id": lb["id"], "kind": "link", "x": round(x0, 1), "y": round(y0, 1), "w": round(x1 - x0, 1), "h": round(y1 - y0, 1),
                     "label": ("집계 선 표기 " if lb["id"] == "link:upper" else "연결 기기 선 표기 ") + lb["text"], "offset": offsets.get(lb["id"])})
-    for ln in geo["lines"]:                        # 공정 안 요소 잇기의 선(2026-12-02): 가장 긴 마디 가운데의 작은 손잡이. 누르면 화살표·방향·제외
+    for ln in geo["lines"]:                        # 공정 안 요소 잇기의 선(2026-12-02). 누르면 화살표·방향·제외
         if ln.get("ilink") is None:
             continue
+        # 화면은 선(pts) 어디를 눌러도 고른다(2026-12-03 사용자 지시: 가운데의 파란 사각형 손잡이를 없앤다). 상자 자리(가장 긴 마디 가운데)는
+        # 도구줄을 띄울 자리로만 쓴다
         segs = list(zip(ln["pts"], ln["pts"][1:]))
         (x0, y0), (x1, y1) = max(segs, key=lambda q: abs(q[1][0] - q[0][0]) + abs(q[1][1] - q[0][1]))
         out.append({"id": f"ilink:{ln['ilink']}", "kind": "ilink", "x": round((x0 + x1) / 2 - 16, 1), "y": round((y0 + y1) / 2 - 16, 1),
-                    "w": 32, "h": 32, "label": "요소 잇는 선: 누르면 화살표·방향·제외"})
+                    "w": 32, "h": 32, "pts": [[round(x, 1), round(y, 1)] for x, y in ln["pts"]], "label": "지시선: 누르면 화살표·방향·삭제"})
     for hd in geo.get("handles", []):              # 선 손잡이(2026-11-30): 한 방향으로만 끈다
         out.append({"id": hd["id"], "kind": "wire", "axis": hd["axis"], "x": round(hd["x"], 1), "y": round(hd["y"], 1),
                     "w": round(hd["w"], 1), "h": round(hd["h"], 1), "label": hd["label"], "offset": offsets.get(hd["id"])})

@@ -3058,6 +3058,13 @@ async function main() {
       if (!pairOk || pairOk[1].join() !== "선으로 잇기") throw new Error("선으로 잇기 도구줄: " + JSON.stringify(pairOk));
       await evaluate(`document.querySelector('#hwMini button').click(); 0`);
       await until(`(S.collection.inner_links || []).length === 1 && S.collection.inner_links[0].from === ${JSON.stringify(pairOk[0][0])} && HW.boxes.some((b) => b.id === "ilink:0")`, "선으로 이음", 20000);
+      // 선 가운데 사각형 손잡이 없이 선 어디를 눌러도 도구줄(2026-12-03 사용자 지시): 화면의 선은 polyline, 끝 가까운 곳을 눌러 고른다
+      const at = await evaluate(`(() => { const n = document.querySelector('#hwSvg [data-hw="ilink:0"]'); if (!n || n.tagName !== "polyline") return null;
+        n.scrollIntoView({ block: "center", inline: "center" }); const q = n.getPointAtLength(n.getTotalLength() * 0.15).matrixTransform(n.getScreenCTM());
+        return [Math.round(q.x), Math.round(q.y), document.elementFromPoint(q.x, q.y) === n]; })()`);
+      if (!at || !at[2]) throw new Error("지시선을 누를 자리가 없습니다: " + JSON.stringify(at));
+      await mouse("mouseMoved", at[0], at[1], { button: "none", buttons: 0 }); await mouse("mousePressed", at[0], at[1]); await mouse("mouseReleased", at[0], at[1], { buttons: 0 });
+      await until(`hwSel.join() === "ilink:0" && [...document.querySelectorAll('#hwMini button')].some((x) => x.textContent === "방향 바꾸기")`, "선 끝 쪽을 눌러 고름", 20000);
       const lk = await evaluate(`(() => { hwSel = ["ilink:0"]; drawHw(); hwDialogMini("ilink:0"); return hwMiniButtons("ilink:0").map((x) => x[0]); })()`);
       if (lk.join() !== "화살표 추가,방향 바꾸기,삭제") throw new Error("선 도구줄: " + JSON.stringify(lk));
       await evaluate(`hwMiniButtons("ilink:0")[0][2](); 0`);

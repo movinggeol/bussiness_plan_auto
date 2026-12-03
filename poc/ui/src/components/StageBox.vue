@@ -168,8 +168,8 @@
   input[type=text].hexIn:disabled { background:var(--panel2); color:var(--sub); }
   #colZoneStyle small { flex:none; color:var(--sub); white-space:nowrap; }
   #hwSvg .hb.lk { cursor:pointer; }
-  #hwSvg .hb.ilk { cursor:pointer; fill:rgba(46,117,182,0.08); }                                           /* 요소 잇는 선의 손잡이(2026-12-02) */
-  #hwSvg .hb.ilk:hover, #hwSvg .hb.ilk.on { fill:rgba(46,117,182,0.25); stroke:#2e75b6; stroke-width:2; }                                                                       /* 누르면 고치는 통신 표기 */
+  #hwSvg .hb.ilk { cursor:pointer; fill:none; stroke:transparent; stroke-width:14px; vector-effect:non-scaling-stroke; pointer-events:stroke; stroke-linejoin:round; }   /* 지시선: 선 어디를 눌러도 고른다(2026-12-03) */
+  #hwSvg .hb.ilk:hover, #hwSvg .hb.ilk.on { stroke:rgba(46,117,182,0.35); stroke-dasharray:none; fill:none; }                                                                       /* 누르면 고치는 통신 표기 */
   #hwSvg .hb.lk:hover { stroke:#2e75b6; stroke-dasharray:none; stroke-width:3; }
   #hwEmpty { padding:var(--sp-7); color:var(--sub); }
   #colDlg .colRight h3 { flex-wrap:wrap; white-space:nowrap; }

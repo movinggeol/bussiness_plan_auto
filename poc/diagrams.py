@@ -79,13 +79,36 @@ def _paste_fit(im: Image.Image, path, box) -> bool:
             pic = src.convert("RGBA")
     except OSError:
         return False
-    x0, y0, x1, y1 = (int(v) for v in box)
-    k = min((x1 - x0) / pic.width, (y1 - y0) / pic.height)
-    if k <= 0:
+    r = _fit_rect(pic.size, box)
+    if r is None:
         return False
-    pic = pic.resize((max(1, int(pic.width * k)), max(1, int(pic.height * k))), Image.LANCZOS)
-    im.alpha_composite(pic, (x0 + (x1 - x0 - pic.width) // 2, y0 + (y1 - y0 - pic.height) // 2))
+    x, y, w, h = r
+    im.alpha_composite(pic.resize((w, h), Image.LANCZOS), (x, y))
     return True
+
+
+def _fit_rect(size: tuple, box) -> tuple | None:
+    """크기 size(너비, 높이)인 그림을 box 안에 비율을 지켜 가운데 넣은 자리 (x, y, 너비, 높이). 넣을 수 없으면 None(_paste_fit 과 같은 계산)."""
+    x0, y0, x1, y1 = (int(v) for v in box)
+    k = min((x1 - x0) / size[0], (y1 - y0) / size[1])
+    if k <= 0:
+        return None
+    w, h = max(1, int(size[0] * k)), max(1, int(size[1] * k))
+    return x0 + (x1 - x0 - w) // 2, y0 + (y1 - y0 - h) // 2, w, h
+
+
+def fit_box(path, box) -> list | None:
+    """box 안에 _paste_fit 으로 넣으면 그림이 실제로 차지하는 자리 [x0, y0, x1, y1]. 그림이 없거나 열지 못하면 None.
+    지시선이 사진 칸의 빈 곳이 아니라 보이는 그림에 닿게 쓴다(2026-12-03 사용자 점검)."""
+    if path is None:
+        return None
+    try:
+        with Image.open(path) as src:                  # 머리만 읽어 크기를 안다
+            size = src.size
+    except OSError:
+        return None
+    r = _fit_rect(size, box)
+    return None if r is None else [r[0], r[1], r[0] + r[2], r[1] + r[3]]
 
 
 def picture_of(prj: Project, col: dict, ref: str):

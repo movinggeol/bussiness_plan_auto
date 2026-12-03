@@ -306,6 +306,67 @@ class TestFileAndSavedLayout(unittest.TestCase):
         self.assertTrue(hasattr(hw_canvas, "sync_after_edit"))
 
 
+class TestLeaderLines(unittest.TestCase):
+    """지시선(메모의 inner_links 선, 2026-12-03 사용자 점검): 넓힌 상자에서도 보이는 그림에 닿고, 상자와 함께 앞뒤를 판정한다."""
+
+    def _setup(self, tmp):
+        from PIL import Image
+        from hw_diagram import link_key
+        Image.new("RGB", (100, 100), "#3366AA").save(Path(tmp) / "dip.png")    # 정사각 그림: 넓은 칸에서는 가운데에 좁게 그려진다
+        prj = _project()
+        prj.base_dir = Path(tmp)
+        col = normalize({**_collection(), "pictures": {"침지기": "dip.png"},
+                         "notes": [{"id": "n1", "pos": {"group": [200, 150]}, "lines": ["메모"]}]})
+        fig = freeze(prj, col, "group", {})
+        geo = layout(prj, col, "group", fig)
+        tb = next(b for b in geo["boxes"] if b["id"] == "group:g2/target:0")
+        col = normalize({**col, "inner_links": [{"fig": "group", "from": "note:n1", "to": link_key(tb)}]})
+        keys = canvas_keys(geo["boxes"])
+        sx, sy = geo["shift"]
+        tp = fig["boxes"][keys[tb["id"]]]
+        tp["w"] = 900.0                                                       # 상자를 넓힌다(사진 칸도 넓어진다)
+        nb = next(b for b in geo["boxes"] if b["id"] == "note:n1")
+        fig["boxes"][keys["note:n1"]].update(x=tp["x"] - 400, y=tp["y"] + tp["h"] / 2 - nb["h"] / 2)   # 메모는 왼쪽 같은 높이
+        return prj, col, fig
+
+    def test_leader_ends_at_visible_picture_of_widened_box(self):
+        from hw_diagram import pic_seen
+        with tempfile.TemporaryDirectory() as tmp:
+            prj, col, fig = self._setup(tmp)
+            geo = layout(prj, col, "group", fig)
+            tb = next(b for b in geo["boxes"] if b["id"] == "group:g2/target:0")
+            ln = next(x for x in geo["lines"] if x.get("ilink") == 0)
+            slot, seen = tb["parts"]["pic"], pic_seen(prj, col, tb)
+            self.assertGreater(seen[0], slot[0] + 100)                        # 그림은 넓은 칸 가운데에 좁게
+            self.assertEqual(ln["pts"][-1][0], seen[0])                       # 선은 칸 끝이 아니라 보이는 그림의 왼쪽에 닿는다
+
+    def test_leader_line_is_ordered_with_boxes(self):
+        from hw_diagram import draw_stack
+        with tempfile.TemporaryDirectory() as tmp:
+            prj, col, fig = self._setup(tmp)
+            geo = layout(prj, col, "group", fig)
+            stack = [("line" if k == "line" else v["id"]) for k, v in draw_stack(geo["boxes"], geo["lines"])]
+            ends = next(x for x in geo["lines"] if x.get("ilink") == 0)["ends"]
+            self.assertGreater(stack.index("line"), max(stack.index(e) for e in ends))   # 기본: 두 끝 상자 위
+            ln = next(x for x in geo["lines"] if x.get("ilink") == 0)
+            y, x1 = ln["pts"][-1][1], ln["pts"][-1][0]
+            tb = next(b for b in geo["boxes"] if b["id"] == "group:g2/target:0")
+
+            def ink(f):                                                       # 상자 안, 그림 왼쪽 선 자리의 어두운 화소 수(흰 바탕 상자가 덮는 자리)
+                im = draw_hw(prj, col, layout(prj, col, "group", f)).convert("RGB")
+                return sum(1 for x in range(int(tb["x"]) + 20, int(x1) - 10) for dy in (-1, 0, 1)
+                           if sum(im.getpixel((x, int(y) + dy))) < 200)
+            self.assertGreater(ink(fig), 50)                                  # 선이 상자 위에 보인다
+            back = hw_canvas.order(prj, col, "group", fig, ["ilink:0"], "back")
+            self.assertEqual(list(back["line_z"].values()), [min(back["line_z"].values())])
+            self.assertEqual(clean_fig(back), back)                            # 선의 순서도 저장된다
+            g = layout(prj, col, "group", back)
+            self.assertEqual([k for k, _ in draw_stack(g["boxes"], g["lines"])][0], "line")   # 맨 뒤로: 상자보다 먼저 그린다
+            self.assertEqual(ink(back), 0)                                     # 흰 상자가 선을 덮는다
+            with self.assertRaises(CanvasError):
+                hw_canvas.order(prj, col, "group", fig, ["ilink:9"], "front")
+
+
 class TestServerApi(unittest.TestCase):
     """화면이 쓰는 경로(layout_server.App.hw_canvas): 열기, 옮기기, 통째로 바꾸기, 쓰기, 예상 경로. 구성을 고치면 좌표 배치도 맞춘다."""
 

@@ -78,7 +78,11 @@ def clean_fig(raw) -> dict:
             d = {"dx": _num(v.get("dx", 0), "선 자리"), "dy": _num(v.get("dy", 0), "선 자리")}
             if d["dx"] or d["dy"]:
                 wires[k] = d
-    return {"on": bool(raw.get("on")), "boxes": boxes, "wires": wires}
+    line_z = {}                                       # 지시선의 앞뒤 순서(열쇠 "<처음>><끝>", 2026-12-03 사용자 요청: 상자와 함께 판정)
+    for k, v in (raw.get("line_z") or {}).items() if isinstance(raw.get("line_z"), dict) else ():
+        if isinstance(k, str) and ">" in k:
+            line_z[k] = int(_num(v, "앞뒤 순서"))
+    return {"on": bool(raw.get("on")), "boxes": boxes, "wires": wires, **({"line_z": line_z} if line_z else {})}
 
 
 def load_fig(pdir, mode: str) -> dict | None:
@@ -232,6 +236,8 @@ def fill(prj: Project, col: dict, mode: str, fig: dict) -> dict:
     fig["boxes"] = {k: v for k, v in spots.items() if k in live}
     fig["wires"] = {k: v for k, v in (fig.get("wires") or {}).items() if not k.startswith("wire:@") or re.sub(r":[hv]$", "", k[6:]) in live
                     or k[6:] in live}
+    links = {f"{il['from']}>{il['to']}" for il in col.get("inner_links") or []}   # 없어진 지시선의 앞뒤 순서는 버린다
+    fig["line_z"] = {k: v for k, v in (fig.get("line_z") or {}).items() if k in links}
     return clean_fig(fig)
 
 
@@ -399,34 +405,50 @@ def fit_frame(prj: Project, col: dict, mode: str, fig: dict, bid: str) -> dict:
 
 def order(prj: Project, col: dict, mode: str, fig: dict, ids, how: str) -> dict:
     """앞뒤 순서(2026-12-03 사용자 요청: 도형·이미지·상자 중 어느 것이 위이고 아래인지 정한다). how: front(맨 앞으로) | back(맨 뒤로) |
-    forward(앞으로, 겹친 상자 중 바로 위의 것보다 하나 위) | backward(뒤로, 겹친 상자 중 바로 아래 것보다 하나 아래).
-    값은 상자의 z(정수, 기본 0, 클수록 위에 그린다, hw_diagram.z_order). 틀은 순서와 관계없이 늘 상자 아래에 그린다."""
+    forward(앞으로, 겹친 것 중 바로 위의 것보다 하나 위) | backward(뒤로, 겹친 것 중 바로 아래 것보다 하나 아래).
+    값은 상자의 z(정수, 기본 0, 클수록 위에 그린다, hw_diagram.z_order). 틀은 순서와 관계없이 늘 상자 아래에 그린다.
+    지시선(ids 의 "ilink:<번호>")도 상자와 함께 판정한다(같은 날 사용자 요청). 선의 값은 line_z["<처음>><끝>"], 정하지 않았으면 두 끝 상자 중 큰 z."""
     if how not in ("front", "back", "forward", "backward"):
         raise CanvasError("알 수 없는 순서입니다")
     mode = figure_mode(col, mode)
     fig = fill(prj, col, mode, fig)
     geo = layout(prj, col, mode, fig)
     keys = canvas_keys(geo["boxes"])
-    by_id = {b["id"]: b for b in geo["boxes"]}
-    pick = [by_id[i] for i in dict.fromkeys(i.split("#")[0] for i in ids if isinstance(i, str)) if i in by_id and by_id[i]["kind"] not in PIN_SKIP]
+    links = col.get("inner_links") or []
+    items = {}                                         # id → [사각형, z, 저장 열쇠(상자 열쇠 | 선 열쇠)]
+    for b in geo["boxes"]:
+        if b["kind"] not in PIN_SKIP:
+            items[b["id"]] = [(b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]), int((fig["boxes"].get(keys[b["id"]]) or {}).get("z", 0)),
+                              ("box", keys[b["id"]])]
+    for ln in geo["lines"]:
+        if "z" in ln and ln.get("ilink") is not None and ln["ilink"] < len(links):
+            xs, ys = [p[0] for p in ln["pts"]], [p[1] for p in ln["pts"]]
+            il = links[ln["ilink"]]
+            items[f"ilink:{ln['ilink']}"] = [(min(xs) - 4, min(ys) - 4, max(xs) + 4, max(ys) + 4), int(ln["z"]),
+                                             ("line", f"{il['from']}>{il['to']}")]
+    pick = [i for i in dict.fromkeys(i.split("#")[0] for i in ids if isinstance(i, str)) if i in items]
     if not pick:
-        raise CanvasError("상자를 선택하십시오")
-    zs = {b["id"]: int((fig["boxes"].get(keys[b["id"]]) or {}).get("z", 0)) for b in geo["boxes"]}
-    others = [b for b in geo["boxes"] if b not in pick and b["kind"] not in PIN_SKIP]
+        raise CanvasError("상자나 지시선을 선택하십시오")
+    others = [i for i in items if i not in pick]
 
     def over(a, b):
-        return a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
-    for b in pick:
-        z = zs[b["id"]]
+        (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = items[a][0], items[b][0]
+        return ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1
+    for i in pick:
+        z = items[i][1]
         if how == "front":
-            z = max([zs[o["id"]] for o in others] + [z - 1]) + 1
+            z = max([items[o][1] for o in others] + [z - 1]) + 1
         elif how == "back":
-            z = min([zs[o["id"]] for o in others] + [z + 1]) - 1
+            z = min([items[o][1] for o in others] + [z + 1]) - 1
         else:
-            near = [zs[o["id"]] for o in others if over(o, b) and (zs[o["id"]] >= z if how == "forward" else zs[o["id"]] <= z)]
+            near = [items[o][1] for o in others if over(o, i) and (items[o][1] >= z if how == "forward" else items[o][1] <= z)]
             z = (min(near) + 1 if near else z + 1) if how == "forward" else (max(near) - 1 if near else z - 1)
-        zs[b["id"]] = z
-        pin = fig["boxes"].setdefault(keys[b["id"]], {})
+        items[i][1] = z
+        what, key = items[i][2]
+        if what == "line":                             # 선은 정한 값을 그대로 둔다(0 이어도 두 끝 상자를 따르지 않게)
+            fig.setdefault("line_z", {})[key] = z
+            continue
+        pin = fig["boxes"].setdefault(key, {})
         if z:
             pin["z"] = z
         else:

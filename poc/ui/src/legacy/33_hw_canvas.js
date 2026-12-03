@@ -304,8 +304,9 @@ async function hwAlign(how) {
   }
   const bs = hwTopSel();
   if (["front", "back", "forward", "backward"].includes(how)) {   // 앞뒤 순서(2026-12-03 사용자 요청): 겹친 상자 중 어느 것을 위에 그릴지
-    if (!bs.length) { setStatus("순서를 바꿀 상자를 선택하십시오", true); return; }
-    return hwCanvasDo({ do: "order", ids: bs.map((b) => b.id), how }, true, "순서를 바꿨습니다");
+    const ids = bs.map((b) => b.id).concat(hwSel.filter((id) => /^ilink:\d+$/.test(id)));   // 지시선도 상자와 함께 앞뒤를 정한다(2026-12-03)
+    if (!ids.length) { setStatus("순서를 바꿀 상자나 지시선을 선택하십시오", true); return; }
+    return hwCanvasDo({ do: "order", ids, how }, true, "순서를 바꿨습니다");
   }
   if (how === "autoSel") {
     if (!bs.length) { setStatus("자동 정렬할 상자를 선택하십시오", true); return; }
