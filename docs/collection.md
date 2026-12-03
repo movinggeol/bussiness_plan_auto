@@ -580,7 +580,7 @@ python -m unittest test_collection test_hw_diagram     # 전체 명령은 README
 | `test_hw_diagram.TestFigmaTemplate` | 집계 장치·PLC 묶음 상자(PLC 아래 통신 표기 포함, 틀과 함께 옮겨짐), 수집 그룹별 열의 입력 장치가 틀 안·TCP-IP 선이 그 위, 사진 든 상위 시스템과 망 장비·사무실 선 출발점, 사무실 기기 상자 없음, 바깥 테두리 없음, 공정별 열 PPT 내보내기 |
 | `test_hw_diagram.TestNameWrap` | 좁은 상자(대상 설비 3개, 나란한 입력 장치)의 이름이 상자 너비 안에서 줄을 나누고, 이름·데이터 항목·사진 자리가 상자 안에 있음. 한 줄 이름의 자리와 높이는 그대로. PPT 도 같은 줄 |
 | `test_collection.TestImportFromDoc.test_location_column_of_jeonbuk_table` | 담꽃 v3.1 2.5 표의 "위치" 열을 설치 위치로 가져오고, 칸 안 쉼표 때문에 같은 위치가 두 번 붙지 않음(회귀) |
-| 브라우저 `collection_dialog_without_collect_view` | 도면 작업판에서 그림 다시 받기(`loadHw`)가 오류 없이 끝남(12-01), 설비 이미지 창의 이미지 삭제(12-01), 데이터 수집 구성 창에서 그룹 추가·저장, 데이터 집계 보기의 기능이 없음, 이전 자료 저장 |
+| 브라우저 `collection_dialog_without_collect_view` | 도면 작업판에서 그림 다시 받기(`loadHw`)가 오류 없이 끝남(12-01), 설비 이미지 창의 이미지 삭제(12-01)·이미지 선택(12-03), 데이터 수집 구성 창에서 그룹 추가·저장, 데이터 집계 보기의 기능이 없음, 이전 자료 저장 |
 | 브라우저 `hw_board_drag_undo_auto` | 왼쪽 HW 구성도 항목으로 작업판 전환, 상자 끌기 저장, 실행 취소·다시 실행, 옮긴 선 표기 띠를 두 번 눌러 "원래 위치로", 방향키로 1·10씩 옮기기, 누른 채 멈춰 맞춰 붙이기(이어지는 선의 예상 경로 또는 짧은 안내선, 놓으면 지움), 연결 기기를 가운데 세로선 옆에 멈추면 세로선에 맞춤(12-01), 전체 자동 정렬, 이미지 생성, 도면으로 돌아가기 |
 | `test_hw_diagram.TestServer.test_drop_changes_process_host_and_place` | 끌어 놓기: 같은 틀 안은 구성 그대로, 다른 공정 공간에 놓으면 공정을 바꿈, 붙인 기기를 틀 아래에 놓으면 틀 아래(놓은 자리, 틀은 그대로), 다시 틀 안에 놓으면 틀 안(틀이 늘어남), 연결 기기를 공간에 놓으면 그 공간에 붙음 |
 | `test_hw_diagram.TestServer.test_route_preview_returns_only_moved_lines` | 선의 예상 경로: 옮기지 않으면 빈 목록, 옮긴 상자에서 나가는 선을 새 좌표로, 파일을 바꾸지 않음, 틀린 값 거부, 끄는 상자를 주면 그 상자에 닿는 선만(회귀), 선이 없는 띠는 빈 목록 |
@@ -714,3 +714,4 @@ python -m unittest test_collection test_hw_diagram     # 전체 명령은 README
 | 2026-12-02 | 전사 점검 4단계(성능): 그림 글꼴을 (경로, 크기)마다 스레드별로 한 번만 연다(`diagrams._font`, 배치 계산 시간의 약 30%가 글꼴 열기였다. 시험 자료에서 HW 구성도 배치 10회 0.060초 → 0.021초). 시험 `test_collect_diagram.TestFontCache` |
 | 2026-12-02 | 전사 점검 4단계(성능): 데이터 수집 구성 창의 미리 보기를 한 요청으로(`/api/hw/preview/pack`, `App._hw_draft`·`_preview_boxes` 로 그림·상자 계산을 함께 씀, `hw_diagram.geometry_for_screen(geo=)`). 반영 전 상자도 고치는 그림(그룹별·공정별)으로 견준다. 실행되지 않던 집계 포인트 분기(후보 원 `drawCandidates`)를 지움. 시험 `test_collect_diagram.TestHwPreviewPack` |
 | 2026-12-02 | 전사 점검 4단계(쓰이지 않는 코드): 작업판의 옛 '구성' 모드(`hwMode`·`hwBuild`·`setHwMode`, 탭 `#hwModes`, 빈 자리 끌어 놓기 `hwEqTarget`·`hwBuildDown`·`hwStructDrop`·`hwDragStart`, `hwArmToggle`)와 늘 숨어 있던 '자동 정렬' 메뉴(`hwAutoSel`·`hwAutoAll`)를 지움. 창 도구줄이 쓰는 `hwSlotClick`·`hwPutOn`·`hwRun` 은 남김. 브라우저 점검은 위치 조정 지우기를 `saveHw({})` 로 |
+| 2026-12-03 | 설비 이미지 창에 행마다 "이미지 선택"(라이브러리·아이콘에서 가져오기, 사용자 요청). 3장 |

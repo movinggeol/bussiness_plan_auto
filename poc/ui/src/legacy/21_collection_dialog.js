@@ -271,6 +271,10 @@ function drawColPics() {
       const li = manageRow(ul, name, has ? "" : "이미지 없음(명칭만 그립니다)", "이미지 업로드", "PNG·JPG 이미지를 선택하거나 끌어 놓습니다",
         () => { picName = name; $("colPicFile").click(); });
       li.classList.toggle("nopic", !has);
+      // 라이브러리·아이콘·다른 고객사 그림에서 가져오기(2026-12-03 사용자 요청: 설비 정보 창의 '이미지 선택'과 같은 목록)
+      const pick = Object.assign(document.createElement("button"), { textContent: "이미지 선택", title: "라이브러리·아이콘에서 선택합니다" });
+      pick.addEventListener("click", () => colPicLibrary(name));
+      li.append(pick);
       if (has) {
         const im = document.createElement("img");
         im.className = "thumb"; im.alt = ""; im.src = viewUrl("/img/free/" + encodeURIComponent(name) + "?t=" + Date.now());
@@ -292,7 +296,31 @@ function drawColPics() {
   }
   if (!S.free_names.length) manageRow(ul, "기준정보에 없는 설비가 없습니다. 새로 적은 명칭은 저장한 뒤 이미지를 업로드할 수 있습니다.");
 }
-$("colPicBtn").addEventListener("click", () => { drawColPics(); $("picMsg").textContent = ""; $("picDlg").showModal(); });
+$("colPicBtn").addEventListener("click", () => { drawColPics(); $("picMsg").textContent = ""; $("picLib").hidden = true; $("picDlg").showModal(); });
+// 설비 이미지 창의 라이브러리 목록(14_equipment_dialog.js 의 showLibrary 를 같이 쓴다). 고르면 그 파일을 받아 업로드와 같은 길로 올린다
+const LIB_PIC = { list: "picLibList", note: "picLibNote", add: null, call: async (u) => {
+  const r = await api(u, undefined, true);
+  if (!r.ok) $("picMsg").textContent = r.offline ? OFFLINE : errorText(r);
+  return r;
+}, pick: async (path) => {
+  const res = await fetch(viewUrl("/library/" + path.split("/").map(encodeURIComponent).join("/"))).catch(() => null);
+  if (!res || !res.ok) { $("picMsg").textContent = "이미지를 가져오지 못했습니다."; return; }
+  $("picLib").hidden = true;
+  await colPicUpload(await res.blob(), path.split("/").pop());
+} };
+async function colPicLibrary(name) {
+  const box = $("picLib");
+  if (!box.hidden && picName === name) { box.hidden = true; return; }
+  picName = libName = name;
+  $("picLibFind").value = "";
+  $("picLibTitle").textContent = name;
+  $("picMsg").textContent = "";
+  if (await showLibrary("", LIB_PIC)) { box.hidden = false; box.scrollIntoView({ block: "nearest" }); }
+}
+$("picLibFind").addEventListener("input", () => {
+  clearTimeout(libFindTimer);
+  libFindTimer = setTimeout(() => showLibrary($("picLibFind").value.trim(), LIB_PIC), 250);
+});
 $("picClose").addEventListener("click", () => $("picDlg").close());
 $("colProcEdit").addEventListener("click", openProc);   // 공정 목록(고객사 정보)을 고치는 "공정" 창
 // ---- 데이터 수집 구성 창의 입력 도우미(2026-11-24 사용자 요청: 선택 상자로 고르고, 그 밖의 값은 직접 입력) ----

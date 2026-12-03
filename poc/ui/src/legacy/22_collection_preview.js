@@ -615,17 +615,21 @@ async function colSaveNow(closing) {
 $("colPicFile").addEventListener("change", async () => {
   const f = $("colPicFile").files[0];
   $("colPicFile").value = "";
+  if (f) await colPicUpload(f, f.name);
+});
+// 기준정보에 없는 설비(picName)의 이미지를 올린다. 파일을 고르거나 끌어 놓은 것과 라이브러리에서 고른 것(colPicLibrary)이 같이 쓴다
+async function colPicUpload(f, filename) {
   if (!f || !picName) return;
   const out = $("picDlg").open ? $("picMsg") : $("colMsg");   // 설비 이미지 창이 아니면(미리 보기의 "PLC 그림") 수정 창에 알린다
   if (tooBig(f)) { out.textContent = tooBig(f); return; }
   const data = await api("/api/collection/picture", { method: "POST",
-    headers: { "X-Filename": encodeURIComponent(f.name), "X-Name": encodeURIComponent(picName) }, body: f }, true);
+    headers: { "X-Filename": encodeURIComponent(filename), "X-Name": encodeURIComponent(picName) }, body: f }, true);
   if (!data.ok) { out.textContent = errorText(data); return; }
   await load(false);
   drawColPics();
   out.textContent = "\"" + picName + "\" 이미지를 업로드했습니다.";
   previewSoon();
-});
+}
 
 // ---- 왼쪽: 고객사, 사업계획서 버전, 도면 ----
 // 서버가 지금 보는 고객사·도면을 기억한다(/api/select). 바꿀 때는 화면의 배치를 먼저 저장하고 그림을 다시 받는다.

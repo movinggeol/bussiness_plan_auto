@@ -375,16 +375,17 @@ import AskDialog from "./AskDialog.vue";
   #eqPic { width:118px; height:104px; border:1px solid var(--line2); border-radius:var(--r); display:flex; align-items:center; justify-content:center; color:var(--sub); font-size:var(--fs-sm); background:var(--panel2); }
   #eqPic img { max-width:100%; max-height:100%; }
   #eqLib { margin:0 var(--sp-6) var(--sp-4); }
-  #eqLib .libBar, #eqLib .libAdd { display:flex; align-items:center; gap:var(--sp-3); margin:0 0 var(--sp-3); font-size:var(--fs-sm); }
+  #picLib { margin:var(--sp-3) 0 0; }                                    /* 설비 이미지 창의 이미지 선택(2026-12-03) */
+  #eqLib .libBar, #eqLib .libAdd, #picLib .libBar { display:flex; align-items:center; gap:var(--sp-3); margin:0 0 var(--sp-3); font-size:var(--fs-sm); }
   #eqLib .libAdd { margin:var(--sp-3) 0 0; }
   #eqLibFind { width:180px; flex:none; }
   #eqLibName { width:160px; flex:none; }
   #eqLibNote, #eqLibMsg { color:var(--sub); }
-  #eqLibList { display:grid; grid-template-columns:repeat(auto-fill, minmax(80px, 1fr)); gap:var(--sp-2); max-height:200px; overflow:auto; }
-  #eqLibList button { height:auto; padding:var(--sp-2); display:flex; flex-direction:column; align-items:center; gap:var(--sp-1); font-size:var(--fs-xs); white-space:normal; }
-  #eqLibList button.hit { border-color:var(--accent); }
-  #eqLibList img { width:64px; height:46px; object-fit:contain; }
-  #eqLibList small.co { color:var(--sub); }                  /* 다른 고객사 설비 그림의 고객사명(2026-12-02) */
+  #eqLibList, #picLibList { display:grid; grid-template-columns:repeat(auto-fill, minmax(80px, 1fr)); gap:var(--sp-2); max-height:200px; overflow:auto; }
+  #eqLibList button, #picLibList button { height:auto; padding:var(--sp-2); display:flex; flex-direction:column; align-items:center; gap:var(--sp-1); font-size:var(--fs-xs); white-space:normal; }
+  #eqLibList button.hit, #picLibList button.hit { border-color:var(--accent); }
+  #eqLibList img, #picLibList img { width:64px; height:46px; object-fit:contain; }
+  #eqLibList small.co, #picLibList small.co { color:var(--sub); }                  /* 다른 고객사 설비 그림의 고객사명(2026-12-02) */
   .epic .btn, .epic button { justify-content:center; }
   .eform { flex:1; min-width:0; display:grid; grid-template-columns:56px 1fr; gap:var(--sp-2) var(--sp-4); align-items:center; align-content:start; }
   .eform label { color:var(--sub); font-size:var(--fs-md); }

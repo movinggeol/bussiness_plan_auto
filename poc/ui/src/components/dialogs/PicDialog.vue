@@ -6,6 +6,11 @@
   <div class="qbody">
     <p class="sub">기준정보에 없는 설비의 이미지입니다(없으면 명칭만 그립니다). 기준정보 설비는 설비 정보에서 바꿉니다.</p>
     <ul id="colPics" class="msg rows"></ul>
+    <!-- 이미지 선택(2026-12-03 사용자 요청): 설비 정보 창과 같은 라이브러리·아이콘 목록. 고르면 그 설비의 이미지로 올린다 -->
+    <div id="picLib" class="libPick" hidden>
+      <div class="libBar"><b id="picLibTitle"></b><input id="picLibFind" type="search" placeholder="이름으로 찾기" autocomplete="off" spellcheck="false"><span id="picLibNote"></span></div>
+      <div id="picLibList"></div>
+    </div>
     <input id="colPicFile" type="file" accept=".png,.jpg,.jpeg" hidden>
   </div>
   <div class="foot"><span id="picMsg" class="msgtxt"></span><button id="picClose">닫기</button></div>

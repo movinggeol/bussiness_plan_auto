@@ -296,11 +296,13 @@ async function equipmentCall(path, options) {      // 오류는 설비 정보 �
 // 찾기 칸에 글자를 넣으면 그 글자와 비슷한 이름만 보인다. 아이콘 추가는 명칭과 그림을 아이콘 폴더에 새 파일로 더한다.
 // 같은 작업 폴더의 다른 고객사 설비 그림도 함께 보인다(2026-12-02 사용자 점검, library._company_items). 이름 아래에 고객사명을 적는다.
 let libName = "", libFindTimer = null, libSeq = 0;
-async function showLibrary(find) {
+// 고르는 곳: 설비 정보 창(아래 LIB_EQ)과 설비 이미지 창(21_collection_dialog.js 의 LIB_PIC, 2026-12-03 사용자 요청)이 같은 목록을 쓴다
+const LIB_EQ = { list: "eqLibList", note: "eqLibNote", add: "eqLibAdd", call: (u) => equipmentCall(u), pick: (p) => pickLibrary(p) };
+async function showLibrary(find, ui = LIB_EQ) {
   const seq = ++libSeq;
-  const r = await equipmentCall("/api/library?name=" + encodeURIComponent(libName) + (find ? "&q=" + encodeURIComponent(find) : ""));
+  const r = await ui.call("/api/library?name=" + encodeURIComponent(libName) + (find ? "&q=" + encodeURIComponent(find) : ""));
   if (seq !== libSeq || !r.ok) return !!r.ok;           // 찾기 글자를 연달아 바꾸면 늦게 온 결과는 버린다
-  const list = $("eqLibList");
+  const list = $(ui.list);
   list.innerHTML = "";
   for (const it of r.items) {
     const b = document.createElement("button");
@@ -311,14 +313,14 @@ async function showLibrary(find) {
     img.src = viewUrl("/library/" + it.path.split("/").map(encodeURIComponent).join("/"));   // 고객사 폴더 기준(다른 고객사 그림)
     b.append(img, it.label);
     if (it.company) { const co = document.createElement("small"); co.className = "co"; co.textContent = it.company; b.append(co); }
-    b.addEventListener("click", () => pickLibrary(it.path));
+    b.addEventListener("click", () => ui.pick(it.path));
     list.append(b);
   }
   const hits = r.items.filter((it) => it.match === "exact").length;
-  $("eqLibNote").textContent = find
+  $(ui.note).textContent = find
     ? (r.items.length ? "'" + find + "'와(과) 비슷한 이름의 이미지 " + r.items.length + "개입니다(비슷한 순서)." : "비슷한 이름의 이미지가 없습니다.")
     : (hits ? "이름이 같은 이미지 " + hits + "개를 앞에 두었습니다. " : "이름이 같은 이미지가 없습니다. ") + "나머지는 이름이 비슷한 순서입니다. 누르면 이 설비의 이미지로 정합니다.";
-  $("eqLibAdd").hidden = !r.icon_dir;                    // 아이콘 폴더(NAS)에 닿을 때만 더할 수 있다
+  if (ui.add) $(ui.add).hidden = !r.icon_dir;            // 아이콘 폴더(NAS)에 닿을 때만 더할 수 있다
   return true;
 }
 $("eqLibBtn").addEventListener("click", async () => {

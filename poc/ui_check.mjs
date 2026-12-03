@@ -2227,6 +2227,15 @@ async function main() {
       await evaluate(`(${delSel}).querySelector('button.danger').click(); 0`);
       await until(`!(S.collection.pictures || {})[${JSON.stringify(pname)}] && document.getElementById('picMsg').textContent.includes('삭제했습니다')
         && [...document.querySelectorAll('#colPics li.nopic')].some((li) => li.textContent.includes(${JSON.stringify(pname)}))`, "이미지 삭제", 15000);
+      // 이미지 선택(2026-12-03 사용자 요청): 설비 정보 창과 같은 라이브러리 목록에서 골라 그 설비의 이미지로 올린다. 확인한 뒤 다시 지운다
+      const rowSel = `[...document.querySelectorAll('#colPics li:not(.cat)')].find((li) => li.textContent.includes(${JSON.stringify(pname)}))`;
+      await evaluate(`[...(${rowSel}).querySelectorAll('button')].find((b) => b.textContent === '이미지 선택').click(); 0`);
+      await until("!document.getElementById('picLib').hidden && document.querySelectorAll('#picLibList button').length > 0", "설비 이미지 창의 라이브러리 목록", 15000);
+      await evaluate("document.querySelector('#picLibList button').click(); 0");
+      await until(`!!(S.collection.pictures || {})[${JSON.stringify(pname)}] && document.getElementById('picLib').hidden && document.getElementById('picMsg').textContent.includes('업로드했습니다')`, "라이브러리 이미지로 정함", 15000);
+      await until(`!!(${delSel}) && !!(${delSel}).querySelector('button.danger')`, "가져온 이미지 삭제 단추");
+      await evaluate(`(${delSel}).querySelector('button.danger').click(); 0`);
+      await until(`!(S.collection.pictures || {})[${JSON.stringify(pname)}]`, "가져온 이미지 지우기", 15000);
     }
     await evaluate("document.getElementById('picClose').click(); 0");
     // 연결 기기(2026-11-27 사용자 요청: 체크 상자 나열 대신 고른 것만 항목 단추로): "추가…"에서 기준정보 설비와 기준정보 밖 기기를 고른다
