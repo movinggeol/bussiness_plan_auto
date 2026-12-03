@@ -4,6 +4,7 @@ import ColorDialog from "./ColorDialog.vue";
 import LegendDialog from "./LegendDialog.vue";
 import FitDialog from "./FitDialog.vue";
 import CoDialog from "./CoDialog.vue";
+import CopyDialog from "./CopyDialog.vue";
 import PlanDialog from "./PlanDialog.vue";
 import GrpDialog from "./GrpDialog.vue";
 import MemDialog from "./MemDialog.vue";
@@ -34,6 +35,7 @@ import AskDialog from "./AskDialog.vue";
 <LegendDialog />
 <FitDialog />
 <CoDialog />
+<CopyDialog />
 <PlanDialog />
 <GrpDialog />
 <MemDialog />
@@ -81,6 +83,7 @@ import AskDialog from "./AskDialog.vue";
   dialog > .qbody, dialog > .dbody, dialog > .lbody, dialog > .colWrap, dialog > .syncCols { flex:1 1 auto; min-height:0; overflow:auto; }
   #askDlg { width:440px; }                        /* 확인 창(ask): 문장만 보인다 */
   #askText { white-space:pre-line; }
+  #cpDlg { width:min(560px, calc(100vw - 24px)); }  /* 다른 고객사에서 복사 */
   #mgHistory { max-height:220px; overflow-y:auto; }   /* 관리 창의 변경 기록: 길어지면 목록 안에서 넘긴다 */
   .foot { flex:none; display:flex; align-items:center; gap:var(--sp-4); padding:var(--sp-4) var(--sp-6); border-top:1px solid var(--line2); background:var(--panel2); }
   .foot > span:first-child, .msgtxt { flex:1; min-width:0; color:var(--warn); font-size:var(--fs-md); }   /* 안내 글자가 남는 너비를 차지해 단추는 오른쪽에 모인다 */

@@ -1065,6 +1065,7 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | `test_sync_plan.py` | 처음 반영 항목, 고른 항목만 반영(고르지 않은 범례 그림 보존), 다시 반영할 때의 미리 고름(지난 반영과 비교하지 않음), 1.6 행 삭제 제한 |
 | `test_layout.py` | 놓은 수 세기와 마스터 수량 점검(여러 도면 합산), 형식 확인, 그림의 색(빨간색 없음), 숫자원 방식(설비 그림 없음)과 크기, 카드 방식(카드·위치점·직각 점선, 겹친 지시선이 한 줄로 그려지는 점선 무늬, 지시선 점선·직선), 카드 미포함 설비의 숫자원, 자동 꺾임과 경로, 이전 자료의 위치점 변환, 도면 밖에 놓은 것에 맞춘 그림 영역(`canvas_bounds`)과 그림 크기, 꾸밈 요소(크기, 줄바꿈, 색, 식별 값)와 이전 판 여백이 들어간 그림 |
 | `test_workspace.py` | 업체·도면·사업계획서 관리와 여러 도면의 문서 반영([workspace.md](workspace.md) 8장) |
+| `test_company_copy.py` | 다른 고객사에서 복사([company_copy.md](company_copy.md) 5장) |
 | `test_history.py` | 변경 기록: 배치 저장에서 지운 표시와 창 식별자, 큰 삭제 전 사본과 그 직전으로 되돌리기, 설비 삭제·설치 위치 삭제 기록, 사본에 HW 구성도 배치 포함·`who.json` 제외 |
 | `test_master_edit.py` | 설비 추가·수정·삭제·되살리기·그림, 삭제 때 수집 구성의 참조 빼기와 되살릴 때 다시 넣기·남은 참조 알림(`TestDeleteCleansCollection`, 2026-11-30 회귀), 사본 남기기·되돌리기, 그림 모으기와 상대 경로, `overrides.json` 기록, 마스터 재생성 시 `added`·`removed`·`quote_qty`, 견적서 올리기·시트·빼기와 화면의 기준정보 다시 만들기(미리 보기, 적용, 배치 정리, 설비규격 없을 때 거부), 색 확인 규칙, 서버 기능(도면 크기, 표시 크기 저장, 문서 반영 입력 확인, 견적 수량), 문서 반영 실행(`run_sync`) |
 | `test_ui.py` + `ui_check.mjs` | 실제 브라우저(머리 없는 Chrome, Edge)에서 화면을 조작한다 |

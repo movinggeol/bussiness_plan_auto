@@ -4072,7 +4072,7 @@ async function main() {
       await send("DOM.setFileInputFiles", { nodeId, files: [path] });
     };
     const btnIn = (rowSel, label) => evaluate(`[...document.querySelector(${JSON.stringify(rowSel)}).querySelectorAll(".acts button")].find((b) => b.textContent === "${label}").click(); 0`);
-    const first = await evaluate("WS.current"), firstName = await evaluate("S.company");
+    const first = await evaluate("WS.current"), firstName = await evaluate("S.company"), firstEq = await evaluate("S.equipment.length");
     if ((await evaluate("WS.companies.length")) !== 1 || !(await evaluate(`document.querySelector('#coList li.on').textContent`)).includes(firstName)) throw new Error("고객사 목록");
     // 1) 사업계획서: 고객사 폴더의 .hwpx 가 버전으로 보이고, 새 버전을 등록·수정·내려받기·삭제할 수 있다.
     if (!(await evaluate("S.plans.map((p) => p.version).join(',')")).includes("plan_v5")) throw new Error("기존 문서가 버전으로 보이지 않습니다");
@@ -4189,6 +4189,28 @@ async function main() {
     await setVal("coName", "지울 고객사");
     await click("#coOk");
     await until(`WS.companies.length === 3 && S && S.company === "지울 고객사"`, "지울 고객사 등록");
+    // 다른 고객사에서 복사(2026-12-03 사용자 결정, docs/company_copy.md): 빈 고객사에 원래 고객사의 설비·도면을 가져온다. 빈 고객사라 묻지 않는다
+    await btnIn("#coList li.on", "다른 고객사에서 복사");
+    await until("document.getElementById('cpDlg').open && document.getElementById('cpOk').disabled", "복사 창");
+    // 원본 고객사는 선택 상자 대신 팝업에서 고른다(2026-12-03 사용자 요청). 그룹이 있으면 왼쪽 목록처럼 그룹별로 접혀 있고 머리를 누르면 편다.
+    // 지금 고객사는 목록에 없다
+    await click("#cpFromBtn");
+    await until("!!document.querySelector('.hwPop.coPick .coTree')", "원본 고객사 팝업");
+    const pk = await evaluate(`(() => { const t = document.querySelector('.hwPop.coPick .coTree'), groups = (WS.groups || []).length;
+      return [groups, t.querySelectorAll('.grp').length, t.querySelectorAll('.grp:not(.shut)').length, !!t.querySelector('.co[data-co="' + view.company + '"]')]; })()`);
+    if ((pk[0] && (!pk[1] || pk[2])) || (!pk[0] && pk[1]) || pk[3]) throw new Error("원본 고객사 팝업(그룹 수, 머리 수, 펼친 머리, 지금 고객사 보임): " + JSON.stringify(pk));
+    await evaluate(`(() => { const g = (WS.groups || []).find((x) => x.companies.includes(${JSON.stringify(first)})), name = g ? g.name : "그룹 없음";
+      const h = [...document.querySelectorAll('.hwPop.coPick .grp')].find((b) => b.querySelector("b").textContent === name);
+      if (h && h.classList.contains("shut")) h.click(); return 0; })()`);
+    await until(`!!document.querySelector('.hwPop.coPick .co[data-co=${JSON.stringify(first)}]')`, "그룹을 펴면 고객사");
+    await evaluate(`document.querySelector('.hwPop.coPick .co[data-co=${JSON.stringify(first)}]').click(); 0`);
+    await until(`document.getElementById("cpFrom").value === ${JSON.stringify(first)} && !document.querySelector(".hwPop")
+      && document.getElementById("cpFromBtn").textContent.startsWith(WS.companies.find((c) => c.id === ${JSON.stringify(first)}).name)`, "팝업에서 원본 고르기");
+    await until("document.querySelectorAll('#cpPlan li').length >= 3 && !document.getElementById('cpOk').disabled", "복사 미리 보기");
+    await evaluate("window.__asked = ''; 0");
+    await click("#cpOk");
+    await until(`!document.getElementById('cpDlg').open && S.company === "지울 고객사" && S.equipment.length === ${firstEq} && S.layout.items.length > 0`, "다른 고객사에서 복사");
+    if (await evaluate("window.__asked")) throw new Error("빈 고객사인데 물었습니다: " + await evaluate("window.__asked"));
     await btnIn("#coList li.on", "삭제");
     await until(`document.getElementById('status').textContent.startsWith("고객사를 삭제했습니다(trash")`, "고객사 삭제 안내");   // load 가 끝난 뒤
     if (!(await evaluate(`WS.companies.length === 2 && !WS.companies.some((c) => c.name === "지울 고객사") && WS.current === WS.companies[0].id && S.company !== "지울 고객사"`)))

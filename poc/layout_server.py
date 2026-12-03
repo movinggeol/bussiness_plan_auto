@@ -1267,6 +1267,23 @@ class App:
         self._quote_qty = None                     # 견적 수량을 다시 읽게 한다
         return {"ok": True, **(r or {})}
 
+    def company_copy(self, source: str, parts: list, apply: bool) -> dict:
+        """다른 고객사(source: 같은 작업 폴더의 고객사 폴더 이름)에서 복사한다. apply 가 거짓이면 바뀔 내용만(docs/company_copy.md)."""
+        from company_copy import CopyError, copy_company, plan
+        src = self.dir.parent / source
+        if not source or Path(source).name != source:          # 폴더 이름만 받는다(경로 거부)
+            return {"ok": False, "errors": ["원본 고객사를 고르십시오."]}
+        try:
+            if not apply:
+                return {"ok": True, **plan(src, self.dir, parts)}
+            r = copy_company(src, self.dir, parts)
+        except CopyError as e:
+            return {"ok": False, "errors": [str(e)]}
+        self._quote_qty, self._check = None, {}              # 기준정보가 바뀌었으므로 다시 만든다
+        if find_drawing(self.dir, self.drawing_id) is None:
+            self.drawing_id = None
+        return {"ok": True, **r}
+
     def rebuild_master(self, apply: bool) -> dict:
         try:
             r = rebuild_master(self.dir, apply)
@@ -2007,6 +2024,9 @@ def make_handler(studio: Studio):
                     self._json(app.quote_quantities())
                 elif path == "/api/manage":
                     self._json(app.manage())
+                elif path == "/api/company-copy":          # 다른 고객사에서 복사: 미리 보기(docs/company_copy.md)
+                    q = parse_qs(url.query)
+                    self._json(app.company_copy((q.get("from") or [""])[0], (q.get("parts") or [""])[0].split(","), False))
                 elif path == "/api/quotes":               # 등록한 견적서 목록과 설비규격 위치
                     self._json(app.quotes())
                 elif path == "/api/sync":
@@ -2255,6 +2275,8 @@ def make_handler(studio: Studio):
                         self._send(200, r["body"], mimetypes.guess_type(r["name"])[0] or "application/octet-stream", r["name"])
                     else:
                         self._json(r)
+                elif path == "/api/company-copy":          # 다른 고객사에서 복사 {from, parts}
+                    self._json(app.company_copy(str(data.get("from", "")), data.get("parts") or [], True))
                 elif path.startswith("/api/manage/"):
                     self._json(app.manage_action(path[len("/api/manage/"):], json.loads(body.decode("utf-8")) if body else {}))
                 elif path == "/api/quotes":                # 견적서 올리기(X-Replace: 1 이면 같은 이름을 바꿔 쓴다)

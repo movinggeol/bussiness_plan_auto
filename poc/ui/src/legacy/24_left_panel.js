@@ -251,6 +251,16 @@ function closeMore() {
 document.addEventListener("pointerdown", (ev) => { if (!ev.target.closest("#wsBox li.open > .acts, #wsBox li.hasMore > .more")) closeMore(); }, true);
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeMore(); });
 $("wsBox").addEventListener("scroll", closeMore, true);   // 떠 있는 메뉴가 줄에서 떨어지지 않게 스크롤하면 닫는다
+// 고객사를 그룹별로 나눈다(왼쪽 고객사 목록, 다른 고객사에서 복사 창의 원본 고르기가 같이 쓴다, 2026-12-03). [{name, list}]: 그룹마다 하나,
+// 그룹이 하나라도 있으면 끝에 그룹에 들지 않은 고객사(name "", 화면의 "그룹 없음"). 그룹이 없으면 name null 하나(머리 줄 없이 보인다)
+function companySections(companies) {
+  const coGroups = (WS && WS.groups) || [], byId = new Map(companies.map((c) => [c.id, c]));
+  const grouped = new Set(coGroups.flatMap((g) => g.companies));
+  const secs = coGroups.map((g) => ({ name: g.name, list: g.companies.map((id) => byId.get(id)).filter(Boolean) }));
+  const rest = companies.filter((c) => !grouped.has(c.id));
+  if (rest.length || !coGroups.length) secs.push({ name: coGroups.length ? "" : null, list: rest });
+  return secs;
+}
 function renderWorkspace() {
   const co = $("coList"), pl = $("planList"), dr = $("drList"), kids = $("coBox");
   // 트리(2026-11-26 사용자 요청: 고객사마다 그 아래에 사업계획서·도면·HW 구성도가 보이게). 고른 고객사 바로 아래에 펼치고,
@@ -272,7 +282,8 @@ function renderWorkspace() {
     li.classList.toggle("shut", on && coShut);
     li.setAttribute("aria-expanded", String(on && !coShut));
     rowActs(li, [["그룹 지정", "이 고객사를 묶을 그룹을 정합니다", () => openGroup(c.id, null)],
-      ...(on ? [["정보 수정", "고객사명·사업명을 수정합니다", () => openCompany(c.id)], ["삭제", "고객사를 삭제합니다", () => deleteCompany(c.id)]] : [])]);
+      ...(on ? [["정보 수정", "고객사명·사업명을 수정합니다", () => openCompany(c.id)],
+        ["다른 고객사에서 복사", "다른 고객사의 설비·도면을 가져옵니다", openCopy], ["삭제", "고객사를 삭제합니다", () => deleteCompany(c.id)]] : [])]);
     addMore(li, co);                                  // 고객사 단추도 "⋯" 메뉴에 둔다(다른 줄과 같게)
     if (on) {
       const sub = document.createElement("li");
@@ -285,11 +296,7 @@ function renderWorkspace() {
   // 그룹(2026-11-27 사용자 요청): 그룹마다 머리 줄(누르면 접고 편다, ⋯: 이름 바꾸기·그룹 풀기)과 그 고객사. 그룹이 하나라도 있으면
   // 그룹에 들지 않은 고객사는 끝의 "그룹 없음" 아래에 둔다. 찾기 칸에 글자가 있으면 맞는 고객사만, 그룹은 펼쳐 보인다
   const q = normFind($("coFind").value), match = (c) => !q || normFind(c.name + " " + c.business).includes(q);
-  const coGroups = (WS && WS.groups) || [], byId = new Map((WS ? WS.companies : []).map((c) => [c.id, c]));
-  const grouped = new Set(coGroups.flatMap((g) => g.companies));
-  const secs = coGroups.map((g) => ({ name: g.name, list: g.companies.map((id) => byId.get(id)).filter(Boolean) }));
-  const rest = (WS ? WS.companies : []).filter((c) => !grouped.has(c.id));
-  if (rest.length || !coGroups.length) secs.push({ name: coGroups.length ? "" : null, list: rest });
+  const secs = companySections(WS ? WS.companies : []);
   let shown = 0;
   for (const sec of secs) {
     const list = sec.list.filter(match);
