@@ -1237,6 +1237,11 @@ async function main() {
     };
     if (await evaluate(`[...document.querySelectorAll("#sel > button")].some((b) => ["왼쪽 맞춤", "위쪽 맞춤", "가로 간격", "세로 간격"].includes(b.textContent))`))
       throw new Error("정렬·간격 단추가 묶이지 않았습니다");
+    // 묶음 단추는 다른 단추와 같은 간격으로 붙어 있다(2026-12-03 사용자 지적: 안내 글자처럼 늘어나 사이가 벌어졌다)
+    const gaps = await evaluate(`(() => { const bs = [...document.querySelectorAll("#sel > button, #sel > .mnu > .mbtn")].map((b) => b.getBoundingClientRect());
+      const out = []; for (let i = 1; i < bs.length; i++) if (Math.abs(bs[i].top - bs[i - 1].top) < 2) out.push(Math.round(bs[i].left - bs[i - 1].right)); return out; })()`);
+    if (!gaps.length || gaps.some((g) => g > 12)) throw new Error("선택 항목 단추 사이: " + JSON.stringify(gaps));
+    await shot("_selmenu");
     if ((await menu("정렬", "왼쪽")) !== "왼쪽,오른쪽,위쪽,아래쪽") throw new Error("정렬 메뉴 항목");
     now = await xy();
     const left = Math.min(...before.map((p) => p[0]));

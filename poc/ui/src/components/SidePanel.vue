@@ -104,6 +104,7 @@
   #sel { flex:none; min-height:30px; padding:var(--sp-2) var(--sp-5); border-bottom:1px solid var(--line2); display:flex; gap:var(--sp-3); flex-wrap:wrap; align-items:center; }
   #sel span { flex:1 1 auto; min-width:96px; color:var(--sub); font-size:var(--fs-md); }   /* 글자와 단추를 한 줄에 둔다(고를 때 높이가 덜 바뀐다) */
   #sel button { height:var(--h-sm); padding:0 var(--sp-4); font-size:var(--fs-md); }
+  #sel .mnu { flex:none; min-width:0; }          /* 묶음 단추는 안내 글자(#sel span)처럼 늘어나지 않는다 */
   #sel .mpop { min-width:120px; }                /* 정렬·동일 간격 펼침(2026-12-03). 자리는 화면 기준(04_drawing.js addMenu) */
   #sel .mpop > button { height:var(--h); }
   #sel input[type=text] { flex:1 1 100%; height:var(--h-sm); padding:0 var(--sp-3); }
