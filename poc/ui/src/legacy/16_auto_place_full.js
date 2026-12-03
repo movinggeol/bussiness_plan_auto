@@ -40,14 +40,19 @@ async function placeRooms(mapping, msgEl) {
   return { said, notes: r.notes };
 }
 // 설비 정보에서 설치 위치별 수량을 정하고 저장하면 그 설비의 남은 수량을 지금 도면의 그 위치(도면에서 고른 자리·읽은 장소) 방 안에 놓는다
-// (2026-11-30 사용자 요청). 다른 설비와 이미 놓은 표시는 옮기지 않고 표시 크기도 그대로다. 장소를 찾아 두지 않은 도면이면 아무것도 하지 않는다.
+// (2026-11-30 사용자 요청). 수량을 줄인 위치의 넘치는 표시는 지운다(2026-12-03). 다른 설비와 남는 표시는 옮기지 않고 표시 크기도 그대로다. 장소를 찾아 두지 않은 도면이면 아무것도 하지 않는다.
 // 놓은 것은 실행 취소 한 번으로 되돌린다. 돌려주는 값: 알림에 덧붙일 짧은 문장
 async function placeSaved(eqId) {
   if (!S || !S.drawing || !S.layout || !eqId) return "";
   const r = await api("/api/rooms/place", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mapping: null, only: [eqId] }) }, true);
   if (!r.ok || r.norooms) return "";
   const ps = r.placements || [];
-  if (!ps.length) return r.notes && r.notes.length ? " · " + r.notes[0] : "";
+  // 줄인 위치에 넘치게 놓인 표시는 지운다(2026-12-03 사용자 요청: 전처리실 2대를 0으로 줄여 저장해도 도면에 남았다). 서버가 본 배치와
+  // 같은 표시인지(설비·자리) 확인하고 뒤 번호부터 지운다
+  const rm = (r.removes || []).filter((d) => { const it = S.layout.items[d.index]; return it && it.eq === d.eq && it.x === d.x && it.y === d.y; })
+    .map((d) => d.index).sort((a, b) => b - a);
+  if (!ps.length && !rm.length) return r.notes && r.notes.length ? " · " + r.notes[0] : "";
+  for (const i of rm) S.layout.items.splice(i, 1);
   for (const p of ps) {
     const it = { eq: p.eq, kind: p.kind, x: p.x, y: p.y };
     if (p.cx != null) { it.cx = p.cx; it.cy = p.cy; it.bends = p.bends || []; }
@@ -56,7 +61,8 @@ async function placeSaved(eqId) {
   }
   selected = null;                                   // 놓은 것을 함께 선택해 두지 않는다(placeRooms 와 같다, 2026-12-01)
   changed();
-  return " · 도면에 " + ps.length + "개를 배치했습니다(실행 취소로 되돌림)";
+  const did = [ps.length ? ps.length + "개를 배치" : "", rm.length ? rm.length + "개를 삭제" : ""].filter(Boolean).join("하고 ");
+  return " · 도면에 " + did + "했습니다(실행 취소로 되돌림)";
 }
 // "자세히"(2026-11-26 사용자 요청: "넓게"를 창 띄우기로 바꾼다): 설비 표 전체를 창에 그린다. 고치면 load 가 두 표를 함께 다시 그린다
 function openEqFull() {

@@ -1010,14 +1010,18 @@ class App:
             out["regions"], out["outlines"] = cache[key]
         return out
 
-    def rooms_preview(self, did: str | None = None, eq: str | None = None, qty=None) -> dict:
+    def rooms_preview(self, did: str | None = None, eq: str | None = None, qty=None, items=None) -> dict:
         """설비 정보 창의 도면에 보일 이 설비의 자리(2026-12-03 사용자 요청, room_find.preview_points). 배치는 고치지 않는다.
         did: 도면(없으면 지금 도면). eq: 설비 식별자(새 설비면 없음). qty: {"new": {설치 위치: 수}, "existing": {...}}(창에 넣은 값).
-        {"ok", "points": [{"kind", "x", "y", "location", "placed"}], "r": 표시 반지름(도면 화소)}. 장소를 읽지 않은 도면이면 놓인 표시만."""
+        items: 화면에 있는 그 도면의 배치(주면 저장된 배치 대신 쓴다. 화면은 지금 도면일 때 보낸다).
+        {"ok", "points": [{"kind", "x", "y", "location", "placed"}], "removed": 저장하면 지울 표시 수, "r": 표시 반지름(도면 화소)}.
+        줄인 위치에 넘치게 놓인 표시는 points 에 넣지 않는다(저장하면 지운다, 2026-12-03). 장소를 읽지 않은 도면이면 놓인 표시만."""
         from layout import CARD, DOT_R
         from room_find import cached_rooms, match_rooms, preview_points
         meta = find_drawing(self.dir, did) if did else self.meta()
         lay = load_layout(self.dir, meta["layout"]) if meta else {}
+        if isinstance(items, list):                 # 화면의 배치(저장 전일 수 있다, 2026-12-03 화면 점검: 저장 직후 옛 배치로 셌다)
+            lay = {**lay, "items": [it for it in items if isinstance(it, dict)]}
         drawing = self.dir / lay["drawing"] if lay.get("drawing") else None
         if drawing is None or not drawing.exists():
             return {"ok": True, "points": [], "r": 0}
@@ -1025,10 +1029,11 @@ class App:
                  for k in ("new", "existing")} if isinstance(qty, dict) else {}
         prj = self.project()
         rooms = list((cached_rooms(self.dir, drawing) or {}).get("rooms") or [])
+        shapes = self.rooms_regions(meta["id"]).get("outlines") if rooms else None   # 방 모양은 경계 그리기와 같은 것(기억해 둔 값)
         with Image.open(drawing) as im:
             card = card_size(lay, im.width)
-            r = preview_points(prj, lay, rooms, match_rooms(prj.columns, rooms) if rooms else {}, im, card, str(eq) if eq else None, clean)
-        return {"ok": True, **r, "r": round(DOT_R * card / CARD, 1)}
+            r = preview_points(prj, lay, rooms, match_rooms(prj.columns, rooms) if rooms else {}, im, card, str(eq) if eq else None, clean, shapes)
+        return {"ok": True, "points": r["points"], "removed": len(r["excess"]), "r": round(DOT_R * card / CARD, 1)}
 
     def rooms_find(self, auto: bool = False) -> dict:
         """지금 도면 그림을 Claude 로 읽는다(따로 실행하고 화면은 상태를 묻는다). 설치 위치 창의 "도면 읽기"를 누르거나, 도면을 올린 뒤
@@ -1067,12 +1072,41 @@ class App:
         threading.Thread(target=work, daemon=True).start()
         return {"ok": True, "started": True}
 
+    def _place_only(self, prj, lay, rooms, maps, drawing, others, only, meta) -> dict:
+        """설비 정보에서 저장한 설비의 위치별 수량을 지금 도면에 맞춘다(rooms_place 의 only). 설비 정보 창의 도면과 같은 계산
+        (room_find.preview_points)으로, 모자란 수는 방 안에 새로 놓고(placements), 그 방의 수량보다 많이 놓인 표시는 지운다(removes,
+        2026-12-03 사용자 요청: 전처리실 2대를 더해 저장한 뒤 0으로 줄여 저장해도 도면에 2대가 남았다). 놓인 표시는 옮기지 않고 표시 크기도
+        그대로다. 새로 놓는 수는 설비 전체 수량에서 다른 도면과 이 도면에 남는 표시를 뺀 수를 넘지 않는다.
+        meta: 자동으로 맞춘 장소면 그 도면(방 모양은 rooms_regions 의 것을 쓴다), 사람이 맞춤을 준 경우 None."""
+        from legend import legend_items
+        from room_find import preview_points
+        placeable = {e.id for e in legend_items(prj) if e.cost_type == "HW"}
+        shapes = self.rooms_regions(meta["id"]).get("outlines") if meta else None
+        items = lay.get("items") or []
+        placements, removes, notes = [], [], []
+        with Image.open(drawing) as im:
+            card = card_size(lay, im.width)
+            for e in prj.hw_items:
+                if e.id not in only or e.id not in placeable:
+                    continue
+                r = preview_points(prj, lay, rooms, maps, im, card, e.id, {"new": e.qty_new, "existing": e.qty_existing}, shapes)
+                removes += [{"index": i, "eq": e.id, "x": items[i]["x"], "y": items[i]["y"]} for i in r["excess"]]
+                notes += r["notes"]
+                for kind, total in (("new", e.new_total), ("existing", e.existing_total)):
+                    left = total - sum(1 for it in others if it.get("eq") == e.id and it.get("kind") == kind)                         - sum(1 for p in r["points"] if p["placed"] and p["kind"] == kind)
+                    plan = [p for p in r["points"] if not p["placed"] and p["kind"] == kind][:max(0, left)]
+                    placements += [{"eq": e.id, "kind": kind, "x": p["x"], "y": p["y"], "location": p["location"]} for p in plan]
+        counts: dict = {}
+        for p in placements:
+            counts[p["location"]] = counts.get(p["location"], 0) + 1
+        return {"placements": placements, "removes": removes, "moves": [], "notes": notes, "counts": counts, "card": card}
+
     def rooms_place(self, mapping, only=None) -> dict:
         """찾아 둔 장소에 설치 위치별 수량을 다시 놓을 자리(room_find.replace_placements: 이미 놓인 표시는 옮기고 모자라면 새로 놓는다,
         2026-11-26 사용자 요청). 배치는 화면이 고친다(실행 취소 한 번).
         mapping: {설치 위치: 장소 번호 또는 null}. 없으면 자동으로 맞춘 것을 쓴다.
         only: [설비 식별자] 를 주면 그 설비만 남은 수량을 놓는다(놓인 표시는 옮기지 않고 표시 크기도 그대로, 2026-11-30 사용자 요청: 설비 정보에서
-        설치 위치 수량을 정하고 저장하면 도면에도 놓는다). 찾아 둔 장소가 없으면 {"ok": True, "norooms": True}(화면은 조용히 넘어간다)."""
+        설치 위치 수량을 정하고 저장하면 도면에도 놓는다). 줄인 위치의 넘치는 표시는 removes 로 지운다(2026-12-03, _place_only). 찾아 둔 장소가 없으면 {"ok": True, "norooms": True}(화면은 조용히 넘어간다)."""
         from room_find import cached_rooms, match_rooms, plan_placements, room_fit
         prj, lay, meta = self.project(), self.load(), self.meta()
         drawing = self.drawing_file(lay)
@@ -1088,10 +1122,8 @@ class App:
             maps = match_rooms(prj.columns, rooms)
         others = [it for m, ly in layouts(self.dir) if not meta or m["id"] != meta["id"] for it in ly.get("items", [])]
         if only:
-            with Image.open(drawing) as im:
-                card = card_size(lay, im.width)
-                r = plan_placements(prj, lay, rooms, maps, im, card, others, only={str(x) for x in only})
-            return {"ok": True, **r, "card": card, "only": True}
+            return {"ok": True, **self._place_only(prj, lay, rooms, maps, drawing, others, [str(x) for x in only],
+                                                   None if isinstance(mapping, dict) else meta), "only": True}
         with Image.open(drawing) as im:
             # 방 크기에 맞춘 표시 지름(fit)을 정하고 표시 크기를 그 '자동' 크기로 되돌린 뒤 놓는다(2026-11-27 사용자 요청).
             # 화면은 받은 fit 을 배치에 넣고 지정한 크기(card)를 지운다. 사용자가 크기를 바꿔도 '자동'이 이 크기로 돌아온다
@@ -2334,7 +2366,7 @@ def make_handler(studio: Studio):
                     self._json(app.rooms_find(auto=bool(req.get("auto"))))
                 elif path == "/api/rooms/preview":        # 설비 정보 창의 도면에 보일 이 설비의 자리 {"drawing", "eq", "qty"}(배치는 그대로, 2026-12-03)
                     req = json.loads(body.decode("utf-8")) if body else {}
-                    self._json(app.rooms_preview(req.get("drawing") or None, req.get("eq") or None, req.get("qty")))
+                    self._json(app.rooms_preview(req.get("drawing") or None, req.get("eq") or None, req.get("qty"), req.get("items")))
                 elif path == "/api/rooms/place":          # {"mapping": {설치 위치: 장소 번호}} 남은 수량을 놓을 자리
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.rooms_place(req.get("mapping"), req.get("only")))   # only: [설비 식별자](그 설비만, 2026-11-30)

@@ -367,6 +367,7 @@ import AskDialog from "./AskDialog.vue";
   #eqMapKey[hidden] { display:none; }
   #eqMapKey .k { width:10px; height:10px; border-radius:50%; background:var(--sub); flex:none; }
   #eqMapKey .k.plan { margin-left:var(--sp-3); background:transparent; border:1.5px dashed var(--sub); }
+  #eqMapGone { margin-left:var(--sp-3); color:var(--warn); }      /* 저장하면 지울 표시 수(줄인 위치, 2026-12-03) */
   #eqQty tr.hot td { background:var(--accent-bg); }
   .epic { width:118px; flex:none; display:flex; flex-direction:column; gap:var(--sp-2); align-items:stretch; }
   .epic .btn, .epic button { height:var(--h-sm); font-size:var(--fs-md); }

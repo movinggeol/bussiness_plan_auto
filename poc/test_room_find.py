@@ -161,6 +161,34 @@ class TestRoomFind(unittest.TestCase):
             r = preview_points(self.prj, lay, [], {}, im, 20, "col", qty)
         self.assertEqual([(p["x"], p["y"], p["placed"], p["location"]) for p in r["points"]], [(350, 200, True, None)])
 
+    def test_preview_points_drops_markers_of_reduced_location(self):
+        """회귀(2026-12-03 사용자 점검): 식품 물성 측정기를 전처리실 2대로 늘려 저장한 뒤 0으로 줄여 저장해도 도면에 2대가 남았다.
+        방 안에 그 위치의 수량보다 많이 놓인 표시는 excess 로 돌려주고(저장하면 지운다), 미정 수량만큼과 방 밖의 표시는 남긴다."""
+        from room_find import match_rooms, preview_points
+        lay = {"drawing": "drawing.png", "items": [{"eq": "col", "kind": "new", "x": 100, "y": 200},    # 0, 1: 세척실(방 A)
+                                                   {"eq": "col", "kind": "new", "x": 200, "y": 300},
+                                                   {"eq": "col", "kind": "new", "x": 590, "y": 395},    # 2: 어느 방에도 없음
+                                                   {"eq": "col", "kind": "new", "x": 400, "y": 200}]}   # 3: 포장실(방 B)
+        found = rooms()
+        with Image.open(self.dir / "drawing.png") as im:
+            r = preview_points(self.prj, lay, found, match_rooms(self.prj.columns, found), im, 20, "col", {"new": {"세척실": 0, "포장실": 1}})
+        self.assertEqual(r["excess"], [0, 1])
+        self.assertEqual(sorted((p["x"], p["y"], p["location"]) for p in r["points"]), [(400, 200, "포장실"), (590, 395, None)])
+        with Image.open(self.dir / "drawing.png") as im:                        # 미정 1대는 남긴다(손으로 놓았을 수 있다)
+            r = preview_points(self.prj, lay, found, match_rooms(self.prj.columns, found), im, 20, "col", {"new": {"포장실": 1, "-": 1}})
+        self.assertEqual(r["excess"], [1])
+        with Image.open(self.dir / "drawing.png") as im:                        # 세척실 1대로 줄이면 하나만 지우고, 포장실은 하나 더 놓는다
+            r = preview_points(self.prj, lay, found, match_rooms(self.prj.columns, found), im, 20, "col", {"new": {"세척실": 1, "포장실": 2}})
+        self.assertEqual(r["excess"], [1])
+        lay["items"].append({"eq": "col", "kind": "new", "x": 12, "y": 200})       # 4: 방 A 벽 바로 밖(붐빌 때 겹쳐 둔 자리)
+        with Image.open(self.dir / "drawing.png") as im:
+            r2 = preview_points(self.prj, lay, found, match_rooms(self.prj.columns, found), im, 20, "col", {"new": {"세척실": 1, "포장실": 2}})
+        self.assertEqual(r2["excess"], [1, 4])                                  # 표시 크기 안이면 그 방의 표시로 센다
+        lay["items"].pop()
+        plan = [p for p in r["points"] if not p["placed"]]
+        self.assertEqual([p["location"] for p in plan], ["포장실"])
+        self.assertTrue(inside((plan[0]["x"], plan[0]["y"]), ROOM_B))
+
     def test_plan_placements_counts_rooms_and_totals(self):
         from room_find import match_rooms, plan_placements
         lay = {"drawing": "drawing.png", "items": [{"eq": "col", "kind": "new", "x": 350, "y": 200}]}   # 포장실에 이미 하나
@@ -610,6 +638,28 @@ class TestServer(unittest.TestCase):
         self.assertEqual(sorted(p["location"] for p in r["points"]), ["세척실", "포장실", "포장실"])
         self.assertEqual((self.dir / "layout.json").read_bytes(), before)
         self.assertEqual(app.rooms_preview("없는 도면", "col", {})["points"], [])
+        mine = [{"eq": "col", "kind": "new", "x": 100, "y": 200}, {"eq": "col", "kind": "new", "x": 120, "y": 300}]   # 화면의 배치(저장 전)
+        r = app.rooms_preview(None, "col", {"new": {"세척실": 1}}, mine)
+        self.assertEqual((r["removed"], len(r["points"])), (1, 1))
+
+    def test_place_only_adds_and_removes_by_location(self):
+        """설비 정보에서 저장할 때(rooms_place only): 위치별 수량에 맞춰 모자란 수는 놓고 넘치는 표시는 지울 목록(removes)으로 준다
+        (2026-12-03 사용자 요청: 줄여 저장해도 도면에 남았다). 늘릴 때 다른 위치에서 옮긴 수량도 놓는다(전에는 전체 수량을 다 놓았다고 보아
+        놓지 않았다). layout.json 은 화면이 고쳐 저장하므로 여기서는 그대로다."""
+        from layout_server import App
+        from room_find import ROOMS_FILE, drawing_key
+        entry = {"size": [600, 400], "rooms": rooms(), "names": ["세척실", "포장실"], "at": "2026-12-03 00:00:00"}
+        (self.dir / ROOMS_FILE).write_text(json.dumps({drawing_key(self.dir / "drawing.png"): entry}, ensure_ascii=False), encoding="utf-8")
+        items = [{"eq": "col", "kind": "new", "x": 100, "y": 200}, {"eq": "col", "kind": "new", "x": 400, "y": 200},
+                 {"eq": "col", "kind": "new", "x": 450, "y": 300}]                 # 세척실 1, 포장실 2(수량은 세척실 2)
+        (self.dir / "layout.json").write_text(json.dumps({"drawing": "drawing.png", "zones": [], "items": items}), encoding="utf-8")
+        before = (self.dir / "layout.json").read_bytes()
+        r = App(self.dir).rooms_place(None, ["col"])
+        self.assertEqual(sorted(d["index"] for d in r["removes"]), [1, 2])
+        self.assertEqual(r["removes"][0]["eq"], "col")
+        self.assertEqual([p["location"] for p in r["placements"]], ["세척실"])          # 세척실은 하나 모자라 놓는다
+        self.assertTrue(inside((r["placements"][0]["x"], r["placements"][0]["y"]), ROOM_A))
+        self.assertEqual((self.dir / "layout.json").read_bytes(), before)
 
     def test_auto_find_after_upload(self):
         """2026-12-02 사용자 결정: 도면을 올리면 화면이 장소 읽기를 auto 로 부른다. 읽지 않은 도면이면 읽고, 이미 읽은 도면이면

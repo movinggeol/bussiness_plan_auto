@@ -581,44 +581,96 @@ def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict
 
 
 
+def _in_shape(x: float, y: float, poly) -> bool:
+    """점이 다각형 [[x, y], ...] 안에 있는가(반직선 교차 수)."""
+    hit = False
+    for (ax, ay), (bx, by) in zip(poly, poly[1:] + poly[:1]):
+        if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
+            hit = not hit
+    return hit
+
+
+def _shape_gap(x: float, y: float, poly) -> float:
+    """점에서 다각형 둘레까지의 가장 짧은 거리."""
+    best = math.inf
+    for (ax, ay), (bx, by) in zip(poly, poly[1:] + poly[:1]):
+        dx, dy = bx - ax, by - ay
+        t = 0.0 if dx == dy == 0 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
+        best = min(best, math.hypot(x - ax - t * dx, y - ay - t * dy))
+    return best
+
+
 def preview_points(prj: Project, layout: dict, rooms: list[dict], mapping: dict[str, int | None], image: Image.Image,
-                   card: float, eq_id: str | None, qty: dict) -> dict:
-    """설비 정보 창의 도면에 보일 이 설비의 자리(2026-12-03 사용자 요청: 설치 위치별로 수량을 나누면 그 창의 도면에서도 자동 배치해
-    어디 있는지 보이게 한다). 배치는 고치지 않는다(미리 보기).
-    qty: {"new": {설치 위치: 수}, "existing": {...}}(창에 넣은 값, 저장 전이어도 된다). eq_id: 설비 식별자(새 설비면 None).
-    - 이 도면에 이미 놓인 이 설비의 표시는 그 자리 그대로 돌려준다(placed=True).
-    - 설치 위치마다 그 방 안에 놓인 수가 수량보다 적으면 모자란 수만큼 자리를 정한다(placed=False). 자리는 plan_placements 와
-      같은 방식(room_points, 같은 간격, 놓인 표시·도면 요소를 피함)으로 정한다. 장소를 찾지 못한 위치와 "미정"(-)은 놓지 않는다.
-    값: {"points": [{"kind", "x", "y", "location", "placed"}]}. location 은 그 표시가 든 설치 위치(없으면 None)."""
+                   card: float, eq_id: str | None, qty: dict, shapes: dict | None = None) -> dict:
+    """설비 하나의 위치별 수량대로 이 도면에 있을 자리(2026-12-03 사용자 요청: 설치 위치별로 수량을 나누면 설비 정보 창의 도면에서도
+    자동 배치해 어디 있는지 보이게 하고, 늘리거나 줄여 저장하면 도면에도 그대로 반영한다). 배치는 고치지 않고 계산만 한다.
+    qty: {"new": {설치 위치: 수}, "existing": {...}}("-" 는 미정). eq_id: 설비 식별자(새 설비면 None).
+    shapes: {설치 위치: 방 모양 다각형}(없으면 room_shape 로 구한다. 서버는 rooms_regions 의 것을 넘긴다).
+    - 이 도면에 놓인 이 설비의 표시를 방 모양 안에 든 위치에 수량만큼 짝짓는다(설치 위치 순서). 짝지은 표시는 그대로 둔다(placed=True).
+    - 방 안에 있는데 짝이 없는 표시는 넘치는 표시다(그 위치의 수량을 줄였다). '미정' 수량만큼은 남기고(사용자가 손으로 놓은 것일 수 있다)
+      나머지는 excess(배치의 번호)로 돌려준다. 어느 방에도 들지 않은 표시는 그대로 둔다(location None).
+    - 위치마다 짝지은 수가 수량보다 적으면 모자란 수만큼 자리를 정한다(placed=False). 자리는 plan_placements 와 같은 방식(room_points,
+      같은 간격, 남는 표시·도면 요소를 피함)이다. 장소를 찾지 못한 위치는 놓지 않고 알린다.
+    값: {"points": [{"kind", "x", "y", "location", "placed"}], "excess": [배치 번호], "notes": [문장]}."""
     from layout import style_of
     items = layout.get("items") or []
     num = lambda it: isinstance(it.get("x"), (int, float)) and isinstance(it.get("y"), (int, float))
-    out = [{"kind": it.get("kind"), "x": it["x"], "y": it["y"], "location": None, "placed": True}
-           for it in items if eq_id and it.get("eq") == eq_id and num(it)]
+    mine = [i for i, it in enumerate(items) if eq_id and it.get("eq") == eq_id and num(it)]
+    want = {loc: [(kind, int((qty.get(kind) or {}).get(loc) or 0)) for kind in ("new", "existing")] for loc in prj.columns}
+    found = {loc: mapping[loc] for loc in prj.columns if mapping.get(loc) is not None and 0 <= mapping[loc] < len(rooms)}
+    if shapes is None:
+        shapes = {loc: room_shape(image, rooms[i]["box"], rooms[i].get("outline")) for loc, i in found.items()} if mine else {}
+    def rooms_of(x: float, y: float) -> list[str]:
+        """표시가 든 위치들. 방 모양 밖이면 표시 크기(card) 안의 가장 가까운 방 하나(붐비는 방에서 장소 이름 둘레에 겹쳐 둔 표시가
+        방 모양을 조금 벗어난다, 2026-12-03 화면 점검)."""
+        ok = [loc for loc in found if len(shapes.get(loc) or []) >= 3]
+        hit = [loc for loc in ok if _in_shape(x, y, shapes[loc])]
+        if hit or not ok:
+            return hit
+        d, loc = min((_shape_gap(x, y, shapes[loc]), loc) for loc in ok)
+        return [loc] if d <= float(card) else []
+    where = {i: rooms_of(items[i]["x"], items[i]["y"]) for i in mine}
+    loc_of: dict[int, str] = {}
+    for loc in prj.columns:                          # 수량만큼 그 방에 든 표시와 짝짓는다
+        for kind, n in want[loc]:
+            for i in [i for i in mine if i not in loc_of and items[i].get("kind") == kind and loc in where[i]][:max(n, 0)]:
+                loc_of[i] = loc
+    spare = {kind: int((qty.get(kind) or {}).get(NO_PROCESS) or 0) for kind in ("new", "existing")}
+    excess = []
+    for i in mine:
+        if i in loc_of or not where[i]:
+            continue
+        kind = items[i].get("kind")
+        if spare.get(kind, 0) > 0:                   # 미정 수량만큼은 남긴다
+            spare[kind] -= 1
+        else:
+            excess.append(i)
+    gone = set(excess)
+    out = [{"kind": items[i].get("kind"), "x": items[i]["x"], "y": items[i]["y"], "location": loc_of.get(i), "placed": True}
+           for i in mine if i not in gone]
     step = max(12.0, 1.4 * float(card))
     gap = point_gap(layout, card)
-    taken = [(it["x"], it["y"]) for it in items if num(it)]
-    avoid = element_rects(prj, layout, image.size[0]) if rooms else []
+    taken = [(it["x"], it["y"]) for i, it in enumerate(items) if num(it) and i not in gone]
+    avoid = element_rects(prj, layout, image.size[0]) if found else []
+    notes = []
     for loc in prj.columns:
-        want = [(kind, int((qty.get(kind) or {}).get(loc) or 0)) for kind in ("new", "existing")]
-        want = [(kind, n) for kind, n in want if n > 0]
-        i = mapping.get(loc)
-        if not want or i is None or not (0 <= i < len(rooms)):
-            continue
-        box, outline = rooms[i]["box"], rooms[i].get("outline")
-        room, _, _ = room_region(image, box, outline)
-        need = []
-        for kind, n in want:
-            here = [p for p in out if p["placed"] and p["location"] is None and p["kind"] == kind
-                    and room[0] <= p["x"] <= room[2] and room[1] <= p["y"] <= room[3]][:n]
-            for p in here:                          # 놓인 표시는 한 위치에만 센다(같은 방을 쓰는 위치가 둘이어도)
-                p["location"] = loc
-            need += [kind] * (n - len(here))
+        have = {kind: sum(1 for i, v in loc_of.items() if v == loc and items[i].get("kind") == kind) for kind in ("new", "existing")}
+        need = [kind for kind, n in want[loc] for _ in range(max(0, n - have[kind]))]
         if not need:
             continue
-        pts, _ = room_points(image, box, len(need), step, gap, taken, avoid, {}, square=style_of(layout) == "photo", outline=outline)
+        if loc not in found:
+            notes.append(f"도면에서 '{loc}'을(를) 찾지 못해 그 위치의 설비를 놓지 않았습니다")
+            continue
+        box, outline = rooms[found[loc]]["box"], rooms[found[loc]].get("outline")
+        rep: dict = {}
+        pts, ok = room_points(image, box, len(need), step, gap, taken, avoid, rep, square=style_of(layout) == "photo", outline=outline)
+        if not ok:
+            notes.append(f"'{loc}'의 방 경계를 찾지 못해 장소 이름 둘레에 놓았습니다")
+        if rep.get("crowded"):
+            notes.append(_crowded_note(loc, rep["crowded"]))
         out += [{"kind": kind, "x": x, "y": y, "location": loc, "placed": False} for kind, (x, y) in zip(need, pts)]
-    return {"points": out}
+    return {"points": out, "excess": excess, "notes": notes}
+
 
 def replace_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict[str, int | None], image: Image.Image,
                        card: float, others: list[dict] | None = None) -> dict:

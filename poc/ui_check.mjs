@@ -3784,6 +3784,39 @@ async function main() {
       await evaluate("document.getElementById('eqDlg').open && document.getElementById('eqClose').click(); 0");   // 저장하지 않고 닫는다
     }
   });
+  // 위치 수량을 줄여 저장하면 도면의 넘치는 표시도 지운다(2026-12-03 사용자 점검: 식품 물성 측정기를 전처리실 2대로 늘려 저장한 뒤
+  // 0으로 줄여 저장해도 도면에 2대가 남았다). 늘려 저장하면 그 방에 놓이고, 줄이면 설비 정보 창이 "저장하면 2개 삭제"를 보이고 그 점을
+  // 그리지 않으며, 저장하면 두 개가 지워진다. 끝나면 배치를 처음대로 돌린다(수량도 처음 값으로 저장된다)
+  await check("equipment_save_reduces_location", async () => {
+    const id = await evaluate("S.equipment.find((e) => !e.nw).id"), I = JSON.stringify(id);
+    const items0 = await evaluate("JSON.stringify(S.layout.items)");
+    const mine = `S.layout.items.filter((it) => it.eq === ${I}).length`;
+    const setQty = async (v) => {
+      await evaluate(`openEquipment(${I}); 0`);
+      await until(`document.getElementById('eqDlg').open && !!document.querySelector('#eqMapSvg .rg')`, "설비 정보 창의 경계", 15000);
+      return evaluate(`(() => { const loc = document.querySelector('#eqMapSvg .rg').dataset.loc;
+        const i = [...document.querySelectorAll('#eqQty input[data-kind="new"]')].find((x) => x.dataset.proc === loc);
+        const v = ${JSON.stringify(v)}, old = +i.value; i.value = String(v === "+2" ? old + 2 : v); i.dispatchEvent(new Event("input", { bubbles: true })); return old; })()`);
+    };
+    try {
+      const n0 = await evaluate(mine);
+      const orig = await setQty("+2");
+      await evaluate("document.getElementById('eqSave').click(); 0");
+      await until(`!document.getElementById('eqDlg').open && ${mine} >= ${n0} + 2`, "늘린 수량 배치", 15000);
+      const n1 = await evaluate(mine);
+      await setQty(orig);
+      try { await until(`document.getElementById('eqMapGone').textContent === '저장하면 2개 삭제'`, "줄이면 지울 수 안내", 15000); }
+      catch (e) {                                    // 실패하면 원인을 볼 수 있게 상태를 붙인다
+        throw new Error(e.message + " " + await evaluate(`JSON.stringify([document.getElementById('eqMapGone').textContent, eqMap.did, S.drawing_id,
+          document.querySelectorAll('#eqMapSvg .pt').length, document.querySelectorAll('#eqMapSvg .pt.plan').length, ${n1}])`));
+      }
+      await evaluate("document.getElementById('eqSave').click(); 0");
+      await until(`!document.getElementById('eqDlg').open && ${mine} === ${n1} - 2`, "줄인 수량만큼 도면에서 삭제", 15000);
+    } finally {
+      await evaluate(`document.getElementById('eqDlg').open && document.getElementById('eqClose').click();
+        S.layout.items = JSON.parse(${JSON.stringify(items0)}); changed(); 0`);
+    }
+  });
   // 고친 뒤 HW 구성도 그림은 한 번만 받는다(2026-12-02 전사 점검: load() 가 부른 loadHw 를 기다리지 않고 hwRun 등이 곧바로 다시 불러
   // /api/hw 와 /img/hw 가 두 번 나갔다). hwRun 과 같은 순서(load(false) 다음 loadHw())로 불러 /api/hw 요청 수를 센다
   await check("hw_reload_once", async () => {

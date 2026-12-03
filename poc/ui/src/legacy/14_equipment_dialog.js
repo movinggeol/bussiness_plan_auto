@@ -138,7 +138,8 @@ function eqMapMark() {                               // 이 설비의 수량이 
 }
 // 이 설비의 자리(2026-12-03 사용자 요청: 설치 위치별로 수량을 나누면 이 창의 도면에서도 자동 배치해 어디 있는지 보인다).
 // 이 도면에 놓인 표시는 채운 점, 위치 수량 중 그 방에 아직 놓이지 않은 수는 자동 배치와 같은 방식으로 정한 자리를 점선 점으로 그린다
-// (/api/rooms/preview, room_find.preview_points). 저장 전 수량으로 그리며 배치는 고치지 않는다. 저장하면 지금 도면에는 실제로 놓는다(placeSaved).
+// (/api/rooms/preview, room_find.preview_points). 저장 전 수량으로 그리며 배치는 고치지 않는다. 저장하면 지금 도면에는 같은 계산으로 실제로
+// 놓고, 줄인 위치에 넘치게 놓인 표시는 지운다(placeSaved, 2026-12-03 사용자 요청).
 // 색은 신규·기존 색, 글씨는 띄우지 않는다
 async function eqMapPoints() {
   if ($("eqMapBox").hidden || !eqMap.did) return;
@@ -148,13 +149,16 @@ async function eqMapPoints() {
     if (n > 0 && inp.dataset.proc !== NO_PROCESS) qty[inp.dataset.kind][inp.dataset.proc] = n;
   }
   const r = await api("/api/rooms/preview", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ drawing: eqMap.did, eq: eqEdit, qty }) }, true);
+    body: JSON.stringify({ drawing: eqMap.did, eq: eqEdit, qty, items: eqMap.did === S.drawing_id ? S.layout.items : undefined }) }, true);   // 지금 도면은 화면의 배치로(저장 전일 수 있다)
   if (seq !== eqMap.ptSeq || !r || r.ok === false) return;
   const sv = $("eqMapSvg");
   for (const c of sv.querySelectorAll(".pt")) c.remove();
   for (const p of r.points || [])
     el("circle", { cx: p.x, cy: p.y, r: r.r || 6, fill: colorOf(p.kind), class: "pt" + (p.placed ? "" : " plan") + (p.location && p.location === eqMap.hot ? " hot" : ""), "data-loc": p.location || "" }, sv);
-  $("eqMapKey").hidden = !(r.points || []).length;
+  // 줄인 위치에 넘치게 놓인 표시는 그리지 않고 저장하면 지운다(2026-12-03 사용자 요청, placeSaved). 지우는 것은 지금 도면뿐이다
+  const gone = eqMap.did === S.drawing_id ? r.removed || 0 : 0;
+  $("eqMapGone").textContent = gone ? "저장하면 " + gone + "개 삭제" : "";
+  $("eqMapKey").hidden = !(r.points || []).length && !gone;
 }
 function eqMapHot(loc) {
   eqMap.hot = loc;                                   // 점을 다시 그려도 강조를 잇는다(eqMapPoints)
