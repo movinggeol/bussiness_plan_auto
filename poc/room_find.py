@@ -580,6 +580,46 @@ def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict
     return {"placements": out, "moves": [], "notes": notes, "counts": counts}
 
 
+
+def preview_points(prj: Project, layout: dict, rooms: list[dict], mapping: dict[str, int | None], image: Image.Image,
+                   card: float, eq_id: str | None, qty: dict) -> dict:
+    """설비 정보 창의 도면에 보일 이 설비의 자리(2026-12-03 사용자 요청: 설치 위치별로 수량을 나누면 그 창의 도면에서도 자동 배치해
+    어디 있는지 보이게 한다). 배치는 고치지 않는다(미리 보기).
+    qty: {"new": {설치 위치: 수}, "existing": {...}}(창에 넣은 값, 저장 전이어도 된다). eq_id: 설비 식별자(새 설비면 None).
+    - 이 도면에 이미 놓인 이 설비의 표시는 그 자리 그대로 돌려준다(placed=True).
+    - 설치 위치마다 그 방 안에 놓인 수가 수량보다 적으면 모자란 수만큼 자리를 정한다(placed=False). 자리는 plan_placements 와
+      같은 방식(room_points, 같은 간격, 놓인 표시·도면 요소를 피함)으로 정한다. 장소를 찾지 못한 위치와 "미정"(-)은 놓지 않는다.
+    값: {"points": [{"kind", "x", "y", "location", "placed"}]}. location 은 그 표시가 든 설치 위치(없으면 None)."""
+    from layout import style_of
+    items = layout.get("items") or []
+    num = lambda it: isinstance(it.get("x"), (int, float)) and isinstance(it.get("y"), (int, float))
+    out = [{"kind": it.get("kind"), "x": it["x"], "y": it["y"], "location": None, "placed": True}
+           for it in items if eq_id and it.get("eq") == eq_id and num(it)]
+    step = max(12.0, 1.4 * float(card))
+    gap = point_gap(layout, card)
+    taken = [(it["x"], it["y"]) for it in items if num(it)]
+    avoid = element_rects(prj, layout, image.size[0]) if rooms else []
+    for loc in prj.columns:
+        want = [(kind, int((qty.get(kind) or {}).get(loc) or 0)) for kind in ("new", "existing")]
+        want = [(kind, n) for kind, n in want if n > 0]
+        i = mapping.get(loc)
+        if not want or i is None or not (0 <= i < len(rooms)):
+            continue
+        box, outline = rooms[i]["box"], rooms[i].get("outline")
+        room, _, _ = room_region(image, box, outline)
+        need = []
+        for kind, n in want:
+            here = [p for p in out if p["placed"] and p["location"] is None and p["kind"] == kind
+                    and room[0] <= p["x"] <= room[2] and room[1] <= p["y"] <= room[3]][:n]
+            for p in here:                          # 놓인 표시는 한 위치에만 센다(같은 방을 쓰는 위치가 둘이어도)
+                p["location"] = loc
+            need += [kind] * (n - len(here))
+        if not need:
+            continue
+        pts, _ = room_points(image, box, len(need), step, gap, taken, avoid, {}, square=style_of(layout) == "photo", outline=outline)
+        out += [{"kind": kind, "x": x, "y": y, "location": loc, "placed": False} for kind, (x, y) in zip(need, pts)]
+    return {"points": out}
+
 def replace_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict[str, int | None], image: Image.Image,
                        card: float, others: list[dict] | None = None) -> dict:
     """설비 표의 설치 위치대로 이 도면의 표시를 다시 놓는다(2026-11-26 사용자 요청: 이미 다 놓였어도 "새로 놓을 수량이 없습니다"로

@@ -7,6 +7,7 @@
   <div id="eqMapBox" hidden>
     <div class="mapBar"><b>도면</b><select id="eqMapPick" title="경계를 볼 도면"></select><span id="eqMapName"></span></div>
     <div id="eqMap"><div id="eqMapIn"><img id="eqMapImg" alt="도면" draggable="false"><svg id="eqMapSvg" xmlns="http://www.w3.org/2000/svg"></svg></div></div>
+    <p id="eqMapKey" hidden><i class="k"></i>배치된 자리<i class="k plan"></i>자동 배치 자리</p>
     <p id="eqMapNote"></p>
   </div>
   <div class="eqMain">

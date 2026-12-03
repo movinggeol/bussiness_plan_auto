@@ -359,6 +359,14 @@ import AskDialog from "./AskDialog.vue";
   #eqMapSvg .rg.has { fill:rgba(46,117,182,0.12); stroke:var(--accent); stroke-dasharray:none; stroke-width:2; }
   #eqMapSvg .rg.hot { fill:rgba(46,117,182,0.26); stroke:var(--accent2); stroke-width:3; stroke-dasharray:none; }
   #eqMapNote { margin:var(--sp-2) 0 0; font-size:var(--fs-sm); color:var(--sub); }
+  /* 이 설비의 자리(2026-12-03): 배치된 표시는 채운 점, 저장 전·미배치 수량의 자동 배치 자리는 점선 테두리. 색은 신규·기존 색 */
+  #eqMapSvg .pt { stroke:#fff; stroke-width:1.5; vector-effect:non-scaling-stroke; pointer-events:none; }
+  #eqMapSvg .pt.plan { fill-opacity:0.35; stroke-width:2; stroke-dasharray:3 2; }
+  #eqMapSvg .pt.hot { stroke:var(--accent2); stroke-width:3; }
+  #eqMapKey { display:flex; align-items:center; gap:var(--sp-2); margin:var(--sp-2) 0 0; font-size:var(--fs-sm); color:var(--sub); }
+  #eqMapKey[hidden] { display:none; }
+  #eqMapKey .k { width:10px; height:10px; border-radius:50%; background:var(--sub); flex:none; }
+  #eqMapKey .k.plan { margin-left:var(--sp-3); background:transparent; border:1.5px dashed var(--sub); }
   #eqQty tr.hot td { background:var(--accent-bg); }
   .epic { width:118px; flex:none; display:flex; flex-direction:column; gap:var(--sp-2); align-items:stretch; }
   .epic .btn, .epic button { height:var(--h-sm); font-size:var(--fs-md); }

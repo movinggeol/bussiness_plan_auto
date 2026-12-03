@@ -133,6 +133,34 @@ class TestRoomFind(unittest.TestCase):
         self.assertEqual([(p["eq"], p["location"]) for p in r["placements"]], [("tab", "포장실")])
         self.assertFalse(r.get("moves"))
 
+    def test_preview_points_shows_placed_and_planned(self):
+        """설비 정보 창의 도면(2026-12-03 사용자 요청): 설치 위치별 수량을 나누면 그 창에서도 자동 배치해 어디 있는지 보인다.
+        이미 놓인 표시는 제자리, 방에 모자란 수는 방 안의 새 자리(놓을 예정)로 돌려주고, 배치는 고치지 않는다."""
+        import copy
+        from room_find import match_rooms, preview_points
+        lay = {"drawing": "drawing.png", "items": [{"eq": "col", "kind": "new", "x": 350, "y": 200},      # 포장실(방 B)에 하나
+                                                   {"eq": "tab", "kind": "new", "x": 360, "y": 300}]}
+        before = copy.deepcopy(lay)
+        found = rooms()
+        qty = {"new": {"세척실": 2, "포장실": 1, "-": 1}, "existing": {"사무실": 1}}    # 창에 넣은 값(저장 전)
+        with Image.open(self.dir / "drawing.png") as im:
+            r = preview_points(self.prj, lay, found, match_rooms(self.prj.columns, found), im, 20, "col", qty)
+        self.assertEqual(lay, before)                                           # 배치는 그대로
+        got = sorted((p["kind"], p["location"], p["placed"]) for p in r["points"])
+        # 세척실 2개는 새 자리, 포장실 1개는 놓인 표시, 사무실(장소 못 찾음)과 미정은 놓지 않는다. 다른 설비(tab)는 보이지 않는다
+        self.assertEqual(got, [("new", "세척실", False), ("new", "세척실", False), ("new", "포장실", True)])
+        plan = [(p["x"], p["y"]) for p in r["points"] if not p["placed"]]
+        self.assertTrue(all(inside(q, ROOM_A) and not inside(q, LABEL_A) for q in plan), plan)
+        self.assertNotEqual(plan[0], plan[1])
+        self.assertIn((350, 200), [(p["x"], p["y"]) for p in r["points"] if p["placed"]])
+        with Image.open(self.dir / "drawing.png") as im:                        # 새 설비(식별자 없음): 놓인 표시 없이 자리만
+            r = preview_points(self.prj, lay, found, match_rooms(self.prj.columns, found), im, 20, None, {"new": {"포장실": 2}})
+        self.assertEqual([(p["location"], p["placed"]) for p in r["points"]], [("포장실", False)] * 2)
+        self.assertTrue(all(inside((p["x"], p["y"]), ROOM_B) for p in r["points"]))
+        with Image.open(self.dir / "drawing.png") as im:                        # 장소를 읽지 않은 도면: 놓인 표시만
+            r = preview_points(self.prj, lay, [], {}, im, 20, "col", qty)
+        self.assertEqual([(p["x"], p["y"], p["placed"], p["location"]) for p in r["points"]], [(350, 200, True, None)])
+
     def test_plan_placements_counts_rooms_and_totals(self):
         from room_find import match_rooms, plan_placements
         lay = {"drawing": "drawing.png", "items": [{"eq": "col", "kind": "new", "x": 350, "y": 200}]}   # 포장실에 이미 하나
@@ -568,6 +596,20 @@ class TestServer(unittest.TestCase):
         r = app.rooms_place({"세척실": None, "포장실": 1})                    # 사람이 맞춤을 고친 경우
         self.assertEqual(r["placements"], [])
         self.assertTrue(any("'세척실'" in n for n in r["notes"]))
+
+    def test_preview_route_does_not_change_layout(self):
+        """POST /api/rooms/preview 의 App 쪽: 고른 도면에서 창에 넣은 수량대로 자리를 돌려주고 layout.json 은 고치지 않는다."""
+        from layout_server import App
+        from room_find import ROOMS_FILE, drawing_key
+        entry = {"size": [600, 400], "rooms": rooms(), "names": ["세척실", "포장실"], "at": "2026-12-03 00:00:00"}
+        (self.dir / ROOMS_FILE).write_text(json.dumps({drawing_key(self.dir / "drawing.png"): entry}, ensure_ascii=False), encoding="utf-8")
+        before = (self.dir / "layout.json").read_bytes()
+        app = App(self.dir)
+        r = app.rooms_preview(None, "col", {"new": {"세척실": 1, "포장실": 2}, "existing": {"포장실": "x"}})
+        self.assertTrue(r["ok"] and r["r"] > 0)
+        self.assertEqual(sorted(p["location"] for p in r["points"]), ["세척실", "포장실", "포장실"])
+        self.assertEqual((self.dir / "layout.json").read_bytes(), before)
+        self.assertEqual(app.rooms_preview("없는 도면", "col", {})["points"], [])
 
     def test_auto_find_after_upload(self):
         """2026-12-02 사용자 결정: 도면을 올리면 화면이 장소 읽기를 auto 로 부른다. 읽지 않은 도면이면 읽고, 이미 읽은 도면이면

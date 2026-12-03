@@ -3763,6 +3763,19 @@ async function main() {
       await evaluate(`(() => { const i = [...document.querySelectorAll('#eqQty input[data-kind="new"]')].find((x) => x.dataset.proc === ${L});
         i.value = "1"; i.dispatchEvent(new Event("input", { bubbles: true })); return 0; })()`);
       if (!(await evaluate(`${rect}.classList.contains('has')`))) throw new Error("수량이 있는 위치가 진하지 않습니다");
+      // 이 설비의 자리(2026-12-03 사용자 요청): 위치에 수량을 넣으면 저장 전에도 그 방 안에 자동 배치 자리(점선 점, 신규 색)를 그리고,
+      // 배치(S.layout)는 고치지 않는다. 줄에 커서를 두면 그 위치의 점도 강조한다. 점 위에도 글씨는 없다
+      const n0 = await evaluate("JSON.stringify(S.layout.items)");
+      await evaluate(`(() => { const i = [...document.querySelectorAll('#eqQty input[data-kind="new"]')].find((x) => x.dataset.proc === ${L});
+        i.value = "5"; i.dispatchEvent(new Event("input", { bubbles: true })); return 0; })()`);
+      const pts = `[...document.querySelectorAll('#eqMapSvg .pt')].filter((c) => c.dataset.loc === ${L} && c.getAttribute('fill') === S.new_color)`;
+      await until(`${pts}.length === 5 && ${pts}.some((c) => c.classList.contains('plan')) && !document.getElementById('eqMapKey').hidden`, "이 설비의 자동 배치 자리", 15000);
+      const pt = await evaluate(`(() => { const b = ${rect}.getBBox(), t = 20;
+        return [${pts}.filter((c) => c.classList.contains('plan')).every((c) => { const x = +c.getAttribute('cx'), y = +c.getAttribute('cy');
+          return x >= b.x - t && x <= b.x + b.width + t && y >= b.y - t && y <= b.y + b.height + t; }),
+          ${pts}.every((c) => c.classList.contains('hot')), document.querySelectorAll('#eqMapSvg text, #eqMapSvg title').length,
+          JSON.stringify(S.layout.items) === ${JSON.stringify(n0)}]; })()`);
+      if (!pt[0] || !pt[1] || pt[2] !== 0 || !pt[3]) throw new Error("자동 배치 자리(방 안, 강조, 글씨 없음, 배치 그대로): " + JSON.stringify(pt));
       await shot("_eqmap");
       const c = await evaluate(`(() => { const r = ${rect}.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
       await mouse("mousePressed", c[0], c[1]); await mouse("mouseReleased", c[0], c[1], { buttons: 0 });

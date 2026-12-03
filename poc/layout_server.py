@@ -1010,6 +1010,26 @@ class App:
             out["regions"], out["outlines"] = cache[key]
         return out
 
+    def rooms_preview(self, did: str | None = None, eq: str | None = None, qty=None) -> dict:
+        """설비 정보 창의 도면에 보일 이 설비의 자리(2026-12-03 사용자 요청, room_find.preview_points). 배치는 고치지 않는다.
+        did: 도면(없으면 지금 도면). eq: 설비 식별자(새 설비면 없음). qty: {"new": {설치 위치: 수}, "existing": {...}}(창에 넣은 값).
+        {"ok", "points": [{"kind", "x", "y", "location", "placed"}], "r": 표시 반지름(도면 화소)}. 장소를 읽지 않은 도면이면 놓인 표시만."""
+        from layout import CARD, DOT_R
+        from room_find import cached_rooms, match_rooms, preview_points
+        meta = find_drawing(self.dir, did) if did else self.meta()
+        lay = load_layout(self.dir, meta["layout"]) if meta else {}
+        drawing = self.dir / lay["drawing"] if lay.get("drawing") else None
+        if drawing is None or not drawing.exists():
+            return {"ok": True, "points": [], "r": 0}
+        clean = {k: {str(loc): n for loc, n in ((qty or {}).get(k) or {}).items() if isinstance(n, int) and not isinstance(n, bool) and n > 0}
+                 for k in ("new", "existing")} if isinstance(qty, dict) else {}
+        prj = self.project()
+        rooms = list((cached_rooms(self.dir, drawing) or {}).get("rooms") or [])
+        with Image.open(drawing) as im:
+            card = card_size(lay, im.width)
+            r = preview_points(prj, lay, rooms, match_rooms(prj.columns, rooms) if rooms else {}, im, card, str(eq) if eq else None, clean)
+        return {"ok": True, **r, "r": round(DOT_R * card / CARD, 1)}
+
     def rooms_find(self, auto: bool = False) -> dict:
         """지금 도면 그림을 Claude 로 읽는다(따로 실행하고 화면은 상태를 묻는다). 설치 위치 창의 "도면 읽기"를 누르거나, 도면을 올린 뒤
         화면이 auto=True 로 부른다(2026-12-02 사용자 결정: 도면을 올리면 장소를 읽어 두어 '도면 읽기'를 먼저 누르지 않아도 고를 수 있게 한다).
@@ -2312,6 +2332,9 @@ def make_handler(studio: Studio):
                 elif path == "/api/rooms/find":           # 지금 도면을 Claude 로 읽는다(누를 때, 또는 도면을 올린 뒤 {"auto": true}, 따로 실행)
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.rooms_find(auto=bool(req.get("auto"))))
+                elif path == "/api/rooms/preview":        # 설비 정보 창의 도면에 보일 이 설비의 자리 {"drawing", "eq", "qty"}(배치는 그대로, 2026-12-03)
+                    req = json.loads(body.decode("utf-8")) if body else {}
+                    self._json(app.rooms_preview(req.get("drawing") or None, req.get("eq") or None, req.get("qty")))
                 elif path == "/api/rooms/place":          # {"mapping": {설치 위치: 장소 번호}} 남은 수량을 놓을 자리
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.rooms_place(req.get("mapping"), req.get("only")))   # only: [설비 식별자](그 설비만, 2026-11-30)

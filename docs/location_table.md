@@ -257,7 +257,14 @@ Figma 정리본의 2.2 표: 풀잎라인은 설치 수량 열이 공정(입고, 
 - 설비 정보에서 저장할 때(2026-11-30 사용자 요청: 침지기를 원재료 냉장실 1대로 정해 저장하면 도면에도 놓는다): 설비 정보 창의 "저장" 뒤
   그 설비만 남은 수량을 지금 도면의 그 위치 방 안에 놓는다(`plan_placements(only=...)`, `POST /api/rooms/place {"mapping": null, "only": [설비]}`).
   이미 놓인 표시는 옮기지 않고 표시 크기(fit)도 바꾸지 않는다. 장소를 찾아 두지 않은 도면이면 아무것도 하지 않는다(`norooms`). 실행 취소 한 번으로 되돌린다.
+- 설비 정보 창의 도면에 이 설비의 자리(2026-12-03 사용자 요청: 전체 도면뿐 아니라 개별 설비에서도 위치별로 나누면 자동 배치해 어디 있는지
+  보이게 한다): 창의 도면에 이 도면에 놓인 이 설비의 표시를 채운 점으로, 위치 수량 중 그 방에 아직 놓이지 않은 수를 자동 배치 자리(점선 점)로
+  그린다(`room_find.preview_points`, `POST /api/rooms/preview {"drawing", "eq", "qty"}`). 자리는 `plan_placements` 와 같은 방식(같은 간격, 놓인
+  표시·도면 요소를 피함)이고, 창에 넣은 저장 전 수량으로 그리며 수량을 고치면 다시 그린다. 배치는 고치지 않는다(저장하면 지금 도면에는 위의
+  `only` 로 실제로 놓는다). 색은 신규·기존 색, 도면 위 글씨는 없고 도면 아래에 "배치된 자리·자동 배치 자리" 구분만 적는다. 표의 줄에 커서를 두면
+  그 위치의 점도 강조한다. 장소를 찾지 못한 위치와 '미정'은 그리지 않는다.
 - 서버 주소: `GET /api/rooms`(상태, 찾아 둔 장소, 맞춤), `POST /api/rooms/find`, `POST /api/rooms/place {"mapping", "only"}`.
+  `POST /api/rooms/preview`(설비 정보 창의 이 설비 자리, 배치는 그대로).
 
 ### 8.4 확인
 
@@ -340,3 +347,4 @@ Figma 정리본의 2.2 표: 풀잎라인은 설치 수량 열이 공정(입고, 
 | 2026-12-02 | 사용자 결정: 도면을 올리면 장소를 뒤에서 읽어 둔다(`/api/rooms/find {"auto": true}`, 이미 읽은 그림·로그인 전은 넘어감). CLAUDE.md 자료 취급 예외에 적음 |
 | 2026-12-02 | 사용자 요청: 설치 위치 창의 읽은 장소 고르기를 선택 상자 대신 이름 칸에 글을 치면 맞는 것만 남는 목록(가나다순)으로, "대체 이름" 선택지 없앰 |
 | 2026-12-02 | 사용자 점검(d2 세션 전달): 설치 위치 이름 바꾸기·합쳐짐을 저장 전에 확인하고 저장 뒤 옮긴 수량을 알림, '미정' 안내 정정(`set_locations` 의 `moved_out`, 응답 `renamed`). 회귀 시험 `test_master_edit.TestLocations.test_rename_reports_moved_and_merged` |
+| 2026-12-03 | 사용자 요청: 설비 정보 창의 도면에 이 설비의 놓인 자리와 위치별 수량의 자동 배치 자리를 점으로 보임(8.3, `preview_points`, `/api/rooms/preview`). 회귀 시험 `test_room_find` 의 `test_preview_points_shows_placed_and_planned`·`test_preview_route_does_not_change_layout`, 브라우저 `equipment_dialog_location_map` |
