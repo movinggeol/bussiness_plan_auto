@@ -272,7 +272,6 @@ function drawSelection() {
       addBtn("세로 간격", "세로 간격을 같게 합니다", () => spreadItems("y"));
       const withCard = picked.map((i) => S.layout.items[i]).filter((it) => it.cx != null);
       if (isCard() && withCard.length > 1) {
-        addBtn("지시선 병합", "겹친 지시선을 한 줄로 합칩니다", mergeLeaders);
         if (withCard.some((it) => it.bends)) addBtn("지시선 자동", "지시선을 자동 모양으로 되돌립니다", () => { for (const it of withCard) delete it.bends; changed(); });
       }
     }

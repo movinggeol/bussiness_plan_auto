@@ -75,7 +75,7 @@ poc/ui_build.py                  빌드 결과 찾기와 다시 빌드하기(4�
 | 02_api.js | 서버 호출, 파일 올리기, 그림 받기, 상태 받기 |
 | 03_equipment_table.js | 설비 표(번호 고치기, 순서 바꾸기, 수량 칸), 공용 끌어서 순서 바꾸기(`dragReorder`, `moveInList`) |
 | 04_drawing.js | 도면 위 설비·지시선·요소 그리기, 누르기로 배치 |
-| 05_move_leaders.js | 설비 옮기기, 꺾이는 점, 지시선 병합 |
+| 05_move_leaders.js | 설비 옮기기, 꺾이는 점, 지시선 토막, 맞춤·간격 |
 | 06_check_targets.js | 확인 필요 항목에서 고칠 곳으로 가기 |
 | 07_history_save.js | 실행 취소·다시 실행, 저장, 프로그램 끝내기 |
 | 08_zoom_stage.js | 확대·축소, 표시 방식, 꾸밈 요소, 목록에서 끌어 놓기 |

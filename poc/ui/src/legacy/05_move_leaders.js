@@ -77,8 +77,8 @@ function tidyBends(it) {
   }
   it.bends = pts.slice(1, -1);
 }
-// 지시선 병합(2026-11-20 사용자 요청): 고른 설비들의 지시선에서 같은 방향·같은 색이고 길이 방향으로 겹치며 서로 카드 한 변
-// 이내로 가까운 토막을 묶어 한 줄(묶음의 가운데 값) 위로 옮긴다. 카드는 그대로 둔다. 같은 줄의 토막은 drawLeader 가 한 줄로 그린다.
+// 지시선의 가로·세로 토막(끌어 옮길 때 맞춰 붙일 줄, 10_select_drag.js). 같은 줄의 토막은 drawLeader 가 한 줄로 그린다.
+// 고른 설비들의 겹친 토막을 한 줄로 옮기던 '지시선 병합'(2026-11-20)은 2026-12-03 사용자 지시로 뺐다
 function leaderSegments(list) {
   const out = [];
   for (const it of list) {
@@ -92,35 +92,6 @@ function leaderSegments(list) {
     }
   }
   return out;
-}
-function mergeLeaders() {
-  const list = selItems().map((i) => S.layout.items[i]).filter((it) => it.cx != null);
-  const segs = leaderSegments(list), tol = cardSize();
-  const root = segs.map((_, i) => i);
-  const find = (i) => (root[i] === i ? i : (root[i] = find(root[i])));
-  for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
-    const [p, q] = [segs[i], segs[j]];
-    if (p.it === q.it || p.h !== q.h || p.it.kind !== q.it.kind) continue;     // 다른 색(신규·기존)은 합치지 않는다
-    if (Math.abs(p.c - q.c) <= tol && Math.min(p.hi, q.hi) - Math.max(p.lo, q.lo) > 0) root[find(i)] = find(j);
-  }
-  const groups = new Map();
-  segs.forEach((s, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(s); });
-  const moves = new Map();                          // 설비 -> [{k, h, d}]
-  let merged = 0;
-  for (const g of groups.values()) {
-    if (g.length < 2) continue;
-    merged++;
-    const cs = g.map((s) => s.c).sort((a, b) => a - b), target = cs[(cs.length - 1) >> 1];
-    for (const s of g) if (s.c !== target) { if (!moves.has(s.it)) moves.set(s.it, []); moves.get(s.it).push({ k: s.k, h: s.h, d: target - s.c }); }
-  }
-  if (!merged) { setStatus("겹친 지시선이 없습니다. 같은 색 지시선이 나란히 겹친 설비를 선택하십시오", true); return; }
-  for (const [it, ms] of moves) {
-    ms.sort((a, b) => b.k - a.k);                   // 뒤 토막부터 옮긴다(앞 토막을 옮기며 꺾이는 점이 늘어도 번호가 어긋나지 않게)
-    for (const m of ms) moveSegment(it, m.k, m.h ? 0 : m.d, m.h ? m.d : 0);
-    tidyBends(it);
-  }
-  changed();
-  setStatus("지시선 " + merged + "곳을 한 줄로 병합했습니다");
 }
 function alignItems(axis) {
   const list = selItems().map((i) => S.layout.items[i]);

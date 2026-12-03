@@ -3968,9 +3968,9 @@ async function main() {
     if (JSON.stringify(await evaluate(`S.legend_all.filter((x) => x.number != null).sort((a, b) => a.number - b.number).map((x) => x.id)`)) !== JSON.stringify(want)) throw new Error("범례 순서에 반영되지 않았습니다");
   });
 
-  // 지시선 병합: 번호+사진 방식에서 나란히 겹친 같은 색 지시선 둘을 골라 "지시선 병합"을 누르면 한 줄 위로 옮겨지고,
-  // 점선 무늬가 도면 좌표에 맞춰져 겹친 토막이 한 줄로 그려진다. 겹치지 않으면 알린다. 실행 취소로 되돌린다.
-  await check("leader_merge", async () => {
+  // 지시선 점선 무늬: 번호+사진 방식에서 같은 줄 위에 놓인 두 지시선 토막은 점선 무늬가 도면 좌표에 맞춰져 한 줄로 그려진다(2026-11-20).
+  // 겹친 지시선을 한 줄로 옮기던 '지시선 병합' 단추는 2026-12-03 사용자 지시로 뺐다(단추가 없는지 본다). 오류 알림만 머리 줄에 보인다(2026-11-27)
+  await check("leader_dash_on_one_line", async () => {
     const before = await evaluate(`JSON.stringify({ items: S.layout.items, style: S.layout.style || null })`);
     const pair = await evaluate(`(() => { const its = S.layout.items; for (let i = 0; i < its.length; i++) for (let j = i + 1; j < its.length; j++)
       if (its[i].kind === its[j].kind) return [i, j]; return null; })()`);
@@ -3978,34 +3978,20 @@ async function main() {
     const [a, b] = pair;
     const setStyle = (v) => evaluate(`(() => { const s = document.getElementById("style"); s.value = "${v}"; s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
     await setStyle("card");
-    const btn = (label) => evaluate(`(() => { const b = [...document.querySelectorAll("#sel button")].find((x) => x.textContent === "${label}"); if (b) b.click(); return !!b; })()`);
-    // 멀리 떨어진 두 지시선: 병합할 것이 없다고 알린다
     await evaluate(`(() => { const [A, B] = [S.layout.items[${a}], S.layout.items[${b}]];
-      Object.assign(A, { x: 100, y: 400, cx: 100, cy: 200 }); Object.assign(B, { x: 600, y: 420, cx: 600, cy: 150 });
-      delete A.bends; delete B.bends; changed(); selectItems([${a}, ${b}]); })(); 0`);
-    if (!(await btn("지시선 병합"))) throw new Error("지시선 병합 단추가 없습니다");
-    if (!(await evaluate(`document.getElementById("status").textContent`)).includes("겹친 지시선이 없습니다")) throw new Error("겹치지 않을 때 알림");
-    if ((await evaluate(`getComputedStyle(document.getElementById("status")).visibility`)) !== "visible") throw new Error("오류 알림이 보이지 않습니다");
-    // 나란히 겹친 두 지시선(x 300 과 310): 한 줄(x 300)로 옮긴다
-    await evaluate(`(() => { const [A, B] = [S.layout.items[${a}], S.layout.items[${b}]];
-      Object.assign(A, { x: 300, y: 400, cx: 300, cy: 200 }); Object.assign(B, { x: 310, y: 420, cx: 310, cy: 150 });
-      changed(); selectItems([${a}, ${b}]); })(); 0`);
-    await btn("지시선 병합");
-    const B = await evaluate(`JSON.parse(JSON.stringify(S.layout.items[${b}]))`);
-    if (JSON.stringify(B.bends) !== "[[300,150],[300,420]]" || B.cx !== 310 || B.x !== 310) throw new Error("병합한 지시선: " + JSON.stringify(B));
-    if (!(await evaluate(`document.getElementById("status").textContent`)).includes("1곳을 한 줄로 병합")) throw new Error("병합 알림");
-    // 방금 한 작업의 알림은 머리 줄에 보이지 않는다. 오류·할 일 안내만 보인다(2026-11-27 사용자 요청)
-    if ((await evaluate(`getComputedStyle(document.getElementById("status")).visibility`)) !== "hidden") throw new Error("작업 알림이 머리 줄에 보입니다");
-    // 두 선의 세로 토막이 같은 x 이고, 점선 무늬가 도면 좌표에 맞춰져 있다
+      Object.assign(A, { x: 300, y: 400, cx: 300, cy: 200 }); Object.assign(B, { x: 310, y: 420, cx: 310, cy: 150, bends: [[300, 150], [300, 420]] });
+      delete A.bends; changed(); selectItems([${a}, ${b}]); })(); 0`);
+    if (await evaluate(`[...document.querySelectorAll("#sel button")].some((x) => x.textContent === "지시선 병합")`)) throw new Error("'지시선 병합' 단추가 남아 있습니다");
     const lines = await evaluate(`[${a}, ${b}].flatMap((i) => [...itemNodes[i].line.querySelectorAll("line")].map((l) =>
       [l.x1.baseVal.value, l.y1.baseVal.value, l.x2.baseVal.value, l.y2.baseVal.value, Number(l.getAttribute("stroke-dashoffset")), 9 * itemNodes[i].u]))`);
     const vert = lines.filter(([x1, , x2]) => x1 === x2 && x1 === 300);
     if (vert.length !== 2) throw new Error("x 300 의 세로 토막: " + JSON.stringify(lines));
     for (const [, y1, , , off, P] of vert) if (Math.abs(off - (((y1 % P) + P) % P)) > 1e-6) throw new Error("점선 무늬가 좌표에 맞지 않습니다: " + JSON.stringify(vert));
-    await until("document.getElementById('status').textContent === '저장됨' && !unsaved", "병합 저장");
-    if (JSON.stringify((await serverLayout()).items[b].bends) !== "[[300,150],[300,420]]") throw new Error("병합이 저장되지 않았습니다");
-    await evaluate("undo(); 0");
-    if ((await evaluate(`S.layout.items[${b}].bends`)) != null) throw new Error("실행 취소");
+    // 방금 한 작업의 알림은 머리 줄에 보이지 않고, 오류는 보인다(2026-11-27 사용자 요청)
+    await evaluate(`setStatus("시험 오류", true); 0`);
+    if ((await evaluate(`getComputedStyle(document.getElementById("status")).visibility`)) !== "visible") throw new Error("오류 알림이 보이지 않습니다");
+    await evaluate(`setStatus("시험 작업 알림"); 0`);
+    if ((await evaluate(`getComputedStyle(document.getElementById("status")).visibility`)) !== "hidden") throw new Error("작업 알림이 머리 줄에 보입니다");
     // 뒷정리: 처음 배치와 표시 방식으로 되돌린다
     await evaluate(`(() => { const o = JSON.parse(${JSON.stringify(before)}); S.layout.items = o.items; selected = null; changed(); })(); 0`);
     await setStyle(JSON.parse(before).style || "dot");
