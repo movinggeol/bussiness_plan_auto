@@ -290,9 +290,11 @@ async function hwRun(op, msg) {
   hwUndoStack.push(before); hwRedoStack = [];
   hwArmSet(null);
   await load(false);
+  // 창의 구성은 그림을 받기 전에 맞춘다(2026-12-04: 그림을 받는 동안 다른 고치기를 누르면 창의 옛 구성이 먼저 저장되어(colSyncSaved)
+  // 방금 이은 지시선이 지워졌다. 좌표 배치는 그림 받기가 더 걸려 잘 드러났다)
+  if (dlg) { colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection))); $("colMsg").textContent = (msg || "구성을 수정했습니다") + "(Ctrl+Z로 실행 취소)"; }
   await loadHw();
   setStatus(msg || "구성을 수정했습니다");
-  if (dlg) { colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection))); $("colMsg").textContent = (msg || "구성을 수정했습니다") + "(Ctrl+Z로 실행 취소)"; }
   return true;
 }
 // 설비(ref, kind)를 자리에 놓는다

@@ -3069,6 +3069,43 @@ async function main() {
       if (board0 === "layout") { await evaluate(`document.querySelector('#drList li').click(); 0`); await until("board === 'layout'", "설치 위치도로 돌아가기"); }
     }
   });
+  // 고치기가 겹칠 때(2026-12-04 Edge 점검 note_free_memo 반복 실패의 원인): 앞 고치기가 그림을 다시 받는 동안 다음 고치기를 누르면,
+  // 창의 구성(colEdit)이 아직 옛 값이라 colDirty 가 참이 되고 colSyncSaved 가 옛 구성을 저장해 방금 이은 지시선을 지웠다.
+  // 그림 받기(loadHw)를 늦춰 그 틈을 늘린 뒤, 지시선을 잇고 그 값이 들어오자마자 '그룹'을 보낸다. 둘 다 남아야 한다
+  await check("hw_run_overlap", async () => {
+    const board0 = await evaluate("board");
+    await evaluate(`document.querySelector('#hwList li').click(); 0`);
+    await until("board === 'hw' && !!HW", "HW 구성도 작업판");
+    await evaluate("openCollection(); 0");
+    let keys = null;
+    try {
+      await until("document.getElementById('colDlg').open && hwInDialog()", "수정 창", 20000);
+      keys = JSON.parse(await evaluate(`JSON.stringify(HW.boxes.filter((b) => b.key && /^(upper|office):/.test(b.id) && !b.id.includes("#")).slice(0, 2).map((b) => b.key))`));
+      if (keys.length < 2) throw new Error("이을 상자가 둘 없습니다: " + JSON.stringify(keys));
+      if (!(await evaluate("!colDirty()"))) throw new Error("시작할 때 창에 저장하지 않은 수정이 있습니다");
+      const K = JSON.stringify(keys);
+      await evaluate(`(() => { window.__lh = loadHw; loadHw = async (...a) => { await new Promise((r) => setTimeout(r, 1500)); return window.__lh(...a); };
+        window.__r1 = hwRun({ op: "add_inner_link", fig: HW.mode, from: ${K}[0], to: ${K}[1] }, "지시선을 이었습니다"); return 0; })()`);
+      await until(`(S.collection.inner_links || []).some((x) => x.from === ${K}[0] && x.to === ${K}[1])`, "지시선 값 받음", 20000);
+      await evaluate(`window.__r2 = hwRun({ op: "add_obj_group", fig: HW.mode, keys: ${K} }, "그룹으로 묶었습니다"); 0`);
+      if (!(await evaluate("Promise.all([window.__r1, window.__r2]).then((r) => r.every(Boolean))"))) throw new Error("고치기 실패");
+      const got = await evaluate(`JSON.stringify([(S.collection.inner_links || []).some((x) => x.from === ${K}[0] && x.to === ${K}[1]),
+        (S.collection.obj_groups || []).some((g) => ${K}.every((k) => g.keys.includes(k))), colDirty()])`);
+      if (got !== "[true,true,false]") throw new Error("겹친 고치기 뒤 [지시선, 그룹, 창 수정 남음]: " + got);
+    } finally {
+      await evaluate("if (window.__lh) { loadHw = window.__lh; delete window.__lh; } 0");
+      if (keys) {
+        const K = JSON.stringify(keys);
+        await evaluate(`(async () => {
+          if ((S.collection.obj_groups || []).some((g) => g.keys.includes(${K}[0]))) await hwRun({ op: "remove_obj_group", fig: HW.mode, key: ${K}[0] }, "");
+          const j = (S.collection.inner_links || []).findIndex((x) => x.from === ${K}[0] && x.to === ${K}[1]);
+          if (j >= 0) await hwRun({ op: "remove_inner_link", index: j }, "");
+          return 0; })()`);
+      }
+      await evaluate("if (document.getElementById('colDlg').open) document.getElementById('colDlg').close(); 0");
+      if (board0 === "layout") { await evaluate(`document.querySelector('#drList li').click(); 0`); await until("board === 'layout'", "설치 위치도로 돌아가기"); }
+    }
+  });
   // HW 구성도 '수정2'(2026-12-02 사용자 결정, docs/hw_canvas_plan.md): 좌표 배치로 열고, 상자 하나를 옮겨도 다른 상자는 그대로, 실행 취소,
   // 좌우 대칭 맞춤, 정렬, '저장'하면 작업판도 수정2 배치, 기존 '수정'은 위치 조정 그림을 보고 그 창의 '저장'이 수정2 배치를 끈다.
   // 여러 상자 한 번에 삭제(Delete, 실행 취소 한 번)
