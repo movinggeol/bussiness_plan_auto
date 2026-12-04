@@ -2820,7 +2820,7 @@ async function main() {
     // 2) Ctrl+Z 로 되돌리면 처음 구성(창의 구성도 함께)
     for (let i = 0; i < 2; i++) { await evaluate("hwUndo(); 0"); await sleep(1500); }
     await until(`JSON.stringify(S.collection.groups) === ${JSON.stringify(JSON.stringify(JSON.parse(saved0).groups))}`, "되돌리기", 20000);
-    // 창의 구성은 그림을 다시 받은 뒤 맞춘다(hwStep: load → loadHw → setColForm). 위의 확인 바로 뒤에 보면 그 사이에 걸려 가끔 실패했다(2026-12-02)
+    // 창의 구성도 되돌린 값으로 맞춘다(hwStep: load 바로 뒤 setColForm, 그다음 loadHw. 2026-12-04 순서를 바꿨다). 맞출 때까지 기다린다
     await until(`JSON.stringify(colEdit.groups) === ${JSON.stringify(JSON.stringify(JSON.parse(saved0).groups))}`, "되돌린 뒤 창의 구성", 20000);
     // 3) 왼쪽 칸을 고치면 저장 전 미리 보기(휠 확대), 되돌리면 작업판 그림
     {
