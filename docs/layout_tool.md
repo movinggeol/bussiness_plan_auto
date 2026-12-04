@@ -864,7 +864,7 @@ backup/
 | GET | `/api/sync` | | 문서 반영의 상태: `state`(`idle`, `running`, `done`, `error`), `step`, `result`, `error` |
 | GET | `/api/rooms` | | 장소별 자동 배치(4.15): 도면 읽기 상태 `state`·`step`·`error`, 지금 도면에서 찾아 둔 장소 `found`, 설치 위치 `names`, 자동 맞춤 `mapping` |
 | POST | `/api/rooms/find` | `{"auto": true}`(선택) | 지금 도면을 Claude 로 읽는다(누를 때, 따로 실행. [location_table.md](location_table.md) 8.3). `auto`: 도면을 올린 뒤 화면이 부른다. 이미 읽은 그림·읽는 중·로그인 전이면 넘어간다(`started: false`) |
-| POST | `/api/rooms/place` | `{"mapping": {설치 위치: 장소 번호 또는 null}, "only": [설비 식별자](선택)}` | 남은 수량을 놓을 자리 `placements`(화면이 배치에 더한다), `notes`, `counts`. `only` 를 주면 그 설비만 남은 수량을 놓고 놓인 표시는 옮기지 않는다(설비 정보 저장 뒤 자동 배치, 2026-11-30). 그때 줄인 위치에 넘치게 놓인 표시는 `removes` [{`index`, `eq`, `x`, `y`}]로 주고 화면이 지운다(2026-12-03) |
+| POST | `/api/rooms/place` | `{"mapping": {설치 위치: 장소 번호 또는 null}, "only": [설비 식별자](선택), "keep": true(선택)}` | 남은 수량을 놓을 자리 `placements`(화면이 배치에 더한다), `notes`, `counts`. `only` 를 주면 그 설비만 남은 수량을 놓고 놓인 표시는 옮기지 않는다(설비 정보 저장 뒤 자동 배치, 2026-11-30). 그때 줄인 위치에 넘치게 놓인 표시는 `removes` [{`index`, `eq`, `x`, `y`}]로 주고 화면이 지운다(2026-12-03). `keep` 이면 놓인 표시는 옮기지 않고 표시 크기도 그대로 둔 채 남은 수량만 놓는다(자세히 창 '자동 배치'의 기본, 2026-12-04). 방에 들어가지 않는 수는 놓지 않고 `notes` 로 알린다(2026-12-04) |
 | GET | `/api/equipment/presets` | | 설비 추가 창의 자주 쓰는 설비 `items`(`name`, `count`, `values`, `sources`, `pick`, `pictures`), `library_error`(2026-11-30, 4.8. `sources` 는 값을 가져올 고객사 `[{company, values}]`, 2026-12-02) |
 | POST | `/api/funding` | `{"funding": {"hw"\|"nw": {"gov", "cash", "kind"}}(원, 천원 단위) 또는 null}` | 4.1 H/W·N/W 행의 재원 금액(2026-11-30, 같은 날 사용자 요청으로 비율 대신 금액). 행마다 합이 지금 그 합계를 천원 단위로 사사오입한 금액과 같아야 한다(`master_edit.funding_total`, 화면 `Math.round`·반영 `sync_41` 과 같은 기준. 2026-12-02 전사 점검: 저장은 은행가 반올림이라 끝자리가 500원인 합계를 거부했고, 반영은 천원 미만까지 견주어 늘 알렸다). 반영 창 3단계 "4.1 재원"이 쓰고, 지금 금액과 문서의 이전 값은 `/api/sync/plan` 의 `funding`(`sync.funding_view`)으로 받는다. null 이면 문서의 현금·현물을 그대로 두는 방식. `/api/state` 의 `funding` |
 | GET | `/api/rooms/regions?drawing=<id>` | | 설비 정보 창의 도면(2026-12-02): 도면 `drawing_id`·`name`·`size`, 도면 목록 `drawings`, 읽었는지 `read`, 설치 위치별 방 모양 `outlines` {위치: [[x, y], ...]}(찾아 둔 장소를 위치에 맞추고 `room_find.room_shape` 로 방 영역의 둘레를 따라간 다각형, 2026-12-02)와 그 상자 `regions` {위치: [x0, y0, x1, y1]}. 도면 그림은 `/img/drawing/<id>` |
@@ -918,7 +918,7 @@ backup/
 | | `/api/hw`, `/api/hw/layout`, `/api/hw/render`, `/api/collection/edit` | | HW 구성도 작업판(구성·위치 다듬기 모드, [collection.md](collection.md) 3장·8장) |
 | | `/api/collect`, `/api/collect/layout`, `/api/collect/zones` | | 데이터 집계 포인트 탭(지금 도면, [collect_point_plan.md](collect_point_plan.md) 7.5, 집계 원 8.4) |
 | | `/api/workspace`, `/api/select`, `/api/companies…`, `/api/drawings…`, `/api/plans…` | | 업체·도면·사업계획서 관리. [workspace.md](workspace.md) 6장 |
-| GET | `/api/alive` | | 화면이 열려 있다는 알림(화면이 1분마다 보낸다). 모든 요청이 마지막 요청 시각(`Studio.last_seen`)을 적는다 |
+| GET | `/api/alive` | | 화면이 열려 있다는 알림(화면이 1분마다, 탭으로 돌아올 때도 보낸다). 모든 요청이 마지막 요청 시각(`Studio.last_seen`)을 적는다. 응답 `api_version`, 이 창이 보던 고객사가 없어졌으면 `gone`(이유 문장). 화면은 둘 중 하나면 붉은 띠와 '새로 고침'을 띄우고 편집을 막는다(2026-12-04) |
 | POST | `/api/shutdown` | | 프로그램 끝내기. 실행 중인 작업이 있으면 `{"ok": false, "busy": [...], "errors": [...]}`, 없으면 `{"ok": true}`를 답한 뒤 서버를 멈춘다(`Studio.shutdown_check`, 고객사가 없어도 받는다). 실행 파일로 띄운 서버(`BPA_IDLE_EXIT_MIN`)는 요청이 그 분만큼 없고 작업도 없으면 스스로 멈춘다(`start_idle_exit`) |
 | GET | `/api/claude` | | Claude 로그인 상태 `{backend, installed, logged_in(모르면 null), method, ends, days_left, warn_days, install_cmd}`(`plan_review.auth_status`, `claude auth status`). 화면이 Claude 기능을 실행하기 전에 묻는다(`claudeReady`, [local_exe.md](local_exe.md) 5.4절) |
 | POST | `/api/claude/login` | | `claude auth login --claudeai`를 새 창으로 띄운다(브라우저에서 자기 계정 승인, `plan_review.start_login`). 띄운 창이 열려 있으면 다시 띄우지 않는다(`running: true`) |
@@ -1274,4 +1274,5 @@ python -m unittest test_hwpx_doc test_p1 test_sync test_text test_layout test_ma
 | 2026-12-03 | 사용자 요청: 설비 정보 창의 도면에 이 설비의 놓인 자리와 위치별 수량의 자동 배치 자리를 점으로 보임(저장 전 수량, 배치는 그대로). `POST /api/rooms/preview`, [location_table.md](location_table.md) 8.3 |
 | 2026-12-03 | 사용자 점검: 설비 정보에서 위치 수량을 줄여 저장하면 도면의 넘치는 표시도 지움(`/api/rooms/place` only 의 `removes`, 설비 정보 창 도면의 "저장하면 n개 삭제"). [location_table.md](location_table.md) 8.3 |
 | 2026-12-03 | 사용자 지시: 선택 항목의 "지시선 병합" 단추와 `mergeLeaders` 를 뺌(4.7). 브라우저 점검 `leader_merge` 를 `leader_dash_on_one_line`(점선 무늬·단추 없음·알림 보임)으로 바꿈 |
+| 2026-12-04 | 12월 4일 기능 점검 반영([review_1204_fixes.md](review_1204_fixes.md)): 자세히 창 '자동 배치'는 남은 수량만(`keep`), 방에 넘치는 수는 놓지 않음, 수량 칸 0~999 정수, 자세히 표 칸 저장 줄 세우기·Esc·고정 열, 낡은 탭 알림(`/api/alive`), 새로 고쳐도 탭의 고객사 |
 | 2026-12-03 | 사용자 지시: 선택 항목의 맞춤·간격 단추를 "정렬 ▾"(왼쪽·오른쪽·위쪽·아래쪽, 오른쪽·아래쪽 추가)와 "동일 간격 ▾"(가로 간격·세로 간격, 셋 이상 고를 때만)으로 묶음. 브라우저 점검 `multi_select_copy_paste_nudge_align` 보강 |

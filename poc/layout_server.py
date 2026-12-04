@@ -31,8 +31,8 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from PIL import Image
 
 import ui_build
-from collection import (CollectionError, check_collection, free_names, group_label, load_collection, missing_parts, save_input,
-                        set_picture)
+from collection import (CollectionError, check_collection, collection_rev, free_names, group_label, load_collection, missing_parts,
+                        save_input, set_picture)
 from diagrams import render_hw
 from equipment import EXISTING_COLORS, NEW_COLORS, Project, import_quote, plan_notes, project_colors, zero_price_notes
 from hwpx_doc import norm
@@ -170,7 +170,8 @@ class App:
             "auto_card": card_size({}, size["w"] if size else None),     # 도면 너비에 비례한 크기(화면의 '자동'은 이것과 방 맞춤 fit 으로 정한다)
             "element_boxes": element_boxes(prj, lay, size["w"] if size else None),   # 요소의 크기와 그림 식별 값
             # 수집 구성(collection.json): 2.1 HW 구성도의 원천
-            "collection": col, "group_labels": {g["id"]: group_label(prj, g) for g in col["groups"]},
+            "collection": col, "collection_rev": collection_rev(self.dir),       # 판: '수정' 창의 저장이 다른 창의 저장을 지우지 않게(save_collection)
+            "group_labels": {g["id"]: group_label(prj, g) for g in col["groups"]},
             "free_names": free_names(prj, col),
             "has_template": self.template() is not None,
             "external_images": len(external_images(prj)),
@@ -256,7 +257,13 @@ class App:
         """수집 구성을 확인해 collection.json 에 저장한다(바꾸기 전 사본을 남긴다).
         순번으로 가리키던 위치 조정(상위 시스템·연결 기기·대상 설비)은 새 순번으로 옮긴다(2026-11-27: 구성은 '수정' 창에서만 고치므로
         창에서 상위 시스템을 빼거나 순서를 바꾸면 위치 조정이 다른 상자에 붙었다. edit_collection 과 같은 처리)."""
+        from collection import stale_base
+        from history import actor
         from hw_diagram import carry_offsets, keep_frame_places, load_offsets, pin_legacy_offsets, save_offsets
+        base = data.pop("_base", None) if isinstance(data, dict) else None     # 창이 마지막으로 맞춘 판(collection_rev)
+        if isinstance(base, str) and stale_base(self.dir, base, actor()["window"]):
+            return {"ok": False, "conflict": True, "errors": ["다른 창에서 수집 구성을 저장했습니다. 이 창의 내용으로 저장하면 그 내용이 지워지므로 "
+                                                             "저장하지 않았습니다. 창을 닫고 다시 열어 고치십시오."]}
         old = self.collection()
         pin_legacy_offsets(self.dir)                     # 열 기준을 바꿔 저장해도 예전 위치 조정은 원래 열 기준 것으로 남는다
         try:
@@ -1127,12 +1134,14 @@ class App:
             counts[p["location"]] = counts.get(p["location"], 0) + 1
         return {"placements": placements, "removes": removes, "moves": [], "notes": notes, "counts": counts, "card": card}
 
-    def rooms_place(self, mapping, only=None) -> dict:
+    def rooms_place(self, mapping, only=None, keep=False) -> dict:
         """찾아 둔 장소에 설치 위치별 수량을 다시 놓을 자리(room_find.replace_placements: 이미 놓인 표시는 옮기고 모자라면 새로 놓는다,
         2026-11-26 사용자 요청). 배치는 화면이 고친다(실행 취소 한 번).
         mapping: {설치 위치: 장소 번호 또는 null}. 없으면 자동으로 맞춘 것을 쓴다.
         only: [설비 식별자] 를 주면 그 설비만 남은 수량을 놓는다(놓인 표시는 옮기지 않고 표시 크기도 그대로, 2026-11-30 사용자 요청: 설비 정보에서
-        설치 위치 수량을 정하고 저장하면 도면에도 놓는다). 줄인 위치의 넘치는 표시는 removes 로 지운다(2026-12-03, _place_only). 찾아 둔 장소가 없으면 {"ok": True, "norooms": True}(화면은 조용히 넘어간다)."""
+        설치 위치 수량을 정하고 저장하면 도면에도 놓는다). 줄인 위치의 넘치는 표시는 removes 로 지운다(2026-12-03, _place_only). 찾아 둔 장소가 없으면 {"ok": True, "norooms": True}(화면은 조용히 넘어간다).
+        keep: 놓인 표시는 옮기지 않고 남은 수량만 놓는다(표시 크기도 그대로, room_find.plan_placements). 자세히 창 '자동 배치'의 기본
+        (2026-12-04 기능 점검: 확인 없이 손으로 놓은 표시 20개를 모두 옮겼다). keep 이 아니면 놓인 표시도 방 안으로 다시 놓는다."""
         from room_find import cached_rooms, match_rooms, plan_placements, room_fit
         prj, lay, meta = self.project(), self.load(), self.meta()
         drawing = self.drawing_file(lay)
@@ -1151,6 +1160,9 @@ class App:
             return {"ok": True, **self._place_only(prj, lay, rooms, maps, drawing, others, [str(x) for x in only],
                                                    None if isinstance(mapping, dict) else meta), "only": True}
         with Image.open(drawing) as im:
+            if keep:                                   # 남은 수량만: 표시 크기는 지금 것
+                card = card_size(lay, im.width)
+                return {"ok": True, **plan_placements(prj, lay, rooms, maps, im, card, others), "card": card, "keep": True}
             # 방 크기에 맞춘 표시 지름(fit)을 정하고 표시 크기를 그 '자동' 크기로 되돌린 뒤 놓는다(2026-11-27 사용자 요청).
             # 화면은 받은 fit 을 배치에 넣고 지정한 크기(card)를 지운다. 사용자가 크기를 바꿔도 '자동'이 이 크기로 돌아온다
             fit = room_fit(prj, lay, rooms, maps, im)
@@ -2015,10 +2027,35 @@ def make_handler(studio: Studio):
             if why:
                 self._json({"ok": False, "errors": [why]}, 403)
                 return
+            if self._bizforms():
+                return
             with studio.lock:
                 studio.last_seen = time.monotonic()
                 set_window(self.headers.get("X-Client", ""))    # 변경 기록에 적을 창(history.py)
                 self._get()
+
+        def _bizforms(self) -> bool:
+            """NAS 사업 목록과 양식 내려받기(biz_forms.py). 고객사 자료를 쓰지 않으므로 서버 잠금(studio.lock) 밖에서 처리한다.
+            NAS 를 읽는 데 몇 분이 걸린 적이 있고, 잠금 안에서 읽으면 그동안 다른 창의 저장·조회가 모두 멈췄다(2026-12-04 기능 점검:
+            '고객사 등록' 창을 열자 /api/alive 가 109초 응답하지 않음). 처리했으면 True."""
+            url = urlparse(self.path)
+            path = url.path
+            if path != "/api/bizforms" and not path.startswith("/bizforms/"):
+                return False
+            try:
+                if path == "/api/bizforms":
+                    from biz_forms import businesses
+                    self._json(businesses(refresh=(parse_qs(url.query).get("refresh") or [""])[0] == "1"))
+                else:                                      # 양식 내려받기: 목록에 있는 파일만(id)
+                    from biz_forms import form_file
+                    f = form_file(unquote(path)[len("/bizforms/"):])
+                    if f is None:
+                        self._json({"ok": False, "errors": ["양식 파일이 없습니다. 목록을 다시 읽으십시오."]}, 404)
+                    else:
+                        self._send(200, f.read_bytes(), "application/octet-stream", f.name)
+            except OSError as e:
+                self._json({"ok": False, "errors": [f"NAS 사업 목록을 읽지 못했습니다: {e}"]}, 200)
+            return True
 
         def do_POST(self):  # noqa: N802
             why = self._refuse(True)
@@ -2061,23 +2098,16 @@ def make_handler(studio: Studio):
                 elif path == "/api/workspace":
                     self._json(studio.workspace())
                 elif path == "/api/alive":                 # 화면이 열려 있다는 알림(1분마다). 시각은 do_GET 이 적는다
-                    self._json({"ok": True})
+                    # 이 창이 보던 고객사가 없어졌으면(다른 창에서 삭제) 그 이유(gone), 판(api_version)이 바뀌었으면 화면이 알리고 편집을 막는다
+                    # (2026-12-04 기능 점검: 응답이 {"ok": true} 뿐이라 지워진 고객사 화면의 단추가 모두 눌렸다)
+                    self._json({"ok": True, "api_version": API_VERSION, **({"gone": why} if why else {})})
                 elif path == "/api/claude":                # Claude 로그인 상태(화면이 Claude 기능을 실행하기 전에 묻는다, plan_review.auth_status)
                     from plan_review import auth_status
                     self._json(auth_status())
                 elif path == "/api/nas/settings":          # 결과물 저장 경로(NAS 기본 경로, 내려받을 폴더)
                     import nas_store
                     self._json(nas_store.paths())
-                elif path == "/api/bizforms":              # NAS 의 사업명과 사업계획서 양식(고객사 등록 창, biz_forms.py). 고객사가 없어도 쓴다
-                    from biz_forms import businesses
-                    self._json(businesses(refresh=(parse_qs(url.query).get("refresh") or [""])[0] == "1"))
-                elif path.startswith("/bizforms/"):         # 양식 내려받기: 목록에 있는 파일만(id)
-                    from biz_forms import form_file
-                    f = form_file(unquote(path)[len("/bizforms/"):])
-                    if f is None:
-                        self._json({"ok": False, "errors": ["양식 파일이 없습니다. 목록을 다시 읽으십시오."]}, 404)
-                    else:
-                        self._send(200, f.read_bytes(), "application/octet-stream", f.name)
+                # /api/bizforms·/bizforms/ 는 잠금 밖에서 처리한다(do_GET → _bizforms)
                 elif app is None and (path.startswith("/api/") or path.startswith("/img/") or path.startswith("/out/")
                                       or path.startswith("/plans/") or path.startswith("/review/")):
                     self._json(NO_COMPANY, 404 if not path.startswith("/api/") else 200)
@@ -2395,7 +2425,8 @@ def make_handler(studio: Studio):
                     self._json(app.rooms_preview(req.get("drawing") or None, req.get("eq") or None, req.get("qty"), req.get("items")))
                 elif path == "/api/rooms/place":          # {"mapping": {설치 위치: 장소 번호}} 남은 수량을 놓을 자리
                     req = json.loads(body.decode("utf-8")) if body else {}
-                    self._json(app.rooms_place(req.get("mapping"), req.get("only")))   # only: [설비 식별자](그 설비만, 2026-11-30)
+                    # only: [설비 식별자](그 설비만, 2026-11-30). keep: 놓인 표시는 두고 남은 수량만(2026-12-04)
+                    self._json(app.rooms_place(req.get("mapping"), req.get("only"), bool(req.get("keep"))))
                 elif path == "/api/locations":          # 설치 위치(설비 표의 열) {"locations": [...], "renamed": {이전: 새}}
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.set_locations(req.get("locations"), req.get("renamed")))

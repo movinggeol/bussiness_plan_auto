@@ -287,8 +287,11 @@ function openProc() {
 $("procAdd").addEventListener("click", () => { const li = locRow("", null, "예: 입고", "공정"); $("procList").append(li); li.querySelector("input").focus(); });
 $("procClose").addEventListener("click", () => $("procDlg").close());
 $("procSave").addEventListener("click", async () => {
-  const names = [...$("procList").children].map((li) => li.querySelector("input").value.trim()).filter(Boolean);
-  const r = await postJson("/api/companies/" + encodeURIComponent(view.company), { processes: names });
+  const rows = [...$("procList").children], names = rows.map((li) => li.querySelector("input").value.trim()).filter(Boolean);
+  // 이름을 고친 줄: 수집 그룹의 공정과 그림의 공정 틀도 함께 바꾼다(2026-12-04 기능 점검: 바꾸면 그 공정의 그룹이 그림에서 빠졌다, workspace.rename_processes)
+  const renamed = {};
+  for (const li of rows) { const v = li.querySelector("input").value.trim(); if (li.dataset.old != null && v && v !== li.dataset.old) renamed[li.dataset.old] = v; }
+  const r = await postJson("/api/companies/" + encodeURIComponent(view.company), { processes: names, renamed });
   if (!r.ok) { $("procMsg").textContent = errorText(r); return; }
   $("procDlg").close();
   await load(false);

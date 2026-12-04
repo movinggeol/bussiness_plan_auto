@@ -99,5 +99,19 @@ async function exitProgram() {
   $("ended").hidden = false;
 }
 // 화면이 열려 있음을 1분마다 알린다. 실행 파일로 띄운 서버는 알림이 30분 넘게 없으면 스스로 끝난다(BPA_IDLE_EXIT_MIN)
-setInterval(() => { if (!programEnded) fetch("/api/alive").catch(() => {}); }, 60000);
+// 알림의 응답으로 이 창이 보던 고객사가 다른 창에서 삭제되었거나 프로그램 판이 바뀐 것을 알아채고, 알린 뒤 편집을 막는다(2026-12-04 기능 점검:
+// 지워진 고객사 화면에서도 단추가 모두 눌렸다). 탭으로 돌아올 때도 묻는다
+async function aliveTick() {
+  if (programEnded || document.body.classList.contains("stale")) return;
+  let r;
+  try { r = await (await fetch("/api/alive", { headers: viewHeaders() })).json(); } catch (e) { return; }
+  const why = r.gone || (r.api_version != null && r.api_version !== API_VERSION ? "프로그램이 새 판으로 바뀌었습니다. 화면을 새로 고치십시오." : "");
+  if (!why) return;
+  document.body.classList.add("stale");
+  $("staleText").textContent = why;
+  $("stale").hidden = false;
+}
+setInterval(aliveTick, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) aliveTick(); });
+$("staleReload").addEventListener("click", () => location.reload());
 

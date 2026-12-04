@@ -404,7 +404,7 @@ def _around_label(box, size) -> list[int]:
 
 def room_points(image: Image.Image, box, count: int, step: float, min_gap: float | None = None,
                 taken: list | None = None, avoid=(), report: dict | None = None, strict: bool = False,
-                square: bool = False, outline=None) -> tuple[list[tuple[int, int]], bool]:
+                square: bool = False, outline=None, spill: bool = True) -> tuple[list[tuple[int, int]], bool]:
     """방 안에 표시를 놓을 자리 count 개(원래 좌표)와 방을 찾았는지. 격자 간격 step 에서 시작해 자리가 모자라면 간격을 줄이되
     min_gap(표시 지름, 없으면 step 의 0.8배)보다는 줄이지 않는다. 벽과 장소 이름을 피하고, 장소 이름에서 벽을 지나지 않고 보이는
     자리만 쓰며, 이름에 가까운 자리부터 고른다. taken: 이미 쓴 자리(다른 설치 위치가 같은 방을 쓸 때 등). 고른 자리를 더한다.
@@ -415,7 +415,10 @@ def room_points(image: Image.Image, box, count: int, step: float, min_gap: float
     report 를 주면 끝내 겹쳐 둔 수를 report["crowded"]에, 글자를 덮지 않고는 놓지 못한 수를 report["short"]에 넣는다(부르는 쪽이 알린다).
     strict: 글자를 덮거나 겹치는 단계로 넘어가지 않는다(방 크기에 맞는 표시 크기를 찾을 때, room_fit).
     square: 표시가 네모(사진 방식의 사진 카드)다. 빈 자리 판정에서 원 대신 네모 전체를 본다(2026-11-27: 카드 모서리가 장소 이름에 걸쳤다).
-    outline: Claude 가 준 방 경계(room_region 참고)."""
+    outline: Claude 가 준 방 경계(room_region 참고).
+    spill: 방 안에 끝내 놓지 못한 수를 장소 이름 둘레에 비켜 둔다. False 면 그 수는 놓지 않고(돌려주는 자리가 count 보다 적다)
+    report["dropped"] 에 넣는다(2026-12-04 기능 점검: 수량 200을 자동 배치하자 201개 중 138개가 대각선으로 도면 밖까지 나가 도면 범위가
+    4배로 늘었다). 방 경계를 찾지 못한 경우는 이름 둘레가 유일한 자리이므로 spill 과 관계없이 둔다."""
     if count <= 0:
         return [], True
     room, mask, k = room_region(image, box, outline)
@@ -489,6 +492,12 @@ def room_points(image: Image.Image, box, count: int, step: float, min_gap: float
         crowded = count - len(pts)
     if report is not None:
         report["short"] = count - (len(pts) if strict_n is None else strict_n)
+    if not spill and mask is not None:
+        if report is not None:
+            report["dropped"] = count - len(pts)
+            report["crowded"] = max(0, crowded - (count - len(pts)))
+        taken.extend(pts)
+        return pts, True
     base = pts[-1] if pts else (round(lx), round(min(room[3], box[3] + step)))
     for j in range(count - len(pts)):                      # 방이 너무 작다: 남은 수만큼 이름 둘레에 비켜 둔다(알림은 부르는 쪽)
         # 이미 쓴 자리(taken, 다른 위치·앞서 놓은 표시)와 완전히 겹치지 않게 반지름만큼은 띄운다(2026-11-30 사용자 요청:
@@ -549,6 +558,10 @@ def _crowded_note(loc: str, n: int) -> str:
     return (f"'{loc}'은(는) 표시를 다 놓을 자리가 모자라 {n}개를 겹쳐 놓았습니다. 끌어서 옮기거나 '표시' 메뉴에서 크기를 줄이십시오")
 
 
+def _dropped_note(loc: str, n: int) -> str:
+    return (f"'{loc}'에는 자리가 없어 {n}대를 놓지 않았습니다. 표시 크기를 줄이거나 직접 끌어서 놓으십시오")
+
+
 def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict[str, int | None], image: Image.Image,
                     card: float, others: list[dict] | None = None, replace: bool = False, only: set | None = None) -> dict:
     """설치 위치별 남은 수량을 놓을 자리. {"placements": [{"eq", "kind", "x", "y", "location"}], "moves": [], "notes": [문장],
@@ -594,14 +607,17 @@ def plan_placements(prj: Project, layout: dict, rooms: list[dict], mapping: dict
         if not need:
             continue
         rep: dict = {}
-        pts, found = room_points(image, box, len(need), step, gap, taken, avoid, rep, square=style_of(layout) == "photo", outline=outline)
+        pts, found = room_points(image, box, len(need), step, gap, taken, avoid, rep, square=style_of(layout) == "photo", outline=outline,
+                                 spill=False)
         if not found:
             notes.append(f"'{loc}'의 방 경계를 찾지 못해 장소 이름 둘레에 놓았습니다")
         if rep.get("crowded"):
             notes.append(_crowded_note(loc, rep["crowded"]))
+        if rep.get("dropped"):
+            notes.append(_dropped_note(loc, rep["dropped"]))
         for (e, kind), (x, y) in zip(need, pts):
             out.append({"eq": e.id, "kind": kind, "x": x, "y": y, "location": loc})
-        counts[loc] = len(need)
+        counts[loc] = min(len(need), len(pts))
     none = [e.name for e in prj.hw_items if e.id in placeable and (e.qty_new.get(NO_PROCESS) or e.qty_existing.get(NO_PROCESS))]
     if none:
         notes.append("위치를 정하지 않은 수량은 놓지 않았습니다: " + ", ".join(none))
@@ -691,11 +707,14 @@ def preview_points(prj: Project, layout: dict, rooms: list[dict], mapping: dict[
             continue
         box, outline = rooms[found[loc]]["box"], rooms[found[loc]].get("outline")
         rep: dict = {}
-        pts, ok = room_points(image, box, len(need), step, gap, taken, avoid, rep, square=style_of(layout) == "photo", outline=outline)
+        pts, ok = room_points(image, box, len(need), step, gap, taken, avoid, rep, square=style_of(layout) == "photo", outline=outline,
+                              spill=False)
         if not ok:
             notes.append(f"'{loc}'의 방 경계를 찾지 못해 장소 이름 둘레에 놓았습니다")
         if rep.get("crowded"):
             notes.append(_crowded_note(loc, rep["crowded"]))
+        if rep.get("dropped"):
+            notes.append(_dropped_note(loc, rep["dropped"]))
         out += [{"kind": kind, "x": x, "y": y, "location": loc, "placed": False} for kind, (x, y) in zip(need, pts)]
     return {"points": out, "excess": excess, "notes": notes}
 
@@ -736,14 +755,16 @@ def replace_placements(prj: Project, layout: dict, rooms: list[dict], mapping: d
         need = [(e, kind) for e, kind, n in want for _ in range(n)]
         rep: dict = {}
         pts, found = room_points(image, rooms[i]["box"], len(need), step, point_gap(layout, card), taken, avoid, rep,
-                                 square=style_of(layout) == "photo", outline=rooms[i].get("outline"))
+                                 square=style_of(layout) == "photo", outline=rooms[i].get("outline"), spill=False)
         if not found:
             notes.append(f"'{loc}'의 방 경계를 찾지 못해 장소 이름 둘레에 놓았습니다")
         if rep.get("crowded"):
             notes.append(_crowded_note(loc, rep["crowded"]))
+        if rep.get("dropped"):
+            notes.append(_dropped_note(loc, rep["dropped"]))
         for (e, kind), (x, y) in zip(need, pts):
             slots.setdefault((e.id, kind), []).append((x, y, loc))
-        counts[loc] = len(need)
+        counts[loc] = min(len(need), len(pts))
     moves, out, extra = [], [], []
     for key, free in slots.items():
         mine = [i for i, it in enumerate(items) if (it.get("eq"), it.get("kind")) == key]

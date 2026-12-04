@@ -362,3 +362,4 @@ Figma 정리본의 2.2 표: 풀잎라인은 설치 수량 열이 공정(입고, 
 | 2026-12-03 | 사용자 점검: 설비 정보에서 위치 수량을 줄여 저장해도 도면의 표시가 남음. 저장할 때 설비 정보 창의 도면과 같은 계산으로 넘치는 표시를 지우고(`removes`) 다른 위치로 옮긴 수량도 놓음(8.3). 회귀 시험 `test_preview_points_drops_markers_of_reduced_location`·`test_place_only_adds_and_removes_by_location`, 브라우저 `equipment_save_reduces_location` |
 | 2026-12-03 | 도면읽기 테스트(스캔 도면)에서 방 경계 계산이 몇 분 걸려 구역이 나오지 않던 것: 같은 덩어리 채우기를 한 번만(8.6) |
 | 2026-12-04 | 사용자 요청: 설치 위치 창에 같은 위치를 여러 줄 넣지 못하게(읽은 장소 목록에서 다른 줄이 쓴 장소를 빼고, 겹치는 줄 표시, 저장 막음) |
+| 2026-12-04 | 12월 4일 기능 점검 반영([review_1204_fixes.md](review_1204_fixes.md)): 자세히 창 '자동 배치'는 남은 수량만 놓고(`keep`) 남은 수량이 없을 때만 다시 놓을지 물음, 방에 넘치는 수는 놓지 않고 알림(`room_points` 의 `spill`), 결과 옆 '되돌리기'. 시험 `test_room_find.TestServer.test_place_keep_does_not_move_placed_marks`, `TestCardArrange.test_room_overflow_is_not_placed_outside` |

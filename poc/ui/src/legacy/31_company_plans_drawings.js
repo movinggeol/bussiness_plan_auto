@@ -10,7 +10,8 @@ function openCompany(id) {
   $("coBizBox").hidden = true; $("coBizPick").setAttribute("aria-expanded", "false");
   showBizForms();
   $("coDlg").showModal();
-  loadBizForms(false);                               // NAS 의 사업 목록을 미리 읽는다(몇 초 걸린다)
+  // NAS 사업 목록은 'NAS에서 선택'을 누를 때 읽는다(2026-12-04 기능 점검: 창을 열 때 미리 읽자 NAS 가 느린 날 서버가 2분 가까이 멈췄다).
+  // 한 번 읽은 목록은 잠시 기억하므로(biz_forms.CACHE_SEC) 다시 열면 사업명에 맞는 양식이 바로 보인다
 }
 // ---- 사업명과 양식(2026-11-26 사용자 요청, biz_forms.py): NAS 사업 폴더의 사업명을 고르고 그 사업의 사업계획서 양식을 내려받는다 ----
 let BIZ = null, bizLoading = null;

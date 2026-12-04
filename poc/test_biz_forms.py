@@ -111,6 +111,39 @@ class TestServer(Base):
             srv.shutdown()
             srv.server_close()
 
+    def test_slow_nas_does_not_stop_other_requests(self):
+        """NAS 목록을 읽는 동안에도 다른 요청에 답한다(2026-12-04 기능 점검: '고객사 등록' 창을 열자 /api/alive 가 109초 무응답).
+        목록 읽기가 서버 잠금(studio.lock) 안에 있으면 /api/alive 가 시간 안에 오지 않아 실패한다."""
+        from unittest import mock
+        from layout_server import serve
+        ws = self.root / "ws"
+        ws.mkdir()
+        srv = serve(str(ws), 0)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        gate, started = threading.Event(), threading.Event()
+        real = biz_forms.scan
+
+        def slow_scan(*a, **k):
+            started.set()
+            gate.wait(10)
+            return real(*a, **k)
+        try:
+            base = f"http://127.0.0.1:{srv.server_address[1]}"
+            with mock.patch.object(biz_forms, "scan", slow_scan):
+                got = {}
+                th = threading.Thread(target=lambda: got.update(r=json.loads(urllib.request.urlopen(base + "/api/bizforms").read())))
+                th.start()
+                self.assertTrue(started.wait(5))
+                r = json.loads(urllib.request.urlopen(base + "/api/alive", timeout=3).read().decode("utf-8"))
+                self.assertTrue(r["ok"])
+                gate.set()
+                th.join(10)
+            self.assertTrue(got["r"]["ok"])
+        finally:
+            gate.set()
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

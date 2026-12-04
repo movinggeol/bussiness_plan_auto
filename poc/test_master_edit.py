@@ -129,6 +129,17 @@ class TestLocations(_TempProject):
 
 
 class TestAddUpdate(_TempProject):
+    def test_quantity_must_be_whole_number_within_limit(self):
+        """수량은 0~999 의 정수만 받는다. 소수를 버리거나 반올림해 저장하지 않는다(2026-12-04 기능 점검: 2.5 가 창마다 2·3·25 로 저장됐다)."""
+        from master_edit import MAX_QTY
+        for bad in (2.5, -1, MAX_QTY + 1, "2.5", "a", True):
+            with self.assertRaises(MasterError, msg=repr(bad)):
+                update_equipment(self.dir, "col", {"qty_new": {"침지": bad}})
+        with self.assertRaises(MasterError):
+            update_equipment(self.dir, "col", {"qty_plan": {"new": MAX_QTY + 1}})
+        update_equipment(self.dir, "col", {"qty_new": {"침지": MAX_QTY}})
+        self.assertEqual(self.project().find("데이터 수집장치").qty_new, {"침지": MAX_QTY})
+
     def test_add_goes_before_network_items_and_into_overrides(self):
         e = add_equipment(self.dir, {"name": "바코드 스캐너", "unit_price": 300000, "qty_new": {"포장": 2, "침지": 0}})
         prj = self.project()

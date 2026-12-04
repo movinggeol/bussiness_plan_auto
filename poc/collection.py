@@ -118,8 +118,32 @@ def load_collection(project_dir: str | Path) -> dict:
     return normalize(json.loads(p.read_text(encoding="utf-8")))
 
 
+# 판(collection_rev)과 마지막에 쓴 창(2026-12-04 기능 점검: 먼저 열어 둔 '수정' 창의 '저장'이 그 뒤 다른 창에서 저장한 수량을 통째로 지웠다).
+# 고객사 폴더 → (쓴 뒤의 판, 창 식별자 X-Client). 서버가 떠 있는 동안만 기억한다
+_writers: dict[str, tuple[str, str]] = {}
+
+
+def collection_rev(project_dir: str | Path) -> str:
+    """collection.json 의 판(내용 해시 앞 12자). 파일이 없으면 ""."""
+    import hashlib
+    p = Path(project_dir) / COLLECTION_FILE
+    return hashlib.sha1(p.read_bytes()).hexdigest()[:12] if p.exists() else ""
+
+
 def save_collection(project_dir: str | Path, col: dict) -> None:
     atomic_write(Path(project_dir) / COLLECTION_FILE, json.dumps(col, ensure_ascii=False, indent=2))
+    from history import actor
+    _writers[str(Path(project_dir).resolve())] = (collection_rev(project_dir), actor()["window"])
+
+
+def stale_base(project_dir: str | Path, base: str, window: str) -> bool:
+    """창이 마지막으로 맞춘 판(base) 뒤에 다른 창이 수집 구성을 저장했는가. 그 창(window)이 스스로 마지막에 쓴 것이면 아니다
+    (창의 바로 저장되는 조작). base 가 비면 따지지 않는다."""
+    cur = collection_rev(project_dir)
+    if not base or base == cur:
+        return False
+    last = _writers.get(str(Path(project_dir).resolve()))
+    return not (last and last[0] == cur and last[1] and last[1] == window)
 
 
 def _text(v, default: str = "") -> str:

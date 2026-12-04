@@ -83,6 +83,18 @@ class TestCompanyCopy(unittest.TestCase):
         self.assertTrue(any("복사 전 도면" in t.name for t in trash), trash)
         self.assertEqual(json.loads((self.src / "project.json").read_text(encoding="utf-8"))["company"], "원본업체")  # 원본은 그대로
 
+    def test_groups_with_processes_missing_here_are_announced(self):
+        """원본 수집 그룹의 공정이 대상 공정 목록에 없으면 미리 보기와 결과에 알린다(공정은 대상 것을 둔다). 2026-12-04 기능 점검: 복사한
+        그룹 12개가 모두 공정별 그림에서 빠졌는데 알림이 없었다."""
+        (self.src / "collection.json").write_text(json.dumps({"groups": [{"collector": "eq_2", "process": "입고", "targets": []},
+                                                                         {"collector": "eq_2", "process": "침지", "targets": []}]}, ensure_ascii=False), encoding="utf-8")
+        self.assertFalse(any("없는 공정" in x for x in plan(self.src, self.dst, [])["lines"]))       # HW 구성도를 가져오지 않으면 알리지 않는다
+        lines = plan(self.src, self.dst, ["hw"])["lines"]
+        self.assertTrue(any("수집 그룹 1개가 이 고객사에 없는 공정(입고)" in x for x in lines), lines)
+        r = copy_company(self.src, self.dst, ["hw"])
+        self.assertTrue(any("없는 공정(입고)" in x for x in r["lines"]))
+        self.assertEqual(Project.load(self.dst / "project.json").processes, ["침지", "포장"])      # 공정 목록은 바꾸지 않는다
+
     def test_source_without_locations_uses_its_processes_as_locations(self):
         src = _company(self.root, "공정원본", "공정업체", [Equipment("eq_1", "작업용 PC", qty_new={"세척": 1})], processes=("세척",))
         self.assertTrue(any("설치 위치로 둡니다" in x for x in plan(src, self.dst, [])["lines"]))

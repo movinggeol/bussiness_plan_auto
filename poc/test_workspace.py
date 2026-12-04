@@ -120,6 +120,25 @@ class TestCompanies(_Root):
         update_company(pdir, {"processes": "침지, 포장"})                         # 쓰이지 않는 출하는 뺄 수 있다
         self.assertEqual(list_backups(pdir)[0]["reason"], "고객사 정보 수정")
 
+    def test_rename_process_follows_into_groups_and_layouts(self):
+        """공정 이름을 바꾸면 수집 그룹의 공정과 HW 구성도 배치의 공정 틀 키도 바뀐다. 그룹이 쓰는 공정은 삭제할 수 없다
+        (2026-12-04 기능 점검: 입고 → 입고R 로 바꾸자 그룹이 숨은 그룹이 되어 그림에서 빠지고 편집기 '저장'이 막혔다)."""
+        pdir = self.legacy_company()
+        update_company(pdir, {"processes": "침지, 포장, 입고"})
+        col = {"groups": [{"id": "g1", "process": "입고", "targets": []}, {"id": "g2", "process": "포장", "targets": []}]}
+        (pdir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+        canvas = {"process": {"on": True, "boxes": {"pframe:입고": {"x": 1}, "pframe:입고 2": {"x": 2}, "loc:입고|창고": {"x": 3}}}}
+        (pdir / "hw_canvas.json").write_text(json.dumps(canvas, ensure_ascii=False), encoding="utf-8")
+        update_company(pdir, {"processes": "침지, 포장, 입고R", "renamed": {"입고": "입고R"}})
+        from collection import load_collection
+        got = load_collection(pdir)
+        self.assertEqual([g["process"] for g in got["groups"]], ["입고R", "포장"])
+        boxes = json.loads((pdir / "hw_canvas.json").read_text(encoding="utf-8"))["process"]["boxes"]
+        self.assertEqual(sorted(boxes), ["loc:입고R|창고", "pframe:입고 2", "pframe:입고R"])   # 이름이 다른 공정('입고 2')은 그대로
+        with self.assertRaises(WorkspaceError) as cm:                           # 그룹 g2 가 쓰는 포장은 지울 수 없다
+            update_company(pdir, {"processes": "침지, 입고R"})
+        self.assertIn("포장", str(cm.exception))
+
     def test_process_only_in_old_zone_can_be_removed(self):
         """공정 구역 기능을 없앴으므로, 화면에 보이지 않는 이전 판 구역의 공정 때문에 공정을 못 빼는 일이 없어야 한다."""
         pdir = self.legacy_company()
@@ -399,7 +418,10 @@ class TestStudio(_Root):
                      {**win_a, "X-Drawing": "gone"})                       # 다른 창에서 지운 도면에는 쓰지 않는다
             self.assertFalse(r["ok"])
             self.assertIn("새로 고치십시오", r["errors"][0])
+            self.assertNotIn("gone", call("/api/alive", headers=win_a))          # 있는 고객사는 알리지 않는다
             shutil.rmtree(a)                                                     # 다른 창에서 고객사를 지웠다
+            # 화면이 1분마다 보내는 알림의 응답으로 낡은 창임을 안다(2026-12-04 기능 점검: 응답이 {"ok": true} 뿐이었다)
+            self.assertIn("새로 고치십시오", call("/api/alive", headers=win_a)["gone"])
             r = call("/api/equipment/col", {"qty_new": {"침지": 5}}, win_a)
             self.assertFalse(r["ok"])
             self.assertIn("새로 고치십시오", r["errors"][0])

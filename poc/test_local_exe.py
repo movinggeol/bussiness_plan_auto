@@ -123,7 +123,8 @@ class TestShutdown(unittest.TestCase):
 
     def test_alive_records_time(self):
         self.srv.studio.last_seen = 0
-        self.assertEqual(self.call("/api/alive"), {"ok": True})
+        r = self.call("/api/alive")                         # 판 번호도 준다(화면이 낡은 창을 알아챈다, 2026-12-04)
+        self.assertEqual((r["ok"], r["api_version"], "gone" in r), (True, __import__("layout_server").API_VERSION, False))
         self.assertGreater(self.srv.studio.last_seen, 0)
 
     def test_refused_while_job_runs_then_stops(self):
@@ -134,7 +135,7 @@ class TestShutdown(unittest.TestCase):
         self.assertIn("끝난 뒤 다시", r["errors"][0])
         self.thread.join(0.5)
         self.assertTrue(self.thread.is_alive())             # 거부하면 서버는 그대로 돈다
-        self.assertEqual(self.call("/api/alive"), {"ok": True})
+        self.assertTrue(self.call("/api/alive")["ok"])
         app._sync = {"state": "done"}
         self.assertEqual(self.call("/api/shutdown", post=True), {"ok": True})
         self.thread.join(5)

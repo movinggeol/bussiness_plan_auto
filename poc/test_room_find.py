@@ -511,6 +511,26 @@ class TestCardArrange(unittest.TestCase):
             self.assertTrue(inside((p["x"], p["y"]), small), p)
         self.assertTrue(any("검품실" in n and "겹쳐 놓았습니다" in n for n in r["notes"]), r["notes"])
 
+    def test_room_overflow_is_not_placed_outside(self):
+        """방에 다 들어가지 않는 수는 이름 둘레로 줄지어 밀어내지 않고 놓지 않으며 알린다(2026-12-04 기능 점검: 수량 200을 자동 배치하자
+        201개 중 138개가 도면 밖에 놓였다). 남은 수량만 놓기와 다시 놓기 모두 같다."""
+        from room_find import plan_placements
+        im = Image.new("RGB", (400, 300), "white")
+        d = ImageDraw.Draw(im)
+        small = (100, 100, 190, 160)
+        d.rectangle(small, outline="black", width=3)
+        label = [125, 122, 165, 138]
+        for x in range(label[0] + 2, label[2] - 2, 10):
+            d.rectangle([x, label[1] + 2, x + 6, label[3] - 2], fill="black")
+        prj = Project("시험", "사업", ["입고"], [Equipment("a", "설비 가", unit_price=1, qty_new={"검품실": 200})], locations=["검품실"])
+        lay = {"drawing": "drawing.png", "style": "dot", "items": [], "elements": []}
+        for replace in (False, True):
+            r = plan_placements(prj, lay, [{"text": "검품실", "box": label, "match": ""}], {"검품실": 0}, im, 46, replace=replace)
+            self.assertLess(len(r["placements"]), 200)
+            for p in r["placements"]:
+                self.assertTrue(inside((p["x"], p["y"]), small), p)
+            self.assertTrue(any("검품실" in n and "놓지 않았습니다" in n for n in r["notes"]), r["notes"])
+
     def test_walls_clear_sees_small_text_between_points(self):
         """카드 정돈이 위치점을 옮길 자리의 판정: 다섯 점 사이의 작은 글자도 덮지 않는다(2026-11-27 2027 양식 시험: 카드 방식에서
         위치점이 "교반", "검품실" 글자 위로 옮겨졌다)."""
@@ -658,6 +678,20 @@ class TestServer(unittest.TestCase):
         mine = [{"eq": "col", "kind": "new", "x": 100, "y": 200}, {"eq": "col", "kind": "new", "x": 120, "y": 300}]   # 화면의 배치(저장 전)
         r = app.rooms_preview(None, "col", {"new": {"세척실": 1}}, mine)
         self.assertEqual((r["removed"], len(r["points"])), (1, 1))
+
+    def test_place_keep_does_not_move_placed_marks(self):
+        """자세히 창 '자동 배치'(keep): 놓인 표시는 옮기지 않고 남은 수량만 놓으며 표시 크기도 그대로다(2026-12-04 기능 점검: 확인 없이 손으로
+        놓은 표시 20개를 모두 옮겼다). keep 이 아니면 전처럼 놓인 표시도 방 안으로 옮긴다."""
+        from layout_server import App
+        from room_find import ROOMS_FILE, drawing_key
+        entry = {"size": [600, 400], "rooms": rooms(), "names": ["세척실", "포장실"], "at": "2026-12-03 00:00:00"}
+        (self.dir / ROOMS_FILE).write_text(json.dumps({drawing_key(self.dir / "drawing.png"): entry}, ensure_ascii=False), encoding="utf-8")
+        items = [{"eq": "col", "kind": "new", "x": 30, "y": 30}]                        # 손으로 방 밖에 놓은 표시(수량은 세척실 2)
+        (self.dir / "layout.json").write_text(json.dumps({"drawing": "drawing.png", "zones": [], "items": items}), encoding="utf-8")
+        r = App(self.dir).rooms_place(None, keep=True)
+        self.assertEqual((r["moves"], r["keep"], "fit" in r), ([], True, False))
+        self.assertEqual([p["location"] for p in r["placements"]], ["세척실"])   # 전체 2대 중 이미 놓인 1대를 빼고 놓는다
+        self.assertTrue(App(self.dir).rooms_place(None)["moves"])                     # 다시 배치는 놓인 표시를 옮긴다
 
     def test_place_only_adds_and_removes_by_location(self):
         """설비 정보에서 저장할 때(rooms_place only): 위치별 수량에 맞춰 모자란 수는 놓고 넘치는 표시는 지울 목록(removes)으로 준다

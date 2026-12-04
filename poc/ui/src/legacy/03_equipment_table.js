@@ -282,16 +282,20 @@ function drawFullTable(box, slim) {
       inp.value = n ? n : ""; inp.placeholder = k === TOTAL_COL ? "0" : "";   // 위치 칸의 0 은 비워 두어 넣은 수량만 눈에 띄게 한다
       inp.dataset.col = k; inp.dataset.kind = kind;
       inp.title = title + " " + (kind === "new" ? "신규" : "기존");
+      inp.dataset.orig = inp.value;                   // Esc 로 되돌릴 값
       inp.addEventListener("change", () => { delete inp.dataset.typed; saveTableQty(e.id, inp); });
       // 다시 그리는 사이에 친 값(typed, 아래 keep)은 change 가 나지 않을 수 있어 칸을 떠날 때 저장한다
       inp.addEventListener("blur", () => { if (inp.dataset.typed) { delete inp.dataset.typed; saveTableQty(e.id, inp); } });
       inp.addEventListener("keydown", (ev) => qtyKey(ev, inp));
       // 칸에 들어오면(누르기, Tab, 화살표) 값 전체를 골라 둔다. 숫자를 치면 그 값으로 바뀐다(표 계산기처럼, 2026-11-27 시연 회의)
       inp.addEventListener("focus", () => { inp.select(); inp.dataset.allsel = "1"; });
-      inp.addEventListener("input", () => { delete inp.dataset.allsel; if (/[^0-9]/.test(inp.value)) inp.value = inp.value.replace(/[^0-9]/g, ""); });   // 친 뒤에는 '모두 고름'이 아니다(다시 그릴 때 커서를 끝에 둔다)
+      // 숫자가 아닌 글자를 지우지 않고 틀린 값으로 표시한다(2026-12-04 기능 점검: "2.5"가 점만 빠져 25로, "-5"가 5로 저장됐다). 저장할 때 막는다
+      inp.addEventListener("input", () => { delete inp.dataset.allsel; inp.classList.toggle("bad", qtyValue(inp.value) == null); });   // 친 뒤에는 '모두 고름'이 아니다(다시 그릴 때 커서를 끝에 둔다)
       inp.addEventListener("mouseup", (ev) => { if (document.activeElement === inp && !inp.dataset.picked) { inp.dataset.picked = "1"; ev.preventDefault(); } });
       inp.addEventListener("blur", () => { delete inp.dataset.picked; });
       inp.style.setProperty("--k", colorOf(kind));
+      const pv = qtyPending[qtyKeyOf(e.id, k, kind)];  // 저장을 기다리는 값(앞 칸의 저장으로 표를 다시 그려도 친 값을 보인다)
+      if (pv != null) inp.value = pv === "0" ? "" : pv;
       const c = row.insertCell();
       c.append(inp);
       if (kind === "new") c.className = "g";
@@ -395,9 +399,12 @@ function drawFullTable(box, slim) {
 function freezeLeft(table) {
   const first = table.tBodies[0].rows[0];
   if (!first) return;
-  // 표 왼쪽 끝에서의 거리(offsetLeft 는 기준이 창이 될 수 있어 쓰지 않는다: 왼쪽에 도면 칸이 생기자 어긋났다, 2026-11-30)
-  const t0 = table.getBoundingClientRect().left;
-  const L = [...first.cells].slice(0, 6).map((c) => c.getBoundingClientRect().left - t0), pin = (c, i, z) => {
+  // 표 왼쪽 끝에서의 거리(offsetLeft 는 기준이 창이 될 수 있어 쓰지 않는다: 왼쪽에 도면 칸이 생기자 어긋났다, 2026-11-30).
+  // 앞 칸들의 너비를 더해 잰다. 화면 위치의 차로 재면 표를 옆으로 민 채 다시 그릴 때 민 만큼 더해진 자리에 붙었다(2026-12-04 기능 점검,
+  // 스크롤 264px). 표는 칸 사이 간격이 없다(border-spacing 0)
+  const L = [0];
+  for (const c of [...first.cells].slice(0, 5)) L.push(L[L.length - 1] + c.getBoundingClientRect().width);
+  const pin = (c, i, z) => {
     c.style.position = "sticky"; c.style.left = L[i] + "px"; c.style.zIndex = z;
     if (i === 5 || (i === 4 && c.colSpan === 2)) c.classList.add("fzEnd");
   };
@@ -412,6 +419,12 @@ function freezeLeft(table) {
 // 수량 칸의 Enter·위아래 화살표: 같은 열의 아래·위 설비 칸으로 간다(화살표가 값을 1씩 바꾸고 바로 저장하던 것을 막는다). Shift+Enter 는 위로
 // 좌우 화살표는 같은 설비 줄의 옆 칸으로 간다(2026-11-27 시연 회의: 칸마다 눌러 고르지 않고 키보드로 바로 친다)
 function qtyKey(ev, inp) {
+  // Esc: 이 칸에 친 값만 되돌린다(2026-12-04 기능 점검: Esc 가 친 값을 저장하고 창까지 닫았다). 되돌릴 것이 없으면 창의 Esc 로 넘긴다
+  if (ev.key === "Escape" && inp.value !== (inp.dataset.orig || "")) {
+    ev.preventDefault(); ev.stopPropagation();
+    inp.value = inp.dataset.orig || ""; delete inp.dataset.typed; inp.classList.remove("bad"); inp.select();
+    return;
+  }
   const side = ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0;
   if (side) {
     ev.preventDefault();
@@ -473,7 +486,37 @@ async function raisePlan(e, kind) {                 // 넘친 것 해소: 합계
   else setStatus("합계를 늘렸습니다");
   await load(false);
 }
-async function saveTableQty(id, inp) {
+// 수량 칸 하나의 값: 0~MAX_QTY 의 정수(빈칸은 0). 아니면 null(2026-12-04 기능 점검: 칸마다 -5·2.5·글자를 다르게 고쳐 저장했다.
+// 설비 정보 창·자세히 표·서버(master_edit._qty)가 같은 규칙을 쓴다)
+const MAX_QTY = 999;
+function qtyValue(s) {
+  const t = String(s == null ? "" : s).trim();
+  if (!t) return 0;
+  if (!/^[0-9]+$/.test(t)) return null;
+  const n = +t;
+  return n <= MAX_QTY ? n : null;
+}
+const QTY_RULE = "수량은 0~" + MAX_QTY + " 사이의 정수로 넣으십시오.";
+// 칸마다의 저장을 줄 세운다(2026-12-04 기능 점검: 40~150ms 간격으로 칸을 이어 고치면 저장 요청이 앞 칸의 저장이 반영되기 전의 설비 값으로
+// 만들어져 마지막 칸만 남았다). 앞 저장과 다시 읽기가 끝난 뒤의 설비 값에 이 칸만 얹어 보낸다. 기다리는 값은 qtyPending 에 두어 그동안
+// 표를 다시 그려도 친 값을 보인다
+let qtyChain = Promise.resolve();
+const qtyPending = {};
+const qtyKeyOf = (id, col, kind) => id + "\u0001" + col + "\u0001" + kind;
+function saveTableQty(id, inp) {
+  if (!inp) return qtyChain;
+  const v = qtyValue(inp.value);
+  if (v == null) {                                    // 틀린 값: 저장하지 않고 칸을 원래 값으로
+    notice(QTY_RULE);
+    inp.value = inp.dataset.orig || ""; inp.classList.remove("bad");
+    return qtyChain;
+  }
+  const cell = { dataset: { col: inp.dataset.col, kind: inp.dataset.kind }, value: String(v) }, key = qtyKeyOf(id, cell.dataset.col, cell.dataset.kind);
+  qtyPending[key] = cell.value;
+  qtyChain = qtyChain.then(() => saveTableQtyNow(id, cell)).catch(() => {}).then(() => { if (qtyPending[key] === cell.value) delete qtyPending[key]; });
+  return qtyChain;
+}
+async function saveTableQtyNow(id, inp) {
   const e = S.equipment.find((x) => x.id === id);
   if (!e || !inp) return;
   const { q, plans } = tableQty(e, inp);

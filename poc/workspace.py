@@ -236,25 +236,78 @@ def create_company(root: Path, data: dict) -> str:
 
 def update_company(pdir: Path, data: dict) -> None:
     """업체명·사업명·공정을 고친다. 설비 수량에 쓰이고 있는 공정은 뺄 수 없다(이전 판의 공정 구역은 따지지 않는다).
-    설치 위치를 정한 고객사(2026-11-25)는 수량의 키가 설치 위치라 공정을 자유롭게 고친다."""
+    설치 위치를 정한 고객사(2026-11-25)는 수량의 키가 설치 위치라 공정을 자유롭게 고친다.
+    renamed: {이전 공정: 새 공정}(공정 창에서 이름을 고친 줄). 수집 그룹의 공정과 HW 구성도 배치의 공정 틀 키도 함께 바꾼다
+    (rename_processes, 2026-12-04 기능 점검: 입고 → 입고R 로 바꾸자 그 공정의 그룹이 그림에서 빠지고 편집기 '저장'이 막혔다).
+    수집 그룹이 쓰는 공정은 뺄 수 없다(같은 점검: 지우면 같은 일이 났다)."""
     from master_edit import save_master
     prj = Project.load(pdir / "project.json")
     name = _name(data.get("name", prj.company), "고객사명")
     business = str(data.get("business", prj.business) or "").strip()
     processes = _processes(data.get("processes", prj.processes))
-    removed = [p for p in prj.processes if p not in processes]
+    raw = data.get("renamed") if isinstance(data.get("renamed"), dict) else {}
+    renamed = {str(o).strip(): str(n).strip() for o, n in raw.items()
+               if str(o).strip() in prj.processes and str(n).strip() in processes and str(o).strip() not in processes}
+    removed = [p for p in prj.processes if p not in processes and p not in renamed]
     used = set()
     for e in prj.equipment:
         used |= {k for k, v in {**e.qty_new, **e.qty_existing}.items() if v}
     busy = [p for p in removed if p in used] if prj.locations is None else []
     if busy:
         raise WorkspaceError("설비 수량에 쓰이고 있어 제외할 수 없는 공정: " + ", ".join(busy))
+    from collection import load_collection
+    col = load_collection(pdir)
+    held = [p for p in removed if any(g.get("process") == p for g in col.get("groups") or [])]
+    if held:
+        raise WorkspaceError("수집 그룹이 쓰고 있어 삭제할 수 없는 공정: " + ", ".join(held)
+                             + ". HW 구성도 '수정'에서 그 그룹의 공정을 바꾸거나 그룹을 삭제한 뒤 하십시오.")
     prj.company, prj.business, prj.processes = name, business, processes
 
     def edit(ov: dict) -> None:
         ov["company"], ov["business"], ov["processes"] = name, business, processes
 
     save_master(pdir, prj, "고객사 정보 수정", edit)
+    if renamed:
+        rename_processes(pdir, renamed)
+
+
+def _swap_process(s: str, renamed: dict[str, str]) -> str:
+    """HW 구성도 상자 키의 공정 이름을 바꾼다: pframe:<공정>(뒤에 / # 이 붙을 수 있다), loc:<공정>|<위치>."""
+    for pre, ends in (("pframe:", "/#"), ("loc:", "|")):
+        if s.startswith(pre):
+            for old, new in renamed.items():
+                tag = pre + old
+                if s == tag or (s.startswith(tag) and s[len(tag)] in ends):
+                    return pre + new + s[len(tag):]
+    return s
+
+
+def _swap_tree(v, renamed: dict[str, str]):
+    if isinstance(v, dict):
+        return {_swap_process(k, renamed) if isinstance(k, str) else k: _swap_tree(x, renamed) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_swap_tree(x, renamed) for x in v]
+    return _swap_process(v, renamed) if isinstance(v, str) else v
+
+
+def rename_processes(pdir: Path, renamed: dict[str, str]) -> None:
+    """공정 이름을 바꿀 때 그 이름을 쓰는 곳을 함께 바꾼다(2026-12-04 기능 점검): 수집 그룹의 공정(collection.json 의 groups[].process),
+    상자 키(collection.json·hw_canvas.json·hw_layout.json 의 pframe:<공정>, loc:<공정>|<위치>)."""
+    from collection import COLLECTION_FILE, load_collection, save_collection
+    from hw_diagram import HW_CANVAS_FILE, HW_LAYOUT_FILE
+    if (pdir / COLLECTION_FILE).exists():
+        col = load_collection(pdir)
+        for g in col.get("groups") or []:
+            if g.get("process") in renamed:
+                g["process"] = renamed[g["process"]]
+        save_collection(pdir, _swap_tree(col, renamed))
+    for fn in (HW_CANVAS_FILE, HW_LAYOUT_FILE):
+        p = pdir / fn
+        if p.exists():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            new = _swap_tree(data, renamed)
+            if new != data:
+                atomic_write(p, json.dumps(new, ensure_ascii=False, indent=2))
 
 
 def delete_company(root: Path, cid: str) -> Path:

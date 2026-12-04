@@ -78,6 +78,9 @@ def _find(prj: Project, eq_id: str, any_cost: bool = False) -> Equipment:
 
 
 NO_PROCESS = "-"            # 공정에 속하지 않는 수량(사무실 PC·모바일 등, 2026-11-24 사용자 요청). N/W 항목의 수량 키와 같다
+# 칸 하나(위치별 수량, 합계 칸)의 상한. 화면(03_equipment_table.js 의 MAX_QTY)과 같은 값이다(2026-12-04 기능 점검: 상한이 없어 큰 수를 넣자
+# 자동 배치가 도면 밖까지 놓았고, 앞선 점검에서는 서버가 멈췄다)
+MAX_QTY = 999
 
 
 def _qty(raw, processes: list[str], label: str, what: str = "공정") -> dict[str, int]:
@@ -86,12 +89,15 @@ def _qty(raw, processes: list[str], label: str, what: str = "공정") -> dict[st
     for proc, n in (raw or {}).items():
         if proc not in processes and proc != NO_PROCESS:
             raise MasterError(f"{label} 수량: 없는 {what}입니다: {proc}")
+        # 소수(2.5)는 버리지 않고 거절한다(2026-12-04 기능 점검: 화면마다 2·3·25 로 다르게 저장됐다)
+        if isinstance(n, bool) or (isinstance(n, float) and n != int(n)):
+            raise MasterError(f"{label} 수량은 0~{MAX_QTY} 사이의 정수여야 합니다: {proc}")
         try:
             n = int(n)
         except (TypeError, ValueError):
-            raise MasterError(f"{label} 수량은 0 이상의 정수여야 합니다: {proc}") from None
-        if n < 0:
-            raise MasterError(f"{label} 수량은 0 이상의 정수여야 합니다: {proc}")
+            raise MasterError(f"{label} 수량은 0~{MAX_QTY} 사이의 정수여야 합니다: {proc}") from None
+        if n < 0 or n > MAX_QTY:
+            raise MasterError(f"{label} 수량은 0~{MAX_QTY} 사이의 정수여야 합니다: {proc}")
         if n:
             out[proc] = n
     return out
@@ -105,8 +111,8 @@ def _plan(raw) -> dict[str, int]:
     for kind, n in raw.items():
         if n is None:
             continue
-        if isinstance(n, bool) or not isinstance(n, int) or n < 0:
-            raise MasterError("합계 칸의 수량은 신규·기존마다 0 이상의 정수여야 합니다.")
+        if isinstance(n, bool) or not isinstance(n, int) or n < 0 or n > MAX_QTY:
+            raise MasterError(f"합계 칸의 수량은 신규·기존마다 0~{MAX_QTY} 사이의 정수여야 합니다.")
         out[kind] = n
     return out
 

@@ -53,6 +53,7 @@
   .eqTable td.un.done { color:var(--ok); }
   .eqTable td.un.over { color:var(--bad); background:var(--bad-bg, #fdecec); font-weight:bold; cursor:pointer; }   /* 위치 합이 합계보다 많다: 누르면 합계를 올린다 */
   .eqTable input.q.over { color:var(--bad); font-weight:bold; }
+  .eqTable input.q.bad { border-color:var(--bad); color:var(--bad); }   /* 0~999 정수가 아닌 값(저장할 때 막는다, qtyValue) */
   .eqTable .fzEnd { box-shadow:inset -1px 0 0 var(--line); }
   .eqTable thead th.kd.fzEnd { box-shadow:inset 0 -2px 0 var(--k), inset -1px 0 0 var(--line); }
   .eqTable td.num { text-align:right; font-variant-numeric:tabular-nums; }

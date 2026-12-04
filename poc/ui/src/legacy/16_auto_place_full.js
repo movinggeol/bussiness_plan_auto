@@ -1,13 +1,17 @@
 // 자동 배치: 설치 위치별 남은 수량을 맞춘 장소(도면에서 고른 자리, 읽은 장소)의 방 안에 놓는다. mapping 이 null 이면 서버가 맞춘다.
 // 자세히 창(도면)의 '자동 배치'가 쓴다. 놓은 것은 실행 취소 한 번으로 되돌린다. 돌려주는 값: {said, notes} 또는 null
-async function placeRooms(mapping, msgEl) {
+// keep: 놓인 표시는 두고 남은 수량만 놓는다(표시 크기도 그대로, 2026-12-04 기능 점검: 확인 없이 손으로 놓은 표시까지 모두 옮겼다)
+async function placeRooms(mapping, msgEl, keep = false) {
   if (!(await flushSave())) { msgEl.textContent = saveFailText(); return null; }
-  const r = await api("/api/rooms/place", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mapping }) }, true);
+  const r = await api("/api/rooms/place", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mapping, keep }) }, true);
   if (!r.ok) { msgEl.textContent = errorText(r); return null; }
   // 이미 놓인 표시도 설치 위치의 방 안으로 다시 놓는다(2026-11-26 사용자 요청). 카드 방식은 서버가 정돈한 카드 자리(도면 밖 변마다
   // 한 줄)와 꺾는 점을 함께 준다(room_find.tidy_cards, card_arrange.py). 카드와 겹친 도면 요소는 비킨 자리(r.elements)로 옮긴다
   const moves = r.moves || [];
-  if (!r.placements.length && !moves.length) { msgEl.textContent = "설비 표에서 설치 위치에 나눈 수량이 없습니다."; return null; }
+  if (!r.placements.length && !moves.length) {
+    if (keep) return { said: "", notes: r.notes || [], none: true };
+    msgEl.textContent = "설비 표에서 설치 위치에 나눈 수량이 없습니다."; return null;
+  }
   const start = S.layout.items.length, touched = [];
   const card = (it, p) => {
     if (p.cx != null) { it.cx = p.cx; it.cy = p.cy; it.bends = p.bends || []; }
@@ -27,9 +31,9 @@ async function placeRooms(mapping, msgEl) {
     S.layout.items.push(it);
   }
   if (r.elements) S.layout.elements = r.elements;
-  // 표시 크기를 방 크기에 맞춘 자동 크기로 둔다(2026-11-27 사용자 요청). 서버가 이 크기로 자리를 정했다. 바꾼 뒤에도 '자동'이 이 크기로 돌아온다
-  delete S.layout.card;
-  if (r.fit) S.layout.fit = r.fit; else delete S.layout.fit;
+  // 표시 크기를 방 크기에 맞춘 자동 크기로 둔다(2026-11-27 사용자 요청). 서버가 이 크기로 자리를 정했다. 바꾼 뒤에도 '자동'이 이 크기로 돌아온다.
+  // 남은 수량만 놓을 때(keep)는 지금 크기로 자리를 정했으므로 그대로 둔다
+  if (!r.keep) { delete S.layout.card; if (r.fit) S.layout.fit = r.fit; else delete S.layout.fit; }
   syncViewControls();
   // 놓은 것을 함께 선택해 두지 않는다(2026-12-01 사용자 요청: 자동 배치 직후 카드 하나를 끌면 놓인 것이 모두 함께 옮겨졌다.
   // 여러 개 선택은 사용자가 끌어서 범위를 정할 때만)
@@ -159,12 +163,25 @@ function eqFullFit() {                              // 도면: 칸 너비 안에
   $("lpDots").style.height = $("lpRooms").style.height = img.offsetHeight + "px";
 }
 new ResizeObserver(() => eqFullFit()).observe($("lpMap"));
+// '자동 배치'(2026-12-04 기능 점검 반영): 남은 수량만 놓는다. 남은 수량이 없을 때만 놓인 표시를 방 안으로 다시 놓을지 묻는다(2026-11-26 사용자 요청:
+// 이미 다 놓였어도 다시 배치한다). 결과 옆 '되돌리기'로 바로 되돌린다(창이 열린 동안에는 Ctrl+Z 가 도면에 닿지 않는다)
 $("lpPlace").addEventListener("click", async () => {
   if (sbOn()) setBoard("layout");                   // 도면에 놓으므로 설치 위치도 작업판으로
-  const r = await placeRooms(null, $("lpMsg"));
+  let r = await placeRooms(null, $("lpMsg"), true);
+  if (r && r.none) {
+    const n = S.layout.items.length;
+    if (!n) { $("lpMsg").textContent = "설비 표에서 설치 위치에 나눈 수량이 없습니다."; return; }
+    if (!(await ask("남은 수량이 없습니다. 놓인 표시 " + n + "개를 설치 위치의 방 안으로 다시 배치하시겠습니까? 손으로 옮긴 자리도 바뀝니다.",
+      { ok: "다시 배치", safe: true }))) { $("lpMsg").textContent = "남은 수량이 없습니다."; return; }
+    r = await placeRooms(null, $("lpMsg"));
+  }
   if (!r) return;
   drawLpDots();
-  $("lpMsg").textContent = r.said + (r.notes.length ? " " + r.notes.join(" ") : "") + " 실행 취소로 되돌릴 수 있습니다.";
+  const m = $("lpMsg"), back = document.createElement("button");
+  m.textContent = r.said + (r.notes.length ? " " + r.notes.join(" ") : "") + " ";
+  back.type = "button"; back.className = "link"; back.textContent = "되돌리기";
+  back.addEventListener("click", () => { undo(); drawLpDots(); m.textContent = "자동 배치를 되돌렸습니다."; });
+  m.append(back);
 });
 $("wideBtn").addEventListener("click", openEqFull);
 $("eqFullClose").addEventListener("click", () => $("eqFullDlg").close());
@@ -180,6 +197,9 @@ $("eqSave").addEventListener("click", async () => {
   try { await saveEquipment(); } finally { btn.disabled = false; }
 });
 async function saveEquipment() {
+  // 수량 칸 검사(자세히 표와 같은 규칙, qtyValue). 전에는 -5 → 0, 2.5 → 3, 글자 → 0 으로 말없이 바꿔 저장했다(2026-12-04 기능 점검)
+  const bad = [...$("eqQty").querySelectorAll("input")].find((x) => !x.disabled && ((x.validity && x.validity.badInput) || qtyValue(x.value) == null));
+  if (bad) { $("eqMsg").textContent = QTY_RULE; bad.focus(); bad.select(); return; }
   const [group, subgroup] = $("eqGroup").value.split("|");
   const body = { name: $("eqName").value, group, subgroup, model: $("eqModel").value, unit_price: Math.round(+$("eqPrice").value || 0),
     maker: $("eqMaker").value, spec: $("eqSpec").value, qty_new: equipmentQty("new"), qty_existing: equipmentQty("existing") };

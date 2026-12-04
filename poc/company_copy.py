@@ -84,6 +84,13 @@ def plan(src: Path, dst: Path, parts) -> dict:
     groups = len(hw_src.get("groups", []))
     if "hw" in parts:
         lines.append(f"HW 구성도·수집 구성(수집 그룹 {groups}개)을 가져옵니다.")
+        # 공정은 대상 것을 둔다. 원본 그룹이 쓰는 공정이 대상에 없으면 그 그룹은 공정별 그림에 나오지 않으므로 미리 알린다
+        # (2026-12-04 기능 점검: 테스트3 → 임시B 복사에서 그룹 12개가 모두 숨은 그룹이 되었다)
+        miss = list(dict.fromkeys(g.get("process") for g in hw_src.get("groups", []) if g.get("process") and g.get("process") not in dp.processes))
+        if miss:
+            n = sum(1 for g in hw_src.get("groups", []) if g.get("process") in miss)
+            lines.append(f"수집 그룹 {n}개가 이 고객사에 없는 공정({', '.join(miss)})을 써서 공정별 그림에 나오지 않습니다. "
+                         "복사한 뒤 HW 구성도 '수정'의 '공정 목록'에 그 공정을 더하거나 그룹의 공정을 바꾸십시오.")
     elif any((dst / f).is_file() for f in HW_FILES + (COLLECT_LAYOUT,)):
         lines.append(f"지금 수집 구성(수집 그룹 {len(hw_dst.get('groups', []))}개)과 HW 구성도 배치를 지웁니다.")
     lines.append("바꾸기 전 상태는 사본으로 남깁니다(관리 창 '변경 기록'에서 되돌립니다).")

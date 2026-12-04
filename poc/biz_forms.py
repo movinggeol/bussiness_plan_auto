@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -30,6 +31,7 @@ MAX_DEPTH = 4                 # 공고 폴더 안으로 내려가는 깊이
 CACHE_SEC = 600
 
 _cache: dict[str, tuple[float, dict]] = {}
+_scan_lock = threading.Lock()   # NAS 읽기는 한 번에 하나만(같은 목록을 여러 창이 함께 읽지 않게)
 
 
 def root_dir() -> Path:
@@ -167,13 +169,18 @@ def scan(root: Path | None = None) -> dict:
 def businesses(refresh: bool = False) -> dict:
     """scan 결과를 잠시 기억해 돌려준다(refresh 면 다시 읽는다)."""
     key = str(root_dir())
+    asked = time.time()
     hit = _cache.get(key)
-    if hit and not refresh and time.time() - hit[0] < CACHE_SEC:
+    if hit and not refresh and asked - hit[0] < CACHE_SEC:
         return hit[1]
-    res = scan()
-    if res["ok"]:
-        _cache[key] = (time.time(), res)
-    return res
+    with _scan_lock:
+        hit = _cache.get(key)                       # 기다리는 동안 다른 요청이 읽었으면 그것을 쓴다
+        if hit and hit[0] >= asked:
+            return hit[1]
+        res = scan()
+        if res["ok"]:
+            _cache[key] = (time.time(), res)
+        return res
 
 
 def form_file(fid: str) -> Path | None:

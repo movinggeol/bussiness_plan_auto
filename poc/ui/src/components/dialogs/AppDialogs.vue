@@ -314,6 +314,7 @@ import AskDialog from "./AskDialog.vue";
   #locList .locInfo { display:flex; align-items:center; gap:var(--sp-4); min-width:0; overflow:hidden; color:var(--sub); font-size:var(--fs-sm); white-space:nowrap; }
   #locList li.dup input.locName { border-color:var(--bad); }                   /* 다른 줄과 같은 위치(2026-12-04, locDups) */
   #locList .locInfo .bad { color:var(--bad); }
+  #lpMsg button.link { height:auto; min-width:0; padding:0; border:0; background:none; color:var(--accent2); font-size:inherit; text-decoration:underline; }   /* 자동 배치 결과 옆 '되돌리기' */
   #locList .locInfo .locSim { height:auto; min-width:0; padding:0; border:0; background:none; color:var(--accent2); font-size:var(--fs-sm); text-decoration:underline;
                               overflow:hidden; text-overflow:ellipsis; }
   /* 도면에서 읽은 장소 고르기(2026-12-02 사용자 요청: 글을 치면 맞는 장소만 남는 목록). 읽은 장소가 있으면 이름 칸에 펼침 표시(▾)를 둔다 */

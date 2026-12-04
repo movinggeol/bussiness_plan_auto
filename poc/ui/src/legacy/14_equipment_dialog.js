@@ -46,7 +46,7 @@ function openEquipment(id) {
     tr.insertCell().textContent = p === NO_PROCESS ? (byLoc ? "미정" : "공정 없음(사무실 등)") : p;
     for (const kind of ["new", "existing"]) {
       const inp = document.createElement("input");
-      inp.type = "number"; inp.min = 0; inp.step = 1;
+      inp.type = "number"; inp.min = 0; inp.max = MAX_QTY; inp.step = 1;
       inp.dataset.proc = p; inp.dataset.kind = kind;
       inp.value = e ? (e.by_process[kind][p] || 0) : 0;
       inp.disabled = !!(e && e.nw);

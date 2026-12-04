@@ -109,8 +109,12 @@ function openCollection() {
 $("colBtn").addEventListener("click", openCollection);
 $("stdBtn").addEventListener("click", () => openStd());
 // 구성 값을 창에 채운다(창을 열 때, 미리 보기에서 고친 뒤, 실행 취소). 그룹 카드와 미리 보기도 다시 그린다
+// 창의 구성이 맞춘 서버 판(S.collection_rev). 저장할 때 보내 그 뒤 다른 창이 저장했으면 서버가 거절한다(2026-12-04 기능 점검: 먼저 연 창의
+// '저장'이 나중 저장을 통째로 지웠다, layout_server.App.save_collection)
+let colBaseRev = "";
 function setColForm(col) {
   colEdit = col;
+  colBaseRev = (S && S.collection_rev) || "";
   delete colEdit.pictures; delete colEdit.headings;   // 창에서 고치지 않는 값은 보내지 않는다(서버가 파일의 값을 유지한다)
   $("colUpper").value = colEdit.upper.join(", ");
   $("colUpperLink").value = colEdit.upper_link;
@@ -406,7 +410,9 @@ async function colChangedSinceOpen() {
 }
 async function colRestoreSnap() {                    // 열었을 때 값을 다시 저장한다(구성 먼저: 위치 조정은 그 구성에 있는 상자만 남는다)
   const s = colOpenSnap;
-  const r = await postJson("/api/collection", s.col);
+  // 다른 창이 그 사이 저장했으면 되돌리지 않는다(그 창의 저장까지 지운다). 돌려주는 값 "conflict" 이면 부르는 쪽이 알리고 그대로 닫는다
+  const r = await postJson("/api/collection", { ...s.col, _base: colBaseRev });
+  if (!r.ok && r.conflict) return "conflict";
   if (!r.ok) { $("colMsg").textContent = errorText(r); return false; }
   if (s.b === "hw" && s.canvas) await hwCanvasRestore(s);
   else if (s.b === "hw") for (const f of Object.keys(s.offs)) await postJson(SB.hw.save, { boxes: s.offs[f], figure: f });
@@ -433,15 +439,31 @@ async function colTryClose() {
   try {
     hwClosePop(); hwCloseMini();
     if (await colChangedSinceOpen()) {
-      if (!await ask("수정한 내용을 저장하지 않고 창을 열었을 때로 되돌리시겠습니까?\n수정한 내용을 남기려면 '취소'를 누른 뒤 '저장'을 누르십시오.")) return;
+      // 되돌릴 것을 적고, 처음 포커스는 '취소'(2026-12-04 기능 점검: 무엇이 사라지는지 말하지 않았고 Enter 한 번에 되돌렸다)
+      if (!await ask("창을 열었을 때로 되돌리고 닫습니다. 다음 내용이 사라집니다(\"저장했습니다\"로 알린 것 포함).\n" + colRevertList().join("\n") +
+        "\n\n수정한 내용을 남기려면 '취소'를 누른 뒤 '저장'을 누르십시오.", { ok: "되돌리고 닫기", safe: true })) return;
       $("colMsg").textContent = "열었을 때로 되돌리는 중입니다.";
-      if (!(await colRestoreSnap())) return;
-      setStatus("수정 창을 열었을 때로 되돌렸습니다");
+      const done = await colRestoreSnap();
+      if (done === "conflict") notice("다른 창에서 수집 구성을 저장해 되돌리지 않았습니다. 이 창에서 고친 것은 남아 있습니다.");
+      else if (!done) return;
+      else setStatus("수정 창을 열었을 때로 되돌렸습니다");
     }
     $("colDlg").close();
   } finally { colClosing = false; }
 }
 $("colClose").addEventListener("click", colTryClose);
+function colRevertList() {                           // 닫기→되돌리기 확인창에 적을 항목(열었을 때와 지금 구성 비교)
+  const s = colOpenSnap, now = colPlain(S.collection), out = [];
+  const was = new Map((s.col.groups || []).map((g) => [g.id, JSON.stringify(g)])), cur = new Map((now.groups || []).map((g) => [g.id, JSON.stringify(g)]));
+  const add = [...cur.keys()].filter((k) => !was.has(k)).length, del = [...was.keys()].filter((k) => !cur.has(k)).length;
+  const mod = [...cur.keys()].filter((k) => was.has(k) && was.get(k) !== cur.get(k)).length;
+  if (add || del || mod) out.push("- 수집 그룹: " + [add ? "추가 " + add + "개" : "", del ? "삭제 " + del + "개" : "", mod ? "수정 " + mod + "개(수량·데이터 항목 포함)" : ""].filter(Boolean).join(", "));
+  const rest = (c) => JSON.stringify({ ...c, groups: undefined });
+  if (rest(now) !== rest(s.col)) out.push("- 상위 시스템·연결 기기·메모 등 그 밖의 구성");
+  if (colDirty()) out.push("- 왼쪽 칸에서 고치고 저장하지 않은 값");
+  if (s.b === "hw" || s.b === "collect") out.push("- 상자 위치·크기(옮긴 것이 있으면)");
+  return out;
+}
 // 창의 Esc 를 브라우저의 창 닫기(cancel)에 맡기지 않고 직접 처리한다(2026-12-02 점검). 맡기면 창 안의 팝업에서 누른 Esc 에도 창이 닫혔고,
 // cancel 을 막은 바로 뒤의 Esc 는 (Esc 는 사용자 활성화가 아니라) 브라우저가 막을 수 없게 보내 닫기 확인 없이 창이 닫혔다.
 // 창이 아니라 문서에서 받는다: 팝업이 닫히는 등 초점이 창 밖(body)으로 나가면 창에 단 처리기에는 Esc 가 오지 않는다(Chrome 시험).
@@ -613,12 +635,13 @@ async function colSaveNow(closing) {
   if (form.lines.some((ln) => !ln.name)) { $("colMsg").textContent = "라인 이름을 입력하십시오."; return false; }
   colEdit = form;
   if (!(await flushSave())) { $("colMsg").textContent = saveFailText(); return false; }
-  const data = await api("/api/collection", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(colEdit) }, true);
-  if (!data.ok) { $("colMsg").textContent = errorText(data); return false; }
+  const data = await api("/api/collection", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...colEdit, _base: colBaseRev }) }, true);
+  if (!data.ok) { $("colMsg").textContent = errorText(data); if (data.conflict) notice(errorText(data)); return false; }
   // 저장하고 창을 닫을 때는 처음부터 작업판의 그림으로 받는다(2026-12-02 반응 지연 점검: 창의 그림 종류로 받은 뒤 창을 닫으며 작업판 그림을 또 받아
   // HW 그림을 두 번 그렸다. 서버는 요청을 하나씩 처리하므로 그만큼 늦게 보였다)
   if (closing) hwFig = null;
   await load(false);
+  colBaseRev = (S && S.collection_rev) || "";        // 저장한 판이 이 창의 새 기준
   return true;
 }
 $("colPicFile").addEventListener("change", async () => {

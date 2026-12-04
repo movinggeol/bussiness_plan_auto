@@ -574,6 +574,31 @@ class TestServer(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    def test_stale_window_save_is_refused(self):
+        """먼저 연 창(A)의 '저장'은 그 뒤 다른 창(B)이 저장한 구성을 지우지 않는다(2026-12-04 기능 점검: 둘째 창의 수량 3이 먼저 연 창의
+        저장 뒤 비었다). 창이 보낸 판(_base)이 지금 판과 다르고 마지막에 쓴 창이 그 창이 아니면 거절한다. 자기 창의 바로 저장 뒤에는 받는다."""
+        from history import set_window
+        from layout_server import App
+        app = App(self.dir)
+        try:
+            set_window("A")
+            self.assertTrue(app.save_collection(_collection())["ok"])
+            base_a = app.state()["collection_rev"]
+            set_window("B")                                           # 다른 창이 같은 판에서 고쳐 저장한다
+            other = _collection()
+            other["groups"] = other["groups"][:3]
+            self.assertTrue(app.save_collection({**other, "_base": base_a})["ok"])
+            set_window("A")
+            r = app.save_collection({**_collection(), "_base": base_a})
+            self.assertTrue(r.get("conflict") and not r["ok"], r)
+            self.assertEqual(len(app.state()["collection"]["groups"]), 3)          # B 의 저장이 그대로 남는다
+            self.assertTrue(app.save_collection({**_collection(), "_base": app.state()["collection_rev"]})["ok"])   # 다시 맞추면 저장한다
+            base_a = app.state()["collection_rev"]
+            app.save_collection(other)                                # A 가 스스로 바로 저장(판 없이)한 뒤에는 옛 판이어도 받는다
+            self.assertTrue(app.save_collection({**_collection(), "_base": base_a})["ok"])
+        finally:
+            set_window("")
+
     def test_save_collection_state_render_and_backup(self):
         from layout_server import App
         from master_edit import list_backups, restore_backup

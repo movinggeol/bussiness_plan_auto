@@ -87,6 +87,11 @@ async function load(resetHistory) {
   }
   if (w.ok === false) { showChecks(w.errors, true); return false; }
   WS = w;
+  // 새로 고친 창은 이 탭이 보던 고객사·도면을 다시 연다(탭마다의 저장소, 2026-12-04 기능 점검: 다른 탭이 마지막으로 연 고객사가 열렸다)
+  if (!view.company) {
+    try { const v = JSON.parse(sessionStorage.getItem("bpa.view") || "null"); if (v && v.company) { view.company = v.company; view.drawing = v.drawing || ""; } }
+    catch (e) { /* 저장소를 못 쓰면 서버가 고른 고객사 */ }
+  }
   // 처음 열 때나 이 창이 보던 고객사가 없어졌으면(다른 창에서 삭제) 서버가 마지막으로 고른 고객사를 연다
   if (!view.company || !(w.companies || []).some((c) => c.id === view.company)) { view.company = w.current || ""; view.drawing = ""; }
   let data = await api("/api/state", undefined, true);
@@ -109,6 +114,7 @@ async function load(resetHistory) {
   }
   S = data;
   view.company = S.company_id || ""; view.drawing = S.drawing_id || "";
+  try { sessionStorage.setItem("bpa.view", JSON.stringify(view)); } catch (e) { /* 위와 같다 */ }
   if (resetHistory) ws = null;                      // 작업 영역을 다시 정한다
   if (placing && !S.equipment.some((e) => e.id === placing.eq)) placing = null;   // 놓던 설비가 삭제된 경우
   for (const e of S.equipment) if (e.has_image && !imgUrl["eq/" + e.id]) fetchImage("eq/" + e.id, "/img/eq/" + encodeURIComponent(e.id));

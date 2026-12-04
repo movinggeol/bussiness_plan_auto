@@ -244,6 +244,11 @@ async function main() {
       if (a.stage < a.min || a.sl !== "") throw new Error("1000px: " + JSON.stringify(a));
       await size(700);
       await until(isOn(true, true), "700px: 두 칸 모두 저절로 접기");
+      // 좁은 화면에서도 머리줄의 '확인 필요'는 다 보이고 누를 수 있다(2026-12-04 기능 점검: 742px 에서 잘려 누를 수 없었다)
+      const chk = await evaluate(`(() => { const b = document.getElementById("sumCheck"); if (b.hidden) return "숨김";
+        const r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return JSON.stringify([b.scrollWidth <= b.clientWidth + 1, !!hit && b.contains(hit), r.right <= document.getElementById("sumBar").getBoundingClientRect().right + 1]); })()`);
+      if (chk !== "숨김" && chk !== "[true,true,true]") throw new Error("700px 의 '확인 필요' 단추: " + chk);
       const b = await st();
       if (b.stage < b.min || b.sl !== "" || b.ss !== "") throw new Error("700px: " + JSON.stringify(b));
       await size(1000);
@@ -295,7 +300,7 @@ async function main() {
       const out = [m.history[0].action, m.history[0].window === clientId, !!m.history[0].backup, row ? row.textContent : ""];
       $("manageDlg").close(); return JSON.stringify(out); })()`);
     const [act, mine, kept, row] = JSON.parse(hist);
-    if (act !== "배치 삭제" || !mine || !kept || !row.includes("되돌리기")) throw new Error("변경 기록: " + hist);
+    if (act !== "배치 삭제" || !mine || !kept || !row.includes("이 시점으로 전체 복원")) throw new Error("변경 기록: " + hist);
     await evaluate("document.getElementById('undo').click(); 0");
     await until(`JSON.stringify([S.layout.items.length, S.layout.elements.length]) === '${n}'`, "실행 취소로 되돌리기");
   });
@@ -473,6 +478,66 @@ async function main() {
     await setCell("*total", T);
     await until(`S.equipment.find((e) => e.id === "${eq}").qty_existing === ${T}`, "합계 되돌리기");
     if ((await qty("-")) !== un0) throw new Error("미정 되돌리기: " + await qty("-"));
+  });
+  // 자세히 표를 옆으로 민 채 다시 그려도 왼쪽 고정 열(No.·설비·합계·미정)은 같은 자리에 붙는다(2026-12-04 기능 점검: 스크롤 264px 에서
+  // 다시 그리자 민 만큼 더해진 자리에 붙어 어느 줄의 칸인지 알 수 없었다, freezeLeft)
+  await check("equipment_full_frozen_after_scroll", async () => {
+    await send("Emulation.setDeviceMetricsOverride", { width: 760, height: 800, deviceScaleFactor: 1, mobile: false });
+    try {
+      await evaluate("openEqFull(); 0");
+      await until("document.getElementById('eqFullDlg').open && document.querySelectorAll('#eqFull input.q').length > 0", "자세히 창");
+      const lefts = `JSON.stringify([...document.querySelector('#eqFull table').tBodies[0].rows[0].cells].slice(0, 6).map((c) => c.style.left))`;
+      const a = await evaluate(lefts);
+      const moved = await evaluate(`(() => { let s = document.querySelector('#eqFull table').parentElement;
+        while (s && !(s.scrollWidth > s.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(s).overflowX))) s = s.parentElement;
+        if (!s) return -1; s.scrollLeft = 264; drawList(); return s.scrollLeft; })()`);
+      if (moved <= 0) throw new Error("옆으로 밀 수 있는 표가 아닙니다: " + moved);
+      const b = await evaluate(lefts);
+      if (a !== b) throw new Error("민 채 다시 그린 고정 열 자리: " + a + " → " + b);
+    } finally {
+      await evaluate("document.getElementById('eqFullDlg').open && document.getElementById('eqFullClose').click(); 0");
+      await send("Emulation.clearDeviceMetricsOverride");
+    }
+  });
+  // 다른 창에서 이 창의 고객사를 지우면 1분마다의 알림(또는 탭으로 돌아올 때)으로 알아채고 편집을 막는다. 새로 고쳐도 이 탭이 보던 고객사를
+  // 연다(탭 저장소 bpa.view). 2026-12-04 기능 점검: 지워진 고객사 화면에서 단추가 모두 눌렸고, 새로 고치면 다른 탭이 연 고객사가 열렸다
+  await check("stale_tab_notice", async () => {
+    const saved = await evaluate(`JSON.parse(sessionStorage.getItem("bpa.view") || "null")`);
+    if (!saved || saved.company !== await evaluate("view.company")) throw new Error("탭 저장소의 고객사: " + JSON.stringify(saved));
+    const r = await evaluate(`(async () => { const keep = view.company; view.company = "없는고객사_점검"; await aliveTick(); view.company = keep;
+      const on = [document.body.classList.contains("stale"), !document.getElementById("stale").hidden, document.getElementById("staleText").textContent.includes("새로 고치십시오"),
+        getComputedStyle(document.querySelector("body > main")).pointerEvents];
+      document.body.classList.remove("stale"); document.getElementById("stale").hidden = true; return JSON.stringify(on); })()`);
+    if (r !== '[true,true,true,"none"]') throw new Error("낡은 창 알림: " + r);
+    await evaluate("aliveTick()");
+    if (await evaluate(`document.body.classList.contains("stale")`)) throw new Error("있는 고객사인데 낡은 창으로 보았습니다");
+  });
+  // 설비 표의 칸을 빠르게 이어 고쳐도 앞 칸이 남는다(2026-12-04 기능 점검: 40ms 간격 4칸 중 마지막 칸만 남았다. saveTableQty 가 저장을 줄 세운다).
+  // 0~999 정수가 아닌 값은 저장하지 않고 칸을 되돌린다(같은 점검: "2.5"가 25로 저장됐다)
+  await check("equipment_table_fast_typing", async () => {
+    const eq = "data_collector", col = await evaluate("S.columns[0]"), eqOf = `S.equipment.find((e) => e.id === "${eq}")`;
+    const at = (kind) => `(${eqOf}.by_process.${kind}[${JSON.stringify(col)}] || 0)`;
+    const [n0, e0, tn, te] = JSON.parse(await evaluate(`JSON.stringify([${at("new")}, ${at("existing")}, ${eqOf}.qty_new, ${eqOf}.qty_existing])`));
+    const put = (pairs) => evaluate(`(() => { for (const [k, c, v] of ${JSON.stringify(pairs)}) {
+      const i = document.querySelector('#eqList .eq[data-eq="${eq}"] input.q[data-col=' + JSON.stringify(c) + '][data-kind="' + k + '"]');
+      i.value = String(v); i.dispatchEvent(new Event("change", { bubbles: true })); } return 0; })()`);
+    await put([["new", col, n0 + 1], ["existing", col, e0 + 1]]);              // 기다리지 않고 두 칸
+    await until(`${at("new")} === ${n0 + 1} && ${at("existing")} === ${e0 + 1}`, "이어 고친 두 칸 저장");
+    await evaluate(`(() => { window.__posts = 0; const f = window.fetch; window.__fetch = f;
+      window.fetch = (u, o) => { if (o && o.method === "POST" && String(u).includes("/api/equipment/")) window.__posts++; return f(u, o); }; return 0; })()`);
+    await put([["existing", col, "2.5"]]);
+    await sleep(300);
+    const bad = await evaluate(`[window.fetch = window.__fetch, window.__posts][1] + "|" + document.querySelector('#eqList .eq[data-eq="${eq}"] input.q[data-col=${JSON.stringify(col)}][data-kind="existing"]').value
+      + "|" + document.getElementById("notice").textContent.includes("0~999")`);
+    if (bad !== "0|" + (e0 + 1) + "|true") throw new Error("틀린 값 2.5: " + bad);
+    await put([["new", col, n0 || ""]]);
+    await until(`${at("new")} === ${n0}`, "신규 되돌리기");
+    await put([["existing", col, e0 || ""]]);
+    await until(`${at("existing")} === ${e0}`, "기존 되돌리기");
+    await put([["new", "*total", tn]]);
+    await until(`${eqOf}.qty_new === ${tn}`, "신규 합계 되돌리기");
+    await put([["existing", "*total", te]]);
+    await until(`${eqOf}.qty_existing === ${te}`, "기존 합계 되돌리기");
   });
   // 곧은 지시선(bends 가 비었거나 한 줄 위에만 있는 선, 자동 배치가 남긴다)의 카드·설치 지점을 옮기면 꺾이는 점이 새로 생긴다
   // (2026-11-26 사용자 발견: 비스듬한 선이 되었다). 가로 선은 가로-세로-가로, 세로 선은 세로-가로-세로. 자동 선과 한 줄 위 이동은 그대로다
@@ -2292,6 +2357,12 @@ async function main() {
       g.process = sp[1]; document.getElementById('colAdd').click(); const r = document.getElementById('cgProcess').value === sp[1];
       g.process = keep; document.getElementById('cgCancel').click(); return r; })()`);
     if (lastP !== true && lastP !== "공간 하나") throw new Error("새 그룹의 공정: " + JSON.stringify(lastP));
+    // 그룹 '수정' → '그룹 적용'은 창에 칸이 없는 값(캔버스에서 넣은 수량 counts)을 지우지 않는다(2026-12-04 기능 점검, cgMerged)
+    const kept = await evaluate(`(() => { const g = colEdit.groups[0], had = g.counts; g.counts = { ...(had || {}), "t:점검": 3 };
+      openGroupForm(0); document.getElementById('cgApply').click();
+      const r = [document.getElementById('colForm').hidden, (colEdit.groups[0].counts || {})["t:점검"]];
+      if (had) colEdit.groups[0].counts = had; else delete colEdit.groups[0].counts; return JSON.stringify(r); })()`);
+    if (kept !== "[true,3]") throw new Error("그룹 적용 뒤 수량: " + kept);
     await val("colColumns", "group");
     const gv = await evaluate(`[document.querySelectorAll('#colGroups li.phd').length, document.getElementById('colProcEdit').hidden, !document.getElementById('colLineBox')]`);
     if (JSON.stringify(gv) !== "[0,false,true]") throw new Error("수집 그룹별 묶음: " + JSON.stringify(gv));   // 공정 목록 단추는 그룹별 그림에서도(12-01)

@@ -38,13 +38,16 @@ const $ = (id) => document.getElementById(id);
 // 확인 창(#askDlg). 브라우저 기본 확인창(confirm) 대신 쓴다(2026-12-02 사용자 점검: 앱에 내장된 브라우저에서는 기본 확인창이 저절로
 // 취소되어 복원이 되지 않았다). '확인'이면 true, '취소'·Esc 면 false 를 돌려준다(await ask(...)). 이미 떠 있으면 앞의 질문은 취소로 끝낸다
 let askDone = null;
-function ask(text) {
+// opts(2026-12-04 기능 점검: 지우거나 옮기는 확인창도 Enter 한 번에 실행됐다): ok·no 단추 글, safe 면 처음 포커스를 '취소' 쪽에 둔다
+function ask(text, opts = {}) {
   if (askDone) askDone(false);
   $("askText").textContent = text;
+  $("askOk").textContent = opts.ok || "확인";
+  $("askNo").textContent = opts.no || "취소";
   return new Promise((resolve) => {
     askDone = (v) => { askDone = null; if ($("askDlg").open) $("askDlg").close(); resolve(v); };
     $("askDlg").showModal();
-    $("askOk").focus();
+    $(opts.safe ? "askNo" : "askOk").focus();
   });
 }
 $("askOk").addEventListener("click", () => { if (askDone) askDone(true); });
@@ -74,6 +77,8 @@ function setStatus(text, bad) {
   $("status").title = text;              // 잘려 보일 때 전체 문장을 볼 수 있게 한다
   $("status").classList.toggle("bad", bad === true);
   $("status").classList.toggle("guide", bad === "guide");
+  // 좁은 화면에서는 상태 칸이 몇 픽셀만 남아 오류·안내를 읽을 수 없다(2026-12-04 기능 점검: 880px 이하에서 폭 6px). 그때는 아래 알림으로도 띄운다
+  if (bad && text && $("status").clientWidth < 160) notice(text);
 }
 // 창 안 안내 칸에 실패를 굵은 빨강으로 보인다(2026-12-03 사용자 지적: '사업계획서에서 가져오기' 실패가 창 맨 아래 작은 글씨라 알아차리지 못했다).
 // 그 칸의 글이 다음에 바뀌면 보통 모양으로 돌아간다

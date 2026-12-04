@@ -1,7 +1,7 @@
 <!-- 머리줄: 화면 이름, 지금 고객사 요약, 저장 상태, 머리줄 단추 정적 템플릿이고 동작은 src/legacy 가 id 로 붙인다(docs/vue_ui.md 3장). -->
 <template>
 <header>
-  <h1><svg viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="1" width="20" height="20" rx="5"/><path d="M6.5 7h9M6.5 11h9M6.5 15h5.5"/></svg>사업계획서 설비 편집</h1>
+  <h1><svg viewBox="0 0 22 22" aria-hidden="true"><rect x="1" y="1" width="20" height="20" rx="5"/><path d="M6.5 7h9M6.5 11h9M6.5 15h5.5"/></svg><span class="t">사업계획서 설비 편집</span></h1>
   <!-- 지금 고객사 요약(2026-11-30: 머리줄 아래에 따로 있던 요약 줄을 머리줄에 합쳐 높이를 줄였다). 값은 스크립트 끝의 sumUpdate 가 넣는다.
        왼쪽 칸과 겹치는 정보·바로 가기(도면 배치, 수집 그룹, 사업계획서)는 두지 않는다(2026-11-30 사용자 요청, 도면 배치 진행은 '설치 위치도' 줄) -->
   <div id="sumBar" role="group" aria-label="지금 고객사 요약">

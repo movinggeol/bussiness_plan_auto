@@ -257,6 +257,17 @@ function readGroupForm() {
   } else g.id = colEdit.groups[cgIndex].id;
   return { g };
 }
+// 그룹 창에 칸이 없는 값(캔버스에서 넣은 수량 counts 등)은 원래 그룹의 것을 남긴다(2026-12-04 기능 점검: 그룹 '수정' → '그룹 적용'이
+// 캔버스에서 넣은 수량을 지웠다). 창의 칸이 정하는 값(upper_line 처럼 기본값이면 빠지는 것 포함)은 창의 값으로 바꾼다
+const CG_FORM_KEYS = ["id", "collector", "kind", "link", "process", "location", "targets", "plc", "port", "port_down", "inputs", "standard", "manual",
+  "upper_line", "data", "data_type", "cycle"];
+function cgMerged(g) {
+  const old = cgIndex == null ? null : colEdit.groups[cgIndex];
+  if (!old) return g;
+  const keep = { ...old };
+  for (const k of CG_FORM_KEYS) delete keep[k];
+  return { ...keep, ...g };
+}
 // 고치는 중인 그룹을 넣은 구성(미리 보기용). 그룹 칸이 닫혀 있거나 값이 틀리면 null
 let cgOpenSig = null;                              // 새 그룹 칸을 열었을 때의 값(고치지 않았으면 그리지 않는다)
 function draftGroups() {
@@ -264,13 +275,13 @@ function draftGroups() {
   const { g } = readGroupForm();
   if (!g || (cgIndex == null && JSON.stringify(g) === cgOpenSig)) return null;
   const groups = colEdit.groups.slice();
-  if (cgIndex == null) groups.push(g); else groups[cgIndex] = g;
+  if (cgIndex == null) groups.push(g); else groups[cgIndex] = cgMerged(g);
   return { groups, id: g.id };
 }
 $("cgApply").addEventListener("click", () => {
   const { g, err } = readGroupForm();
   if (err) { $("cgMsg").textContent = err; return; }
-  if (cgIndex == null) colEdit.groups.push(g); else colEdit.groups[cgIndex] = g;
+  if (cgIndex == null) colEdit.groups.push(g); else colEdit.groups[cgIndex] = cgMerged(g);
   cgShow(false);
   drawColGroups();                                   // 미리 보기를 반영한 구성으로 다시 그리고 강조를 푼다
   $("colMsg").textContent = "\"저장\"을 눌러야 반영됩니다.";
