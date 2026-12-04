@@ -1998,10 +1998,7 @@ def missing_parts(prj: Project, col: dict) -> list[str]:
     for gid in order:
         g = next(x for x in auto if x["id"] == gid)
         tag = f"그룹 {no[gid]}({display_name(prj, g['collector'])})"
-        if not g["targets"]:
-            out.append(f"{tag}에 대상 설비가 없습니다")
-        if not g["data"]:
-            out.append(f"{tag}에 데이터 항목이 없습니다")
+        # 대상 설비·데이터 항목이 없는 그룹은 그럴 수 있으므로 알리지 않는다(2026-12-04 사용자 지시)
         if g["plc"] and not g["port"]:
             out.append(f"{tag}의 PLC 통신 방식이 없습니다")
     if not col["office"] and not any(g.get("manual") or g.get("inputs") for g in col["groups"]):

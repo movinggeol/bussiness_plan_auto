@@ -210,8 +210,8 @@ class TestCheckCollection(unittest.TestCase):
         self.assertIn("그룹 3: 공정 '출하'이(가) 고객사 공정 목록에 없습니다. HW 구성도 '수정'에서 그룹의 공정을 바꾸십시오",
                       check_collection(prj, col))
         col = normalize(dict(_collection(), lines=[{"name": "라인1", "groups": ["g3", "g1"]}]))   # 그림의 열 순서는 g3, g1, g2
-        col["groups"][2]["data"] = []
-        self.assertIn("그룹 3(데이터 수집장치)에 데이터 항목이 없습니다", missing_parts(prj, col))
+        col["groups"][2]["plc"], col["groups"][2]["port"] = True, ""
+        self.assertIn("그룹 3(데이터 수집장치)의 PLC 통신 방식이 없습니다", missing_parts(prj, col))
 
     def test_deleted_collector_is_reported_once_by_name(self):
         """삭제한 설비가 집계 장치로 남았으면 이름으로 한 번만 알린다. 식별자로 '기준정보에 없습니다'를 함께 알리지 않는다(2026-12-02 알림 점검)."""
@@ -834,6 +834,6 @@ class TestApplyEdit(unittest.TestCase):
         col = apply_edit(col, self.prj, {"op": "set_plc", "id": "g5", "on": True})
         col = apply_edit(col, self.prj, {"op": "set_port", "id": "g5", "text": ""})
         got = missing_parts(self.prj, col)
-        self.assertEqual(got, ["그룹 5(데이터 수집장치)에 대상 설비가 없습니다", "그룹 5(데이터 수집장치)에 데이터 항목이 없습니다",
-                               "그룹 5(데이터 수집장치)의 PLC 통신 방식이 없습니다"])
+        # 새 그룹은 대상 설비·데이터 항목이 비어 있지만 그럴 수 있으므로 알리지 않는다(2026-12-04 사용자 지시)
+        self.assertEqual(got, ["그룹 5(데이터 수집장치)의 PLC 통신 방식이 없습니다"])
         self.assertTrue(missing_parts(self.prj, normalize({"groups": []}))[0].startswith("집계 장치가 없습니다"))

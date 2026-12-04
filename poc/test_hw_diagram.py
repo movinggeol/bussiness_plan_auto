@@ -1296,7 +1296,10 @@ class TestBuildSlots(unittest.TestCase):
             self.assertEqual(load_offsets(pdir), {"office:0": {"dx": 5, "dy": 5}})      # 남은 기기의 위치 조정이 따라온다
             self.assertFalse(app.edit_collection({"op": "add_group", "ref": "없는 장치"})["ok"])
             app.edit_collection({"op": "set_data", "id": "g2", "lines": []})
-            self.assertIn("빠진 것: 그룹 2(데이터 수집장치)에 데이터 항목이 없습니다", app.state()["checks"])
+            self.assertFalse(any("데이터 항목이 없습니다" in c for c in app.state()["checks"]))   # 그럴 수 있어 알리지 않는다(2026-12-04)
+            app.edit_collection({"op": "set_plc", "id": "g2", "on": True})
+            app.edit_collection({"op": "set_port", "id": "g2", "text": ""})
+            self.assertIn("빠진 것: 그룹 2(데이터 수집장치)의 PLC 통신 방식이 없습니다", app.state()["checks"])
             with Image.open(io.BytesIO(app.hw_png(True))) as im:
                 self.assertEqual(im.format, "PNG")
 
