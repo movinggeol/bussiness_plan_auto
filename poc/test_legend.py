@@ -13,7 +13,7 @@ from PIL import Image
 
 from equipment import Equipment, Project, is_red
 from layout import check_layout, validate_layout
-from legend import LEGEND_DEFAULTS, detect_legend_style, legend_items, legend_style, render_legend
+from legend import LEGEND_DEFAULTS, detect_legend_style, legend_items, legend_style, normalize_legend_style, render_legend
 from master_edit import MasterError, list_backups, set_legend
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
@@ -49,6 +49,21 @@ class TestLegendScale(unittest.TestCase):
         self.assertGreater(small, 0)
         self.assertGreater(big / small, 10, (small, big))
 
+
+    def test_title_is_bracketed_and_small(self):
+        # 2026-12-04 사용자 요청: 제목은 "범례"가 아니라 "[범례]"이고, 글자는 기획팀 문서의 범례처럼 그림 너비의 5% 남짓이다.
+        # 전에는 제목 칸 높이의 62%(750 너비에서 글자 높이 54화소, 7%)로 그려 문서에서 절 제목의 두 배 넘게 보였다
+        from legend import LEGEND_TITLE
+        self.assertEqual(LEGEND_TITLE, "[범례]")
+        for w, h in ((750, 646), (1500, 1292)):
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "legend.png"
+                render_legend(_project(), str(out), size=(w, h))
+                with Image.open(out) as im:
+                    box = im.convert("L").crop((0, 0, int(w * 0.4), int(h * 0.14))).point(lambda v: 255 if v < 128 else 0)
+                    x0, y0, x1, y1 = box.getbbox()
+            self.assertTrue(0.045 * w <= y1 - y0 <= 0.062 * w, (w, y1 - y0))
+            self.assertLess(x1 - x0, 0.22 * w, (w, x1 - x0))
 
     def test_long_name_stays_in_its_column(self):
         # 2단 범례에서 긴 설비명("스마트 대용량 충진기")이 번호 칸으로 넘쳐 번호 원과 겹쳤다(2026-11-24 토백이젓갈, 한글 PDF 확인)
@@ -147,6 +162,17 @@ class TestLegendPicture(unittest.TestCase):
         self.assertEqual(out.getpixel((700, 130)), (0x3D, 0x7A, 0x3D))                # 같은 자리에 같은 머리줄 색
         self.assertFalse(any(is_red("#%02X%02X%02X" % c) for c in set(out.resize((150, 130)).getdata())))
 
+    def test_kind_mark_can_be_left_out(self):
+        """2026-12-04 사용자 요청: 오른쪽 위 신규·기존 표시(● 신규도입장비 ● 기존 장비)를 넣을지 고른다. 빼면 그 상자를 그리지 않는다."""
+        prj = _project()
+        self.assertTrue(legend_style(prj)["kind_mark"])                     # 기본은 넣는다
+        gray = lambda im: sum(1 for c in im.crop((375, 0, 750, 90)).getdata() if c == (0x7F, 0x7F, 0x7F))   # noqa: E731 상자 테두리
+        self.assertGreater(gray(self.render(prj)), 50)
+        prj.legend = {"kind_mark": False}
+        self.assertEqual(gray(self.render(prj)), 0)
+        self.assertEqual(normalize_legend_style({"kind_mark": False}), {"kind_mark": False})
+        self.assertEqual(normalize_legend_style({"kind_mark": True}), {})   # 기본값은 적지 않는다
+
     def test_style_defaults_and_bad_saved_value(self):
         prj = _project()
         prj.legend = {"columns": 3, "header": "빨강", "qty_space": True}
@@ -216,6 +242,70 @@ class TestServer(TestSetLegend):
         bad = app.save_legend({"in_legend": {"tab": False}})
         self.assertFalse(bad["ok"])
         self.assertIn("도면에 배치된 설비", bad["errors"][0])
+
+
+def _plan_hwpx(path: Path, picture: bytes) -> None:
+    """범례 그림 하나(설명문의 원본 그림 이름이 '범례.png')만 든 작은 HWPX."""
+    import zipfile
+    from hwpx_doc import NS
+    pic = ('<hp:pic id="1"><hp:shapeComment>원본 그림의 이름: 범례.png</hp:shapeComment>'
+           '<hc:img binaryItemIDRef="image1"/></hp:pic>')
+    sec = (f'<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="{NS["hp"]}" xmlns:hc="{NS["hc"]}">'
+           f'<hp:p><hp:run>{pic}</hp:run></hp:p></hs:sec>')
+    hpf = (f'<opf:package xmlns:opf="{NS["opf"]}"><opf:manifest><opf:item id="image1" href="BinData/image1.png" '
+           'media-type="image/png" isEmbeded="1"/></opf:manifest></opf:package>')
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("Contents/content.hpf", hpf)
+        z.writestr("Contents/section0.xml", sec)
+        z.writestr("BinData/image1.png", picture)
+
+
+class TestPlanLegendStored(unittest.TestCase):
+    """2026-12-04 사용자 요청: 범례 창의 '문서의 범례'는 사업계획서 버전을 등록할 때 찾아 저장해 두고 띄우기만 한다
+    (전에는 창을 열 때마다 문서를 열어 그림을 찾고 모양을 짐작해 오래 걸렸다)."""
+
+    def setUp(self):
+        from workspace import add_plan
+        self._tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self._tmp.name)
+        prj = _project()
+        prj.legend = {"header": "#3D7A3D"}
+        with tempfile.TemporaryDirectory() as tmp:
+            render_legend(prj, str(Path(tmp) / "l.png"))
+            self.png = (Path(tmp) / "l.png").read_bytes()
+        src = self.dir / "src.hwpx"
+        _plan_hwpx(src, self.png)
+        self.pid = add_plan(self.dir, "v1.0", "plan.hwpx", src.read_bytes())["id"]
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_registered_plan_legend_is_read_without_opening_document(self):
+        from unittest import mock
+        from layout_server import prepare_plan
+        from legend import plan_legend_image, read_plan_legend
+        prepare_plan(self.dir, self.pid, False)                            # 등록하면 뒤에서 하는 일
+        self.assertTrue((self.dir / "plans" / f"{self.pid}.legend.json").is_file())
+        opened = AssertionError("문서를 열었습니다")
+        with mock.patch("form_config.open_doc", side_effect=opened), mock.patch("hwpx_doc.HwpxDoc", side_effect=opened):
+            got = read_plan_legend(self.dir, self.pid)
+            img = plan_legend_image(self.dir, self.pid, "BinData/image1.png")
+        self.assertEqual((got["ok"], got["href"], got["how"]), (True, "BinData/image1.png", "원본 이름"))
+        self.assertEqual(got["style"]["columns"], 1)
+        self.assertEqual(img, self.png)
+        self.assertIsNone(plan_legend_image(self.dir, self.pid, "BinData/other.png"))   # 다른 그림은 문서에서 꺼낸다
+
+    def test_made_on_first_open_and_remade_when_document_changes(self):
+        from legend import cached_plan_legend, read_plan_legend
+        from workspace import delete_plan
+        self.assertIsNone(cached_plan_legend(self.dir, self.pid))           # 이 기능 전에 등록한 버전: 처음 열 때 만든다
+        self.assertTrue(read_plan_legend(self.dir, self.pid)["ok"])
+        self.assertIsNotNone(cached_plan_legend(self.dir, self.pid))
+        _plan_hwpx(self.dir / "plans" / f"{self.pid}.hwpx", self.png + b"\0" * 10)   # 문서 파일이 바뀌면 다시 만든다
+        self.assertIsNone(cached_plan_legend(self.dir, self.pid))
+        self.assertTrue(read_plan_legend(self.dir, self.pid)["ok"])
+        delete_plan(self.dir, self.pid)                                    # 버전을 지우면 저장한 범례도 휴지통으로
+        self.assertEqual(list((self.dir / "plans").glob(f"{self.pid}.legend.*")), [])
 
 
 PULIP = SAMPLES / "pulip"

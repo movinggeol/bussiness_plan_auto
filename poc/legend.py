@@ -8,8 +8,11 @@
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import unicodedata
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -42,6 +45,7 @@ LEGEND_DEFAULTS = {
     "badge": "kind",           # 번호 원의 색: kind(신규·기존 장비 색) | single(badge_color 한 가지)
     "badge_color": "#5B9BD5",  # badge 가 single 일 때의 번호 원 색
     "qty_space": False,        # 수량 표기에 띄어쓰기: 2(1) | 2 (1)
+    "kind_mark": True,         # 오른쪽 위 신규·기존 표시(● 신규도입장비 ● 기존 장비)를 넣는다(2026-12-04 사용자 요청: 넣을지 고른다)
     # 문서 범례에서 가져온 표의 자리와 비율(1단만, detect_legend_style). 없으면 기본 배치.
     # {"box": [왼, 위, 오른, 아래](그림 대비 비율), "header_h": 머리줄 높이 비율, "cols": [열 경계 3개](표 너비 대비),
     #  "rows": [줄 바탕색 1~2개(번갈아)], "line": 열 구분선 색}
@@ -104,7 +108,7 @@ def normalize_legend_style(raw: dict | None) -> dict:
                 raise ValueError("번호 원 색은 kind 또는 single 이어야 합니다.")
         elif key in ("header", "badge_color"):
             v = color_hex(str(v), default)        # #RRGGBB 형식 확인
-        elif key == "qty_space":
+        elif key in ("qty_space", "kind_mark"):
             v = bool(v)
         elif key == "frame":
             v = _frame(v)
@@ -136,6 +140,10 @@ def legend_items(prj: Project) -> list:
     return sorted((e for e in cand if e.id in order), key=lambda e: order[e.id]) + [e for e in cand if e.id not in order]
 
 
+LEGEND_TITLE = "[범례]"       # 범례 그림 왼쪽 위 제목(2026-12-04 사용자 요청, 전에는 "범례")
+TITLE_RATE = 0.052            # 제목 글자 크기 / 그림 너비(기획팀 문서의 범례: 너비 175 에 글자 높이 9)
+
+
 def render_legend(prj: Project, out_path: str, new_color: str | None = None,
                   header_color: str | None = None, size: tuple[int, int] = (750, 646)) -> list[str]:
     """범례 PNG(흰 배경)를 만든다. 표에 넣은 설비명 순서를 돌려준다. 모양은 마스터의 범례 설정(legend_style)을 따른다."""
@@ -163,7 +171,9 @@ def render_legend(prj: Project, out_path: str, new_color: str | None = None,
     # 투명 배경은 한글 출력에서 글자 가장자리가 거칠어지므로 흰 배경으로 그린다(문서 바탕이 흰색).
     im = Image.new("RGBA", (W, H), (255, 255, 255, 255))
     d = ImageDraw.Draw(im)
-    f_title = ImageFont.truetype(FONT_B, int(title_h * 0.62))
+    # 제목은 "[범례]"를 그림 너비의 5% 남짓 글자로(2026-12-04 사용자 요청: 기획팀 문서의 범례처럼. 전에는 "범례"를 제목 칸 높이의 62%로
+    # 크게 써서 문서 쪽에서 절 제목의 두 배 넘게 보였다)
+    f_title = ImageFont.truetype(FONT_B, max(12, int(min(W * TITLE_RATE, title_h * 0.62))))
     f_head = ImageFont.truetype(FONT_B, int(header_h * (0.42 if ncol == 1 else 0.36)))
     # 글자·번호 원의 상한은 그림 너비에 비례한다(기준 너비 750). 고정값이면 문서의 범례 그림이 클 때(토백이젓갈 1482, 서광테크 3850 화소)
     # 글자가 그림에 비해 아주 작게 그려져 읽을 수 없다(2026-11-24 한글 PDF 확인)
@@ -171,8 +181,7 @@ def render_legend(prj: Project, out_path: str, new_color: str | None = None,
     f_cell = ImageFont.truetype(FONT_B, max(12, int(min(row_h * 0.26, (24 if ncol == 1 else 18) * scale))))
     f_mark = ImageFont.truetype(FONT_B, int(title_h * 0.20))
 
-    d.text((ox + 4 if fr else 4, title_h * 0.12), "범례", font=f_title, fill="#202020" if fr else "#404040")
-    # 오른쪽 위 표시: ● 신규도입장비  ● 기존 장비
+    # 오른쪽 위 표시: ● 신규도입장비  ● 기존 장비. 제목은 이 상자와 같은 높이의 가운데에 둔다
     r = int(title_h * 0.11)
     label_new, label_old = "신규도입장비", "기존 장비"
     w_new = d.textlength(label_new, font=f_mark)
@@ -180,14 +189,16 @@ def render_legend(prj: Project, out_path: str, new_color: str | None = None,
     box_w = int(w_new + w_old + 6 * r + 40)
     right = ox + tw if fr else W - 4                # 표시 상자는 표의 오른쪽 끝에 맞춘다
     bx0, by0, by1 = right - box_w, int(title_h * 0.30), int(title_h * 0.72)
-    d.rectangle([bx0, by0, right, by1], fill="#FFFFFF", outline="#7F7F7F", width=2)
     cy = (by0 + by1) / 2
-    x = bx0 + 10
-    for color, label, wl in ((new_hex, label_new, w_new), (old_hex, label_old, w_old)):
-        d.ellipse([x, cy - r, x + 2 * r, cy + r], fill=color)
-        x += 2 * r + 6
-        _center_text(d, (x, by0, x + wl, by1), label, f_mark, "#000000")
-        x += wl + 16
+    d.text((ox + 4 if fr else 4, cy), LEGEND_TITLE, font=f_title, fill="#202020" if fr else "#404040", anchor="lm")
+    if style["kind_mark"]:                         # 신규·기존 표시를 빼면 제목만 둔다
+        d.rectangle([bx0, by0, right, by1], fill="#FFFFFF", outline="#7F7F7F", width=2)
+        x = bx0 + 10
+        for color, label, wl in ((new_hex, label_new, w_new), (old_hex, label_old, w_old)):
+            d.ellipse([x, cy - r, x + 2 * r, cy + r], fill=color)
+            x += 2 * r + 6
+            _center_text(d, (x, by0, x + wl, by1), label, f_mark, "#000000")
+            x += wl + 16
 
     for part in range(ncol):
         x0 = ox + part * (part_w + gap)
@@ -390,6 +401,73 @@ def find_legend_picture(doc, heading: str | None = None, index: int = 1):
     if len(pics) > index:
         return (*pics[index][:3], "위치")
     return None
+
+
+# ---- 사업계획서 버전의 범례 그림과 짐작한 모양(범례 창의 '문서의 범례')
+# 2026-12-04 사용자 요청: 범례 창을 열 때마다 문서를 열어 그림을 찾고 모양을 짐작해 오래 걸렸다(풀잎라인 50MB 문서에서 2초 남짓, 그림을
+# 받을 때 문서를 다시 열어 0.4초). 버전을 등록할 때(.hwp 는 한글 변환을 마친 뒤) 한 번 찾아 plans/<id>.legend.json 과 그림 사본
+# plans/<id>.legend.<확장자> 로 저장해 두고, 범례 창은 읽기만 한다. 저장한 것이 없거나(그 전에 등록한 버전) 문서 파일이 바뀌었으면
+# (이름·크기·수정 시각) 처음 열 때 한 번 만들어 저장한다.
+def _plan_legend_meta(pdir, pid: str) -> Path:
+    return Path(pdir) / "plans" / f"{pid}.legend.json"
+
+
+def cached_plan_legend(pdir, pid: str) -> dict | None:
+    """저장해 둔 범례 정보(문서 파일과 맞는 것만). 없거나 맞지 않으면 None."""
+    from workspace import plan_hwpx
+    src, meta = plan_hwpx(pdir, pid), _plan_legend_meta(pdir, pid)
+    if src is None or not meta.is_file():
+        return None
+    try:
+        info = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    st = src.stat()
+    if (info.get("file"), info.get("size"), info.get("mtime")) != (src.name, st.st_size, st.st_mtime_ns):
+        return None
+    if info.get("ok") and not (meta.parent / str(info.get("image") or "")).is_file():
+        return None
+    return info
+
+
+def store_plan_legend(pdir, pid: str) -> dict:
+    """사업계획서 버전에서 범례 그림을 찾아 모양을 짐작하고 저장한다. 돌려주는 값: {"ok", "href", "how", "style"} 또는 {"ok": False, "errors"}."""
+    from equipment import atomic_write
+    from form_config import open_doc
+    from workspace import plan_hwpx
+    src = plan_hwpx(pdir, pid)
+    if src is None:
+        return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 선택하십시오."]}
+    st = src.stat()
+    doc = open_doc(src, pdir)
+    found = find_legend_picture(doc)
+    info = {"file": src.name, "size": st.st_size, "mtime": st.st_mtime_ns}
+    meta = _plan_legend_meta(pdir, pid)
+    if found is None:
+        info.update(ok=False, errors=["이 문서에서 범례 그림을 찾지 못했습니다."])
+    else:
+        href, how = found[2], found[3]
+        data = doc.data[href]
+        image = f"{pid}.legend{Path(href).suffix.lower() or '.png'}"
+        tmp = meta.parent / (image + ".tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, meta.parent / image)
+        info.update(ok=True, href=href, how=how, style=detect_legend_style(data), image=image)
+    atomic_write(meta, json.dumps(info, ensure_ascii=False))
+    return info
+
+
+def read_plan_legend(pdir, pid: str) -> dict:
+    """범례 창이 쓰는 범례 정보: 저장해 둔 것, 없으면 만들어 저장한 것."""
+    return cached_plan_legend(pdir, pid) or store_plan_legend(pdir, pid)
+
+
+def plan_legend_image(pdir, pid: str, href: str) -> bytes | None:
+    """저장해 둔 범례 그림 사본(href 가 그 범례 그림일 때만). 없으면 None(문서에서 꺼낸다)."""
+    info = cached_plan_legend(pdir, pid)
+    if not info or not info.get("ok") or info.get("href") != href:
+        return None
+    return (_plan_legend_meta(pdir, pid).parent / info["image"]).read_bytes()
 
 
 def apply_legend(doc, prj: Project, color: str | None = None, found=None, grow: bool = False) -> str:

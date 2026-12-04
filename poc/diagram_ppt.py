@@ -17,7 +17,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from equipment import Project, project_colors
-from legend import FONT_B, ROW_FILLS, _ink_on, legend_items, legend_style
+from legend import FONT_B, LEGEND_TITLE, ROW_FILLS, TITLE_RATE, _ink_on, legend_items, legend_style
 from pptx_writer import Deck, Slide
 
 FONT_R = "C:/Windows/Fonts/malgun.ttf"
@@ -173,21 +173,23 @@ def add_legend_slide(deck: Deck, prj: Project, color: str | None = None, size: t
     f_cell = max(12, min(row_h * 0.26, 24 if ncol == 1 else 18))
     f_mark = title_h * 0.20
     s = deck.slide(W, H, "범례")
-    s.text(4, title_h * 0.12, _tw("범례", title_h * 0.62) + 8, title_h * 0.8, "범례", size=title_h * 0.62, bold=True,
-           color="#404040", align="l", name="범례 제목")
     r = title_h * 0.11
+    f_title = max(12, min(W * TITLE_RATE, title_h * 0.62))      # 그림(legend.render_legend)과 같은 제목과 크기(2026-12-04)
+    s.text(4, title_h * 0.51 - f_title * 0.7, _tw(LEGEND_TITLE, f_title) + 8, f_title * 1.4, LEGEND_TITLE, size=f_title, bold=True,
+           color="#404040", align="l", name="범례 제목")
     w_new, w_old = _tw("신규도입장비", f_mark), _tw("기존 장비", f_mark)
     box_w = w_new + w_old + 6 * r + 40
     bx0, by0, by1 = W - box_w - 4, title_h * 0.30, title_h * 0.72
-    s.begin_group()
-    s.rect(bx0, by0, box_w, by1 - by0, fill="#FFFFFF", line="#7F7F7F", line_w=2, name="색 설명 틀")
-    cy, x = (by0 + by1) / 2, bx0 + 10
-    for col, label, wl in ((new_hex, "신규도입장비", w_new), (old_hex, "기존 장비", w_old)):
-        s.ellipse(x, cy - r, 2 * r, 2 * r, fill=col, name="색 표시")
-        x += 2 * r + 6
-        s.text(x, by0, wl, by1 - by0, label, size=f_mark, bold=True, name="색 설명")
-        x += wl + 16
-    s.end_group("색 설명 상자")
+    if style["kind_mark"]:                  # 범례 모양에서 신규·기존 표시를 뺐으면 그리지 않는다(legend.render_legend 와 같다)
+        s.begin_group()
+        s.rect(bx0, by0, box_w, by1 - by0, fill="#FFFFFF", line="#7F7F7F", line_w=2, name="색 설명 틀")
+        cy, x = (by0 + by1) / 2, bx0 + 10
+        for col, label, wl in ((new_hex, "신규도입장비", w_new), (old_hex, "기존 장비", w_old)):
+            s.ellipse(x, cy - r, 2 * r, 2 * r, fill=col, name="색 표시")
+            x += 2 * r + 6
+            s.text(x, by0, wl, by1 - by0, label, size=f_mark, bold=True, name="색 설명")
+            x += wl + 16
+        s.end_group("색 설명 상자")
     for part in range(ncol):
         x0 = part * (part_w + gap)
         cols = [x0 + part_w * f for f in rel]

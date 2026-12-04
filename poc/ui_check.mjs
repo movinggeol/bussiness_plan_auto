@@ -3862,11 +3862,19 @@ async function main() {
       t.value = "#03c75a"; t.dispatchEvent(new Event("change", { bubbles: true }));
       return [lgEdit.legend.header, t.value, document.getElementById('lgBadge').value === 'kind' ? b.disabled : true]; })()`);
     if (JSON.stringify(hx) !== '["#03C75A","#03C75A",true]') throw new Error("범례 HEX 칸: " + JSON.stringify(hx));
+    // 가운데 문서의 범례, 오른쪽 미리 보기(2026-12-04 사용자 요청). 신규·기존 표시는 체크로 빼고, 빼면 미리 보기를 다시 그린다
+    const lgPos = await evaluate("document.getElementById('lgDoc').getBoundingClientRect().left < document.getElementById('lgPreview').getBoundingClientRect().left");
+    if (!lgPos) throw new Error("문서의 범례가 미리 보기 왼쪽(가운데)에 있지 않습니다");
+    const pv0 = await evaluate("document.getElementById('lgPreview').src");
+    const kind = await evaluate(`(() => { const c = document.getElementById('lgKind'); const was = c.checked; c.click(); return [was, lgEdit.legend.kind_mark]; })()`);
+    if (JSON.stringify(kind) !== "[true,false]") throw new Error("신규·기존 표시 체크: " + JSON.stringify(kind));
+    await until(`document.getElementById('lgPreview').src !== ${JSON.stringify(pv0)}`, "표시를 뺀 미리 보기");
     await shot("_legend");
     await evaluate("document.getElementById('lgSave').click(); 0");
     await until("!document.getElementById('legendDlg').open", "범례 저장");
     const st = await (await fetch(new URL("/api/state", url))).json();
-    if (st.equipment[0].id !== first[1] || st.equipment[0].number !== 1 || st.legend_style.columns !== 2 || st.legend_style.header !== "#03C75A") throw new Error("저장된 범례: " + JSON.stringify([st.equipment[0], st.legend_style]));
+    if (st.equipment[0].id !== first[1] || st.equipment[0].number !== 1 || st.legend_style.columns !== 2 || st.legend_style.header !== "#03C75A"
+      || st.legend_style.kind_mark !== false) throw new Error("저장된 범례: " + JSON.stringify([st.equipment[0], st.legend_style]));
     if (await evaluate(`document.querySelector('#eqList .eq').dataset.eq`) !== first[1]) throw new Error("목록 순서가 번호를 따르지 않습니다");
     // 도면에 배치된 설비를 범례에서 빼면 거부한다
     const placed = await evaluate("S.layout.items[0].eq");

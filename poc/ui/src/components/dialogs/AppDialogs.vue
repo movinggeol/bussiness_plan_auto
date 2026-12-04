@@ -272,7 +272,7 @@ import AskDialog from "./AskDialog.vue";
     .steps li small { display:none; }
   }
 
-  /* ---- 범례 창: 왼쪽 칸에 번호 순서와 모양, 오른쪽에 미리 보기와 문서의 범례를 나란히(2026-11-30 빈 곳을 줄임) ---- */
+  /* ---- 범례 창: 왼쪽 칸에 번호 순서와 모양, 가운데 문서의 범례, 오른쪽 미리 보기(2026-11-30 빈 곳을 줄임, 2026-12-04 사용자 요청으로 두 그림 자리를 바꿈) ---- */
   #legendDlg { width:min(1240px, 96vw); }
   #legendDlg .lbody { display:grid; grid-template-columns:minmax(280px, 340px) minmax(0, 1fr) minmax(0, 1fr); gap:var(--sp-5); padding:var(--sp-5) var(--sp-6); align-items:start; }
   #legendDlg h3 { font-size:var(--fs-md); margin:0 0 var(--sp-3); }
@@ -292,6 +292,7 @@ import AskDialog from "./AskDialog.vue";
   .lgform select { width:100%; }
   .lgform .lgBadgeRow { display:flex; gap:var(--sp-3); align-items:center; }
   .lgform .lgBadgeRow select { flex:1 1 auto; width:auto; min-width:0; }
+  .lgform .lgCheck { display:flex; align-items:center; gap:var(--sp-2); }
   .lgform input[type=color] { width:56px; height:26px; padding:0; border:1px solid var(--line); flex:none; }
   .lgform > span { display:flex; gap:var(--sp-3); align-items:center; min-width:0; }
   .lgform .hexIn { height:26px; }

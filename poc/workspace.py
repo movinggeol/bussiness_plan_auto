@@ -557,5 +557,6 @@ def delete_plan(pdir: Path, pid: str) -> Path:
         raise WorkspaceError(f"없는 사업계획서입니다: {pid}")
     f = pdir / plan["file"]
     files = [f] + ([f.with_suffix(".hwp")] if f.suffix.lower() == ".hwpx" and plan["file"].startswith("plans/") else [])
+    files += sorted((pdir / "plans").glob(f"{pid}.legend.*"))      # 저장해 둔 범례(legend.store_plan_legend)
     _save_plans(pdir, [p for p in items if p["id"] != pid])
     return to_trash(pdir, "사업계획서", plan["version"], files)

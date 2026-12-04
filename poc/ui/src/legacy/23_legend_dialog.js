@@ -59,6 +59,7 @@ function drawLegendForm() {
   $("lgBadgeColor").value = st.badge_color.toLowerCase();
   $("lgBadgeColor").disabled = st.badge !== "single";
   $("lgSpace").value = st.qty_space ? "1" : "0";
+  $("lgKind").checked = st.kind_mark !== false;
 }
 function previewLegend() {                 // 고칠 때마다 서버에 그려 달라고 한다(0.3초 묶음)
   clearTimeout(lgTimer);
@@ -95,6 +96,8 @@ for (const [id, key, conv] of [["lgCols", "columns", (v) => +v], ["lgHeader", "h
     previewLegend();
   });
 }
+// 신규·기존 표시(● 신규도입장비 ● 기존 장비)를 넣을지(2026-12-04 사용자 요청)
+$("lgKind").addEventListener("change", () => { $("lgMsg").textContent = ""; lgEdit.legend.kind_mark = $("lgKind").checked; previewLegend(); });
 $("lgPlan").addEventListener("change", showDocLegend);
 $("lgTake").addEventListener("click", () => {
   const st = JSON.parse($("lgDoc").dataset.style || "{}");

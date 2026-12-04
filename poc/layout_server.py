@@ -39,7 +39,7 @@ from hwpx_doc import norm
 from layout import (ELEMENT_SCALE, card_size, check_layout, draw_element, element_boxes,
                     canvas_bounds, elements_of, load_layout, margins, render_layout, save_layout, style_of,
                     drop_anchors, drop_collect_view, validate_layout)
-from legend import LEGEND_DEFAULTS, detect_legend_style, find_legend_picture, in_legend, legend_items, legend_style, render_legend
+from legend import LEGEND_DEFAULTS, in_legend, legend_items, legend_style, render_legend
 from workspace import (WorkspaceError, add_drawing, add_plan, companies, company_groups, convert_plan, create_company, delete_company,
                        create_group, rename_company_group, set_company_group, set_group_members, ungroup_companies,
                        delete_drawing, delete_plan, find_drawing, find_plan, layouts, list_drawings, list_plans, move_drawing, plan_hwpx,
@@ -1290,25 +1290,20 @@ class App:
             return out.read_bytes()
 
     def plan_legend(self, pid: str) -> dict:
-        """사업계획서 버전의 범례 그림 위치와 그 그림에서 짐작한 모양(머리줄 색, 단 수)."""
-        from form_config import open_doc
-        src = plan_hwpx(self.dir, pid)
-        if src is None:
-            return {"ok": False, "errors": ["한글 변환을 마친 사업계획서 버전을 선택하십시오."]}
-        doc = open_doc(src, self.dir)
-        found = find_legend_picture(doc)
-        if found is None:
-            return {"ok": False, "errors": ["이 문서에서 범례 그림을 찾지 못했습니다."]}
-        pic, ref, href, how = found
-        return {"ok": True, "href": href, "how": how, "style": detect_legend_style(doc.data[href])}
+        """사업계획서 버전의 범례 그림 위치와 그 그림에서 짐작한 모양(머리줄 색, 단 수). 등록할 때 저장해 둔 것을 읽는다
+        (legend.read_plan_legend, 2026-12-04 사용자 요청: 범례 창이 열 때마다 문서를 열어 오래 걸렸다)."""
+        from legend import read_plan_legend
+        return read_plan_legend(self.dir, pid)
 
     def plan_bin(self, pid: str, href: str) -> bytes | None:
         """사업계획서 안의 그림 파일(BinData) 내용. 문서 반영 창과 범례 창에서 문서의 그림을 보여 줄 때 쓴다."""
         from hwpx_doc import HwpxDoc
+        from legend import plan_legend_image
         src = plan_hwpx(self.dir, pid)
         if src is None or not href.startswith("BinData/"):
             return None
-        return HwpxDoc(str(src)).data.get(href)
+        saved = plan_legend_image(self.dir, pid, href)          # 범례 그림은 저장해 둔 사본(문서를 열지 않는다)
+        return saved if saved is not None else HwpxDoc(str(src)).data.get(href)
 
     def set_colors(self, new: str | None, existing: str | None) -> dict:
         """신규·기존 장비 색(#RRGGBB 또는 미리 정한 색 이름)을 project.json 과 overrides.json 에 저장한다."""
@@ -1953,8 +1948,8 @@ class Studio:
     # ---- 지금 보는 업체의 사업계획서 버전
     def add_plan(self, app: App, version: str, note: str, filename: str, body: bytes) -> dict:
         plan = add_plan(app.dir, version, filename, body, note)
-        if plan["status"] == "converting":   # .hwp 는 한글로 따로 바꾼다(1~2분). 화면이 목록을 다시 물어 상태를 본다
-            threading.Thread(target=convert_plan, args=(app.dir, plan["id"]), kwargs={"lock": self.lock}, daemon=True).start()
+        # .hwp 는 한글로 따로 바꾼다(1~2분). 화면이 목록을 다시 물어 상태를 본다. 쓸 수 있게 되면 범례 그림과 모양을 찾아 저장해 둔다
+        threading.Thread(target=prepare_plan, args=(app.dir, plan["id"], plan["status"] == "converting", self.lock), daemon=True).start()
         return {"ok": True, "id": plan["id"], "status": plan["status"]}
 
     def plan_action(self, app: App, pid: str, action: str, data: dict) -> dict:
@@ -1974,6 +1969,18 @@ class Studio:
             return None
         f = app.dir / plan["file"]
         return f, Path(plan.get("source") or f.name).with_suffix(f.suffix).name
+
+
+def prepare_plan(pdir: Path, pid: str, convert: bool, lock=None) -> None:
+    """등록한 사업계획서 버전을 쓸 준비를 한다(뒤에서): .hwp 면 한글로 바꾸고, 범례 그림과 모양을 찾아 저장해 둔다(범례 창이 읽기만 하게).
+    범례를 저장하지 못해도(그림이 없거나 파일이 열려 있는 등) 범례 창을 처음 열 때 다시 만든다."""
+    if convert:
+        convert_plan(pdir, pid, lock=lock)
+    try:
+        from legend import store_plan_legend
+        store_plan_legend(pdir, pid)
+    except Exception:                    # noqa: BLE001 범례 창을 열 때 다시 만든다
+        pass
 
 
 NO_COMPANY = {"ok": False, "no_company": True, "errors": ["고객사가 없습니다. 왼쪽 '고객사'에서 고객사를 등록하십시오."]}
