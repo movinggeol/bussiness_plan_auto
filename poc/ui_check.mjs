@@ -3092,6 +3092,16 @@ async function main() {
       const got = await evaluate(`JSON.stringify([(S.collection.inner_links || []).some((x) => x.from === ${K}[0] && x.to === ${K}[1]),
         (S.collection.obj_groups || []).some((g) => ${K}.every((k) => g.keys.includes(k))), colDirty()])`);
       if (got !== "[true,true,false]") throw new Error("겹친 고치기 뒤 [지시선, 그룹, 창 수정 남음]: " + got);
+      // 실행 취소도 같다(2026-12-04, 같은 틈이 실행 취소·다시 실행, 상위 시스템 고치기, 끌어 놓기 소속 변경, 여러 개 삭제에 있었다):
+      // 그룹과 지시선을 차례로 되돌리는데, 지시선을 되돌리는 동안 '그룹'을 보내면 지운 지시선이 창의 옛 구성으로 되살아나면 안 된다
+      await evaluate("hwUndo()");
+      await evaluate("window.__r3 = hwUndo(); 0");
+      await until(`!(S.collection.inner_links || []).some((x) => x.from === ${K}[0] && x.to === ${K}[1])`, "지시선 되돌림 값 받음", 20000);
+      await evaluate(`window.__r4 = hwRun({ op: "add_obj_group", fig: HW.mode, keys: ${K} }, "그룹으로 묶었습니다"); 0`);
+      if (!(await evaluate("Promise.all([window.__r3, window.__r4]).then((r) => r[1] === true)"))) throw new Error("실행 취소 뒤 고치기 실패");
+      const got2 = await evaluate(`JSON.stringify([(S.collection.inner_links || []).some((x) => x.from === ${K}[0] && x.to === ${K}[1]),
+        (S.collection.obj_groups || []).some((g) => ${K}.every((k) => g.keys.includes(k))), colDirty()])`);
+      if (got2 !== "[false,true,false]") throw new Error("실행 취소와 겹친 고치기 뒤 [지시선, 그룹, 창 수정 남음]: " + got2);
     } finally {
       await evaluate("if (window.__lh) { loadHw = window.__lh; delete window.__lh; } 0");
       if (keys) {

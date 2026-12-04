@@ -390,8 +390,8 @@ async function hwRemoveMany(ids) {
   if (done) { hwUndoStack.push(before); hwRedoStack = []; }
   hwSel = [];
   await load(false);
+  if (dlg) { colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection))); }   // 창의 구성은 그림을 받기 전에 맞춘다(hwRun 과 같은 까닭, 2026-12-04)
   await loadHw();
-  if (dlg) { colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection))); }
   const msg = done + "개를 삭제했습니다";
   setStatus(msg);
   if (dlg) $("colMsg").textContent = msg + "(Ctrl+Z로 실행 취소)";

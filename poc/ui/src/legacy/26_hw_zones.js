@@ -570,8 +570,8 @@ async function hwEndDrag() {
     if (r.ok && r.changed) {
       hwUndoStack.push(before); hwRedoStack = [];
       await load(false);
+      colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection)));   // 창의 구성은 그림을 받기 전에 맞춘다(hwRun 과 같은 까닭, 2026-12-04)
       await loadHw();
-      colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection)));
       $("colMsg").textContent = r.message + "(Ctrl+Z로 실행 취소)";
       return;
     }

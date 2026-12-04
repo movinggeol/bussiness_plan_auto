@@ -116,10 +116,10 @@ $("upOk").addEventListener("click", async () => {
   }
   $("upDlg").close();
   await load(false);
-  if (sbOn()) await loadHw();
   // '수정' 창의 위치 다듬기에서 상위 상자를 두 번 눌러 고친 경우: 창의 구성은 저장한 구성과 같으므로(위치 다듬기 조건) 새 값으로 맞춘다.
-  // 맞추지 않으면 창의 옛 이름이 "저장" 때 되돌려 적힌다
+  // 맞추지 않으면 창의 옛 이름이 "저장" 때 되돌려 적힌다. 그림을 받기 전에 맞춘다(hwRun 과 같은 까닭, 2026-12-04)
   if ($("colDlg").open && hwInDialog()) { colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection))); }
+  if (sbOn()) await loadHw();
   setStatus("상위 시스템을 수정했습니다");
 });
 fileDrop($("upDlg"), $("upFile").accept, (f) => pickFile($("upFile"), f, true), (m) => { $("upMsg").textContent = m; });
@@ -157,8 +157,8 @@ async function hwStep(from, to) {
     to.push(cur);
     hwSel = [];
     if (o.__col) await load(false);
+    if (o.__col && $("colDlg").open && hwInDialog()) { colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection))); }   // 창의 구성도 되돌린 값으로(그림을 받기 전에, hwRun 과 같은 까닭)
     await loadHw();
-    if (o.__col && $("colDlg").open && hwInDialog()) { colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection))); }   // 창의 구성도 되돌린 값으로
     return;
   }
   const cur = hwOffsets();
