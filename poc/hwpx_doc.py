@@ -1001,6 +1001,28 @@ class HwpxDoc:
                 return pic, ref, href, tag, "위치"
         return None
 
+    def continued_pictures(self, base_tag: str, heading: str, first, exclude: set | None = None) -> list:
+        """첫 자리(first, hp:pic) 뒤에 이어지는 같은 그림의 자리들. 한 그림을 여러 장으로 나눠 넣은 문서(2026-12-04 담꽃 v3.1: HW 구성도가
+        길어 HW구성도1·HW구성도2 두 그림으로 두 쪽에 나눴다)에서 둘째 장부터의 자리를 [(그림, ref, 경로, 표시, 찾은 방법)]로 돌려준다.
+
+        표시 "base_tag#2", "#3" …이 있으면 그것을 차례로 쓴다. 없으면 heading 절에서 first 뒤에 있는 그림 가운데 자동 생성 표시(bpa:)가
+        없고 다른 표시 그림과 파일을 함께 쓰지 않으며 exclude(다른 자리로 정한 그림 파일)에 들지 않은 그림을 모두 쓴다."""
+        out, k = [], 2
+        while (hit := self.find_picture(f"{base_tag}#{k}")) is not None:
+            out.append((*hit, f"{base_tag}#{k}", "표시"))
+            k += 1
+        if out:
+            return out
+        tagged = {href for _, _, href, comment in self.pictures() if comment.split(chr(10), 1)[0].strip().startswith("bpa:")}
+        seen = False
+        for pic, ref, href, comment in self.pictures_in_section(heading):
+            if pic is first:
+                seen = True
+            elif (seen and not comment.split(chr(10), 1)[0].strip().startswith("bpa:") and href not in tagged
+                  and href not in (exclude or ())):
+                out.append((pic, ref, href, f"{base_tag}#{len(out) + 2}", "위치"))
+        return out
+
     def pictures(self):
         """문서의 모든 그림: (hp:pic, binaryItemIDRef, BinData 경로, 설명문) 목록."""
         items = {it.get("id"): it.get("href") for it in self.manifest.iter("{%s}item" % NS["opf"])}

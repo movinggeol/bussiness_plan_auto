@@ -42,7 +42,7 @@ def _deletable_16(pdir: Path) -> set[str]:
 
 
 def _apply_collection(doc, prj: Project, pdir: Path, color: str | None, notes: list[str], say, redraw_hw: bool = True,
-                      hit=None, grow: bool = False) -> tuple[str, ...]:
+                      hit=None, grow: bool = False, exclude: set | None = None) -> tuple[str, ...]:
     """수집 구성(collection.json)으로 2.1 HW 구성도를 다시 그리고(redraw_hw) 2.7.3·1.4·2.8 을 대조한다.
 
     2.7.1 데이터 집계 포인트 그림은 여기서 그리지 않는다(반영 항목 collect, _apply_collect_picture). hit: 미리 정한 2.1 그림 자리.
@@ -61,7 +61,8 @@ def _apply_collection(doc, prj: Project, pdir: Path, color: str | None, notes: l
     if redraw_hw:
         say("HW 구성도를 다시 그리는 중")
         try:
-            notes.append("HW 구성도 그림을 다시 그렸습니다(" + apply_hw(doc, prj, col, color, heading=h["hw"], hit=hit, grow=grow) + ")")
+            notes.append("HW 구성도 그림을 다시 그렸습니다(" + apply_hw(doc, prj, col, color, heading=h["hw"], hit=hit, grow=grow,
+                                                                        exclude=exclude) + ")")
             redrawn.append(h["hw"])
             notes.extend(renamed_notes(prj, col))       # 표기 통일(collection.json 의 renamed)로 바뀐 이름을 알린다
         except ValueError as e:
@@ -329,7 +330,9 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
         # 범례만 다시 그리면 번호가 기준정보 순서로 바뀌어, 그대로 둔 설치 위치도 그림의 번호와 어긋날 수 있다(2026-11-23 상진 시험)
         notes.append("[확인 필요] 범례 그림만 다시 그렸습니다. 설치 위치도 그림은 그대로이므로 범례의 번호가 설치 위치도의 번호와 "
                      "같은지 확인하십시오(다르면 범례 창에서 번호 순서를 맞추거나, 도면에 설비를 놓아 설치 위치도도 다시 그립니다)")
-    redrawn = _apply_collection(doc, prj, pdir, color, notes, say, redraw_hw="hw" in sel, hit=slots.get("hw"), grow=draft)
+    others = {v[2] for k, v in slots.items() if v and k != "hw"}      # HW 구성도 둘째 장부터의 자리로 잡지 않는다
+    redrawn = _apply_collection(doc, prj, pdir, color, notes, say, redraw_hw="hw" in sel, hit=slots.get("hw"), grow=draft,
+                                exclude=others)
     if redrawn:
         applied.append("hw")
         notes = _without_layout_section(notes, redrawn)

@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from collection import (CollectionError, check_collection, check_collection_doc, check_input, free_names, group_label,
                         load_collection, missing_parts, normalize, save_collection, save_input, set_picture, validate)
@@ -406,6 +406,64 @@ class TestDocument(unittest.TestCase):
         with Image.open(io.BytesIO(doc.data["BinData/image45.png"])) as im:
             self.assertEqual(im.size, (3153, 4487))   # 문서의 그림 틀 비율을 지킨다
         self.assertIn("찾은 방법: 표시", apply_hw(doc, self.prj, self.col))   # 두 번째부터는 표시로 찾는다
+
+    def test_hw_in_two_pictures_fills_both(self):
+        """회귀(2026-12-04 담꽃 v3.1): 문서가 HW 구성도를 두 그림으로 나눠 두었는데 첫 그림만 바꾸고 둘째 그림(옛 구성도 아래쪽)을
+        그대로 두었다. 둘째 그림도 자리로 보고 새 그림을 잘라 차례로 넣으며(표시 bpa:hw#2), 다시 반영하면 표시로 찾는다."""
+        from diagrams import apply_hw
+        doc = self.HwpxDoc(str(PULIP / "plan_v5.hwpx"))
+        first = doc.slot_picture(HW_TAG, "HW 구성도", 0)
+        old = doc.data[first[2]]
+        doc.add_picture_after(first[0], old, (30000, 30000), "그림입니다.", "원본 그림의 이름: HW구성도2.png")
+        second = doc.pictures_in_section("HW 구성도")[1]
+        before2 = doc.data[second[2]]
+        msg = apply_hw(doc, self.prj, self.col)
+        self.assertIn("2장으로 나눠 넣음", msg)
+        hit2 = doc.find_picture(HW_TAG + "#2")
+        self.assertIsNotNone(hit2)
+        self.assertEqual(hit2[2], second[2])
+        self.assertNotEqual(doc.data[second[2]], before2)              # 둘째 그림도 바뀐다
+        self.assertIn("찾은 방법: 표시, 2장으로 나눠 넣음", apply_hw(doc, self.prj, self.col))
+
+    def test_long_hw_is_split_into_two_pages(self):
+        """자리가 하나인데 HW 구성도가 틀보다 아주 길면 가운데에서 둘로 잘라 둘째 장을 바로 뒤 문단에 새 그림으로 넣는다(2026-12-04 사용자 요청)."""
+        import figure_upload
+        from diagrams import apply_hw
+        with tempfile.TemporaryDirectory() as tmp:
+            prj = Project.load(PULIP / "project_fixture.json")
+            prj.base_dir = Path(tmp)
+            tall = Image.new("RGB", (1000, 4000), "white")
+            d = ImageDraw.Draw(tall)
+            d.rectangle([100, 100, 900, 1900], outline="black", width=8)        # 위 상자
+            d.rectangle([100, 2100, 900, 3900], outline="black", width=8)       # 아래 상자(그 사이가 빈 곳)
+            buf = io.BytesIO()
+            tall.save(buf, "PNG")
+            figure_upload.save(Path(tmp), "hw", "긴 구성도.png", buf.getvalue())
+            doc = self.HwpxDoc(str(PULIP / "plan_v5.hwpx"))
+            n = len(doc.pictures_in_section("HW 구성도"))
+            msg = apply_hw(doc, prj, self.col)
+            self.assertIn("두 장으로 나눠", msg)
+            self.assertEqual(len(doc.pictures_in_section("HW 구성도")), n + 1)
+            hit2 = doc.find_picture(HW_TAG + "#2")
+            self.assertIsNotNone(hit2)
+            with Image.open(io.BytesIO(doc.data[hit2[2]])) as im:
+                bottom = im.convert("L")
+            self.assertGreater(bottom.height, 1500)                            # 아래 상자 하나(반쯤)
+            self.assertLess(bottom.height, 2300)
+            # 다시 반영하면 새로 더하지 않고 두 자리에 나눠 넣는다
+            self.assertIn("2장으로 나눠 넣음", apply_hw(doc, prj, self.col))
+            self.assertEqual(len(doc.pictures_in_section("HW 구성도")), n + 1)
+
+    def test_cut_goes_through_blank_rows(self):
+        """자르는 자리는 목표(가운데) 근처에서 그린 것이 가장 적은 줄이다(상자를 가르지 않는다)."""
+        from diagrams import cut_rows
+        im = Image.new("RGB", (400, 1000), "white")
+        d = ImageDraw.Draw(im)
+        d.rectangle([20, 20, 380, 560], fill="black")                     # 가운데(500)를 지나는 상자
+        d.rectangle([20, 600, 380, 980], fill="black")
+        d.line([200, 0, 200, 1000], fill="black", width=3)              # 위아래를 잇는 선은 늘 지난다
+        y = cut_rows(im, [1, 1])[0]
+        self.assertTrue(560 < y < 600, y)
 
     def test_run_sync_redraws_collection_pictures(self):
         from sync_run import run_sync

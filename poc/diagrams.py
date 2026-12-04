@@ -283,20 +283,114 @@ def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0
     return f"{ref} {href} {size[0]}x{size[1]}, 찾은 방법: {how}"
 
 
+HW_NOTE = "수집 구성(collection.json)으로 자동 생성한 HW 구성도입니다. 이 줄을 지우지 마십시오."
+SPLIT_LONG = 1.6        # 자리가 하나인데 그림(세로/가로)이 틀 비율의 이만큼보다 길고
+SPLIT_MIN_RATIO = 1.3   # 세로가 가로의 이만큼보다 길면 둘로 잘라 둘째 장을 새로 넣는다
+SPLIT_PAGE = 0.85       # 새로 넣는 둘째 장의 높이 상한(본문 높이에 대한 비율)
+
+
+def cut_rows(im: Image.Image, weights: list[float]) -> list[int]:
+    """그림을 weights 비율의 높이로 나눌 가로 자리(위에서부터 화소). 목표 자리의 위아래 1/5 안에서 그린 것이 가장 적은 줄을 고른다
+    (상자 한가운데를 가르지 않고 상자 사이 빈 곳이나 연결선만 지나는 줄). 같으면 목표에 가까운 줄."""
+    gray = im.convert("L")
+    w, h = gray.size
+    px = gray.load()
+    step = max(1, w // 600)                                    # 넓은 그림은 몇 화소씩 건너 센다
+    ink = [sum(1 for x in range(0, w, step) if px[x, y] < 235) for y in range(h)]
+    band = max(1, h // 200)                                    # 줄 하나가 아니라 위아래 몇 줄을 함께 본다(가로선 바로 위를 피함)
+    total, acc, out = sum(weights), 0.0, []
+    for wt in weights[:-1]:
+        acc += wt
+        target = int(h * acc / total)
+        span = max(1, int(h * wt / total / 5))
+        lo, hi = max(band + 1, target - span), min(h - band - 1, target + span)
+        best = min(range(lo, hi + 1) if lo <= hi else [target],
+                   key=lambda y: (sum(ink[max(0, y - band):y + band + 1]), abs(y - target)))
+        out.append(best)
+    return out
+
+
+def split_picture(im: Image.Image, weights: list[float]) -> list[Image.Image]:
+    """그림을 weights 비율의 높이로 잘라(cut_rows) 위에서부터 차례로 돌려준다. 조각마다 위아래 흰 여백은 잘라 낸다(너비는 그대로)."""
+    from PIL import ImageChops
+    rgb = im.convert("RGB")
+    ys = [0, *cut_rows(rgb, weights), rgb.height]
+    parts = []
+    for y0, y1 in zip(ys, ys[1:]):
+        part = rgb.crop((0, y0, rgb.width, y1))
+        box = ImageChops.difference(part, Image.new("RGB", part.size, "white")).getbbox()
+        if box:
+            part = part.crop((0, max(0, box[1] - 24), part.width, min(part.height, box[3] + 24)))
+        parts.append(part)
+    return parts
+
+
 def apply_hw(doc, prj: Project, col: dict, color: str | None = None, heading: str = "HW 구성도", hit=None,
-             grow: bool = False) -> str:
+             grow: bool = False, exclude: set | None = None) -> str:
     """문서의 2.1 HW 구성도 그림을 수집 구성으로 다시 그려 바꾼다(그림 틀 비율에 맞춰 세로 간격을 늘린다).
 
     hit: 미리 정한 자리(문서 반영 계획에서 정한 그림). 없으면 여기서 찾는다.
     그림 메뉴에서 올린 그림이 있으면 그리지 않고 그 그림을 넣는다(figure_upload, 2026-12-04).
+    여러 장(2026-12-04 사용자 요청, 담꽃 v3.1): 문서가 HW 구성도를 여러 그림으로 나눠 두었으면(HwpxDoc.continued_pictures) 새 그림을
+    그 틀들의 비율대로 잘라(split_picture) 차례로 넣는다. 자리가 하나인데 그림이 틀보다 아주 길면(SPLIT_LONG) 가운데에서 둘로 잘라
+    첫 장은 그 자리에, 둘째 장은 바로 뒤 문단에 새 그림(표시 bpa:hw#2)으로 넣는다. exclude: 다른 항목의 자리로 정한 그림 파일.
     """
-    up = uploaded("hw", prj.base_dir)                 # 그림 메뉴에서 올린 그림(2026-12-04)
-    if up:
-        return _replace_picture(doc, HW_TAG, heading, lambda size: up[0], UPLOAD_NOTE, hit=hit, grow=grow,
-                                keep_px=True) + f", {up[1]}"
-    return _replace_picture(doc, HW_TAG, heading,
-                            lambda size: render_hw_fit(prj, col, size[1] / size[0] if size else None, color),
-                            "수집 구성(collection.json)으로 자동 생성한 HW 구성도입니다. 이 줄을 지우지 마십시오.", hit=hit, grow=grow)
+    up = uploaded("hw", prj.base_dir)
+    note = UPLOAD_NOTE if up else HW_NOTE
+    tail = f", {up[1]}" if up else ""
+    if grow:                                     # 양식 초안: 그린 그대로 넣고 틀을 키운다(나누지 않는다)
+        make = (lambda size: up[0]) if up else (lambda size: render_hw_fit(prj, col, None, color))
+        return _replace_picture(doc, HW_TAG, heading, make, note, hit=hit, grow=True, keep_px=bool(up)) + tail
+    hit = hit or doc.slot_picture(HW_TAG, heading, 0)
+    if hit is None:
+        raise ValueError(f"'{heading}' 다음의 그림을 찾지 못했습니다")
+    slots = [hit, *doc.continued_pictures(HW_TAG, heading, hit[0], exclude)]
+    sizes = []
+    for s in slots:
+        with Image.open(io.BytesIO(doc.data[s[2]])) as old:
+            sizes.append((old.size, old.format or "PNG"))
+    ratios = [sz[1] / sz[0] for sz, _ in sizes]
+    im = up[0] if up else render_hw_fit(prj, col, sum(ratios), color)
+    if len(slots) == 1:
+        rc = im.height / im.width
+        if not (rc > ratios[0] * SPLIT_LONG and rc > SPLIT_MIN_RATIO):
+            return _replace_picture(doc, HW_TAG, heading, lambda size: im, note, hit=hit, keep_px=bool(up)) + tail
+        top, bottom = split_picture(im, [1, 1])
+        msg = _replace_picture(doc, HW_TAG, heading, lambda size: top, note, hit=hit, keep_px=bool(up))
+        doc.add_picture_after(hit[0], _png(bottom), _frame_for(doc, hit[0], bottom), f"{HW_TAG}#2", note)
+        return msg + ", 그림이 길어 두 장으로 나눠 둘째 장을 바로 뒤에 넣음" + tail
+    from hwpx_doc import set_picture_tag
+    from layout import encode_picture, fit_into, fit_keep
+    parts = split_picture(im, ratios)
+    for (pic, ref, href, tag, how), part, (size, fmt) in zip(slots, parts, sizes):
+        new = (fit_keep if up else fit_into)(part, size)
+        doc.replace_bin(href, encode_picture(new, fmt) if up else _encode(new, fmt))
+        set_picture_tag(pic, tag, note)
+    first = slots[0]
+    return f"{first[1]} {first[2]} {sizes[0][0][0]}x{sizes[0][0][1]}, 찾은 방법: {first[4]}, {len(slots)}장으로 나눠 넣음" + tail
+
+
+def _png(im: Image.Image) -> bytes:
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _encode(im: Image.Image, fmt: str) -> bytes:
+    buf = io.BytesIO()
+    im.save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def _frame_for(doc, pic, part: Image.Image) -> tuple[int, int]:
+    """둘째 장 틀 크기(HWPUNIT): 첫 장 틀과 같은 너비, 세로는 그림 비율. 본문 높이의 SPLIT_PAGE 배를 넘으면 그만큼 줄인다."""
+    from hwpx_doc import NS
+    w = int(pic.find("hp:curSz", NS).get("width"))
+    h = int(w * part.height / part.width)
+    body = doc.body_size(pic)
+    if body and h > body[1] * SPLIT_PAGE:
+        w, h = int(w * body[1] * SPLIT_PAGE / h), int(body[1] * SPLIT_PAGE)
+    return w, h
 
 
 UPLOAD_NOTE = "그림 메뉴에서 올린 그림입니다(자동 그림으로 되돌리면 다시 그립니다). 이 줄을 지우지 마십시오."
