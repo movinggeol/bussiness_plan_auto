@@ -193,8 +193,9 @@ def project_colors(prj: "Project", new: str | None = None, existing: str | None 
 
 
 def zero_price_notes(prj: "Project") -> list[str]:
-    """신규 수량이 있는데 단가가 0원인 설비를 알린다(표의 금액이 0원으로 들어간다). 기존 수량만 있는 설비는 금액에 넣지 않으므로 뺀다."""
-    return [f"'{e.name}' 단가가 0원입니다(신규 {e.new_total}대). 이대로 반영하면 사업계획서 표의 금액이 0원으로 들어갑니다"
+    """신규 수량이 있는데 단가가 0원인 설비를 알린다(표의 금액이 0원으로 들어간다). 기존 수량만 있는 설비는 금액에 넣지 않으므로 뺀다.
+    문구는 단가와 대수까지만 적는다(2026-12-04 사용자 지시: 뒤의 "이대로 반영하면 … 0원으로 들어갑니다"가 길다)."""
+    return [f"'{e.name}' 단가가 0원입니다(신규 {e.new_total}대)"
             for e in prj.equipment if e.new_total and not e.unit_price]
 
 
@@ -209,10 +210,10 @@ def plan_excess(e: Equipment) -> dict[str, int]:
 
 
 def plan_notes(prj: "Project") -> list[str]:
-    """위치에 나눈 수량이 합계 칸에 정한 수량보다 많은 설비를 알린다(막지 않고 알리기만 한다, 2026-11-27 사용자 결정)."""
+    """위치에 나눈 수량이 합계 칸에 정한 수량보다 많은 설비를 알린다(막지 않고 알리기만 한다, 2026-11-27 사용자 결정).
+    문구는 사실만 적고 고칠 방법은 붙이지 않는다(2026-12-04 사용자 지시: 알림이 길다. 항목을 누르면 고칠 곳으로 간다)."""
     label = {"new": "신규", "existing": "기존"}
-    return [f"'{e.name}' 위치별 {label[k]} 수량 {e.qty_plan[k] + n}대가 합계 칸에 정한 {e.qty_plan[k]}대보다 {n}대 많습니다. "
-            "설비 표 '자세히'에서 합계를 올리거나 위치 수량을 줄이십시오"
+    return [f"'{e.name}' 위치별 {label[k]} 수량 {e.qty_plan[k] + n}대가 합계 칸에 정한 {e.qty_plan[k]}대보다 {n}대 많습니다"
             for e in prj.hw_items for k, n in plan_excess(e).items()]
 
 

@@ -57,8 +57,8 @@ class TestLayoutQuantities(unittest.TestCase):
         self.assertEqual(check_layout(_project(), lay), [])
         lay["items"].append({"eq": "mon", "kind": "new", "x": 900, "y": 900})      # 어디에 놓든 1대로 센다
         lay["items"].append({"eq": "col", "kind": "new", "x": 30, "y": 30})
-        self.assertEqual(check_layout(_project(), lay), ["데이터 수집장치(신규): 설비 표는 2대인데 설치 위치도에는 3대입니다. 1대를 삭제하십시오",
-                                                       "관제 모니터(신규): 설비 표는 1대인데 설치 위치도에는 2대입니다. 1대를 삭제하십시오"])
+        self.assertEqual(check_layout(_project(), lay), ["데이터 수집장치(신규): 설비 표는 2대인데 설치 위치도에는 3대입니다",
+                                                       "관제 모니터(신규): 설비 표는 1대인데 설치 위치도에는 2대입니다"])
         self.assertEqual(counts([lay, {"items": [{"eq": "col", "kind": "existing", "x": 0, "y": 0}]}])["col"], {"new": 3, "existing": 2})
 
     def test_validate_rejects_unknown_equipment_and_bad_zone(self):

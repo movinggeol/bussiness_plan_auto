@@ -959,14 +959,12 @@ def gateway_findings(prj: Project, col: dict) -> list[str]:
         for cid in dict.fromkeys(g["collector"] for g in _standard_groups(prj, col)):
             e = resolve(prj, cid)
             if e is not None and norm(GATEWAY_OPC).upper() not in _gateway_text(e):
-                out.append(f"OPC-UA 표준연계를 하는데 집계 장치 '{e.name}' 규격의 게이트웨이가 {GATEWAY_OPC}가 아닙니다. "
-                           f"기준정보 규격을 {GATEWAY_OPC}로 바꾸십시오(표준연계를 하지 않으면 {GATEWAY_BASIC})")
+                out.append(f"OPC-UA 표준연계를 하는데 집계 장치 '{e.name}' 규격의 게이트웨이가 {GATEWAY_OPC}가 아닙니다")
     else:
         for cid in dict.fromkeys(g["collector"] for g in col["groups"]):
             e = resolve(prj, cid)
             if e is not None and norm(GATEWAY_OPC).upper() in _gateway_text(e):
-                out.append(f"'{e.name}' 규격의 게이트웨이가 {GATEWAY_OPC}(OPC-UA 표준연계용)인데 표준연계가 없습니다. "
-                           f"표준연계를 하지 않으면 규격을 {GATEWAY_BASIC}으로 바꾸고, 하면 '표준연계'에서 대상 설비를 정하십시오")
+                out.append(f"'{e.name}' 규격의 게이트웨이가 {GATEWAY_OPC}(OPC-UA 표준연계용)인데 표준연계가 없습니다")
     return out
 
 
@@ -978,7 +976,8 @@ def collector_count_findings(prj: Project, col: dict) -> list[str]:
     """집계 장치 대수: 그룹 하나가 장치 1대다. (장치, 신규·기존)별 그룹 수가 설비 표의 신규·기존 수량과 맞아야 한다.
     넘친 쪽은 구분(신규·기존)을 앞세워 알리고, 다른 구분에 남는 장치가 있으면 구분을 바꾸라고 함께 알린다(그 남는 장치는 따로 알리지 않는다).
     2026-11-30 사용자 지적: 신규 2대·기존 1대인데 세 그룹을 모두 신규로 정하자 '수집 그룹 3개 / 마스터 2대'로만 알려,
-    장치 3대를 쓴 것이 잘못인 것처럼 읽혔다. 실제 잘못은 신규로 정한 그룹이 신규 수량보다 많은 것이다."""
+    장치 3대를 쓴 것이 잘못인 것처럼 읽혔다. 실제 잘못은 신규로 정한 그룹이 신규 수량보다 많은 것이다.
+    문구는 사실만 적고 고칠 방법은 붙이지 않는다(2026-12-04 사용자 지시: 알림이 길다. 항목을 누르면 고칠 곳으로 간다). 다른 구분에 남는 장치는 대수만 붙인다."""
     out = []
     groups = col["groups"]
     for cid in dict.fromkeys(g["collector"] for g in groups):
@@ -996,31 +995,23 @@ def collector_count_findings(prj: Project, col: dict) -> list[str]:
                 continue
             label = _KIND_LABEL[kind]
             msg = (f"{e.name}({label}): 설비 표에는 " + (f"{have[kind]}대뿐인데" if have[kind] else "없는데")
-                   + (f" 수집 그룹에 {used[kind]}대를 {_KIND_AS[kind]} 정했습니다." if multi else f" 수집 그룹 {used[kind]}개를 {_KIND_AS[kind]} 정했습니다."))
-            if multi:
-                out.append(msg + f" 설비 표의 {label} 수량을 {used[kind]}대로 늘리거나 그룹·상자 수량을 {over}대 줄이십시오")
-                continue
-            if spare > 0:
-                msg += (f" {e.name}({_KIND_LABEL[other]}) {spare}대가 남으니 그룹 {min(over, spare)}개의 집계 장치 구분을"
-                        f" {_KIND_AS[other]} 바꾸십시오")
-                if over > spare:
-                    msg += f"(나머지 {over - spare}개는 설비 표의 {label} 수량을 늘리거나 그룹을 삭제하십시오)"
+                   + (f" 수집 그룹에 {used[kind]}대를 {_KIND_AS[kind]} 정했습니다" if multi else f" 수집 그룹 {used[kind]}개를 {_KIND_AS[kind]} 정했습니다"))
+            if not multi and spare > 0:
+                msg += f"({_KIND_LABEL[other]} {spare}대가 남음)"
                 told.add(other)
-            else:
-                msg += f" 설비 표의 {label} 수량을 {used[kind]}대로 늘리거나 그룹 {over}개를 삭제하십시오"
             out.append(msg)
         # 남는 장치: 그룹마다 상자에 적은 대수(counts 의 c, 기본 1대)로 센다. 2026-12-03 사용자 결정 전에는 상자 하나로만 나오면 그 상자에
         # 기준정보 전체 수량을 붙이고 알리지 않았으나(2026-12-02), 그룹을 더하면 숫자가 사라져 상자마다 적은 대수만 붙이게 했다(hw_diagram.qty_mark)
         for kind in have:
             if have[kind] > used[kind] and kind not in told:
                 label = _KIND_LABEL[kind]
-                out.append(f"{e.name}({label}) {have[kind] - used[kind]}대가 어느 수집 그룹에도 들어 있지 않습니다. "
-                           f"수집 그룹을 추가하거나, HW 구성도에서 상자의 수량을 정하거나, 설비 표의 {label} 수량을 줄이십시오")
+                out.append(f"{e.name}({label}) {have[kind] - used[kind]}대가 어느 수집 그룹에도 들어 있지 않습니다")
     return out
 
 
 def check_collection(prj: Project, col: dict) -> list[str]:
-    """수집 구성과 마스터의 어긋남. 그룹이 없으면 지운 설비가 남은 것만 알린다."""
+    """수집 구성과 마스터의 어긋남. 그룹이 없으면 지운 설비가 남은 것만 알린다.
+    문구는 사실만 적고 고칠 방법은 붙이지 않는다(2026-12-04 사용자 지시: 알림이 길다. 항목을 누르면 고칠 곳으로 간다)."""
     groups = col["groups"]
     if not groups:
         return removed_ref_findings(prj, col)
@@ -1029,17 +1020,16 @@ def check_collection(prj: Project, col: dict) -> list[str]:
     # 그룹은 화면의 번호("그룹 N", 수집 그룹 목록 순서)로 가리킨다(2026-12-02 알림 점검: 내부 식별자 g2 는 화면에 없다)
     for n, g in enumerate(groups, start=1):
         if g["collector"] and resolve(prj, g["collector"]) is None and g["collector"] not in gone:   # 삭제한 설비는 removed_ref_findings 가 이름으로 알린다
-            out.append(f"그룹 {n}: 집계 장치 '{g['collector']}'이(가) 기준정보에 없습니다. "
-                       "HW 구성도 '수정'에서 집계 장치를 바꾸거나 그룹을 삭제하십시오")
+            out.append(f"그룹 {n}: 집계 장치 '{g['collector']}'이(가) 기준정보에 없습니다")
         if g["process"] and g["process"] not in prj.processes:
-            out.append(f"그룹 {n}: 공정 '{g['process']}'이(가) 고객사 공정 목록에 없습니다. HW 구성도 '수정'에서 그룹의 공정을 바꾸십시오")
+            out.append(f"그룹 {n}: 공정 '{g['process']}'이(가) 고객사 공정 목록에 없습니다")
     out += collector_count_findings(prj, col)
     # 2.2 의 신규 도입 장비는 2.1 HW 구성도에 나와야 한다(작성법: 2.2 와 2.1 일치). 상위 시스템과 구역의 기기로 그린 설비도 그림에 나온다
     # (2026-12-02 알림 점검: 그 설비도 '나오지 않습니다'로 잘못 알렸다)
     used = mentioned_ids(prj, col) | _drawn_extra_ids(prj, col)
     for e in prj.hw_items:
         if e.new_total and e.id not in used:
-            out.append(f"신규 설비 '{e.name}'이(가) HW 구성도에 없습니다. HW 구성도 '수정'에서 집계 장치·대상 설비·연결 기기 등으로 추가하십시오")
+            out.append(f"신규 설비 '{e.name}'이(가) HW 구성도에 없습니다")
     out += gateway_findings(prj, col)
     out += removed_ref_findings(prj, col)
     return out
@@ -1068,7 +1058,7 @@ def removed_ref_findings(prj: Project, col: dict) -> list[str]:
     out = []
     for ref, where in places:
         if ref in gone and resolve(prj, ref) is None:
-            out.append(f"삭제한 설비 '{gone[ref]}'이(가) 수집 구성({where})에 남아 있습니다. HW 구성도 '수정'에서 제외하거나 다른 설비로 바꾸십시오")
+            out.append(f"삭제한 설비 '{gone[ref]}'이(가) 수집 구성({where})에 남아 있습니다")
     return list(dict.fromkeys(out))
 
 
@@ -1986,10 +1976,11 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
 
 
 def missing_parts(prj: Project, col: dict) -> list[str]:
-    """빠진 것 확인(2026-11-25): 2.1 HW 구성도를 마치기 전에 채울 것. 수집 그룹이 없으면 그것 하나만 알린다."""
+    """빠진 것 확인(2026-11-25): 2.1 HW 구성도를 마치기 전에 채울 것. 수집 그룹이 없으면 그것 하나만 알린다.
+    문구는 사실만 적고 고칠 방법은 붙이지 않는다(2026-12-04 사용자 지시: 알림이 길다. 항목을 누르면 고칠 곳으로 간다)."""
     auto = [g for g in col["groups"] if not g.get("manual")]
     if not auto:
-        return ["집계 장치가 없습니다. HW 구성도 '수정'에서 '그룹 추가'로 수집 그룹을 추가하십시오"]
+        return ["집계 장치가 없습니다"]
     out = []
     # 그룹은 화면의 번호("그룹 N", 수집 그룹 목록 순서)로 가리킨다. 전에는 그림의 열 순서("2열")라 라인 묶음으로 순서가 바뀌면
     # 화면의 그룹 번호와 달랐다(2026-12-02 알림 점검)
@@ -2010,5 +2001,5 @@ def missing_parts(prj: Project, col: dict) -> list[str]:
         if hid:     # 공정 공간은 그룹이 쓰는 공정으로 자동으로 정한다(2026-12-01). 공정이 없거나 공정 목록에 없는 그룹만 남는다
             names = ", ".join(f"그룹 {no[g['id']]}(" + (f"공정 '{g['process']}'이(가) 목록에 없음" if g.get("process") else "공정 없음") + ")"
                               for g in hid)
-            out.append(f"공정별 그림에 나오지 않는 그룹이 있습니다: {names}. HW 구성도 '수정'에서 그룹의 공정을 정하십시오")
+            out.append(f"공정별 그림에 나오지 않는 그룹이 있습니다: {names}")
     return out

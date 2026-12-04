@@ -101,7 +101,7 @@ class TestNumbering(unittest.TestCase):
         self.assertTrue(validate_layout({"items": [item]}, prj))          # 범례에 없는 N/W 항목은 놓을 수 없다
         prj.find("VPN 라우터").in_legend = True
         self.assertEqual(validate_layout({"items": [item]}, prj), [])
-        self.assertIn("VPN 라우터(신규): 설비 표는 1대인데 설치 위치도에는 0대입니다. 1대를 더 배치하십시오", check_layout(prj, {"items": []}))
+        self.assertIn("VPN 라우터(신규): 설비 표는 1대인데 설치 위치도에는 0대입니다", check_layout(prj, {"items": []}))
         self.assertFalse(any("LAN" in m for m in check_layout(prj, {"items": []})))
 
 

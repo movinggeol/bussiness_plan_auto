@@ -326,7 +326,7 @@ class TestMisc(unittest.TestCase):
             Equipment("n", "LAN 배선 공사", unit_price=0, qty_new={"-": 1}, cost_type="NW")])
         notes = zero_price_notes(prj)
         self.assertEqual(len(notes), 2)
-        self.assertTrue(notes[0].startswith("'청소기' 단가가 0원입니다(신규 2대)"))
+        self.assertEqual(notes[0], "'청소기' 단가가 0원입니다(신규 2대)")     # 뒤의 설명은 붙이지 않는다(2026-12-04 사용자 지시)
         self.assertIn("LAN 배선 공사", notes[1])
 
 

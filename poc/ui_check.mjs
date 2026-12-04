@@ -671,7 +671,7 @@ async function main() {
   await check("check_goto", async () => {
     const r = await evaluate(`(() => { const e = S.equipment.find((x) => x.in_legend), n = e.name;
       const t = (m) => JSON.stringify(checkTarget(m));
-      return { id: e.id, a: t(n + "(신규): 설비 표는 9대인데 설치 위치도에는 0대입니다. 9대를 더 배치하십시오"), b: t("기준정보: '" + n + "' 단가가 0원입니다(신규 1대). …"),
+      return { id: e.id, a: t(n + "(신규): 설비 표는 9대인데 설치 위치도에는 0대입니다"), b: t("기준정보: '" + n + "' 단가가 0원입니다(신규 1대). …"),
         c: t("데이터 수집 구성: 그룹 1: 집계 장치 'x'이(가) 기준정보에 없습니다. …"), g1: S.collection.groups.length ? S.collection.groups[0].id : null,
         d: t("도면이 없습니다. 왼쪽 '도면'에서 도면을 추가하십시오."),
         e: t("아무 문구"), f: t("빠진 것: 집계 선 표기가 없습니다") }; })()`);
@@ -680,7 +680,7 @@ async function main() {
       || r.f !== JSON.stringify({ go: "collection", gid: null })) throw new Error("대상 읽기: " + JSON.stringify(r));
     // 목록 항목을 누르면 간다: 모자란 배치는 놓을 준비, 단가 0원은 설비 정보 창
     const e0 = await evaluate("S.equipment.find((x) => x.in_legend && remaining(x.id, 'new') + 1 > 0).id");
-    await evaluate(`showChecks([S.equipment.find((x) => x.id === "${e0}").name + "(신규): 설비 표는 99대인데 설치 위치도에는 0대입니다. 99대를 더 배치하십시오", "기준정보: '" + S.equipment.find((x) => x.id === "${e0}").name + "' 단가가 0원입니다"]); 0`);
+    await evaluate(`showChecks([S.equipment.find((x) => x.id === "${e0}").name + "(신규): 설비 표는 99대인데 설치 위치도에는 0대입니다", "기준정보: '" + S.equipment.find((x) => x.id === "${e0}").name + "' 단가가 0원입니다"]); 0`);
     if ((await evaluate("document.querySelectorAll('#checks li.go').length")) !== 2) throw new Error("누를 수 있는 항목 수");
     await evaluate(`(() => { S.equipment.find((x) => x.id === "${e0}").qty_new += 99; document.querySelector('#checks li.go').click(); return 0; })()`);
     const placing0 = await evaluate("JSON.stringify(placing)");
