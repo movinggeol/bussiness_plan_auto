@@ -1418,6 +1418,22 @@ class App:
             return {"ok": False, "errors": ["반영할 사업계획서 버전을 선택하십시오(한글 변환을 마친 버전만 선택할 수 있습니다)."]}
         return {"ok": True, **plan(self.dir, src, doc, check=False)}
 
+    def sync_preview(self, doc: str, key: str, picked: list | None = None) -> dict:
+        """반영 창의 미리 보기(2026-12-04 사용자 요청): 항목 key 하나를 반영했을 때의 기존 문서 내용과 수정안(sync_preview.py).
+        문서·기준정보는 바꾸지 않는다. picked: 창에서 고른 항목(양식 초안을 함께 골랐는지 본다)."""
+        from sync_preview import preview
+        src = plan_hwpx(self.dir, doc)
+        if src is None:
+            return {"ok": False, "errors": ["반영할 사업계획서 버전을 선택하십시오(한글 변환을 마친 버전만 선택할 수 있습니다)."]}
+        if not key:
+            return {"ok": False, "errors": ["미리 볼 항목을 선택하십시오."]}
+        p = find_plan(self.dir, doc) or {}
+        name = str(p.get("version") or "") + (f"({p['source']})" if p.get("source") and p.get("source") != p.get("version") else "")
+        try:     # source: "기존 문서"를 읽은 파일(반영 창에서 고른 버전)
+            return {"ok": True, "source": name or src.name, **preview(self.dir, src, key, [str(x) for x in picked or []])}
+        except Exception as e:     # 미리 보기를 못 만들어도 반영은 할 수 있다. 원인을 화면에 보인다
+            return {"ok": False, "errors": [f"미리 보기를 만들지 못했습니다: {type(e).__name__}: {e}"]}
+
     def sync_check(self, doc: str) -> dict:
         """문서 반영 창의 반영 전 점검(sync_plan.plan_check). 항목 목록을 보인 뒤 화면이 따로 묻는다."""
         from sync_plan import plan_check
@@ -2481,6 +2497,8 @@ def make_handler(studio: Studio):
                     self._json(app.quote_action(action, file, data))
                 elif path == "/api/master/rebuild":        # {"apply": false} 바뀔 내용만, true 면 다시 만들어 저장
                     self._json(app.rebuild_master(bool(data.get("apply"))))
+                elif path == "/api/sync/preview":          # {"doc", "key", "picked"} 반영 창의 항목 미리 보기(기존 문서와 수정안, 2026-12-04)
+                    self._json(app.sync_preview(str(data.get("doc", "")), str(data.get("key", "")), data.get("picked") or []))
                 elif path == "/api/figure/png":           # {"key": 그림 키} 그림 하나를 PNG 로(out/<그림 이름>.png)
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.figure_png(str(req.get("key", ""))))

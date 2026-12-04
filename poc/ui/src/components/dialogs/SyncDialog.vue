@@ -1,6 +1,6 @@
 <!-- 사업계획서 반영선택한 항목을 최신 기준정보로 맞춰 새 파일로 저장합니다(원본 유지). 창(#syncDlg). 정적 템플릿이고 동작은 src/legacy 가 id 로 붙인다(docs/vue_ui.md 3장). -->
 <template>
-<dialog id="syncDlg">
+<dialog id="syncDlg" data-min-width="1500">
   <h2>사업계획서 반영<small>선택한 항목을 최신 기준정보로 맞춰 새 파일로 저장합니다(원본 유지).</small></h2>
   <ol id="syncSteps" class="steps" aria-label="반영 단계">          <!-- 화면 개편(2026-11-25): 단계 요약. 값은 스크립트 끝의 syncUpdate 가 넣는다 -->
     <li data-step="1"><i>1</i><span><b>문서와 양식</b><small id="stepV1"></small></span></li>
@@ -25,19 +25,13 @@
       </div>
       <div class="step">
         <h3 class="stepHead"><i>3</i>선택 사항</h3>
-        <label class="chk"><input type="checkbox" id="syncPdf"> <span id="syncPdfText">PDF로도 저장(한글 필요, 1~2분)</span></label>
-        <label class="chk"><input type="checkbox" id="syncCt"> <span id="syncCtText">수정전후 대비표 초안 만들기(원본·결과 PDF 변환, 2~4분)</span></label>
-        <!-- 결과물 저장(docs/nas_store.md): 반영이 끝나면 고른 분류의 파일 목록을 보이고, 파일을 골라 NAS 에 저장하거나 이 PC 에 내려받는다 -->
-        <p class="sub">저장할 결과물(반영 후 파일을 선택해 NAS 저장 또는 다운로드)</p>
+        <!-- 결과물(2026-12-04 사용자 지시: 선택지가 너무 많다. 수정본과 수정전후 대비표 두 개로, 둘 다 .hwpx). 'PDF로도 저장'과 그 밖의 분류(PDF, 변경 내역,
+             그림·PPT, 견적서·기준정보, 설비 그림, 공용 자료)는 뺐다. 수정전후 대비표를 고르면 반영할 때 대비표를 만든다.
+             반영이 끝나면 고른 결과물의 파일 목록을 보이고, 파일을 골라 NAS 에 저장하거나 이 PC 에 내려받는다(docs/nas_store.md) -->
+        <p class="sub">반영 후 고른 결과물을 NAS에 저장하거나 다운로드합니다.</p>
         <div id="nasCats">
           <label class="chk"><input type="checkbox" value="doc"> 수정본(.hwpx)</label>
-          <label class="chk"><input type="checkbox" value="pdf"> PDF</label>
-          <label class="chk"><input type="checkbox" value="report"> 변경 내역</label>
-          <label class="chk"><input type="checkbox" value="change_table"> 수정전후 대비표</label>
-          <label class="chk"><input type="checkbox" value="drawings"> 도면·구성도 그림·PPT</label>
-          <label class="chk"><input type="checkbox" value="master"> 견적서·기준정보</label>
-          <label class="chk"><input type="checkbox" value="assets"> 설비 그림</label>
-          <label class="chk"><input type="checkbox" value="common"> 공용 자료(양식·아이콘)</label>
+          <label class="chk"><input type="checkbox" value="change_table" id="syncCt"> <span id="syncCtText">수정전후 대비표(.hwpx)</span></label>
         </div>
         <div class="nasPaths">
           <label for="nasRoot">NAS 기본 경로</label><input id="nasRoot" type="text" spellcheck="false">
@@ -52,6 +46,12 @@
           <p id="fundMsg" class="msgtxt"></p>
         </div>
       </div>
+    </div>
+    <!-- 가운데 미리 보기(2026-12-04 사용자 요청: 창을 가로로 넓혀 왼쪽 1~3단계, 가운데 미리 보기, 오른쪽 결과). ② 반영 항목을 누르면
+         그 항목의 기존 문서 내용과 수정안을 위아래로 보인다(sync_preview.py) -->
+    <div class="qbody syncPrev">
+      <h3 class="stepHead">미리 보기<small id="syncPrevName"></small></h3>
+      <div id="syncPrevBody"><p class="sub" id="syncPrevEmpty">② 반영 항목을 누르면 기존 문서와 수정안을 보입니다.</p></div>
     </div>
     <div class="qbody syncOut">
       <h3 class="stepHead"><i>4</i>결과</h3>

@@ -211,7 +211,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
              existing_color: str | None = None, no_layout: bool = False, change_table: str | Path | None = None,
              pdf: bool = False, pdf_required: bool = True, progress=None, no_collect: bool = False,
              only=None, state_key: str | None = None, text_fixes: list[dict] | None = None, pdf_convert=None,
-             fill_pictures: bool = False) -> dict:
+             fill_pictures: bool = False, dry: bool = False) -> dict:
     """마스터 기준으로 문서를 고친다.
 
     only: 반영할 항목(sync_plan 의 키: draft, tables, t16, legend, layout:<도면 id>, hw, collect, standard). None 이면 모두(명령줄의 기본).
@@ -229,6 +229,9 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     pdf_convert(원본, 결과): PDF 를 만드는 함수(시험에서 바꿔 끼운다). 없으면 한글로 만든다.
     fill_pictures: 양식 초안일 때 그림이 없는 설비에 라이브러리에서 이름이 같은 그림을 넣는다(library.fill_pictures, 기준정보의
       그림이 바뀐다). 화면과 명령줄이 켠다. 작성된 사업계획서에는 쓰지 않는다.
+    dry: 미리 보기(2026-12-04 사용자 요청: 반영 창에서 항목마다 기존 문서와 수정안을 본다, sync_preview.py). 메모리의 문서만 고치고
+      저장·기록·보고서·PDF 는 하지 않으며 기준정보도 바꾸지 않는다(fill_pictures 를 하지 않는다). 돌려주는 값은
+      {"doc": 고친 HwpxDoc, "changes": [Change], "notes", "applied", "slots", "before_pics"}.
 
     돌려주는 값: {"changes": [문장], "notes": [문장], "lines": 변경 내역 파일의 줄들, "applied": [반영한 항목],
                  "files": {"hwpx", "pdf", "change_table", "report"} (만들지 않은 것은 None, 대비표 그림을 넣었으면 "before_pdf"),
@@ -273,7 +276,7 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     before_pics = {k: doc.data.get(v[2]) for k, v in slots.items() if v}   # 반영 전 그림(바뀐 그림만 변경으로 남긴다)
     applied = [DRAFT_KEY] if draft else []
     fill_notes: list[str] = []
-    if draft and fill_pictures:                      # 그림 없는 설비에 라이브러리 그림(2026-11-24, 범례·2.1·2.3·2.7.1·2.8 에 쓰인다)
+    if draft and fill_pictures and not dry:          # 그림 없는 설비에 라이브러리 그림(2026-11-24, 범례·2.1·2.3·2.7.1·2.8 에 쓰인다)
         fill_notes = _fill_pictures(pdir, say)
         prj = Project.load(master)
         # 수집 구성의 자유 글자 장치(Edge PC, PLC 등)에 넣은 그림도 이번 반영의 2.7.1·2.8 그림에 쓴다. 전에는 기준정보만 다시 읽어
@@ -341,6 +344,8 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
     if "standard" in sel:                         # 표준연계 그림: 작성된 사업계획서에도 그린다(2026-11-25 사용자 요청)
         notes = _apply_standard_picture(doc, prj, col, color, slots.get("standard"), notes, applied, say, draft)
     changes += picture_changes(doc, slots, applied, before_pics, lays, col)   # 다시 그려 달라진 그림도 변경으로 보인다
+    if dry:                                          # 미리 보기: 저장하지 않고 고친 문서를 돌려준다
+        return {"doc": doc, "changes": changes, "notes": notes, "applied": applied, "slots": slots, "before_pics": before_pics}
     mark = written = None
     if "tables" in applied:                          # 반영 표시와 기준 값: 사업계획서 값 가져오기의 세 값 비교(docs/doc_import.md 3.1)
         from doc_import import snapshot, stamp_doc

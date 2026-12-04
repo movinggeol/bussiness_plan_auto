@@ -2018,29 +2018,26 @@ async function main() {
     await key("KeyY", "y", 89, CTRL);
   });
 
-  // 한글이 없는 PC(서버 등)의 반영 창: 'PDF로도 저장'과 결과물 저장의 'PDF' 분류를 숨기고 고른 상태를 푼다(2026-12-04 사용자 결정).
-  // 한글이 있으면 그대로 보인다. 설치 여부는 WS.office 를 바꿔 흉내 낸다(docs/no_office.md)
-  await check("sync_pdf_hidden_without_hangul", async () => {
-    const state = `(() => { const pdf = document.getElementById("syncPdf"), cat = document.querySelector("#nasCats input[value=pdf]");
-      return [pdf.closest("label").hidden, pdf.checked, cat.closest("label").hidden, cat.checked]; })()`;
+  // 반영 창의 결과물은 수정본·수정전후 대비표 두 개(2026-12-04 사용자 지시, 둘 다 .hwpx). 'PDF로도 저장'과 그 밖의 분류는 없다.
+  // 한글이 없는 PC(서버 등)는 대비표를 그림·쪽 번호 없이 만든다고 알린다. 설치 여부는 WS.office 를 바꿔 흉내 낸다(docs/no_office.md)
+  await check("sync_result_choices", async () => {
+    const state = `[[...document.querySelectorAll("#nasCats input")].map((c) => c.value).join(), !!document.getElementById("syncPdf"),
+      document.getElementById("syncCtText").textContent]`;
     const open = async (hangul) => {
-      await evaluate(`WS.office = { hangul: ${hangul}, powerpoint: true }; document.getElementById("syncPdf").checked = true;
-        document.querySelector("#nasCats input[value=pdf]").checked = true; document.getElementById("syncBtn").click(); 0`);
+      await evaluate(`WS.office = { hangul: ${hangul}, powerpoint: true }; document.getElementById("syncBtn").click(); 0`);
       await until("document.getElementById('syncDlg').open", "사업계획서 반영 창");
       const got = await evaluate(state);
       await evaluate("document.getElementById('syncClose').click(); 0");
       await until("!document.getElementById('syncDlg').open", "반영 창 닫기");
       return got;
     };
-    const saved = await evaluate(`JSON.stringify([WS.office || null, document.getElementById("syncPdf").checked,
-      document.querySelector("#nasCats input[value=pdf]").checked])`);
+    const saved = await evaluate("JSON.stringify(WS.office || null)");
     try {
       const none = await open(false), with_ = await open(true);
-      if (JSON.stringify(none) !== "[true,false,true,false]") throw new Error("한글 없음: " + JSON.stringify(none));
-      if (JSON.stringify(with_) !== "[false,true,false,true]") throw new Error("한글 있음: " + JSON.stringify(with_));
+      if (none[0] !== "doc,change_table" || none[1] || !none[2].includes("그림·쪽 번호 없이")) throw new Error("한글 없음: " + JSON.stringify(none));
+      if (with_[0] !== "doc,change_table" || !with_[2].startsWith("수정전후 대비표(.hwpx")) throw new Error("한글 있음: " + JSON.stringify(with_));
     } finally {
-      await evaluate(`(() => { const [o, pdf, cat] = JSON.parse(${JSON.stringify(saved)}); if (o) WS.office = o; else delete WS.office;
-        document.getElementById("syncPdf").checked = pdf; document.querySelector("#nasCats input[value=pdf]").checked = cat; return 0; })()`);
+      await evaluate(`(() => { const o = JSON.parse(${JSON.stringify(saved)}); if (o) WS.office = o; else delete WS.office; return 0; })()`);
     }
   });
 
@@ -2072,11 +2069,32 @@ async function main() {
     // 양식 판별 한 줄(form_probe): 시험 문서(풀잎라인 v5.0)는 기본값(제조AI특화) 설정으로 설비 표 5개를 모두 읽는다
     const formLine = await evaluate("document.getElementById('syncForm').textContent");
     if (!formLine.includes("양식: 제조AI특화 2026 · 설비 표 5개 중 5개 읽음")) throw new Error("양식 판별: " + formLine);
+    // 가운데 미리 보기(2026-12-04 사용자 요청): 창은 세 칸(왼쪽 1~3단계, 가운데 미리 보기, 오른쪽 결과)이고, 항목 이름을 누르면
+    // 고른 상태는 그대로 두고 기존 문서와 수정안을 보인다. 표 항목은 바뀌는 칸을 표시하고, 그림 항목은 반영 전·후 그림을 보인다
+    const cols = await evaluate(`[".syncIn", ".syncPrev", ".syncOut"].map((q) => { const r = document.querySelector("#syncDlg " + q).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; })`);
+    if (!(cols[0][0] < cols[1][0] && cols[1][0] < cols[2][0] && cols[1][1] > cols[0][1])) throw new Error("반영 창 세 칸: " + JSON.stringify(cols));
+    const pv = async (key, sel, what) => {
+      const was = await evaluate(`document.querySelector('#syncItems li[data-key="${key}"] input').checked`);
+      await evaluate(`document.querySelector('#syncItems li[data-key="${key}"] > label').click(); 0`);
+      await until(`document.querySelector("#syncPrevBody ${sel}") || document.querySelector("#syncPrevBody .msgtxt")`, what, 60000);
+      const err = await evaluate(`document.querySelector("#syncPrevBody .msgtxt")?.textContent || ""`);
+      if (err) throw new Error(what + ": " + err);
+      if (was !== (await evaluate(`document.querySelector('#syncItems li[data-key="${key}"] input').checked`))) throw new Error(what + ": 항목 이름을 누르니 고른 상태가 바뀌었습니다");
+      if (!(await evaluate(`document.querySelector('#syncItems li[data-key="${key}"]').classList.contains("pv")`))) throw new Error(what + ": 미리 보는 항목 표시 없음");
+    };
+    await pv("tables", ".pvSide.after td.chg", "표 미리 보기");
+    // 기존 문서는 고른 사업계획서 파일에서 읽는다(2026-12-04 사용자 확인). 어느 버전인지 머리에 적는다
+    const srcLine = await evaluate(`[document.querySelector("#syncPrevBody .pvSrc")?.textContent || "", document.getElementById("syncDoc").selectedOptions[0].textContent]`);
+    if (!srcLine[0].startsWith("기존 문서: ") || !srcLine[0].includes(srcLine[1].split(" (")[0])) throw new Error("미리 보기의 기존 문서 표시: " + JSON.stringify(srcLine));
+    if (!(await evaluate(`document.querySelector("#syncPrevBody .pvSide.before td.chg") && document.querySelector("#syncPrevBody ul.pvChg li")`))) throw new Error("표 미리 보기: 기존 문서 표시나 변경 목록 없음");
+    await pv(lay[0], ".pvSide.after img", "그림 미리 보기");
+    await until(`document.querySelector("#syncPrevBody .pvSide.after img").naturalWidth > 0`, "그림 미리 보기 그림");
+    await shot("_sync_preview");
     await evaluate("document.getElementById('syncCheckHead').scrollIntoView(); 0");
     await shot("_sync");
     await until(`document.querySelector('#syncItems li[data-key="${lay[0]}"] img').naturalWidth > 0`, "바꿀 그림 보기");
     await evaluate(`document.querySelector('#syncItems li[data-key="${lay[0]}"] input').click(); 0`);
-    await evaluate("S.beforeSync = true; document.getElementById('syncPdf').checked = false; document.getElementById('syncCt').checked = false; document.getElementById('syncRun').click(); 0");
+    await evaluate("S.beforeSync = true; document.getElementById('syncCt').checked = false; document.getElementById('syncRun').click(); 0");
     await until("!document.getElementById('syncResult').hidden || document.getElementById('syncMsg').textContent !== ''", "사업계획서 반영 끝", 240000);
     const msg = await evaluate("document.getElementById('syncMsg').textContent");
     if (msg) throw new Error(msg);
@@ -2096,7 +2114,7 @@ async function main() {
     if (!notes.some((x) => x.includes("설치 위치도 그림을 다시 그렸습니다"))) throw new Error("알림: " + notes.join(" | "));
     // 결과물 저장(docs/nas_store.md): 분류를 고르면 파일 목록을 먼저 보이고, 고른 파일을 이 PC 에 내려받거나 NAS 에 저장한다
     // (test_ui 가 임시 폴더를 NAS 로 준다). 이 PC 에 내려받기는 하나면 브라우저 내려받기다: 내려받기 링크를 누르는 것을 가로채 파일 이름을 본다
-    const nasPick = (on) => evaluate(`(() => { for (const v of ["doc", "report"]) { const c = document.querySelector('#nasCats input[value="' + v + '"]');
+    const nasPick = (on) => evaluate(`(() => { for (const v of ["doc"]) { const c = document.querySelector('#nasCats input[value="' + v + '"]');
       c.checked = ${on}; c.dispatchEvent(new Event("change", { bubbles: true })); } })(); 0`);
     const nasDone = async (what) => {
       await until("!/중입니다/.test(document.getElementById('nasMsg').textContent) && document.getElementById('nasMsg').textContent !== ''", what);
@@ -2104,50 +2122,30 @@ async function main() {
     };
     if (await evaluate("!!document.getElementById('nasDl')")) throw new Error("내려받을 폴더 칸이 남아 있습니다");
     await nasPick(true);
-    await until("!document.getElementById('nasBox').hidden && document.querySelectorAll('#nasList li.copy input:checked').length === 2 && !document.getElementById('nasPut').disabled", "저장할 목록");
+    await until("!document.getElementById('nasBox').hidden && document.querySelectorAll('#nasList li.copy input:checked').length === 1 && !document.getElementById('nasPut').disabled", "저장할 목록");
     const nasFolder = await evaluate("document.getElementById('nasFolder').textContent");
     if (!nasFolder.includes("nas_save")) throw new Error("넣을 곳: " + nasFolder);
     await evaluate(`(() => { window.__dl = []; const click = HTMLAnchorElement.prototype.click;
       HTMLAnchorElement.prototype.click = function () { if (this.download) { window.__dl.push(this.download); return; } return click.call(this); }; })(); 0`);
-    await evaluate("document.querySelectorAll('#nasList input')[1].click(); 0");        // 변경 내역은 빼고 수정본만 내려받는다
-    await evaluate("document.getElementById('nasPc').click(); 0");
+    await evaluate("document.getElementById('nasPc').click(); 0");                      // 수정본 하나: 브라우저 내려받기
     await until("window.__dl.length === 1 && !document.getElementById('nasPc').disabled", "이 PC 에 내려받기(파일 하나)");
     const one = await evaluate("window.__dl[0] + '|' + document.getElementById('nasMsg').textContent");
     if (!/_synced\.hwpx\|$/.test(one)) throw new Error("이 PC 에 내려받기(이름|문장): " + one);
-    // 둘 이상은 zip 이 아니라 폴더 선택 창에서 고른 곳에 쓴다(2026-11-30 사용자 결정). 창 대신 메모리의 가짜 폴더를 준다
-    await evaluate(`(() => { window.__fs = {}; window.__pick = null;
-      window.__dirH = (name, pre) => ({ kind: "directory", name,
+    // 둘 이상은 zip 이 아니라 폴더 선택 창에서 고른 곳에 쓴다(2026-11-30 사용자 결정). 결과물이 수정본·대비표 둘로 줄어(2026-12-04) 이 점검의 반영
+    // (대비표 없이)에서는 파일이 하나라, 폴더 이름 정하기(nasNewFolder)만 가짜 폴더로 본다
+    await evaluate(`(() => { window.__fs = {}; window.__dirH = (name, pre) => ({ kind: "directory", name,
         async getDirectoryHandle(n, o) { const p = pre + n + "/";
           if (!(o && o.create) && !(p in window.__fs)) { const e = new Error("없음"); e.name = "NotFoundError"; throw e; }
           if (!(p in window.__fs)) window.__fs[p] = 0;
-          return window.__dirH(n, p); },
-        async getFileHandle(n) { const p = pre + n;
-          return { kind: "file", name: n, async createWritable() { const parts = [];
-            return { async write(b) { parts.push(b); }, async close() { window.__fs[p] = new Blob(parts).size; } }; } }; } });
-      window.showDirectoryPicker = async (o) => { const e = new Error("취소"); e.name = "AbortError"; window.__pick = o; throw e; };
-      document.getElementById('nasMsg').textContent = "앞의 문장"; })(); 0`);
-    await evaluate("document.querySelectorAll('#nasList input')[1].click(); 0");
-    await evaluate("document.getElementById('nasPc').click(); 0");
-    await until("window.__pick && document.getElementById('nasMsg').textContent === '' && !document.getElementById('nasPc').disabled", "폴더 고르기 취소");
-    const pickOpt = await evaluate("JSON.stringify(window.__pick)");
-    if (pickOpt !== JSON.stringify({ id: "bpaResult", mode: "readwrite", startIn: "downloads" })) throw new Error("폴더 선택 창: " + pickOpt);
-    await evaluate(`window.showDirectoryPicker = async () => window.__dirH("Downloads", ""); 0`);
-    await evaluate("document.getElementById('nasPc').click(); 0");
-    await until("/저장했습니다|못했|실패/.test(document.getElementById('nasMsg').textContent) && !document.getElementById('nasPc').disabled", "이 PC 에 내려받기(둘 이상은 폴더)");
-    const fsInfo = await evaluate(`JSON.stringify({ fs: window.__fs, dl: window.__dl.length, msg: document.getElementById('nasMsg').textContent })`);
-    const { fs, dl, msg: pcMsg } = JSON.parse(fsInfo);
-    const top = Object.keys(fs).find((k) => /^[^/]+\/$/.test(k)) || "";
-    const files = Object.keys(fs).filter((k) => !k.endsWith("/"));
-    if (dl !== 1 || !/_결과물_\d{6}_\d{4}\/$/.test(top) || pcMsg !== "Downloads\\" + top.slice(0, -1) + " 에 저장했습니다."
-        || files.length !== 2 || !files.every((k) => k.startsWith(top + "1. 사업계획서 반영 결과/") && fs[k] > 0)
-        || !files.some((k) => k.endsWith("_synced.hwpx"))) throw new Error("이 PC 에 내려받기(둘 이상): " + fsInfo);
+          return window.__dirH(n, p); } }); window.__fs["결과물/"] = 0; })(); 0`);
+    const top = "결과물/";
     const again2 = await evaluate(`(async () => (await nasNewFolder(window.__dirH("Downloads", ""), ${JSON.stringify(top.slice(0, -1))})).name)()`);
     if (again2 !== top.slice(0, -1) + " (2)") throw new Error("같은 이름의 폴더가 있을 때: " + again2);
     await evaluate("document.getElementById('nasPut').click(); 0");
     const nasMsg = await nasDone("NAS 에 저장");
     if (!nasMsg.includes("nas_save") || !nasMsg.endsWith(" 에 저장했습니다.")) throw new Error("NAS 에 저장: " + nasMsg);
     if (await evaluate("document.getElementById('nasMsgCopy').hidden")) throw new Error("저장한 경로의 복사 단추가 보이지 않습니다");
-    await until("document.querySelectorAll('#nasList li.skip').length === 2", "저장 뒤 목록(이미 있음)");
+    await until("document.querySelectorAll('#nasList li.skip').length === 1", "저장 뒤 목록(이미 있음)");
     await nasPick(false);                                // 고른 분류는 이 PC 에 기억하므로 뒤의 점검을 위해 되돌린다
     if (!(await evaluate("document.getElementById('nasBox').hidden"))) throw new Error("분류를 모두 빼도 저장 목록이 보입니다");
     // 같은 원본으로 다시 열면 반영할 수 있는 항목과 확인한 그림이 모두 미리 골라진다(지난 반영과 비교하지 않는다)

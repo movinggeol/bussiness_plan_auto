@@ -13,10 +13,78 @@ async function loadSyncCheck(pid) {
   $("syncCheckHead").textContent = "반영 전 점검" + (r.findings_note ? "" : " " + fs.length + "건");
   fillList($("syncCheck"), fs, r.findings_note || "기준정보와 다른 곳이 없습니다.");
 }
+// ---- 미리 보기(2026-12-04 사용자 요청): 항목을 누르면 그 항목만 반영했을 때의 기존 문서 내용과 수정안을 가운데 칸에 보인다.
+// 서버가 저장하지 않고 반영해 본다(sync_preview.py, 몇 초). 같은 창에서 다시 누르면 받아 둔 것을 보인다(문서를 바꾸면 버린다)
+let syncPrevSeq = 0, syncPrevCache = {};
+function syncPrevClear() {
+  syncPrevSeq++; syncPrevCache = {};
+  $("syncPrevName").textContent = "";
+  $("syncPrevBody").innerHTML = '<p class="sub" id="syncPrevEmpty">② 반영 항목을 누르면 기존 문서와 수정안을 보입니다.</p>';
+}
+async function syncPreview(key, label) {
+  const pid = $("syncDoc").value, seq = ++syncPrevSeq;
+  for (const li of $("syncItems").children) li.classList.toggle("pv", li.dataset.key === key);
+  $("syncPrevName").textContent = label;
+  const picked = [...$("syncItems").querySelectorAll("input:checked")].map((c) => c.value);
+  const ck = pid + "|" + key + "|" + picked.includes("draft");
+  let r = syncPrevCache[ck];
+  if (!r) {
+    $("syncPrevBody").innerHTML = '<p class="sub">미리 보기를 만드는 중입니다(몇 초 걸릴 수 있습니다).</p>';
+    r = await postJson("/api/sync/preview", { doc: pid, key, picked });
+    if (seq !== syncPrevSeq || !$("syncDlg").open) return;
+    if (r.ok) syncPrevCache[ck] = r;
+  }
+  syncPrevDraw(r);
+}
+function syncPrevSide(cls, title, fill) {
+  const d = document.createElement("div"); d.className = "pvSide " + cls;
+  const b = document.createElement("b"); b.textContent = title;
+  const body = document.createElement("div"); fill(body);
+  d.append(b, body);
+  return d;
+}
+function syncPrevImg(src, empty) {
+  return (body) => { if (src) { const im = document.createElement("img"); im.src = src; im.alt = ""; body.append(im); } else body.textContent = empty; };
+}
+function syncPrevDraw(r) {
+  const box = $("syncPrevBody");
+  box.innerHTML = "";
+  if (!r.ok) { const p = document.createElement("p"); p.className = "msgtxt"; p.textContent = r.offline ? OFFLINE : errorText(r); box.append(p); return; }
+  // "기존 문서"는 고른 사업계획서 파일에서 읽은 것이다(지난 반영 결과가 아니다). 어느 파일인지 적는다
+  const src = document.createElement("p"); src.className = "sub pvSrc"; src.textContent = "기존 문서: " + r.source + " · 수정안: 이 문서에 지금 기준정보를 반영한 모습";
+  box.append(src);
+  const BEFORE = "기존 문서(" + r.source + ")";
+  if (r.kind === "picture") {
+    if (!r.pictures.length) { const p = document.createElement("p"); p.className = "sub"; p.textContent = "문서에서 이 그림의 자리를 찾지 못했습니다."; box.append(p); }
+    r.pictures.forEach((pic, i) => {
+      if (r.pictures.length > 1) { const h = document.createElement("h4"); h.textContent = (i + 1) + "장"; box.append(h); }   // 여러 장으로 나눠 넣는 HW 구성도
+      const pair = document.createElement("div"); pair.className = "pvPair";
+      pair.append(syncPrevSide("before", BEFORE, syncPrevImg(pic.before, "문서에 그림이 없습니다.")),
+        syncPrevSide("after", "수정안", syncPrevImg(pic.after, "바꾸지 않습니다.")));
+      box.append(pair);
+    });
+  } else {
+    if (!r.tables.length) { const p = document.createElement("p"); p.className = "sub"; p.textContent = "문서에서 이 항목의 표를 찾지 못했습니다."; box.append(p); }
+    for (const t of r.tables) {
+      const h = document.createElement("h4"); h.textContent = t.name + (t.n ? " (바뀌는 칸 " + t.n + "개)" : " (바뀌는 칸 없음)");
+      const pair = document.createElement("div"); pair.className = "pvPair";
+      pair.append(syncPrevSide("before", BEFORE, (b) => { b.innerHTML = t.before; }), syncPrevSide("after", "수정안", (b) => { b.innerHTML = t.after; }));
+      box.append(h, pair);
+    }
+  }
+  const other = r.changes;
+  if (r.kind !== "picture" && other.length) {
+    const h = document.createElement("h4"); h.textContent = "바뀌는 값 " + other.length + "건(표 칸과 본문 문장)";
+    const ul = document.createElement("ul"); ul.className = "pvChg";
+    for (const c of other) { const li = document.createElement("li"); li.textContent = c.section + " · " + c.item + (c.field ? " · " + c.field : "") + ": " + (c.before || "(없음)") + " → " + (c.after || "(없음)"); ul.append(li); }
+    box.append(h, ul);
+  }
+}
 // 반영할 항목: 서버가 반영할 수 있는 항목을 모두 미리 고르고(sync_plan), 표시 없는 그림은 그림을 보여 주어 사용자가 확인하고 고르게 한다.
 async function loadSyncPlan() {
   const ul = $("syncItems");
   ul.innerHTML = "";
+  syncPrevClear();
   $("syncLast").textContent = "";
   $("syncCheckHead").textContent = "";
   $("syncCheck").innerHTML = "";
@@ -53,6 +121,12 @@ async function loadSyncPlan() {
       lab.append(sm);
     }
     li.append(lab);
+    // 항목 이름을 누르면 가운데에 미리 보기(2026-12-04 사용자 요청). 선택은 체크 상자로 한다
+    lab.addEventListener("click", (ev) => {
+      if (ev.target === cb) return;
+      ev.preventDefault();
+      if (it.available) syncPreview(it.key, it.label);
+    });
     if (it.available && it.picture && !it.picture.tagged) {      // 표시가 없는 그림: 바꿀 그림을 보여 주고 확인받는다
       const note = document.createElement("div");
       note.className = "picnote";
@@ -70,16 +144,11 @@ $("syncBtn").addEventListener("click", () => {
   doc.innerHTML = "";
   for (const p of readyPlans().slice().reverse()) doc.add(new Option(p.version + (p.source && p.source !== p.version ? " (" + p.source + ")" : ""), p.id));
   loadSyncPlan();
+  // 결과물은 수정본·수정전후 대비표 두 개(2026-12-04 사용자 지시). 대비표 양식이 없으면 고르지 못한다.
+  // 한글이 없는 PC(서버 등)는 대비표를 그림·쪽 번호 없이 만든다(docs/no_office.md). 있으면 원본·결과를 PDF 로 바꿔 쪽 번호와 그림을 넣는다
   $("syncCt").disabled = !S.has_template;
-  // 한글이 없는 PC(서버 등): PDF 는 만들 수 없고, 대비표는 그림·쪽 번호 없이 만든다(docs/no_office.md).
-  // 2026-12-04 사용자 결정: 'PDF로도 저장'과 결과물 저장의 'PDF' 분류는 꺼 두지 않고 숨긴다(고른 상태도 푼다)
-  const hangul = office().hangul;
-  for (const box of [$("syncPdf"), $("nasCats").querySelector("input[value=pdf]")]) {
-    if (!hangul) box.checked = false;
-    box.closest("label").hidden = !hangul;
-  }
-  $("syncCtText").textContent = hangul ? "수정전후 대비표 초안 만들기(원본·결과 PDF 변환, 2~4분)"
-    : "수정전후 대비표 초안 만들기(한글이 없어 그림·쪽 번호 없이)";
+  if ($("syncCt").disabled) $("syncCt").checked = false;
+  $("syncCtText").textContent = office().hangul ? "수정전후 대비표(.hwpx, 2~4분)" : "수정전후 대비표(.hwpx, 그림·쪽 번호 없이)";
   $("syncResult").hidden = true;
   $("syncStep").textContent = "";
   $("syncMsg").textContent = readyPlans().length ? "" : NO_PLAN;
@@ -162,7 +231,7 @@ $("syncRun").addEventListener("click", async () => {
   $("syncResult").hidden = true;
   $("syncMsg").textContent = "";
   const data = await api("/api/sync", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ doc: $("syncDoc").value, only, pdf: $("syncPdf").checked || $("syncCt").checked, change_table: $("syncCt").checked }) }, true);
+    body: JSON.stringify({ doc: $("syncDoc").value, only, pdf: $("syncCt").checked, change_table: $("syncCt").checked }) }, true);
   if (!data.ok) { $("syncMsg").textContent = errorText(data); $("syncRun").disabled = false; return; }
   syncRan = true;
   pollSync();

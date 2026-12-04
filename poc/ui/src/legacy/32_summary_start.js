@@ -151,7 +151,7 @@
     const loading = !!opt && !boxes.length && !$("syncMsg").textContent;
     $("syncItems").classList.toggle("loading", loading);
     $("stepV2").textContent = boxes.length ? picked + "개 선택(전체 " + boxes.length + "개)" : loading ? "읽는 중" : "";
-    const extra = [$("syncPdf").checked ? "PDF" : "", $("syncCt").checked ? "수정전후 대비표" : "", nasCats().length ? "결과물 저장" : ""].filter(Boolean);
+    const extra = [$("nasCats").querySelector("input[value=doc]").checked ? "수정본" : "", $("syncCt").checked ? "수정전후 대비표" : ""].filter(Boolean);   // 2026-12-04 두 개로
     $("stepV3").textContent = extra.length ? extra.join(", ") : "선택 안 함";
     $("syncSum").hidden = !done;
     let need = 0;
@@ -188,7 +188,7 @@
   watch(["syncItems", "syncStep", "syncMsg", "syncDoc"], syncUpdate);
   watch(["syncNotes"], () => { applied = null; askApplied(); syncUpdate(); });
   new MutationObserver(syncUpdate).observe($("syncResult"), { attributes: true, attributeFilter: ["hidden"] });
-  for (const id of ["syncDoc", "syncItems", "syncPdf", "syncCt", "nasCats"]) $(id).addEventListener("change", syncUpdate);
+  for (const id of ["syncDoc", "syncItems", "nasCats"]) $(id).addEventListener("change", syncUpdate);
 
   checkUpdate();
   syncUpdate();

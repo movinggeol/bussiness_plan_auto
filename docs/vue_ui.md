@@ -88,7 +88,7 @@ poc/ui_build.py                  빌드 결과 찾기와 다시 빌드하기(4�
 | 15_locations.js | 설치 위치 창, 도면 읽기, 공정 창 |
 | 16_auto_place_full.js | 자동 배치, 자세히 창과 그 도면 |
 | 17_sync_job.js | 사업계획서 반영 진행, 결과물 저장 |
-| 18_sync_dialog.js | 반영 전 점검, 반영 창, 재원 |
+| 18_sync_dialog.js | 반영 전 점검, 반영 창, 항목 미리 보기(가운데 칸), 재원 |
 | 19_import_review.js | 사업계획서 값 가져오기, 설비 부분 찾기, 도구 대조 |
 | 20_manage_claude.js | 관리 창, Claude 로그인 |
 | 21_collection_dialog.js | 데이터 수집 구성 창(입력) |

@@ -112,7 +112,7 @@ python bpa.py icons --apply
 
 # 결과물(수정본·PDF·대비표 등)을 NAS 의 <사업명>\<업체명>\<분류> 에, 공용 자료(양식·아이콘)는 <뿌리>\0. 공용 자료 에 넣는다(docs/nas_store.md).
 # 기본은 미리 보기, --apply 면 복사, --pc 면 이 PC 의 내려받을 폴더\<업체명> 에 모은다. 새 파일만 만들고 기존 파일은 덮어쓰지 않는다.
-# 화면에서는 반영 창 "저장할 결과물"과 NAS 기본 경로를 정하고, 결과 칸에서 파일을 골라 "NAS에 저장"(저장 경로를 알림)·"이 PC에 다운로드"
+# 화면에서는 반영 창의 결과물(수정본·수정전후 대비표, 둘 다 .hwpx)과 NAS 기본 경로를 정하고, 결과 칸에서 파일을 골라 "NAS에 저장"(저장 경로를 알림)·"이 PC에 다운로드"
 # (하나는 브라우저 내려받기, 둘 이상은 폴더 선택 창에서 고른 곳에 폴더로)를 누른다
 python bpa.py nas ../samples/pulip --cats doc,pdf,change_table --apply
 
@@ -128,7 +128,7 @@ npm --prefix ui ci
 npm --prefix ui run proto
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_hw_canvas test_ui_build test_history test_company_copy test_no_office test_figure_upload
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_hw_canvas test_ui_build test_history test_company_copy test_no_office test_figure_upload test_sync_preview
 ```
 
 ## 규칙

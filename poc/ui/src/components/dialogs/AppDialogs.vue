@@ -173,7 +173,7 @@ import AskDialog from "./AskDialog.vue";
   #impDlg .qbody ul.rv { list-style:none; padding:0; max-height:56vh; overflow:auto; border:1px solid var(--line2); border-radius:var(--r-sm); }
 
   /* ---- 사업계획서 반영 창: 위에 단계 요약(문서와 양식, 반영 항목, 선택 사항, 결과), 왼쪽에 1~3단계, 오른쪽에 결과 ---- */
-  #syncDlg { width:min(1080px, calc(100vw - 24px)); }
+  #syncDlg { width:calc(100vw - 24px); }   /* 세 칸(2026-12-04 사용자 요청: 가로로 길게). 기억한 너비가 좁으면 data-min-width 까지 넓힌다 */
   ol.steps { flex:none; display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); margin:0; padding:0; list-style:none; background:var(--panel2); border-bottom:1px solid var(--line2); }
   .steps li { display:flex; align-items:center; gap:var(--sp-4); min-width:0; padding:var(--sp-2) var(--sp-5); border-left:1px solid var(--line2); }
   .steps li:first-child { border-left:0; padding-left:var(--sp-6); }
@@ -190,7 +190,23 @@ import AskDialog from "./AskDialog.vue";
   #syncDlg[data-sync="fail"] .steps li[data-step="4"] small { color:var(--bad); font-weight:bold; }
   #syncDlg[data-sync="run"] .steps li[data-step="4"] { background:var(--accent-bg); }
   #syncDlg[data-sync="fail"] #syncMsg { color:var(--bad); font-weight:bold; }   /* 실패한 까닭은 오류 색으로 보인다 */
-  .syncCols { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.08fr); grid-template-rows:minmax(0, 1fr); }
+  .syncCols { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 0.95fr); grid-template-rows:minmax(0, 1fr); }
+  .syncPrev { border-left:1px solid var(--line2); }
+  .syncPrev .stepHead small { color:var(--sub); font-weight:normal; font-size:var(--fs-sm); margin-left:var(--sp-3); }
+  #syncPrevBody h4 { margin:var(--sp-4) 0 var(--sp-2); font-size:var(--fs-md); }
+  #syncPrevBody .pvPair { display:flex; flex-direction:column; gap:var(--sp-2); margin-bottom:var(--sp-5); }
+  #syncPrevBody .pvSide { border:1px solid var(--line2); border-radius:var(--r-sm); background:var(--panel); }
+  #syncPrevBody .pvSide > b { display:block; padding:var(--sp-1) var(--sp-4); background:var(--panel2); border-bottom:1px solid var(--line2); font-size:var(--fs-sm); }
+  #syncPrevBody .pvSide.after > b { color:var(--accent); }
+  #syncPrevBody .pvSide > div { padding:var(--sp-2); overflow:auto; max-height:60vh; }
+  #syncPrevBody .pvSide img { display:block; max-width:100%; height:auto; margin:0 auto; }
+  #syncPrevBody table.pvTbl { border-collapse:collapse; font-size:var(--fs-sm); }
+  #syncPrevBody table.pvTbl td { border:1px solid var(--line); padding:2px var(--sp-2); vertical-align:top; white-space:pre-wrap; }
+  #syncPrevBody .pvSide.before td.chg { background:var(--panel2); text-decoration:line-through; color:var(--sub); }
+  #syncPrevBody .pvSide.after td.chg { background:var(--warn-bg); font-weight:bold; }
+  #syncPrevBody ul.pvChg { margin:0; padding-left:var(--sp-6); font-size:var(--fs-sm); }
+  #syncItems li.pv > label { background:var(--accent-bg); }
+  #syncItems li > label { cursor:pointer; }
   dialog > .syncCols { overflow:hidden; }
   .syncCols > .qbody { overflow:auto; min-height:0; }
   .syncOut { border-left:1px solid var(--line2); background:var(--panel2); }
@@ -268,7 +284,7 @@ import AskDialog from "./AskDialog.vue";
     .syncCols { grid-template-columns:minmax(0, 1fr); grid-template-rows:none; overflow:auto; }
     dialog > .syncCols { overflow:auto; }
     .syncCols > .qbody { overflow:visible; }
-    .syncOut { border-left:0; border-top:1px solid var(--line2); }
+    .syncOut, .syncPrev { border-left:0; border-top:1px solid var(--line2); }
     .steps li small { display:none; }
   }
 
