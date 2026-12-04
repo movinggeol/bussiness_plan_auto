@@ -69,6 +69,12 @@ class TestAssignAndAreas(Base):
         self.assertEqual((unplaced, office), ([], {"mon": [6]}))
         placed, _ = collect_points(_project(), _collection(), _layout())
         self.assertEqual([g["id"] for g, _, _ in placed], ["g1", "g2", "g3", "g4"])
+        # 빈 그룹(집계 장치 없음, 2026-12-03 사용자 결정)은 2.7.1 에 나오지 않는다(놓지 않은 그룹 알림에도 없다)
+        col = _collection()
+        col["groups"].append({**col["groups"][1], "id": "g5", "collector": "", "targets": [], "plc": False})
+        members, unplaced, _ = assign(_project(), col, _layout())
+        self.assertNotIn("g5", members)
+        self.assertEqual(unplaced, [])
 
     def test_touching_marks_make_one_area(self):
         prj, col, lay = _project(), _collection(), _layout()

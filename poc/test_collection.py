@@ -121,22 +121,26 @@ class TestCheckCollection(unittest.TestCase):
     def test_collector_count_must_match_master(self):
         prj, col = _project(), _collection()
         col["groups"] = [g for g in col["groups"] if g["id"] != "g3"]
-        self.assertIn("데이터 수집장치(신규) 1대가 어느 수집 그룹에도 들어 있지 않습니다. 수집 그룹을 추가하거나 설비 표의 신규 수량을 줄이십시오",
-                      check_collection(prj, col))
+        self.assertIn("데이터 수집장치(신규) 1대가 어느 수집 그룹에도 들어 있지 않습니다. 수집 그룹을 추가하거나, HW 구성도에서 상자의 수량을 정하거나, "
+                      "설비 표의 신규 수량을 줄이십시오", check_collection(prj, col))
         col["groups"].append(dict(col["groups"][0], id="g9"))
         self.assertIn("데이터 수집장치(기존): 설비 표에는 1대뿐인데 수집 그룹 2개를 기존으로 정했습니다. "
                       "데이터 수집장치(신규) 1대가 남으니 그룹 1개의 집계 장치 구분을 신규로 바꾸십시오", check_collection(prj, col))
 
-    def test_single_box_with_quantity_is_not_short(self):
-        """HW 구성도에 상자 하나로만 나오는 설비는 그 상자에 전체 수량("태블릿 PC 4")을 적으므로 남는 대수를 알리지 않는다(작성법: 같은 기계
-        여러 대는 수량 표기). 2026-12-02 알림 점검: 사람 입력 그룹의 태블릿 PC 4대에 '3대가 어느 수집 그룹에도 들어 있지 않습니다'가 떴다."""
+    def test_box_quantity_counts_toward_master(self):
+        """상자에 적은 대수로 센다(2026-12-03 사용자 결정). 사람 입력 그룹의 태블릿 PC 4대를 상자 하나로 그리면 그 상자에 4대를 적고,
+        적지 않으면 1대로 보아 남는 3대를 알린다(전에는 상자 하나면 기준정보 전체 수량을 붙이고 알리지 않았다, 2026-12-02)."""
         prj = Project("테스트", "사업", ["침지", "포장"], [*(_project().equipment[:2]),
                       Equipment("tab", "태블릿 PC", qty_new={"침지": 4}), _project().equipment[3]])
         col = _collection()
+        short = "태블릿 PC(신규) 3대가 어느 수집 그룹에도 들어 있지 않습니다. 수집 그룹을 추가하거나, HW 구성도에서 상자의 수량을 정하거나, 설비 표의 신규 수량을 줄이십시오"
+        self.assertIn(short, check_collection(prj, col))
+        g = next(g for g in col["groups"] if g["collector"] == "tab")
+        g["counts"] = {"c:tab": 4}
         self.assertFalse([m for m in check_collection(prj, col) if "태블릿 PC" in m], check_collection(prj, col))
-        col["groups"][3]["inputs"] = [{"ref": "tab"}]            # 상자가 둘이면 수량 표기가 없어 그룹 수(1)로 센다
-        self.assertIn("태블릿 PC(신규) 3대가 어느 수집 그룹에도 들어 있지 않습니다. 수집 그룹을 추가하거나 설비 표의 신규 수량을 줄이십시오",
-                      check_collection(prj, col))
+        g["counts"] = {"c:tab": 6}                      # 넘치면 대수로 알린다
+        self.assertIn("태블릿 PC(신규): 설비 표에는 4대뿐인데 수집 그룹에 6대를 신규로 정했습니다. 설비 표의 신규 수량을 6대로 늘리거나 "
+                      "그룹·상자 수량을 2대 줄이십시오", check_collection(prj, col))
 
     def test_collector_kind_overuse_names_the_kind(self):
         """신규 2대·기존 1대인데 세 그룹을 모두 신규로 정한 경우(2026-11-30 사용자 지적): '수집 그룹 3개 / 마스터 2대'로만 알려
@@ -623,6 +627,21 @@ class TestApplyEdit(unittest.TestCase):
     def edit(self, col, **op):
         from collection import apply_edit
         return check_input(apply_edit(col, self.prj, op), self.prj)
+
+    def test_collector_and_input_counts(self):
+        """집계 장치(c)·입력 장치(i) 상자도 수량을 적는다(2026-12-03 사용자 결정). 1이면 지우고, 집계 장치 없는 그룹은 거부한다."""
+        col = self.edit(self.col, op="set_count", id="g4", role="c", n=4)
+        self.assertEqual(col["groups"][3]["counts"], {"c:tab": 4})
+        col["groups"][0]["inputs"] = [{"ref": "tab", "data": []}]
+        col = self.edit(col, op="set_count", id="g1", role="i", index=0, n=2)
+        self.assertEqual(col["groups"][0]["counts"], {"i:tab": 2})
+        col = self.edit(col, op="set_count", id="g4", role="c", n=1)
+        self.assertEqual(col["groups"][3]["counts"], {})
+        col["groups"][1]["collector"] = ""
+        for bad in ({"id": "g2", "role": "c", "n": 2}, {"id": "g1", "role": "x", "index": 0, "n": 2}):
+            with self.subTest(bad), self.assertRaises(CollectionError):
+                from collection import apply_edit
+                apply_edit(col, self.prj, {"op": "set_count", **bad})
 
     def test_target_count_defaults_to_one(self):
         """그룹에 넣은 대상 설비는 1대로 들어가고, 수량을 고치면 그 수가 그림 이름 뒤에 붙는다(2026-11-26 사용자 요청: 태블릿 4대가

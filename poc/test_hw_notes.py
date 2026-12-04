@@ -74,6 +74,34 @@ class TestNoteData(unittest.TestCase):
                 apply_edit(col, prj, bad)
 
 
+    def test_line_break_inside_a_line_becomes_lines(self):
+        """2026-12-03 사용자 점검: 메모 칸에서 Shift+Enter 로 줄을 바꾸면 한 줄 안에 줄바꿈이 저장되어 구성도 전체를 그리지 못했다."""
+        prj, col = _project(), _with_notes()
+        col = normalize(apply_edit(col, prj, {"op": "set_note", "id": "n1", "lines": ["AI 분석 데이터\n 최적 침지 조건", "수율"],
+                                              "spans": [{"l": 0, "s": 3, "e": 18, "c": BLUE}]}))
+        self.assertEqual(col["notes"][0]["lines"], ["AI 분석 데이터", "최적 침지 조건", "수율"])
+        self.assertEqual(col["notes"][0]["spans"], [{"l": 0, "s": 3, "e": 9, "c": BLUE}, {"l": 1, "s": 0, "e": 7, "c": BLUE}])
+        raw = normalize({**_collection(), "notes": [{"id": "n1", "pos": {"group": [0, 0]}, "lines": ["가\r\n나"]}]})   # 이미 저장된 것도 읽을 때 나눈다
+        self.assertEqual(raw["notes"][0]["lines"], ["가", "나"])
+        render(prj, col, mode="group")                 # 그림을 그린다(전에는 multiline text 오류)
+
+
+class TestNoteSize(unittest.TestCase):
+    def test_note_box_is_never_smaller_than_its_text(self):
+        """2026-12-03 사용자 점검: 메모 글을 고치면 상자가 처음 크기('메모')에 머물러 글이 넘쳤다. 좌표 방식('수정2')의 저장한 크기와
+        위치 조정 방식('수정')의 크기 조정 모두 글 크기보다 작게 두지 않는다. 더 크게 둔 것은 그대로다."""
+        prj, col = _project(), _with_notes()
+        auto = next(b for b in layout_hw(prj, col, mode="group")["boxes"] if b["id"] == "note:n1")
+        small = {"boxes": {"note:n1": {"x": 10, "y": 10, "w": 100, "h": 80}}}
+        b = next(b for b in layout_hw(prj, col, 1.0, None, False, "group", pins=small)["boxes"] if b["id"] == "note:n1")
+        self.assertEqual((b["w"], b["h"]), (auto["w"], auto["h"]))
+        big = {"boxes": {"note:n1": {"x": 10, "y": 10, "w": auto["w"] + 50, "h": auto["h"] + 20}}}
+        b = next(b for b in layout_hw(prj, col, 1.0, None, False, "group", pins=big)["boxes"] if b["id"] == "note:n1")
+        self.assertEqual((b["w"], b["h"]), (auto["w"] + 50, auto["h"] + 20))
+        b = next(b for b in layout_hw(prj, col, 1.0, {"size:note:n1": {"dx": -400, "dy": -300}}, False, "group")["boxes"] if b["id"] == "note:n1")
+        self.assertEqual((b["w"], b["h"]), (auto["w"], auto["h"]))
+
+
 class TestNoteDrawing(unittest.TestCase):
     def test_runs(self):
         self.assertEqual(note_runs("GPU 서버", [{"l": 0, "s": 0, "e": 3, "c": BLUE}, {"l": 0, "s": 2, "e": 5, "b": True}]),

@@ -24,8 +24,8 @@ import re
 from pathlib import Path
 
 from equipment import Project
-from hw_diagram import (BOX_SIZE_MIN, FRAME_MIN, HW_CANVAS_FILE, OFFSET_MODES, PIN_MIN, PIN_SKIP, SIZE_KINDS, canvas_keys, figure_mode,
-                        layout_hw, load_offsets)
+from hw_diagram import (BOX_SIZE_MIN, FRAME_MIN, HW_CANVAS_FILE, OFFSET_MODES, PIN_MIN, PIN_SKIP, SIZE_KINDS, TIED_PARTS, canvas_keys,
+                        figure_mode, layout_hw, load_offsets, tie_parts)
 
 LIMIT = 40000.0                  # 좌표·거리 값의 한계(잘못된 값이 그림을 끝없이 넓히지 않게)
 PAD_X, PAD_BOTTOM, GAP = 14.0, 24.0, 16.0
@@ -212,7 +212,14 @@ def fill(prj: Project, col: dict, mode: str, fig: dict) -> dict:
                     x1, y1 = max(s["x"] + s["w"] for s in kids) - sx + gr, max(s["y"] + s["h"] for s in kids) - sy + gb
                     spots[keys[b["id"]]] = {"x": round(x0, 3), "y": round(y0, 3), "w": round(x1 - x0, 3), "h": round(y1 - y0, 3)}
                     continue
-            sibs = [(s["x"] - sx, s["y"] - sy, s["x"] - sx + s["w"], s["y"] - sy + s["h"]) for s in geo["boxes"]
+            # 형제의 자리는 저장한 좌표로 잰다. 이번에 먼저 둔 새 요소·늘린 틀은 그림(geo)에 아직 옛 자리로 있다(2026-12-03 사용자 지적:
+            # 그룹을 여럿 더해 저장하면 새 틀끼리 겹쳤다)
+            def rect_of(s: dict) -> tuple:
+                p = spots.get(keys[s["id"]]) or {}
+                if all(k in p for k in ("x", "y", "w", "h")):
+                    return (p["x"], p["y"], p["x"] + p["w"], p["y"] + p["h"])
+                return (s["x"] - sx, s["y"] - sy, s["x"] - sx + s["w"], s["y"] - sy + s["h"])
+            sibs = [rect_of(s) for s in geo["boxes"]
                     if s is not b and s.get("frame") == b.get("frame") and s["kind"] not in PIN_SKIP + ("unote", "legend") and pinned(s)
                     and not s.get("inner")]
             if b["kind"] != "unote":                  # 메모는 누른 자리에 둔다(겹쳐도 된다)
@@ -276,7 +283,36 @@ def after_edit(prj: Project, old: dict, new: dict, mode: str, fig: dict) -> dict
             for suffix in ("", ":h", ":v"):
                 if f"wire:@{ok}{suffix}" in fig["wires"]:
                     fig["wires"][f"wire:@{nk}{suffix}"] = fig["wires"].pop(f"wire:@{ok}{suffix}")
-    return fill(prj, new, mode, fig)
+    fig = fill(prj, new, mode, fig)
+    return reorder_frames(prj, old, new, mode, fig)
+
+
+def reorder_frames(prj: Project, old: dict, new: dict, mode: str, fig: dict) -> dict:
+    """수집 그룹별 그림에서 열(그룹 틀) 순서만 바뀌었으면 틀을 새 순서의 자리로 옮긴다(안의 상자는 틀을 따라간다). 2026-12-03 사용자 점검:
+    좌표 방식은 틀의 좌표를 저장하므로 순서를 바꿔도 그림이 그대로라, 틀을 키보드로 645씩 옮겼다.
+    한 줄에 놓인 틀은 왼쪽부터 새 순서로 다시 놓고 틀 사이 간격은 그대로 둔다. 여러 줄이면 옛 순서의 자리(왼쪽 위)를 새 순서에 차례로 준다."""
+    from collection import _column_order
+    a, b = _column_order(old), _column_order(new)
+    if figure_mode(new, mode) != "group" or a == b or sorted(a) != sorted(b):
+        return fig
+    geo = layout(prj, new, mode, fig)
+    by_id = {x["id"]: x for x in geo["boxes"]}
+    frames = {gid: by_id.get(f"frame:{gid}") for gid in a}
+    if any(f is None for f in frames.values()):
+        return fig
+    old_seq = [frames[gid] for gid in a]
+    if max(f["y"] for f in old_seq) - min(f["y"] for f in old_seq) < 2:    # 한 줄
+        xs = sorted(old_seq, key=lambda f: f["x"])
+        gaps = [n["x"] - (p["x"] + p["w"]) for p, n in zip(xs, xs[1:])]
+        x, spots = xs[0]["x"], {}
+        for i, gid in enumerate(b):
+            spots[gid] = (x, frames[gid]["y"])
+            x += frames[gid]["w"] + (gaps[i] if i < len(gaps) else 0)
+    else:
+        spots = {gid: (f["x"], f["y"]) for gid, f in zip(b, old_seq)}
+    moves = {f"frame:{gid}": {"dx": round(spots[gid][0] - frames[gid]["x"], 3), "dy": round(spots[gid][1] - frames[gid]["y"], 3)}
+             for gid in b if spots[gid] != (frames[gid]["x"], frames[gid]["y"])}
+    return move(prj, new, mode, fig, {"move": moves}) if moves else fig
 
 
 def _delta(v, what: str) -> tuple[float, float]:
@@ -314,15 +350,23 @@ def move(prj: Project, col: dict, mode: str, fig: dict, data: dict) -> dict:
         lo = (FRAME_MIN, FRAME_MIN) if b["kind"] in ("frame", "zone") else BOX_SIZE_MIN
         pin = spots.setdefault(keys[bid], _pin_of(b, shift))
         pin["w"], pin["h"] = round(max(lo[0], b["w"] + dx), 3), round(max(lo[1], b["h"] + dy), 3)
+    tied = set()                                       # 이미지·명칭은 하나만 옮겨도 둘 다 옮긴다(둘 다 보내면 한 번만, hw_diagram.tie_parts)
     for pid, v in (data.get("part") or {}).items():
         bid, _, name = pid.partition("#")
         b = by_id.get(bid)
         if b is None or name not in (b.get("parts") or {}):
             continue
+        if name in TIED_PARTS:
+            if bid in tied:
+                continue
+            tied.add(bid)
         dx, dy = _delta(v, "조각 자리")
         pin = spots.setdefault(keys[bid], _pin_of(b, shift))
-        cur = (pin.get("parts") or {}).get(name) or [0.0, 0.0]
-        pin.setdefault("parts", {})[name] = [round(cur[0] + dx, 3), round(cur[1] + dy, 3)]
+        now = tie_parts(pin.get("parts") or {})
+        for n in (TIED_PARTS if name in TIED_PARTS else (name,)):
+            if n in b["parts"]:
+                cur = now.get(n) or [0.0, 0.0]
+                pin.setdefault("parts", {})[n] = [round(cur[0] + dx, 3), round(cur[1] + dy, 3)]
     known = {h["id"] for h in geo.get("handles", [])} | {lb["id"] for lb in geo["labels"] if lb.get("id")}
     for wid, v in (data.get("wire") or {}).items():
         if wid not in known:

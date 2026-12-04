@@ -2,6 +2,7 @@
 
 실행: python -m unittest test_hw_canvas   (poc 폴더에서)
 """
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -113,6 +114,63 @@ class TestNothingElseMoves(unittest.TestCase):
             self.assertEqual(after[k][:2], (before[k][0] + 50, before[k][1] + 70), k)
         self.assertEqual(after["frame:g2"], before["frame:g2"])
 
+    def test_grow_frame_to_the_left_and_up_keeps_children(self):
+        """틀의 왼쪽·위 점으로 늘이기(2026-12-03 사용자 점검: 위·왼쪽으로는 크기를 바꿀 수 없었다). 화면은 틀을 옮기고 같은 만큼 키우며,
+        안에 든 상자는 거리 0 으로 함께 보내 제자리에 둔다."""
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        before = _spots(layout(prj, col, "group", fig))
+        kids = {k: {"dx": 0, "dy": 0} for k in before if k.startswith("group:g1/")}
+        fig2 = move(prj, col, "group", fig, {"move": {"frame:g1": {"dx": -80, "dy": -40}, **kids}, "size": {"frame:g1": {"dx": 80, "dy": 40}}})
+        after = _spots(layout(prj, col, "group", fig2))
+        x, y, w, h = before["frame:g1"]
+        self.assertEqual(after["frame:g1"], (x - 80, y - 40, w + 80, h + 40))
+        for k in kids:
+            self.assertEqual(after[k], before[k], k)
+
+    def test_upper_system_and_collector_can_be_resized(self):
+        """상위 시스템·망 장비·집계 장치·PLC 도 크기를 바꾼다(2026-12-03 사용자 점검: VPN 라우터 이름이 이미지에 가렸다). 두 방식 모두."""
+        prj, col = _project(), _collection()
+        geo = layout_hw(prj, col, 1.0, {}, False, "group")
+        ids = [b["id"] for b in geo["boxes"] if b["kind"] in ("upper", "device", "collector", "plc")]
+        self.assertTrue({"upper", "collector", "plc"} <= {_box(geo, i)["kind"] for i in ids})
+        sized = layout_hw(prj, col, 1.0, {"size:" + i: {"dx": 40, "dy": 30} for i in ids}, False, "group")
+        fig = move(prj, col, "group", freeze(prj, col, "group", {}), {"size": {i: {"dx": 40, "dy": 30} for i in ids}})
+        pinned = layout(prj, col, "group", fig)
+        for i in ids:
+            for g in (sized, pinned):
+                self.assertEqual((_box(g, i)["w"], _box(g, i)["h"]), (_box(geo, i)["w"] + 40, _box(geo, i)["h"] + 30), i)
+
+    def test_new_group_frames_do_not_overlap(self):
+        """그룹을 여럿 더하면 새 틀은 먼저 둔 새 틀과도 겹치지 않게 둔다(2026-12-03 사용자 지적: 저장하면 그림이 겹쳐 깨졌다)."""
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        new = json.loads(json.dumps(col))
+        new["groups"] += [{**col["groups"][0], "id": f"gn{n}"} for n in range(3)]
+        new = normalize(new)
+        geo = layout(prj, new, "group", after_edit(prj, col, new, "group", fig))
+        fr = [b for b in geo["boxes"] if b["id"].startswith("frame:")]
+        hit = [(a["id"], b["id"]) for i, a in enumerate(fr) for b in fr[i + 1:]
+               if a["x"] < b["x"] + b["w"] - 1 and b["x"] < a["x"] + a["w"] - 1 and a["y"] < b["y"] + b["h"] - 1 and b["y"] < a["y"] + a["h"] - 1]
+        self.assertEqual(hit, [])
+
+    def test_picture_and_name_move_together(self):
+        """'수정2': 이미지나 명칭 하나만 옮겨도 둘 다 같은 거리로 옮긴다. 둘 다 보내면(화면은 늘 둘 다 보낸다) 한 번만 옮긴다.
+        저장된 자리가 둘이 다르면(예전 값) 이미지 값으로 붙여 그린다(2026-12-03 사용자 결정)."""
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        geo = layout(prj, col, "group", fig)
+        p0, n0 = (_box(geo, "office:0")["parts"][k] for k in ("pic", "name"))
+        fig = move(prj, col, "group", fig, {"part": {"office:0#name": {"dx": 10, "dy": 4}}})
+        fig = move(prj, col, "group", fig, {"part": {"office:0#pic": {"dx": 5, "dy": 1}, "office:0#name": {"dx": 5, "dy": 1}}})
+        self.assertEqual(fig["boxes"]["office:mon"]["parts"], {"pic": [15.0, 5.0], "name": [15.0, 5.0]})
+        p1, n1 = (_box(layout(prj, col, "group", fig), "office:0")["parts"][k] for k in ("pic", "name"))
+        for a, b in ((p0, p1), (n0, n1)):
+            self.assertEqual([round(b[i] - a[i], 3) for i in range(4)], [15.0, 5.0, 15.0, 5.0])
+        fig["boxes"]["office:mon"]["parts"] = {"pic": [2.0, 0.0], "name": [40.0, 30.0]}
+        n2 = _box(layout(prj, col, "group", fig), "office:0")["parts"]["name"]
+        self.assertEqual([round(n2[i] - n0[i], 3) for i in range(2)], [2.0, 0.0])
+
     def test_size_part_and_wire_deltas(self):
         prj, col = _project(), _collection()
         fig = freeze(prj, col, "group", {})
@@ -201,6 +259,23 @@ class TestStructureChanges(unittest.TestCase):
             self.assertEqual(after[g][:2], before[g][:2], g)
             fb = _box(geo, g)
             self.assertTrue(lf["x"] <= fb["x"] and fb["x"] + fb["w"] <= lf["x"] + lf["w"] and lf["y"] <= fb["y"] and fb["y"] + fb["h"] <= lf["y"] + lf["h"], g)
+
+    def test_column_order_change_moves_frames(self):
+        """그룹 순서를 바꾸면(move_group) 저장한 틀 자리도 새 순서로 바뀐다(2026-12-03 사용자 점검: 좌표 방식이라 순서를 바꿔도 그림이
+        그대로였다). 틀 안 상자는 틀을 따라가고, 틀 사이 간격은 그대로다."""
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        before = _spots(layout(prj, col, "group", fig))
+        new = normalize(apply_edit(col, prj, {"op": "move_group", "id": "g2", "before": "g1"}))
+        after = _spots(layout(prj, new, "group", after_edit(prj, col, new, "group", fig)))
+        f1, f2 = before["frame:g1"], before["frame:g2"]
+        gap = f2[0] - (f1[0] + f1[2])
+        self.assertEqual(after["frame:g2"][:2], (f1[0], f2[1]))
+        self.assertAlmostEqual(after["frame:g1"][0], f1[0] + f2[2] + gap, places=2)
+        dx = after["frame:g1"][0] - f1[0]
+        self.assertAlmostEqual(after["group:g1/collector"][0], before["group:g1/collector"][0] + dx, places=2)
+        same = after_edit(prj, col, col, "group", fig)                         # 순서가 그대로면 옮기지 않는다
+        self.assertEqual(_spots(layout(prj, col, "group", same))["frame:g1"], f1)
 
     def test_removed_and_renamed_elements(self):
         prj, col = _project(), _collection()

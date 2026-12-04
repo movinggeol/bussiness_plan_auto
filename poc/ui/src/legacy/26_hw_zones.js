@@ -6,14 +6,15 @@ const hwEditing = () => board === "hw" && hwInDialog() && colMode !== "collect";
 const hwIsFrame = (id) => { const b = HW && HW.boxes.find((x) => x.id === id); return !!b && (b.kind === "frame" || b.kind === "zone"); };
 const hwFramePick = () => hwEditing() && hwSel.length > 0 && hwSel.every(hwIsFrame);
 // 크기 점을 보이는 상자: 틀·구역과 설비·기기·구역 요소(2026-12-01 사용자 요청: 태블릿 PC 같은 설비도 틀 크기 조정. hw_diagram.SIZE_KINDS 와 같다)
-const HW_SIZE_KINDS = ["frame", "zone", "target", "input", "office", "zdev", "ztext", "zlist", "unote"];   // unote: 메모(2026-12-01)
+// 상위 시스템·망 장비·집계 장치·PLC 도 크기를 바꾼다(2026-12-03 사용자 점검: VPN 라우터 이름이 이미지에 가렸는데 상자를 늘릴 수 없었다)
+const HW_SIZE_KINDS = ["frame", "zone", "target", "input", "office", "zdev", "ztext", "zlist", "unote", "upper", "device", "collector", "plc"];
 const hwSizable = (id) => { const b = HW && HW.boxes.find((x) => x.id === id); return !!b && HW_SIZE_KINDS.includes(b.kind); };
 function hwFrameSizeDown(ev) {                     // 고른 틀의 크기 점을 누르면 크기를 끈다. 크기 점이 아니면 false
   const zr = ev.target.getAttribute && ev.target.getAttribute("data-zr");
   const sel = zr && hwSel.length === 1 && HW.boxes.find((x) => x.id === hwSel[0]);
   if (!sel) return false;
   hwZoneMiniFor = null;
-  hwDrag = { type: "fsize", id: sel.id, dir: zr, start: hwPoint(ev), w0: sel.w, h0: sel.h, w: sel.w, h: sel.h };
+  hwDrag = { type: "fsize", id: sel.id, dir: zr, start: hwPoint(ev), x0: sel.x, y0: sel.y, w0: sel.w, h0: sel.h, w: sel.w, h: sel.h };
   $("hwSvg").setPointerCapture(ev.pointerId);
   return true;
 }
@@ -22,13 +23,22 @@ function hwZoneHandles(sv) {                       // 고른 틀의 크기 점: 
   const m = sv.getScreenCTM();
   if (!b || !m) return;
   const s = 12 / m.a;
-  for (const [k, x, y, cur] of [["e", b.x + b.w, b.y + b.h / 2, "ew-resize"], ["s", b.x + b.w / 2, b.y + b.h, "ns-resize"], ["se", b.x + b.w, b.y + b.h, "nwse-resize"]])
+  // '수정2'는 왼쪽·위·왼쪽 위 점도 둔다(2026-12-03 사용자 점검: 틀의 위·왼쪽으로는 크기를 바꿀 수 없었다). 좌표 방식이라 자리와 크기를 함께 고친다
+  const lt = hwCanvasOn() ? [["w", b.x, b.y + b.h / 2, "ew-resize"], ["n", b.x + b.w / 2, b.y, "ns-resize"], ["nw", b.x, b.y, "nwse-resize"]] : [];
+  for (const [k, x, y, cur] of [["e", b.x + b.w, b.y + b.h / 2, "ew-resize"], ["s", b.x + b.w / 2, b.y + b.h, "ns-resize"], ["se", b.x + b.w, b.y + b.h, "nwse-resize"], ...lt])
     el("rect", { x: x - s / 2, y: y - s / 2, width: s, height: s, class: "zr", "data-zr": k, style: "cursor:" + cur }, sv);
 }
 async function hwFrameSizeEnd(d) {
   const tiny = 3 / (($("hwSvg").getScreenCTM() || { a: 1 }).a || 1);
   const done = () => (hwIsFrame(d.id) ? hwZoneMini() : hwDialogMini(d.id));   // 틀은 틀 도구줄, 설비 상자는 그 상자의 도구줄
   if (Math.abs(d.dx || 0) < tiny && Math.abs(d.dy || 0) < tiny) { drawHw(); done(); return; }   // 크기 점을 누르기만 했다(떨림 포함): 도구줄
+  if (hwCanvasOn() && /[nw]/.test(d.dir)) {          // 왼쪽·위로 늘이기: 상자를 옮기고 같은 만큼 키운다. 안에 든 상자는 제자리에 둔다
+    const mx = d.dir.includes("w") ? d.w0 - d.w : 0, my = d.dir.includes("n") ? d.h0 - d.h : 0;
+    const move = { [d.id]: { dx: Math.round(mx), dy: Math.round(my) } };
+    for (const x of HW.boxes) if (hwCarried(x.id, [d.id])) move[x.id] = { dx: 0, dy: 0 };
+    if (await hwCanvasDo({ do: "move", move, size: { [d.id]: { dx: Math.round(d.w - d.w0), dy: Math.round(d.h - d.h0) } }, part: {}, wire: {} })) done();
+    return;
+  }
   const o = hwOffsets(), k = "size:" + d.id, c = o[k] || { dx: 0, dy: 0 };
   o[k] = { dx: Math.round(c.dx + d.w - d.w0), dy: Math.round(c.dy + d.h - d.h0) };
   if (!(await saveHw(o))) return;
@@ -71,6 +81,11 @@ function hwZoneButtons(boxId) {
   ];
 }
 let hwZoneMiniFor = null;                          // 구성 탭 도구줄을 띄운 고른 틀(다시 그릴 때 다시 띄운다)
+function hwColumnOrder() {                         // 수집 그룹별 열의 순서(collection._column_order 와 같다): 라인 묶음의 순서, 그다음 나머지
+  const col = S.collection, auto = col.groups.filter((g) => !g.manual).map((g) => g.id), out = [];
+  for (const ln of col.lines || []) for (const id of ln.groups) if (auto.includes(id) && !out.includes(id)) out.push(id);
+  return out.concat(auto.filter((id) => !out.includes(id)));
+}
 function hwZoneMini() {                            // 고른 틀의 도구줄: 크기 원래대로, 한 틀로 묶기(그룹 틀 둘 이상), 묶음 풀기(라인 틀)
   hwCloseMini();
   hwZoneMiniFor = hwSel.join();
@@ -95,6 +110,11 @@ function hwZoneMini() {                            // 고른 틀의 도구줄: �
       const name = b.id.slice(7).replace(/#\d+$/, "");
       btn.push(["묶음 풀기", "그룹마다 틀로 되돌립니다", () => hwRun({ op: "unmerge_line", name }, "묶음을 풀었습니다")]);
     }
+    // 열 순서(2026-12-03 사용자 점검: 그룹 순서를 바꿀 수 없어 틀을 키보드로 옮겼다). 서버의 move_group, '수정2'는 틀 자리도 새 순서로
+    const cm = /^frame:([^/#]+)$/.exec(b.id), order = cm && HW.mode !== "process" ? hwColumnOrder() : [], i = cm ? order.indexOf(cm[1]) : -1;
+    if (i > 0) btn.push(["앞 열로", "왼쪽 열과 순서를 바꿉니다", () => hwRun({ op: "move_group", id: cm[1], before: order[i - 1] }, "열 순서를 바꿨습니다")]);
+    if (i >= 0 && i < order.length - 1) btn.push(["뒤 열로", "오른쪽 열과 순서를 바꿉니다", () => hwRun({ op: "move_group", id: cm[1], after: order[i + 1] }, "열 순서를 바꿨습니다")]);
+    if (hwEditing()) btn.push(["위치·크기", "X·Y·너비·높이를 숫자로 정합니다", (r) => hwPickBox(r, b)]);
   }
   if (btn.length && node) hwMiniBar(node, btn);
 }
@@ -107,7 +127,7 @@ async function saveHw(offsets, undoable = true) {
   if (board !== b) return false;
   if (undoable) { hwUndoStack.push(before); hwRedoStack = []; }
   HW = r;
-  $("hwImg").src = hwImgSrc(b);
+  hwSwapImg(b);
   drawHw();
   setStatus("저장됨");
   return true;
@@ -228,9 +248,9 @@ function hwPointerDown(ev) {
   if (parent && !hwSel.includes(id)) id = parent;
   const add = ev.shiftKey || ev.ctrlKey || ev.metaKey;
   if (id) {
-    if (add) { hwSel = hwSel.includes(id) ? hwSel.filter((x) => x !== id) : hwSel.concat(id); drawHw(); if (hwFramePick()) hwZoneMini(); else hwMultiMini(); return; }   // 틀만 골랐으면 틀 도구줄(한 틀로 묶기)
+    if (add) { const pr = hwPartGroup(id); hwSel = hwSel.includes(id) ? hwSel.filter((x) => !pr.includes(x)) : hwTieParts(hwSel.concat(pr)); drawHw(); if (hwFramePick()) hwZoneMini(); else hwMultiMini(); return; }   // 틀만 골랐으면 틀 도구줄(한 틀로 묶기)
     if (!hwSel.includes(id)) hwSel = hwGroupExpand([id]);   // 그룹에 든 상자는 그룹 전체를 고른다(2026-12-02)
-    hwDrag = { type: "move", start: hwPoint(ev), ids: [...hwSel] };
+    hwDrag = { type: "move", start: hwPoint(ev), ids: hwTieParts(hwSel) };
     if (cEditing() && hwDrag.ids.length === 1 && hwDrag.ids[0].startsWith("area:")) {   // 원 옮기기: 든 점이 원 밖으로 나가지 않게
       const b = HW.boxes.find((x) => x.id === hwDrag.ids[0]), zid = cZoneOfBox(hwDrag.ids[0]);
       const pts = zid ? cZonePts(zid) : [];
@@ -248,11 +268,18 @@ $("hwSvg").addEventListener("pointermove", (ev) => {
   const p = hwPoint(ev), dx = p.x - hwDrag.start.x, dy = p.y - hwDrag.start.y;
   hwDrag.dx = dx; hwDrag.dy = dy;
   if (hwDrag.type === "fsize") {                   // 구성 탭: 틀 크기(오른쪽·아래·모서리 점)
-    const k = hwDrag.dir;
-    hwDrag.w = Math.max(40, hwDrag.w0 + (k !== "s" ? dx : 0)); hwDrag.h = Math.max(40, hwDrag.h0 + (k !== "e" ? dy : 0));
+    const k = hwDrag.dir, lx = k.includes("w"), ty = k.includes("n");   // 왼쪽·위 점은 반대쪽 가장자리를 두고 늘인다
+    hwDrag.w = Math.max(40, hwDrag.w0 + (lx ? -dx : k !== "s" && k !== "n" ? dx : 0));
+    hwDrag.h = Math.max(40, hwDrag.h0 + (ty ? -dy : k !== "e" && k !== "w" ? dy : 0));
     const e = $("hwSvg").querySelector('.hb[data-hw="' + hwDrag.id + '"]');
-    if (e) { e.setAttribute("width", hwDrag.w); e.setAttribute("height", hwDrag.h); e.classList.add("on"); }
-    if (hwCanvasOn()) hwCanvasSizeSnap(hwDrag);    // '수정2': 끄는 동안 가까운 상자의 너비·높이·가장자리에 바로 붙는다(33_hw_canvas.js)
+    if (e) {
+      e.setAttribute("width", hwDrag.w); e.setAttribute("height", hwDrag.h); e.classList.add("on");
+      if (lx) e.setAttribute("x", hwDrag.x0 + hwDrag.w0 - hwDrag.w);
+      if (ty) e.setAttribute("y", hwDrag.y0 + hwDrag.h0 - hwDrag.h);
+    }
+    // '수정2': 끄는 동안 가까운 상자의 너비·높이·가장자리에 바로 붙는다(33_hw_canvas.js). Alt 를 누르면 붙지 않는다(PPT 와 같다,
+    // 2026-12-03 사용자 점검: 이웃 높이로 강하게 맞춰져 원하는 값을 줄 수 없었다)
+    if (hwCanvasOn() && !ev.altKey && !lx && !ty) hwCanvasSizeSnap(hwDrag);
     return;
   }
   if (hwDrag.type === "resize") {                  // 집계 원 크기: 끈 쪽의 반지름만 바꾼다
@@ -295,6 +322,10 @@ $("hwSvg").addEventListener("pointermove", (ev) => {
       for (const v of $("hwSvg").querySelectorAll('[data-cv="' + hwDrag.i + ":" + hwDrag.part + '"]'))
         v.setAttribute("transform", (v.dataset.base ??= v.getAttribute("transform") || "") + " " + tr);
     }
+  }
+  else if (hwDrag.type === "move" && hwDrag.ids.length === 1 && (HW.boxes.find((b) => b.id === hwDrag.ids[0]) || {}).kind === "wire") {
+    hwDrag.raw = [dx, dy];                         // 선 손잡이: 두 방식 모두 끄는 동안 바로 이어진 선에 맞춘다(PPT 처럼, 2026-12-03 사용자 요청)
+    hwWireSnap(hwDrag, HW.boxes.find((b) => b.id === hwDrag.ids[0]), SNAP_PX / $("hwSvg").getScreenCTM().a);
   }
   else if (hwDrag.type === "move" && hwCanvasOn()) {   // '수정2': 끄는 동안 바로 맞춘다(PPT 처럼, 누른 채 멈출 필요 없음, 33_hw_canvas.js)
     hwDrag.raw = [dx, dy];
@@ -386,6 +417,7 @@ async function hwSnapDrag() {
   const mv = HW.boxes.filter((b) => d.ids.includes(b.id));
   if (!mv.length) return;
   const thr = SNAP_PX / $("hwSvg").getScreenCTM().a;
+  if (mv.length === 1 && mv[0].kind === "wire") { hwWireSnap(d, mv[0], thr); return; }   // 선 손잡이: 이어진 선에 맞춘다(2026-12-03)
   if (board === "hw" && hwCanvasOn()) { await hwCanvasSnap(d, mv, thr); return; }   // '수정2': 좌우 대칭 맞춤만(docs/hw_canvas_plan.md 4.6)
   // 선을 곧게(2026-11-30 사용자 요청: 누른 채 멈추면 지시선대로 맞추되 꺾인 선 없이 곧은 선이 되게). 멈춘 자리에서 끄는 상자에 닿은 선을
   // 곧게 하는 옮김을 서버가 구한다(hw_diagram.straight_snap, 화면 32픽셀 이내). 일반 맞춤보다 먼저 쓴다
@@ -511,7 +543,7 @@ async function hwEndDrag() {
       // 선 손잡이(wire)는 범위로 고르지 않는다(그 선만 따로 끈다. 2026-11-30: 틀과 함께 골라 끌면 선까지 따로 옮겨졌다)
       const got = HW.boxes.filter((b) => b.kind !== "slot" && b.kind !== "wire" && b.kind !== "ilink"
         && b.x >= x0 && b.x + b.w <= x1 && b.y >= y0 && b.y + b.h <= y1).map((b) => b.id);
-      hwSel = hwGroupExpand([...new Set(d.base.concat(got))]);
+      hwSel = hwTieParts(hwGroupExpand([...new Set(d.base.concat(got))]));
     }
     drawHw();
     if (hwSel.length > 1 && !hwFramePick()) hwMultiMini();   // 범위로 고른 상자: 그룹·그룹 해제(2026-12-02)

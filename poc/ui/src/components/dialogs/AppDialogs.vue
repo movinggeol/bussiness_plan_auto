@@ -463,13 +463,13 @@ import AskDialog from "./AskDialog.vue";
   #colDlg .qbody .cgrid .chips .tag { font-size:var(--fs-sm); line-height:20px; }
   #colDlg .qbody .cgrid .chips select, #colDlg .qbody .cgrid .chips input { min-width:90px; }
   #colDlg .qbody #colGroups.cards { grid-template-columns:minmax(0, 1fr); }      /* 좁은 칸: 카드는 한 줄에 하나 */
-  #colDlg .qbody #colGroups.cards li.phd button { height:var(--h-xs); padding:0 var(--sp-3); font-size:var(--fs-sm); }
   #colDlg .colRight { border-left:1px solid var(--line2); padding:var(--sp-5) var(--sp-6); min-height:0; overflow:auto; background:var(--panel2);
     display:flex; flex-direction:column; }                       /* 위치 다듬기 그림이 아래쪽 단추 줄 바로 위까지 차게(2026-11-27 사용자 요청) */
   #colDlg .colRight > * { flex:none; }
   #colDlg .colRight h3 { display:flex; align-items:center; gap:var(--sp-4); margin:0 0 var(--sp-4); font-size:var(--fs-md); }
   #colDlg .colRight h3 small { font-weight:normal; color:var(--sub); }
   #colPrev { width:100%; border:1px solid var(--line2); background:var(--paper); display:block; }
+  #colPrev:not([src]) { visibility:hidden; }      /* 첫 그림을 받기 전에는 빈 칸(깨진 그림 표시 없이, 2026-12-03) */
   /* 그룹을 고치는 동안 미리 보기에서 바뀌는 상자 강조(2026-11-26 사용자 요청). "그룹 반영"·"취소"를 누르면 없어진다 */
   #colPrevBox { position:relative; }
   #colDlg .colRight > #colPrevBox { flex:1 1 0; min-height:240px; overflow:auto; border:1px solid var(--line2); background:var(--paper); }   /* 구성 탭도 아래 단추 줄 위까지(그림 크기와 상관없이) */
@@ -513,8 +513,11 @@ import AskDialog from "./AskDialog.vue";
   #colDlg .csh .acts { display:flex; align-items:center; gap:var(--sp-3); margin-left:auto; }
   #colDlg .csub { margin-top:var(--sp-4); padding-top:var(--sp-4); border-top:1px dashed var(--line2); }
   #colDlg .cgrid { margin-bottom:0; }
-  #colGroups.cards li.phd { grid-column:1 / -1; display:flex; align-items:center; gap:var(--sp-4); border:0; border-bottom:2px solid var(--line2); border-radius:0; padding:var(--sp-2) var(--sp-1); background:none; font-weight:bold; }
-  #colGroups.cards li.phd .n { color:var(--sub); font-weight:normal; font-size:var(--fs-sm); flex:1 1 auto; }
+  #colGroups.cards li.phd { grid-column:1 / -1; display:flex; align-items:center; gap:var(--sp-4); border:0; border-radius:var(--r-sm); padding:var(--sp-3) var(--sp-5); margin-top:var(--sp-5); background:var(--process-band); color:var(--ink); font-weight:bold; font-size:var(--fs-lg); }
+  #colGroups.cards li.phd:first-child { margin-top:0; }
+  #colGroups.cards li.phd .n { color:var(--ink2); font-weight:normal; font-size:var(--fs-sm); flex:1 1 auto; }
+  #colGroups.cards li.inp { border-left:var(--bar-w) solid var(--process-band); margin-left:var(--sp-5); }   /* 공정 안의 카드(2026-12-03) */
+  #colGroups.cards li .gp { font-size:var(--fs-xs); padding:0 var(--sp-3); border-radius:var(--r-lg); background:var(--process-band); color:var(--ink); white-space:nowrap; }
   /* 설비 이미지 창: 가벼운 목록(옅은 줄 구분선, 글자 단추. 2026-11-27 사용자 요청: 테두리 상자와 단추가 투박하다) */
   #picDlg { width:min(560px, calc(100vw - 24px)); }
   /* 표준연계 창(2026-11-30): 왼쪽 목록 1, 오른쪽 미리 보기 2. 목록은 한 행에 하나(사진, 명칭, 표시, 빼기) */
@@ -613,6 +616,10 @@ import AskDialog from "./AskDialog.vue";
   #cgDlg .cgrid .combo select, #cgDlg .cgrid .combo input { flex:1 1 0; min-width:0; width:auto; }
   #cgDlg .cgrid .chips select { flex:1 1 160px; }
   #cgDlg .cgrid .pair #cgKind { flex:0 0 96px; width:96px; }
+  #cgDlg .cgrid .plcRow { display:grid; grid-template-columns:auto minmax(0, 1fr) minmax(0, 1fr); gap:var(--sp-3); align-items:center; }   /* PLC 한 줄 세 칸(2026-12-03) */
+  #cgDlg .cgrid .plcRow .sub { display:flex; align-items:center; gap:var(--sp-2); min-width:0; }
+  #cgDlg .cgrid .plcRow .sub > span { flex:none; color:var(--sub); font-size:var(--fs-sm); white-space:nowrap; }
+  #cgDlg .cgrid .plcRow .sub .combo { display:flex; flex:1 1 auto; min-width:0; gap:var(--sp-2); }
   #colForm .foot { padding:var(--sp-4) 0 0; border-top:0; background:none; }
 
   /* ---- 작은 화면(1366×768 등): 패널을 좁히고 요약 줄의 덧붙임 글자를 줄인다 ---- */

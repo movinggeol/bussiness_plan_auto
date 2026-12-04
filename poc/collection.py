@@ -30,7 +30,9 @@ collection.json (프로젝트 폴더에 둔다)
                                                   없으면 왼쪽 여백으로 내려간다. row_link 는 그룹별 그림의 것
   "groups": [{                                    수집 그룹: 집계 장치 1대와 그 장치가 모으는 설비·데이터
      "id": "g1",                                  배치 자료(layout.json)의 items[].group 이 가리키는 식별자
-     "collector": "data_collector",               집계 장치(마스터 H/W 설비 식별자)
+     "collector": "data_collector",               집계 장치(마스터 H/W 설비 식별자). 비우면 빈 그룹(2026-12-03 사용자 결정): 틀(공정별 그림은 공정명 띠와 틀)만
+                                                  그리고 PLC 는 없다. 2.7.1 집계 포인트·2.8 표준연계·집계 장치 수량 점검에서 빠진다
+     "upper_line": false,                         상위 시스템(집계) 선을 이 그룹에 잇는가(선택, 2026-12-03). 없으면 집계 장치가 있을 때만 잇는다
      "kind": "new",                               집계 장치의 신규(new)·기존(existing)
      "link": "유선",                              유선 | 무선
      "process": "침지",                           공정(마스터 공정 목록 중 하나. 비워도 된다)
@@ -135,18 +137,22 @@ def _lines(v) -> list[str]:
     """여러 줄 글자 또는 목록."""
     if isinstance(v, str):
         return [s.strip() for s in v.splitlines() if s.strip()]
-    return _texts(v)
+    return [s.strip() for t in _texts(v) for s in t.splitlines() if s.strip()]   # 목록 항목 안의 줄바꿈도 줄로(그림이 한 줄씩 잰다)
 
 
 COUNT_MAX = 999
 INPUTS_MAX = 12          # 그룹의 입력 장치(설비 아래에 붙인 것 포함, 2026-11-30 1:N 붙이기로 6 → 12)
 
 
+COUNT_ROLES = ("t", "c", "i")      # 수량을 적는 상자: 대상 설비(t), 집계 장치(c), 입력 장치(i)
+
+
 def _counts(v) -> dict:
-    """그룹에 넣은 대상 설비의 수량 {"t:<설비>": 2 이상}. 없는 것은 1대(2026-11-26). 틀린 값은 버린다."""
+    """그룹에 넣은 상자의 수량 {"t:<설비>"|"c:<집계 장치>"|"i:<입력 장치>": 2 이상}. 없는 것은 1대(2026-11-26).
+    집계 장치·입력 장치는 2026-12-03 사용자 결정(기준정보 전체 수량 대신 상자마다 적은 대수). 틀린 값은 버린다."""
     out = {}
     for k, n in (v.items() if isinstance(v, dict) else []):
-        if isinstance(k, str) and k[:2] == "t:" and len(k) > 2 and isinstance(n, int) and not isinstance(n, bool) and 1 < n <= COUNT_MAX:
+        if isinstance(k, str) and k[:2] in tuple(r + ":" for r in COUNT_ROLES) and len(k) > 2 and isinstance(n, int) and not isinstance(n, bool) and 1 < n <= COUNT_MAX:
             out[k] = n
     return out
 
@@ -184,11 +190,12 @@ def normalize(col: dict) -> dict:
     for g in col.get("groups") or []:
         if not isinstance(g, dict):
             continue
+        cid = _text(g.get("collector"))
         groups.append({
-            "id": _text(g.get("id")), "collector": _text(g.get("collector")), "kind": _text(g.get("kind"), "new"),
+            "id": _text(g.get("id")), "collector": cid, "kind": _text(g.get("kind"), "new"),
             "link": _text(g.get("link"), "유선"), "process": _text(g.get("process")), "location": _text(g.get("location")),
             "targets": _texts(g.get("targets")),
-            "plc": bool(g.get("plc")), "port": _text(g.get("port")), "port_down": _text(g.get("port_down")),
+            "plc": bool(g.get("plc")) and bool(cid), "port": _text(g.get("port")), "port_down": _text(g.get("port_down")),   # PLC 는 집계 장치 아래
             "inputs": [{"ref": _text(x), "data": []} if isinstance(x, str) else
                        {"ref": _text(x.get("ref")), "data": _lines(x.get("data")),
                         **({"under": _text(x.get("under"))} if _text(x.get("under")) else {}),   # 붙인 대상 설비(1:N, 2026-11-30)
@@ -203,6 +210,8 @@ def normalize(col: dict) -> dict:
             # host 수집 그룹, under 그 그룹의 대상 설비, place "below" 면 틀 아래. 없으면 지금처럼(그룹별 그림의 맨 아래 줄)
             **{k: _text(g.get(k)) for k in ("host", "under") if _text(g.get(k))},
             **({"place": "below"} if _text(g.get("place")) == "below" else {}),
+            # 상위 시스템 선(2026-12-03 사용자 결정): 기본(집계 장치가 있으면 잇는다)과 다를 때만 적는다(upper_line)
+            **({"upper_line": g["upper_line"]} if isinstance(g.get("upper_line"), bool) and g["upper_line"] != bool(cid) else {}),
         })
     out["groups"] = groups
     oat = _office_at(col.get("office_at"), out["office"], groups)
@@ -298,7 +307,7 @@ def inner_key_ok(key: str, col: dict) -> bool:
         if g is None or g.get("manual"):
             return False
         if m.group(2) in ("collector", "plc"):
-            return m.group(2) == "collector" or bool(g.get("plc"))
+            return bool(g.get("collector")) if m.group(2) == "collector" else bool(g.get("plc"))   # 빈 그룹에는 집계 장치가 없다
         if m.group(3) is not None:
             return m.group(3) in g["targets"]
         return any(x["ref"] == m.group(4) for x in g.get("inputs") or [])
@@ -359,6 +368,37 @@ def _spans(raw, lines: list[str]) -> list[dict]:
     return out
 
 
+def _note_split(lines, spans) -> tuple:
+    """메모 글 줄 안의 줄바꿈을 줄로 나누고 글 일부의 색·굵게 범위도 나눈 줄에 맞춘다(2026-12-03 사용자 점검: 메모 칸에서
+    Shift+Enter 로 줄을 바꾸면 한 줄 안에 줄바꿈이 저장되어 구성도 전체를 그리지 못했다). 나눈 줄의 앞뒤 빈칸과 빈 줄은 뺀다."""
+    if not isinstance(lines, list) or not any(isinstance(t, str) and ("\n" in t or "\r" in t) for t in lines):
+        return lines, spans
+    out, where = [], {}                              # where: 옛 줄마다 [(시작, 끝, 새 줄 번호, 앞 빈칸 수)]
+    for i, t in enumerate(lines):
+        t = ("" if t is None else str(t)).replace("\r\n", "\n").replace("\r", "\n")
+        pos, parts = 0, []
+        for piece in t.split("\n"):
+            st = piece.strip()
+            if st:
+                parts.append((pos, pos + len(piece), len(out), len(piece) - len(piece.lstrip())))
+                out.append(st)
+            pos += len(piece) + 1
+        where[i] = parts
+    new_spans = []
+    for sp in spans or []:
+        if not isinstance(sp, dict):
+            continue
+        try:
+            ln, a, b = int(sp.get("l")), int(sp.get("s")), int(sp.get("e"))
+        except (TypeError, ValueError):
+            continue
+        for p0, p1, nl, lead in where.get(ln, []):
+            s2, e2 = max(a, p0) - p0 - lead, min(b, p1) - p0 - lead
+            if e2 > max(s2, 0):
+                new_spans.append({**sp, "l": nl, "s": max(s2, 0), "e": e2})
+    return out, new_spans
+
+
 def _notes(raw) -> list[dict]:
     """도면에서 추가하는 메모(2026-12-02, docs/hw_notes.md 2장). 자리(pos)·글이 없거나 id 가 겹치면 버린다."""
     out, ids = [], set()
@@ -366,7 +406,8 @@ def _notes(raw) -> list[dict]:
         if not isinstance(x, dict) or len(out) >= NOTES_MAX:
             continue
         nid = _text(x.get("id"))
-        lines = _lines(x.get("lines"))[:NOTE_LINES_MAX]
+        raw_lines, raw_spans = _note_split(x.get("lines"), x.get("spans"))
+        lines = _lines(raw_lines)[:NOTE_LINES_MAX]
         if not re.fullmatch(r"n\d{1,4}", nid) or nid in ids or not lines:
             continue
         pos = {}
@@ -377,7 +418,7 @@ def _notes(raw) -> list[dict]:
         if not pos:
             continue
         nt = {"id": nid, "pos": pos, "lines": lines, "style": "box" if _text(x.get("style")) == "box" else "memo", **_note_shape(x)}
-        spans = _spans(x.get("spans"), lines)
+        spans = _spans(raw_spans, lines)
         if spans:
             nt["spans"] = spans
         if isinstance(x.get("round"), bool):
@@ -561,8 +602,11 @@ def validate(col: dict, prj: Project) -> list[str]:
         elif g["id"] in seen:
             errs.append(f"{tag}: 식별자가 겹칩니다({g['id']})")
         seen.add(g["id"])
-        if g["collector"] not in hw:
+        # 집계 장치는 비워도 된다(빈 그룹, 2026-12-03 사용자 결정). 사람 입력 그룹은 그 장치(태블릿 등)가 상자라 있어야 한다
+        if (g["collector"] or g["manual"]) and g["collector"] not in hw:
             errs.append(f"{tag}: 집계 장치는 설비 기준정보의 H/W 설비여야 합니다({g['collector'] or '비어 있음'})")
+        if g["standard"] and not g["collector"]:
+            errs.append(f"{tag}: 표준 연계는 집계 장치가 있는 그룹만 고를 수 있습니다")
         if g["kind"] not in KINDS:
             errs.append(f"{tag}: 구분은 new 또는 existing 이어야 합니다")
         if g["link"] not in LINKS:
@@ -707,10 +751,17 @@ def kind_of(prj: Project, ref: str) -> str:
     return "new" if e is not None and e.new_total else "existing"
 
 
+def upper_on(g: dict) -> bool:
+    """이 그룹에 상위 시스템(집계) 선을 잇는가(2026-12-03 사용자 결정): 정한 값(upper_line), 없으면 집계 장치가 있을 때."""
+    return bool(g.get("upper_line", bool(g.get("collector"))))
+
+
 def group_label(prj: Project, g: dict) -> str:
     """화면과 점검 결과에 쓰는 그룹 이름: '침지 · 콩 자동 투입기 ← 데이터 수집장치(신규)'."""
     targets = ", ".join(display_name(prj, t) for t in g["targets"]) or "대상 없음"
     head = f"{g['process']} · " if g["process"] else ""
+    if not g["collector"]:                            # 빈 그룹(2026-12-03)
+        return f"{head}{targets} (집계 장치 없음)"
     return f"{head}{targets} ← {display_name(prj, g['collector'])}({'신규' if g['kind'] == 'new' else '기존'})"
 
 
@@ -873,15 +924,20 @@ def collector_count_findings(prj: Project, col: dict) -> list[str]:
         if e is None:
             continue
         have = {"new": e.new_total, "existing": e.existing_total}
-        used = {k: sum(1 for g in groups if g["collector"] == cid and g["kind"] == k) for k in have}
+        used = {k: sum((g.get("counts") or {}).get(f"c:{cid}", 1) for g in groups if g["collector"] == cid and g["kind"] == k) for k in have}
         told = set()
+        # 상자에 2대 이상을 적은 그룹이 있으면 그룹 수가 아니라 대수로 알린다(2026-12-03, counts 의 c)
+        multi = any((g.get("counts") or {}).get(f"c:{cid}", 1) > 1 for g in groups if g["collector"] == cid)
         for kind, other in (("new", "existing"), ("existing", "new")):
             over, spare = used[kind] - have[kind], have[other] - used[other]
             if over <= 0:
                 continue
             label = _KIND_LABEL[kind]
             msg = (f"{e.name}({label}): 설비 표에는 " + (f"{have[kind]}대뿐인데" if have[kind] else "없는데")
-                   + f" 수집 그룹 {used[kind]}개를 {_KIND_AS[kind]} 정했습니다.")
+                   + (f" 수집 그룹에 {used[kind]}대를 {_KIND_AS[kind]} 정했습니다." if multi else f" 수집 그룹 {used[kind]}개를 {_KIND_AS[kind]} 정했습니다."))
+            if multi:
+                out.append(msg + f" 설비 표의 {label} 수량을 {used[kind]}대로 늘리거나 그룹·상자 수량을 {over}대 줄이십시오")
+                continue
             if spare > 0:
                 msg += (f" {e.name}({_KIND_LABEL[other]}) {spare}대가 남으니 그룹 {min(over, spare)}개의 집계 장치 구분을"
                         f" {_KIND_AS[other]} 바꾸십시오")
@@ -891,25 +947,14 @@ def collector_count_findings(prj: Project, col: dict) -> list[str]:
             else:
                 msg += f" 설비 표의 {label} 수량을 {used[kind]}대로 늘리거나 그룹 {over}개를 삭제하십시오"
             out.append(msg)
-        # 남는 장치: 그 설비가 HW 구성도에 상자 하나로만 나오면 그 상자에 전체 수량("태블릿 PC 4")을 적으므로 알리지 않는다
-        # (작성법: 같은 기계 여러 대는 수량 표기, hw_diagram.qty_mark). 2026-12-02 알림 점검: 사람 입력 그룹의 태블릿 PC 4대처럼
-        # 한 상자로 다 보이는 설비에도 '3대가 어느 수집 그룹에도 들어 있지 않습니다'가 떴다. 상자가 둘 이상이면 상자마다 1대다
-        if _box_count(prj, col, e.id) == 1:
-            continue
+        # 남는 장치: 그룹마다 상자에 적은 대수(counts 의 c, 기본 1대)로 센다. 2026-12-03 사용자 결정 전에는 상자 하나로만 나오면 그 상자에
+        # 기준정보 전체 수량을 붙이고 알리지 않았으나(2026-12-02), 그룹을 더하면 숫자가 사라져 상자마다 적은 대수만 붙이게 했다(hw_diagram.qty_mark)
         for kind in have:
             if have[kind] > used[kind] and kind not in told:
                 label = _KIND_LABEL[kind]
                 out.append(f"{e.name}({label}) {have[kind] - used[kind]}대가 어느 수집 그룹에도 들어 있지 않습니다. "
-                           f"수집 그룹을 추가하거나 설비 표의 {label} 수량을 줄이십시오")
+                           f"수집 그룹을 추가하거나, HW 구성도에서 상자의 수량을 정하거나, 설비 표의 {label} 수량을 줄이십시오")
     return out
-
-
-def _box_count(prj: Project, col: dict, eid: str) -> int:
-    """기준정보 설비 eid 가 HW 구성도에 상자로 나오는 수(집계 장치, 대상 설비, 입력 장치, 연결 기기. hw_diagram.qty_mark 가 세는 상자)."""
-    refs = list(col.get("office") or [])
-    for g in col["groups"]:
-        refs += [g["collector"]] + g["targets"] + [x["ref"] for x in g.get("inputs", [])]
-    return sum(1 for r in refs if (e := resolve(prj, r)) is not None and e.id == eid)
 
 
 def check_collection(prj: Project, col: dict) -> list[str]:
@@ -921,7 +966,7 @@ def check_collection(prj: Project, col: dict) -> list[str]:
     gone = removed_names(getattr(prj, "base_dir", None))
     # 그룹은 화면의 번호("그룹 N", 수집 그룹 목록 순서)로 가리킨다(2026-12-02 알림 점검: 내부 식별자 g2 는 화면에 없다)
     for n, g in enumerate(groups, start=1):
-        if resolve(prj, g["collector"]) is None and g["collector"] not in gone:   # 삭제한 설비는 removed_ref_findings 가 이름으로 알린다
+        if g["collector"] and resolve(prj, g["collector"]) is None and g["collector"] not in gone:   # 삭제한 설비는 removed_ref_findings 가 이름으로 알린다
             out.append(f"그룹 {n}: 집계 장치 '{g['collector']}'이(가) 기준정보에 없습니다. "
                        "HW 구성도 '수정'에서 집계 장치를 바꾸거나 그룹을 삭제하십시오")
         if g["process"] and g["process"] not in prj.processes:
@@ -1000,6 +1045,8 @@ def _plan_table_findings(doc: HwpxDoc, prj: Project, col: dict, key: str) -> lis
     rows = [(norm(r[cols[eq_h]]) if eq_h else "", norm(r[cols[dev_h]]) if dev_h else "") for r in grid[head + 1:]]
     out = []
     for g in col["groups"]:
+        if not g["collector"]:                          # 빈 그룹은 2.7.1 표에 나오지 않는다(2026-12-03)
+            continue
         dev_name = display_name(prj, g["collector"])
         dev = norm(dev_name)
         targets = [] if g["manual"] or not eq_h else [display_name(prj, t) for t in g["targets"]]
@@ -1097,7 +1144,7 @@ def diagram_names(prj: Project, col: dict) -> set[str]:
     refs = list(col.get("upper") or []) + list(col["office"])
     for g in col["groups"]:
         refs += [g["collector"]] + g["targets"] + [x["ref"] for x in g.get("inputs", [])]
-    return {norm(display_name(prj, r)) for r in refs}
+    return {norm(display_name(prj, r)) for r in refs if r}
 
 
 def _renamed_pairs(prj: Project, col: dict) -> list[tuple[str, str]]:
@@ -1435,11 +1482,16 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         g["inputs"] = [x for x in g["inputs"] if x.get("under") != ref]
         to["inputs"] += moving
     elif name == "set_count":                        # 그룹에 넣은 대상 설비(role t)의 수량(2026-11-26). 1 이면 지운다
-        g, role = group(), op.get("role")
-        if role != "t":
+        g, role = group(), op.get("role")            # 집계 장치(c)·입력 장치(i)도 상자마다 대수를 적는다(2026-12-03 사용자 결정, COUNT_ROLES)
+        if role not in COUNT_ROLES:
             raise CollectionError("수량을 정할 수 없는 상자입니다")
-        refs = g["targets"]
-        ref = refs[idx("index", refs)]
+        if role == "c":
+            if not g["collector"]:
+                raise CollectionError("집계 장치가 없는 그룹입니다")
+            ref = g["collector"]
+        else:
+            refs = g["targets"] if role == "t" else [x["ref"] for x in g["inputs"]]
+            ref = refs[idx("index", refs)]
         try:
             n = int(op.get("n"))
         except (TypeError, ValueError):
@@ -1706,7 +1758,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             raise CollectionError(f"메모는 {NOTES_MAX}개까지 둘 수 있습니다")
         used = {n["id"] for n in notes}
         nid = next(f"n{k}" for k in range(1, NOTES_MAX + len(used) + 2) if f"n{k}" not in used)
-        notes.append({"id": nid, "pos": {fig: [round(x, 1), round(y, 1)]}, "lines": _note_lines(_lines(op.get("lines")) or ["메모"]), "style": "memo"})
+        notes.append({"id": nid, "pos": {fig: [round(x, 1), round(y, 1)]}, "lines": _note_lines(_lines(_note_split(op.get("lines"), [])[0]) or ["메모"]), "style": "memo"})
     elif name in ("set_note", "remove_note"):        # 메모 글(과 글 일부의 색·굵게) 바꾸기, 지우기
         notes = col.get("notes") or []
         k = next((i for i, n in enumerate(notes) if n["id"] == _text(op.get("id"))), None)
@@ -1717,11 +1769,12 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             if not notes:
                 col.pop("notes", None)
         else:
-            lines = _lines(op.get("lines"))
+            raw_lines, raw_spans = _note_split(op.get("lines"), op.get("spans"))
+            lines = _lines(raw_lines)
             if not lines:
                 raise CollectionError("적을 글자가 없습니다")
             notes[k]["lines"] = _note_lines(lines)
-            spans = _spans(op.get("spans"), notes[k]["lines"])
+            spans = _spans(raw_spans, notes[k]["lines"])
             if spans:
                 notes[k]["spans"] = spans
             else:

@@ -30,7 +30,7 @@ function hwCanvasDelta(next) {
 }
 function hwCanvasShow(r) {
   HW = r;
-  $("hwImg").src = hwImgSrc("hw");
+  hwSwapImg("hw");
   hwSel = hwSel.filter((id) => HW.boxes.some((x) => x.id === id));
   drawHw();
 }
@@ -226,10 +226,26 @@ function hwCanvasApply(d, mv, thr, st, stAt) {
   }
   // 이어진 선으로 맞춘 방향은 안내선 대신 선의 예상 경로(파란 선)가 곧게 펴진 모습으로 보인다(hwRouteSoon)
 }
-function hwCanvasLive(d) {                            // 끄는 동안(pointermove): 그 자리에서 바로 맞춘다. 선 손잡이는 맞추지 않는다
+function hwCanvasLive(d) {                            // 끄는 동안(pointermove): 그 자리에서 바로 맞춘다. 선 손잡이는 이어진 선에 맞춘다(hwWireSnap)
   const mv = HW.boxes.filter((b) => d.ids.includes(b.id));
+  if (mv.length === 1 && mv[0].kind === "wire") { hwWireSnap(d, mv[0], SNAP_PX / $("hwSvg").getScreenCTM().a); return; }
   if (!mv.length || mv.some((b) => b.kind === "wire")) { d.adj = { x: 0, y: 0 }; hwMoveTo(d); return; }
   hwCanvasApply(d, mv, SNAP_PX / $("hwSvg").getScreenCTM().a, d.st, d.stAt);
+}
+// 선 손잡이 맞춤(2026-12-03 사용자 요청: 다음 줄로 내려가는 선을 좌우로 옮길 때 그 아래로 이어지는 지시선과 곧게 맞도록, PPT 처럼 끄는 동안
+// 바로 붙는다). 맞출 자리는 손잡이 마디의 두 끝에서 이어지는 같은 방향 마디(서버 hw_diagram.wire_snaps, b.snap). 화면 16픽셀 이내
+function hwWireSnap(d, b, thr) {
+  const vert = b.axis === "x", raw = d.raw || [d.dx || 0, d.dy || 0];
+  const own = vert ? b.x + b.w / 2 : b.y + b.h / 2, now = own + (vert ? raw[0] : raw[1]);
+  const hit = nearest([now], b.snap || [], thr);
+  d.adj = hit ? (vert ? { x: hit.d, y: 0 } : { x: 0, y: hit.d }) : { x: 0, y: 0 };
+  hwMoveTo(d);
+  d.snapped = !!hit;
+  hwClearGuides();
+  if (!hit) return;
+  const [g, u] = hwGuideLayer();                     // 맞춘 줄: 손잡이 마디를 따라 조금 더 길게
+  if (vert) el("line", { x1: hit.at, y1: b.y - 40 * u, x2: hit.at, y2: b.y + b.h + 40 * u }, g);
+  else el("line", { x1: b.x - 40 * u, y1: hit.at, x2: b.x + b.w + 40 * u, y2: hit.at }, g);
 }
 async function hwCanvasSnap(d, mv, thr) {             // 한 번 맞추기(선 맞춤 값을 먼저 물어 본다. 점검·누른 채 멈춤에서 쓴다)
   const top = mv.filter((b) => !hwCarried(b.id, d.ids) && b.kind !== "part");
@@ -357,7 +373,7 @@ function hwRemoveOps(ids) {
 }
 async function hwRemoveMany(ids) {
   const { ops, groups } = hwRemoveOps(ids);
-  if (groups.length && !(await hwAsk("수집 그룹 " + groups.length + "개(" + groups.map((g) => hwEqName(hwGroup(g).collector)).join(", ") + ")를 그림에서 삭제하시겠습니까? 실행 취소할 수 있습니다."))) return false;
+  if (groups.length && !(await hwAsk("수집 그룹 " + groups.length + "개(" + groups.map((g) => groupName(hwGroup(g))).join(", ") + ")를 그림에서 삭제하시겠습니까? 실행 취소할 수 있습니다."))) return false;
   const all = ops.concat(groups.map((id) => ({ op: "remove_group", id })));
   if (!all.length) return false;
   if (all.length === 1 && !groups.length) return hwRun(all[0], "삭제했습니다");

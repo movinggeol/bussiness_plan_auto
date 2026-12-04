@@ -528,7 +528,15 @@ function noteRichRead(ed, nt) {                      // 편집 칸 → {lines, s
   const raw = [];
   let cur = null;
   const visit = (n) => {
-    if (n.nodeType === 3) { if (!cur) { cur = []; raw.push(cur); } const cs = getComputedStyle(n.parentElement); cur.push({ t: n.nodeValue, c: rgbHex(cs.color), b: +cs.fontWeight >= 600 }); return; }
+    if (n.nodeType === 3) {                          // 편집 칸은 pre-wrap 이라 Shift+Enter 가 줄바꿈 글자로 들어온다: 줄을 나눈다(2026-12-03)
+      const cs = getComputedStyle(n.parentElement);
+      n.nodeValue.split("\n").forEach((t, i) => {
+        if (i) cur = null;
+        if (!cur) { cur = []; raw.push(cur); }
+        cur.push({ t, c: rgbHex(cs.color), b: +cs.fontWeight >= 600 });
+      });
+      return;
+    }
     if (n.nodeName === "BR") { if (!cur) { cur = []; raw.push(cur); } cur = null; return; }
     const block = /^(DIV|P)$/.test(n.nodeName);
     if (block) cur = null;
@@ -642,8 +650,15 @@ function noteLinkLabel(key) {
   const m = /^(?:upper|office):(.+)$/.exec(key);
   return m ? hwEqName(m[1]) : key;
 }
+// 지우는 동안 목록을 막는다: 지운 줄은 바로 빼고, 서버 처리(저장·다시 읽기)가 끝나 목록을 다시 그릴 때까지 다른 줄을 누르지 못하게 한다
+// (2026-12-03 사용자 점검: 늦게 다시 그려져 줄이 밀리고, 다음 누름이 다른 메모를 지우려 했다)
+function noteMgrBusy(row) {
+  row.remove();
+  $("noteMgrTbl").inert = true;
+}
 function drawNoteMgr() {
   const tb = document.querySelector("#noteMgrTbl tbody"), notes = S.collection.notes || [];
+  $("noteMgrTbl").inert = false;
   tb.innerHTML = "";
   $("noteMgrEmpty").hidden = notes.length > 0;
   $("noteMgrTbl").hidden = !notes.length;
@@ -676,7 +691,9 @@ function drawNoteMgr() {
         if (board === "hw" && hwInDialog() && $("colDlg").open && colDirty() && !(await colSyncSaved())) return;
         const j = ((S.collection || {}).inner_links || []).findIndex((y) => y.from === x.from && y.to === x.to && y.fig === x.fig);
         if (j < 0) { drawNoteMgr(); return; }
-        if (await hwRun({ op: "remove_inner_link", index: j }, "지시선을 삭제했습니다")) drawNoteMgr();
+        noteMgrBusy(s);
+        await hwRun({ op: "remove_inner_link", index: j }, "지시선을 삭제했습니다");
+        drawNoteMgr();
       });
       s.append(del); lk.append(s);
     });
@@ -684,8 +701,10 @@ function drawNoteMgr() {
     const act = tr.insertCell(), rm = document.createElement("button");
     rm.type = "button"; rm.className = "danger"; rm.textContent = "삭제"; rm.title = "이 메모를 삭제합니다";
     rm.addEventListener("click", async () => {
-      if (!await ask("메모 '" + nt.lines[0] + "'을(를) 삭제하시겠습니까? 이은 지시선도 함께 삭제됩니다.")) return;
-      if (await hwRun({ op: "remove_note", id: nt.id }, "메모를 삭제했습니다")) drawNoteMgr();
+      if (!await ask("메모 '" + nt.lines.join(" ") + "'을(를) 삭제하시겠습니까? 이은 지시선도 함께 삭제됩니다.")) return;
+      noteMgrBusy(tr);
+      await hwRun({ op: "remove_note", id: nt.id }, "메모를 삭제했습니다");
+      drawNoteMgr();
     });
     act.append(rm);
   });

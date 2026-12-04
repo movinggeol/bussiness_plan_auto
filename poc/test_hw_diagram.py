@@ -101,16 +101,38 @@ class TestLayout(unittest.TestCase):
         self.assertGreater(_box(geo, "frame:g2")["y"], _box(geo, "frame:g1")["y"] + _box(geo, "frame:g1")["h"] - 1)   # 한 줄에 한 칸
         self.assertNotIn("per_row", normalize({**_collection(), "per_row": "많이"}))
 
-    def test_quantity_mark_only_when_one_box(self):
-        """집계 장치·입력 장치·사무실 기기 이름 뒤 수량(2026-11-24 사용자 요청): 그림에 상자 하나로만 나올 때만 붙인다.
-        표기는 신규 숫자, 기존 괄호(2026-11-30 시연 회의 조치: 이전 " x2")."""
+    def test_stacked_device_line_does_not_pass_through_the_device_above(self):
+        """넓은 POP 오른쪽에 위아래로 쌓인 프린터·스캐너(2026-12-03 사용자 점검): 아래 기기(스캐너)의 TCP-IP 선이 위 기기(프린터)를
+        뚫고 내려가 그 뒤에 가려졌다. 아래 기기는 옆으로 내려가 잇는다."""
+        prj = Project("t", "s", ["포장"], [Equipment("col", "데이터 수집장치", qty_new={"-": 1}), Equipment("pop", "POP", qty_new={"-": 1}),
+                      Equipment("pr", "바코드 프린터", qty_new={"-": 1}), Equipment("sc", "바코드 스캐너", qty_new={"-": 1})])
+        col = normalize({"upper": ["MES"], "groups": [{"id": "g1", "collector": "col", "kind": "new", "process": "포장", "targets": [],
+                         "data": ["x"], "inputs": [{"ref": "pop", "data": ["생산실적"]}, {"ref": "pr"}, {"ref": "sc"}]}]})
+        for mode in ("process", "group"):
+            geo = layout_hw(prj, col, mode=mode)
+            pr, sc = _box(geo, "group:g1/input:1"), _box(geo, "group:g1/input:2")
+            self.assertGreater(sc["y"], pr["y"] + pr["h"] - 1, mode)          # 위아래로 쌓였다
+            for ln in geo["lines"]:
+                for (x0, y0), (x1, y1) in zip(ln["pts"], ln["pts"][1:]):
+                    if x0 == x1:                                          # 세로 선이 프린터 안을 지나지 않는다
+                        crosses = pr["x"] < x0 < pr["x"] + pr["w"] and min(y0, y1) < pr["y"] + pr["h"] and max(y0, y1) > pr["y"] + pr["h"]
+                        self.assertFalse(crosses, (mode, ln["pts"]))
+            ends = [ln["pts"][-1] for ln in geo["lines"] if ln.get("dot")]
+            self.assertIn((sc["x"], sc["y"] + 60.0), [tuple(p) for p in ends], mode)   # 스캐너 왼쪽에 닿는다
+
+    def test_quantity_mark_is_what_the_box_says(self):
+        """집계 장치·입력 장치 이름 뒤 수량은 상자마다 적은 대수만 붙인다(2026-12-03 사용자 결정: 상자 하나로만 나올 때 기준정보 전체
+        수량을 붙이던 규칙은 그룹을 더하면 '태블릿 PC 4'가 '태블릿 PC'로 바뀌어 오락가락했다). 1대는 표기 없음, 신규 숫자·기존 괄호."""
         from hw_diagram import qty_mark
         prj, col = _project(), _collection()
         geo = layout_hw(prj, col)
-        self.assertEqual(qty_mark(prj, _box(geo, "group:g1/collector"), geo["boxes"]), "")    # 데이터 수집장치 2대가 그룹 둘에 나뉨
-        self.assertEqual(qty_mark(prj, _box(geo, "group:g1/input:0"), geo["boxes"]), " 2")    # POP 신규 2대, 상자 하나
-        self.assertEqual(qty_mark(prj, _box(geo, "office:0"), geo["boxes"]), "")              # 관제 모니터 1대
-        self.assertEqual(qty_mark(prj, _box(geo, "office:1"), geo["boxes"]), "")              # 기준정보에 없는 기기
+        for bid in ("group:g1/collector", "group:g1/input:0", "office:0", "office:1"):
+            self.assertEqual(qty_mark(prj, _box(geo, bid), geo["boxes"]), "", bid)   # POP 은 기준정보 신규 2대지만 상자 하나에 적은 것이 없다
+        col["groups"][0]["counts"] = {"c:col": 2, "i:pop": 3}
+        geo = layout_hw(prj, normalize(col))
+        self.assertEqual(qty_mark(prj, _box(geo, "group:g1/collector"), geo["boxes"]), " 2")
+        self.assertEqual(qty_mark(prj, _box(geo, "group:g1/input:0"), geo["boxes"]), " 3")
+        self.assertEqual(qty_mark(prj, _box(geo, "group:g2/collector"), geo["boxes"]), "")
 
     def test_link_labels_sit_above_lines_and_no_wireless_text(self):
         """통신 표기는 선 바로 위의 띠(OPC-UA 분홍, TCP-IP 하늘색), 무선은 글자로 적지 않는다(2026-11-24 사용자 요청)."""
@@ -135,9 +157,23 @@ class TestLayout(unittest.TestCase):
             ids = [b["id"] for b in geometry_for_screen(prj, col)["boxes"] if b["kind"] == "link"]
         self.assertEqual(sorted(ids), ["link:office", "link:upper"])
 
+    def test_picture_and_name_stay_together(self):
+        """이미지와 명칭은 늘 붙어 있다(2026-12-03 사용자 결정). 명칭만 옮긴 자리, 둘을 다르게 옮긴 자리(예전 저장·PPT)도 같은 거리로
+        그린다(이미지 값 우선). '수정2' 좌표 방식은 test_hw_canvas 에서 본다."""
+        prj, col = _project(), _collection()
+        bid = "group:g1/input:0"
+        base = _box(layout_hw(prj, col), bid)
+        gap = lambda b: [b["parts"]["name"][i] - b["parts"]["pic"][i] for i in range(4)]   # noqa: E731
+        for offs, d in (({bid + "#name": {"dx": 30, "dy": 12}}, (30, 12)),
+                        ({bid + "#pic": {"dx": -20, "dy": 5}, bid + "#name": {"dx": 70, "dy": 40}}, (-20, 5))):
+            m = _box(layout_hw(prj, col, offsets=offs), bid)
+            self.assertEqual(gap(m), gap(base))
+            self.assertEqual(m["parts"]["pic"][:2], [base["parts"]["pic"][0] + d[0], base["parts"]["pic"][1] + d[1]])
+            self.assertEqual(m["parts"]["text"], base["parts"]["text"])               # 설명(text)은 따로
+
     def test_picture_name_and_text_are_separate_elements(self):
         """설비 상자의 사진·명칭·설명은 개별 요소다(2026-11-24 사용자 요청). 요소만 옮기면 그 요소만, 상자를 옮기면 요소가 따라간다.
-        화면 손잡이(geometry_for_screen)에도 요소마다 나온다."""
+        단, 사진과 명칭은 늘 붙어 있어 하나만 옮겨도 함께 옮겨진다(2026-12-03 사용자 결정). 화면 손잡이(geometry_for_screen)에도 요소마다 나온다."""
         prj, col = _project(), _collection()
         base = _box(layout_hw(prj, col), "group:g1/input:0")
         self.assertEqual(set(base["parts"]), {"pic", "name", "text"})                 # POP: 사진, 명칭, 데이터 항목
@@ -146,12 +182,12 @@ class TestLayout(unittest.TestCase):
         self.assertEqual((m["x"], m["y"]), (base["x"], base["y"]))                     # 상자는 그대로
         self.assertEqual(m["parts"]["pic"][:2], [base["parts"]["pic"][0] + 40, base["parts"]["pic"][1] - 10])
         self.assertEqual(m["parts"]["text"][1], base["parts"]["text"][1] + 25)
-        self.assertEqual(m["parts"]["name"], base["parts"]["name"])
+        self.assertEqual(m["parts"]["name"][:2], [base["parts"]["name"][0] + 40, base["parts"]["name"][1] - 10])   # 명칭은 사진과 함께
         self.assertEqual(moved["unused"], [])                                          # 요소 식별자도 아는 식별자다
         both = _box(layout_hw(prj, col, offsets={"group:g1/input:0": {"dx": 100, "dy": 0}, "group:g1/input:0#pic": {"dx": 40, "dy": 0}}),
                     "group:g1/input:0")
         self.assertEqual(both["parts"]["pic"][0], base["parts"]["pic"][0] + 140)       # 상자를 따라가고 요소 몫을 더한다
-        self.assertEqual(both["parts"]["name"][0], base["parts"]["name"][0] + 100)
+        self.assertEqual(both["parts"]["name"][0], base["parts"]["name"][0] + 140)
         with tempfile.TemporaryDirectory() as d:
             prj.base_dir = Path(d)
             screen = geometry_for_screen(prj, col)["boxes"]
@@ -195,6 +231,62 @@ def _process_collection(n_extra: int = 0) -> dict:
     groups += [{"id": f"x{i}", "collector": "pop", "kind": "new", "link": "무선", "process": f"공정{i}", "manual": True,
                 "targets": [], "data": ["입력"]} for i in range(n_extra)]
     return normalize({"upper": ["MES"], "office": ["mon"], "columns": "process", "groups": groups})
+
+
+class TestEmptyGroup(unittest.TestCase):
+    """빈 그룹과 상위 시스템 선(2026-12-03 사용자 결정): 집계 장치를 비우면 틀만, 상위 시스템 선은 그룹마다 켜고 끈다."""
+
+    def _col(self, **g2) -> dict:
+        c = _collection()
+        c["groups"][1] = {**c["groups"][1], **g2}
+        return normalize(c)
+
+    def _drops(self, geo) -> set:
+        """집계 선에서 내려가는 선이 닿는 곳(점이 있는 집계 선 가지의 끝)."""
+        return {ln["pts"][-1] for ln in geo["lines"] if ln.get("dot") and ln["color"] != "#1F1F1F"}
+
+    def test_empty_group_is_a_frame_only_without_upper_line(self):
+        col = self._col(collector="", targets=[], data=[], plc=True, standard="")
+        g2 = col["groups"][1]
+        self.assertEqual((g2["plc"], "upper_line" in g2), (False, False))        # PLC 는 집계 장치 아래에만, 선은 기본(꺼짐)
+        self.assertEqual(validate(col, _project()), [])                          # 집계 장치를 비워도 된다
+        for mode in ("group", "process"):
+            geo = layout_hw(_project(), col, mode=mode)
+            ids = {b["id"] for b in geo["boxes"]}
+            self.assertNotIn("group:g2/collector", ids, mode)
+            if mode == "group":                                                    # 시험 구성의 그룹은 공정이 없어 공정별 그림에 나오지 않는다
+                self.assertIn("group:g1/collector", ids)
+            render(_project(), col, mode=mode)                                    # 그리다 멈추지 않는다
+        geo = layout_hw(_project(), col, mode="group")
+        f2 = _box(geo, "frame:g2")
+        self.assertFalse(any(abs(x - (f2["x"] + f2["w"] / 2)) < 1 for x, _ in self._drops(geo)))   # 빈 틀로 내려가는 선이 없다
+        on = layout_hw(_project(), self._col(collector="", targets=[], data=[], upper_line=True), mode="group")
+        f2 = _box(on, "frame:g2")
+        self.assertIn((f2["x"] + f2["w"] / 2, f2["y"]), self._drops(on))           # 켜면 틀 위로 내려간다
+
+    def test_upper_line_off_for_group_with_collector(self):
+        geo = layout_hw(_project(), self._col(), mode="group")
+        c2 = _box(geo, "group:g2/collector")
+        top = (c2["x"] + c2["w"] / 2, c2["y"])
+        self.assertIn(top, self._drops(geo))
+        col = self._col(upper_line=False)
+        self.assertIs(col["groups"][1]["upper_line"], False)                      # 기본(켜짐)과 다르면 적는다
+        self.assertNotIn("upper_line", self._col(upper_line=True)["groups"][1])   # 기본과 같으면 적지 않는다
+        geo = layout_hw(_project(), col, mode="group")
+        c2 = _box(geo, "group:g2/collector")
+        self.assertNotIn((c2["x"] + c2["w"] / 2, c2["y"]), self._drops(geo))
+        self.assertTrue(self._drops(geo))                                         # 다른 그룹의 선은 그대로
+
+    def test_rules_for_groups_without_collector(self):
+        prj = _project()
+        errs = validate(self._col(collector="", manual=True), prj)
+        self.assertTrue(any("집계 장치" in e for e in errs))                      # 사람 입력 그룹은 장치가 있어야 한다
+        errs = validate(self._col(collector="", standard="OPC-UA"), prj)
+        self.assertTrue(any("표준 연계" in e for e in errs))
+        from collection import group_label, inner_key_ok
+        col = self._col(collector="")
+        self.assertIn("집계 장치 없음", group_label(prj, col["groups"][1]))
+        self.assertFalse(inner_key_ok("group:g2/collector", col))
 
 
 class TestAttachUnderTarget(unittest.TestCase):
@@ -1158,6 +1250,35 @@ class TestBuildSlots(unittest.TestCase):
                              "group:g1/target:1#name": 6, "group:g1/target:0": 7, "frame:g1": 8, "link:upper": 9}, old, new)
         self.assertEqual(got, {"upper:1": 1, "upper:0#pic": 3, "office:0": 4, "group:g1/target:0#name": 6, "frame:g1": 8, "link:upper": 9})
 
+    def test_removed_group_offsets_are_dropped(self):
+        """뺀 수집 그룹의 틀·상자·크기·조각 위치 조정은 버린다(2026-12-03 사용자 지적: 지운 그룹의 식별자를 새 그룹이 받으면 옛 자리가 붙었다)."""
+        from hw_diagram import remap_offsets
+        old = {"groups": [{"id": "g1", "targets": []}, {"id": "g3", "targets": ["t"]}]}
+        new = {"groups": [{"id": "g1", "targets": []}]}
+        got = remap_offsets({"frame:g3": 1, "group:g3/collector": 2, "group:g3/target:0#pic": 3, "size:group:g3/target:0": 4, "manual:g3": 5,
+                             "frame:g1": 6, "group:g1/collector": 7}, old, new)
+        self.assertEqual(got, {"frame:g1": 6, "group:g1/collector": 7})
+
+    def test_save_keeps_moved_frames_when_groups_are_added(self):
+        """그룹을 더해 저장하면 열 자리가 바뀌어도 옮겨 둔 그룹 틀은 그림의 제자리에 있다(2026-12-03 사용자 지적: 저장하면 틀이 겹쳤다)."""
+        from layout_server import App
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            _project().save(pdir / "project.json")
+            col = _collection()
+            (pdir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+            save_offsets(pdir, {"frame:g2": {"dx": 40, "dy": 300}}, "group")
+            app = App(pdir)
+            fr = lambda geo: _box(geo, "frame:g2")   # noqa: E731
+            anchor = lambda geo: _box(geo, "upper:0")   # noqa: E731
+            g0 = layout_hw(_project(), col, offsets=load_offsets(pdir, "group"), mode="group")
+            more = json.loads(json.dumps(col))
+            more["groups"].insert(0, {**col["groups"][0], "id": "g9"})
+            self.assertTrue(app.save_collection(more)["ok"])
+            g1 = layout_hw(_project(), app.collection(), offsets=load_offsets(pdir, "group"), mode="group")
+            self.assertAlmostEqual(fr(g1)["x"] - anchor(g1)["x"], fr(g0)["x"] - anchor(g0)["x"], delta=1)
+            self.assertAlmostEqual(fr(g1)["y"] - anchor(g1)["y"], fr(g0)["y"] - anchor(g0)["y"], delta=1)
+
     def test_server_edit_route_saves_and_remaps(self):
         from layout_server import App
         with tempfile.TemporaryDirectory() as tmp:
@@ -1213,6 +1334,18 @@ class TestRowLink(unittest.TestCase):
         moved = layout_hw(prj, self._col(process_row_link="gap"), offsets={"wire:trunk": {"dx": 10, "dy": 0}}, mode="process")
         self.assertEqual(vert(moved)[0]["pts"][0][0], t[0][0] + 10)                  # 세로선은 끌어 옮길 수 있다
         self.assertEqual(f3["x"], _box(geo, "pframe:출하")["x"])                       # 틀 자리는 그대로
+
+    def test_trunk_handle_snaps_to_line_below(self):
+        """다음 줄로 내려가는 세로선 손잡이를 좌우로 끌 때 아래로 이어지는 선(아랫줄 집계 장치로 내려가는 선)의 x 에 맞출 수 있다
+        (2026-12-03 사용자 요청, PPT 처럼 끄는 동안 붙는다. 화면은 snap 값을 쓴다)."""
+        prj = _project()
+        prj.processes = prj.processes + ["출하"]
+        g = geometry_for_screen(prj, self._col(process_row_link="gap"), False, "process", {"wire:trunk": {"dx": 18, "dy": 0}})
+        tr = _box(g, "wire:trunk")
+        c3 = _box(g, "group:g3/collector")
+        self.assertAlmostEqual(tr["x"] + tr["w"] / 2, c3["x"] + c3["w"] / 2 + 18, places=1)   # 옮긴 세로선은 아래 선과 어긋나 있다
+        self.assertIn(round(c3["x"] + c3["w"] / 2, 1), tr["snap"])                          # 그 아래 선의 x 에 맞출 수 있다
+        self.assertNotIn(round(tr["x"] + tr["w"] / 2, 1), tr["snap"])                        # 제 자리는 빼고
 
     def test_process_flow_arrows(self):
         """공정 순서 선(2026-12-02 사용자 요청, 담꽃 V3.1 2.1): 공정 목록 순서대로 이웃한 공정을 회색 화살표로 잇는다. 같은 줄은 띠 사이,

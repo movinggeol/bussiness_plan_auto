@@ -125,7 +125,7 @@ def save_offsets(pdir, offsets: dict, columns=None) -> None:
 
 def remap_offsets(offsets: dict, old: dict, new: dict) -> dict:
     """구성을 고친 뒤(collection.apply_edit) 순번으로 가리키는 위치 조정을 새 순번으로 옮긴다: 상위 시스템(upper:i),
-    사무실 기기(office:i), 대상 설비(group:<id>/target:j). 빠진 것의 위치 조정은 버린다. 나머지(수집 그룹 식별자 등)는 그대로다."""
+    사무실 기기(office:i), 대상 설비(group:<id>/target:j). 빠진 것(뺀 수집 그룹의 틀·상자 포함)의 위치 조정은 버린다. 나머지는 그대로다."""
     def mapping(a: list, b: list) -> dict[int, int]:
         out, used = {}, set()
         for i, x in enumerate(a):
@@ -149,12 +149,17 @@ def remap_offsets(offsets: dict, old: dict, new: dict) -> dict:
     zn = {z["id"]: z.get("items") or [] for z in new.get("zones") or []}
     zmap = {zid: zmapping(zo[zid], zn[zid]) for zid in zo if zid in zn}
     note_gone = {n["id"] for n in old.get("notes") or []} - {n["id"] for n in new.get("notes") or []}
+    # 뺀 수집 그룹(2026-12-03 사용자 지적: 그룹을 지우고 새로 만들면 같은 식별자를 받은 새 그룹에 옛 자리가 붙어 그림이 겹쳤다)
+    group_gone = {g["id"] for g in old.get("groups") or []} - {g["id"] for g in new.get("groups") or []}
     res = {}
     for key, v in offsets.items():
         base, sep, part = key.partition("#")
         pre = "size:" if base.startswith("size:") and not base.startswith("size:zone:") else ""   # 설비 상자 크기도 순번을 따라간다(2026-12-01)
         base = base[len(pre):]
         if base.startswith("note:") and base[5:] in note_gone:   # 지운 메모(같은 번호의 새 메모에 옛 자리·크기가 붙지 않게, 2026-12-02 점검)
+            continue
+        gm = re.fullmatch(r"(?:frame|manual):([^/#]+)|group:([^/]+)/.*", base)
+        if gm and (gm.group(1) or gm.group(2)) in group_gone:
             continue
         m = re.fullmatch(r"(upper|office):(\d+)", base)
         t = re.fullmatch(r"group:([^/]+)/target:(\d+)", base)
@@ -318,6 +323,8 @@ def apply_pins(boxes: list[dict], pins: dict) -> dict:
             b["x"], b["y"] = float(p["x"]), float(p["y"])
             if "w" in p and "h" in p:
                 lo = (FRAME_MIN, FRAME_MIN) if b["kind"] in ("frame", "zone") else PIN_MIN
+                if b["kind"] == "unote":               # 메모는 글이 넘치지 않게 글 크기보다 작게 두지 않는다(2026-12-03 사용자 점검: 글을 고쳐도
+                    lo = (b["w"], b["h"])              # 처음 '메모' 크기에 머물러 글이 넘쳤다). b 는 아직 글에 맞춘 자동 크기다
                 b["w"], b["h"] = max(lo[0], float(p["w"])), max(lo[1], float(p["h"]))
         else:
             dx, dy = carried(b)
@@ -325,7 +332,7 @@ def apply_pins(boxes: list[dict], pins: dict) -> dict:
             b["y"] += dy
         if b["kind"] in PART_KINDS:
             b["parts"] = part_boxes(b)
-            for key, d in ((p or {}).get("parts") or {}).items():
+            for key, d in tie_parts((p or {}).get("parts") or {}).items():
                 if key in b["parts"]:
                     r = b["parts"][key]
                     b["parts"][key] = [r[0] + d[0], r[1] + d[1], r[2] + d[0], r[3] + d[1]]
@@ -504,7 +511,8 @@ def _locations(groups: list[dict]) -> list[str]:
 # 사진·명칭·설명을 개별 요소로 두는 상자. 상위 시스템(upper, 망 장비 device)은 두 번 누르면 이름·사진 창을 열므로 넣지 않는다
 PART_KINDS = ("collector", "target", "input", "office", "plc", "zdev")
 # 크기를 바꿀 수 있는 상자(위치 조정 "size:<상자>"): 틀·구역과 설비·기기·구역 요소(2026-12-01 사용자 요청: 태블릿 PC 같은 설비도 틀 크기 조정)
-SIZE_KINDS = ("frame", "zone", "target", "input", "office", "zdev", "ztext", "zlist", "unote")   # unote: 메모(2026-12-01)
+SIZE_KINDS = ("frame", "zone", "target", "input", "office", "zdev", "ztext", "zlist", "unote",   # unote: 메모(2026-12-01)
+              "upper", "device", "collector", "plc")   # 상위 시스템·망 장비·집계 장치·PLC(2026-12-03 사용자 점검: VPN 라우터 이름이 가렸다)
 NOTE_EDGE = "#404040"           # 모양을 정한 메모의 외곽선 색(점선·실선, 2026-12-01)
 NOTE_KEYS = ("fill", "border", "edge", "ink", "size")
 NOTE_RADIUS = 18                                       # 둥근 메모(옆 상자)의 모서리 반지름
@@ -616,6 +624,27 @@ def part_boxes(b: dict) -> dict[str, list[float]]:
     if k == "plc":
         return {"name": [x0 + 4, (y0 + y1) / 2 - 18, x0 + 76, (y0 + y1) / 2 + 18], "pic": [x0 + 80, y0 + 6, x1 - 6, y1 - 6]}
     return {}
+
+
+TIED_PARTS = ("pic", "name")      # 이미지와 명칭은 늘 붙어 있다(2026-12-03 사용자 결정: 설비를 넣을 때 둘이 떨어지면 안 된다). 설명(text)은 따로
+
+
+def tie_parts(d: dict) -> dict:
+    """조각마다 옮긴 거리 {조각: 값} 에서 이미지와 명칭을 같은 값으로 맞춘다. 이미지 값이 있으면 그것을, 없으면 명칭 값을 둘 다에 쓴다
+    (예전에 하나만 옮겨 저장한 자리, PPT 에서 하나만 옮긴 것도 붙여 그린다)."""
+    v = d.get("pic", d.get("name"))
+    return d if v is None else {**d, "pic": v, "name": v}
+
+
+def tie_offsets(offsets: dict) -> dict:
+    """위치 조정 {"<상자>#pic"|"<상자>#name": 거리, ...} 에서 상자마다 이미지와 명칭의 거리를 tie_parts 로 맞춘다."""
+    out = dict(offsets)
+    for k in offsets:
+        bid, sep, key = k.rpartition("#")
+        if sep and key in TIED_PARTS:
+            v = tie_parts({n: offsets[f"{bid}#{n}"] for n in TIED_PARTS if f"{bid}#{n}" in offsets})
+            out.update({f"{bid}#{n}": v[n] for n in TIED_PARTS})
+    return out
 
 
 def straight_snap(geo: dict, ids, tol: float) -> dict:
@@ -1077,7 +1106,8 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 gid, fr = g["id"], c["key"]
                 x0 = xs_row[k]
                 frames.append(add(id=fr, kind="frame", x=x0, y=frame_top, w=cw, h=0, group=gid, col=first_col + k))
-                add_collector(g, x0, y_coll, col_h, data_lines[gid], fr, r)
+                if g["collector"]:                      # 빈 그룹(2026-12-03 사용자 결정)은 집계 장치 없이 틀만(자리는 비워 둔다)
+                    add_collector(g, x0, y_coll, col_h, data_lines[gid], fr, r)
                 pw = min(inner * 0.8, 300)
                 if g["plc"]:
                     add(id=f"group:{gid}/plc", kind="plc", x=x0 + cw / 2 - pw / 2, y=y_plc, w=pw, h=plc_h, group=gid, frame=fr)
@@ -1180,7 +1210,8 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                     gid, ux, y = g["id"], x0 + j * (cw + gap), chain_y0
                     lines = wrap(g["data"], inner * 0.58 - 16)
                     ch = max(len(lines) * lh + 70, 210)
-                    add_collector(g, ux, y, ch, lines, fr, r)
+                    if g["collector"]:                  # 빈 그룹은 집계 장치 없이(2026-12-03)
+                        add_collector(g, ux, y, ch, lines, fr, r)
                     y += ch + 70 * s
                     if g["plc"] or slots:
                         y += WRAP_PAD
@@ -1352,7 +1383,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             name=nt["lines"][0], spans=sp_, **({"round": nt["round"]} if "round" in nt else {}), **{k: nt[k] for k in NOTE_KEYS if k in nt})
     # 위치 조정: 틀을 옮기면 그 틀의 상자(frame)가 함께 옮겨진다. 상자 안의 사진·명칭·설명은 개별 요소로, 상자를 따라가고
     # 저마다 더 옮길 수 있다(식별자 "<상자>#pic|name|text", 2026-11-24 사용자 요청)
-    offsets = offsets or {}
+    offsets = tie_offsets(offsets or {})
     # 좌표 방식('수정2', 2026-12-02 사용자 결정, docs/hw_canvas_plan.md): pins 를 주면 상자의 자리·크기를 저장한 좌표로 두고, 옮긴 뒤 자리를 다시
     # 고치는 자동 규칙(가운데 맞춤, 틀 늘리기·감싸기·내리기)을 쓰지 않는다. 선은 그 자리에서 지금과 같은 방법으로 긋는다
     fixed = pins is not None
@@ -1395,8 +1426,9 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         b["y"] += dy
         sz = offsets.get("size:" + b["id"]) if b["kind"] not in ("frame", "zone") else None
         if sz and b["kind"] in SIZE_KINDS:            # 설비·기기 상자 크기: 오른쪽·아래로 늘이거나 줄인다(사진·이름은 새 크기에 맞춰 가운데)
-            b["w"] = max(BOX_SIZE_MIN[0], b["w"] + sz["dx"])
-            b["h"] = max(BOX_SIZE_MIN[1], b["h"] + sz["dy"])
+            lo = (b["w"], b["h"]) if b["kind"] == "unote" else BOX_SIZE_MIN   # 메모는 글 크기보다 작게 두지 않는다(2026-12-03, apply_pins 와 같다)
+            b["w"] = max(lo[0], b["w"] + sz["dx"])
+            b["h"] = max(lo[1], b["h"] + sz["dy"])
         if b["kind"] in PART_KINDS:
             b["parts"] = part_boxes(b)
             for key, r in b["parts"].items():
@@ -1583,7 +1615,15 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         lines_out.append({"pts": _orth(bc(a, "bottom"), bc(b, "top")), "color": INK, "dash": True, "dot": bc(a, "bottom")})
     # 집계 선: 줄마다 집계 장치 사슬마다 내려간다(공정 열의 사슬은 칸마다 나란히 있다)
     chains = [g for c in cols for g in c["auto"]]
-    heads = [[(g, get[f"group:{g['id']}/collector"]) for c in row for g in c["auto"]] for row in rows]
+    # 집계 선이 내려가는 곳(2026-12-03 사용자 결정): 상위 시스템 선을 켠 그룹(collection.upper_on)의 집계 장치, 빈 그룹이면 첫 대상 설비,
+    # 그것도 없으면 그룹별 그림의 그룹 틀. 끈 그룹에는 내려가지 않는다
+    from collection import upper_on
+
+    def head_of(g: dict, fr: str) -> dict | None:
+        return (get.get(f"group:{g['id']}/collector") or get.get(f"group:{g['id']}/target:0")
+                or (None if by_process else get.get(fr)))
+    heads = [[(g, h) for c in row for g in c["auto"] if upper_on(g) and (h := head_of(g, c["key"])) is not None] for row in rows]
+    linked = [g for row in heads for g, _ in row]
     wraps: list[dict] = []
     # 선 옮기기(2026-11-30 사용자 요청: 위치 탭에서 선 자리도 옮긴다). 줄마다 집계 선 높이(wire:obus:<줄>), 다음 줄로 내려가는 왼쪽 세로선
     # (wire:trunk), 줄마다 TCP-IP 선 높이(wire:tcp:<순번>), 오른쪽 TCP-IP 세로선(wire:net). 위치 조정의 dy·dx 로 옮기고 손잡이를 돌려준다
@@ -1610,7 +1650,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     if row_buses:
         bus_y = row_buses[0]
     if chains:
-        trunk = new_hex if any(g["kind"] == "new" for g in chains) else old_hex
+        trunk = new_hex if any(g["kind"] == "new" for g in (linked or chains)) else old_hex
         xc = fx0 - 12 + woff("wire:trunk", "x")         # 다음 줄로 내려가는 세로선(왼쪽 여백)
         later = [r for r in range(1, len(rows)) if heads[r]]
         # 줄 사이로 잇기(2026-12-02 사용자 요청, Figma 주식회사담꽃_V3.1 2.1): 다음 줄로 가는 선이 왼쪽 여백 대신 윗줄 틀 사이의 빈 곳으로
@@ -1635,6 +1675,8 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 xc = min(free, key=lambda cx: abs(cx - want)) + woff("wire:trunk", "x")
         ex = None
         for r in range(len(rows)):
+            if not linked:                              # 상위 시스템 선을 잇는 그룹이 없으면 집계 선을 긋지 않는다
+                break
             if r and r not in later:
                 continue
             xs = [h["x"] + h["w"] / 2 for _, h in heads[r]]
@@ -1664,7 +1706,9 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 # 무선은 글자로 적지 않는다(2026-11-24 사용자 요청). 연결 방식은 데이터 수집 구성에 남는다
         for g in chains:
             gid = g["id"]
-            prev = get[f"group:{gid}/collector"]
+            prev = get.get(f"group:{gid}/collector")
+            if prev is None:                             # 빈 그룹: 집계 장치에서 내려가는 선이 없다
+                continue
             plc = get.get(f"group:{gid}/plc")
             if plc is not None:                          # 집계 장치 → PLC: 가는 점선, 가운데에 짧은 가지와 통신 방식(양식 "├ RS485")
                 a, b = bc(prev, "bottom"), bc(plc, "top")
@@ -1755,6 +1799,12 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         left = [lx] if loose_in and r == last else []
         # 대상 설비에 붙인 입력 장치 아래 줄로 내려간 입력 장치(lowered)는 위의 붙인 장치를 가로지르지 않게 왼쪽 옆으로 내려가 잇는다(2026-11-30)
         side = {b["id"]: b["x"] - 8 for b in rin if b.get("lowered")}
+        # 같은 줄의 다른 기기 아래에 쌓인 기기(넓은 POP 오른쪽에 위아래로 둔 프린터·스캐너)도 위 기기를 뚫지 않게 옆으로 내려가 잇는다
+        # (2026-12-03 사용자 점검: 아래 기기의 선이 위 기기 뒤로 가려 연결점이 보이지 않았다)
+        for b, t in zip(rin, tops):
+            if b["id"] not in side and ty < b["y"] and any(
+                    o is not b and o["x"] <= t[0] <= o["x"] + o["w"] and ty < o["y"] + o["h"] and o["y"] + o["h"] <= b["y"] for o in rin):
+                side[b["id"]] = b["x"] - 8
         # 틀에 붙인 연결 기기의 선이 붙는 쪽(office_side, 2026-11-30 사용자 요청). 위(기본)는 지금처럼 위 가운데로 내려온다
         wire = {}
         for b in rin:
@@ -1878,8 +1928,14 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     gmap = {g["id"]: g for g in col.get("groups", [])}
     for b in boxes:
         g = gmap.get(b.get("group"))
-        if g is not None and b["kind"] == "target":
-            b["count"] = item_count(g, "t", b["ref"])
+        if g is None or not b.get("ref"):
+            continue
+        # 집계 장치·사람 입력 그룹의 상자(c)와 입력 장치(i)도 상자마다 적은 대수(기본 1대, 표기 없음). 2026-12-03 사용자 결정: 상자 하나로만
+        # 나올 때 기준정보 전체 수량을 붙이던 규칙은 그룹을 더하면 숫자가 사라져 오락가락했다(docs/group_form_plan.md 4장 결정 1)
+        c_box = b["kind"] == "collector" or b["id"].startswith("manual:")
+        role = "t" if b["kind"] == "target" else "c" if c_box else "i" if re.fullmatch(r"group:[^/]+/input:\d+", b["id"]) else None
+        if role:
+            b["count"] = item_count(g, role, b["ref"])
     known |= {hd["id"] for hd in handles}
     unused = [k for k in offsets if k not in known]
     for fb in boxes:                                   # 틀의 둥근 모서리가 안에 든 상자·묶음 상자를 자르지 않게(corner_radius)
@@ -2167,7 +2223,7 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
 
 
 def item_count(g: dict, role: str, ref: str) -> int:
-    """그룹에 넣은 대상 설비(role "t")의 수량. 정하지 않았으면 1대(collection 의 counts)."""
+    """그룹에 넣은 상자의 수량(role "t" 대상 설비, "c" 집계 장치·사람 입력 상자, "i" 입력 장치). 정하지 않았으면 1대(collection 의 counts)."""
     return int((g.get("counts") or {}).get(f"{role}:{ref}", 1))
 
 
@@ -2179,17 +2235,12 @@ def count_mark(n: int, kind: str | None) -> str:
 
 
 def qty_mark(prj: Project, b: dict, boxes: list[dict]) -> str:
-    """집계 장치·입력 장치·사무실 기기 이름 뒤의 수량(" 4(2)": 신규 4·기존 2, 2026-11-30 표기 변경. 이전 " x6", 2026-11-24 사용자 요청). 그 설비가 그림에 상자 하나로만 나올 때만 붙인다
-    (같은 집계 장치가 그룹마다 한 대씩 나뉘어 그려지면 상자마다 전체 수량을 붙이면 틀린다). 기준정보에 없는 기기는 붙이지 않는다.
-    그룹에 넣은 대상 설비(count 가 있는 상자)는 그 그룹의 수량을 쓴다(기본 1대, 2대 이상일 때만 붙인다, 2026-11-26)."""
-    from diagrams import _qty_suffix
-    if "count" in b:                                   # 그룹에 넣은 수량: 그 상자의 구분(신규·기존)으로 적는다(신규 4, 기존 (4))
+    """상자 이름 뒤의 수량(" 4" 신규, " (4)" 기존, 2026-11-30 표기). 상자마다 적은 대수(count, 기본 1대는 표기 없음)만 붙인다:
+    대상 설비(2026-11-26), 연결 기기(2026-12-01), 집계 장치·입력 장치(2026-12-03 사용자 결정). 전에는 집계 장치·입력 장치가 그림에 상자
+    하나로만 나올 때 기준정보 전체 수량을 붙였으나, 그룹을 더하면 숫자가 사라져 오락가락했다. 수량을 적을 수 없는 상자는 붙이지 않는다."""
+    if "count" in b:                                   # 그 상자의 구분(신규·기존)으로 적는다(신규 4, 기존 (4))
         return count_mark(b["count"], b.get("color"))
-    ref = b.get("ref")
-    if not ref or sum(1 for x in boxes if x.get("ref") == ref and x["kind"] in ("collector", "input", "office", "target")) != 1:
-        return ""
-    e = _any(prj, ref)
-    return _qty_suffix(e) if e is not None and hasattr(e, "new_total") else ""
+    return ""
 
 
 LINK_FILLS = (("OPC", "#F4B6C2"), ("TCP", "#9DC3E6"))     # 통신 표기 띠의 색(분홍·하늘색, 사용자 첨부 예시). 그 밖의 표기는 옅은 보라
@@ -2233,6 +2284,26 @@ def box_sig(b: dict) -> str:
     keep = {k: v for k, v in b.items() if k not in ("x", "y", "parts", "frame")}
     keep["w"], keep["h"] = round(b["w"]), round(b["h"])
     return hashlib.md5(json.dumps(keep, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:10]
+
+
+def wire_snaps(hd: dict, lines: list[dict]) -> list[float]:
+    """선 손잡이를 끌 때 맞출 자리(2026-12-03 사용자 요청: 다음 줄로 내려가는 선을 좌우로 옮길 때 그 아래로 이어지는 지시선과 곧게 맞도록,
+    PPT 처럼 끄는 동안 붙는다). 손잡이가 옮기는 선 마디의 두 끝 높이(세로 손잡이) 또는 두 끝 가로 자리(가로 손잡이)에서 이어지는 같은 방향
+    마디들의 자리(세로면 x, 가로면 y). 손잡이 자신의 마디는 뺀다."""
+    vert = hd["axis"] == "x"
+    own = hd["x"] + hd["w"] / 2 if vert else hd["y"] + hd["h"] / 2
+    lo, hi = (hd["y"], hd["y"] + hd["h"]) if vert else (hd["x"], hd["x"] + hd["w"])
+    segs = []                                         # (손잡이 방향의 자리, 마디 시작, 마디 끝)
+    for ln in lines:
+        for p, q in zip(ln["pts"], ln["pts"][1:]):
+            a, b = (0, 1) if vert else (1, 0)
+            if abs(p[a] - q[a]) < 0.5 and abs(p[b] - q[b]) > 0.5:
+                segs.append((p[a], min(p[b], q[b]), max(p[b], q[b])))
+    mine = [s for s in segs if abs(s[0] - own) < 0.5 and s[1] < hi and s[2] > lo]
+    if not mine:
+        return []
+    ends = (min(s[1] for s in mine), max(s[2] for s in mine))
+    return sorted({round(s[0], 1) for s in segs if abs(s[0] - own) >= 0.5 and any(abs(e - v) < 1 for e in ends for v in s[1:])})
 
 
 def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str | None = None, offsets: dict | None = None,
@@ -2293,7 +2364,8 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str 
                     "w": 32, "h": 32, "pts": [[round(x, 1), round(y, 1)] for x, y in ln["pts"]], "label": "지시선: 누르면 화살표·방향·삭제"})
     for hd in geo.get("handles", []):              # 선 손잡이(2026-11-30): 한 방향으로만 끈다
         out.append({"id": hd["id"], "kind": "wire", "axis": hd["axis"], "x": round(hd["x"], 1), "y": round(hd["y"], 1),
-                    "w": round(hd["w"], 1), "h": round(hd["h"], 1), "label": hd["label"], "offset": offsets.get(hd["id"])})
+                    "w": round(hd["w"], 1), "h": round(hd["h"], 1), "label": hd["label"], "offset": offsets.get(hd["id"]),
+                    "snap": wire_snaps(hd, geo["lines"])})
     hidden = []
     if mode == "process":                          # 공정별 그림에 나오지 않는 그룹(공정이 공간에 없다)
         from collection import hidden_in_process_figure

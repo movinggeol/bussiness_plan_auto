@@ -26,12 +26,17 @@ function hwMiniButtons(id) {
   }
   // 그룹에 넣은 대상 설비의 수량(2026-11-26 사용자 요청: 넣으면 1대, 다시 눌러 고친다)
   const cm = /^group:([^/]+)\/target:(\d+)$/.exec(id);
-  if (cm && g) {
-    const role = "t", i = +cm[2];
-    const ref = g.targets[i], cur = (g.counts || {})["t:" + ref] || 1;
-    btn.push(["수량 " + cur + "대", "이 그룹에 넣은 수량을 수정합니다", async (r) => {
-      const v = await hwPickText(r, "수량 · " + hwEqName(ref), ["1", "2", "3", "4", "5"], String(cur), "직접 입력(숫자)");
-      if (v != null && String(v).trim() !== String(cur)) hwRun({ op: "set_count", id: gid, role, index: i, n: parseInt(v, 10) }, "수량을 수정했습니다");
+  // 집계 장치·사람 입력 상자(c)와 입력 장치(i)도 상자마다 대수를 적는다(2026-12-03 사용자 결정: 기준정보 전체 수량을 붙이지 않는다)
+  const qm = /^group:([^/]+)\/(collector|input:(\d+))$/.exec(id), mm = /^manual:([^/#]+)$/.exec(id);
+  const qg = mm ? hwGroup(mm[1]) : g, qid = mm ? mm[1] : gid;
+  const qty = cm ? { role: "t", i: +cm[2], ref: g && g.targets[+cm[2]] }
+    : qm && qm[3] != null ? { role: "i", i: +qm[3], ref: g && (g.inputs[+qm[3]] || {}).ref }
+    : (qm || mm) && qg && qg.collector ? { role: "c", i: 0, ref: qg.collector } : null;
+  if (qty && qg && qty.ref) {
+    const cur = (qg.counts || {})[qty.role + ":" + qty.ref] || 1;
+    btn.push(["수량 " + cur + "대", "이 상자의 수량을 수정합니다", async (r) => {
+      const v = await hwPickText(r, "수량 · " + hwEqName(qty.ref), ["1", "2", "3", "4", "5"], String(cur), "직접 입력(숫자)");
+      if (v != null && String(v).trim() !== String(cur)) hwRun({ op: "set_count", id: qid, role: qty.role, index: qty.i, n: parseInt(v, 10) }, "수량을 수정했습니다");
     }]);
   }
   // PLC 그림(2026-11-30 시연 회의 조치: PLC 는 그림을 첨부할 수 있게). 모든 PLC 상자에 같은 그림을 쓴다(수집 구성의 pictures["PLC"])
@@ -62,8 +67,7 @@ function hwMiniButtons(id) {
     // 단추 하나로 연결 팝업을 연다(2026-12-01 사용자 요청: '붙일 곳: 그룹 2' 대신 설정 이름으로, 팝업의 '배치할 자리'와 겹치는 '틀 아래로' 단추는 뺐다)
     if (ref != null) btn.push(["연결 설정", hwCanvasOn() ? "선 붙는 쪽·수량을 정합니다" : "붙일 곳·자리·선·수량을 정합니다", (r) => officePlacePick(i, ref, r)]);
     // 메모는 설비에 붙이지 않고 미리 보기 머리의 '메모 ▾ › 메모 추가'로 도면에 둔다(2026-12-02 사용자 지시, docs/hw_notes.md)
-    // 이미지만 골라 상자 안에서 옮긴다(2026-12-01 사용자 요청. 사진을 한 번 더 눌러도 되지만 알기 어려웠다). 선은 이미지에 닿는다
-    if (HW && HW.boxes.some((b) => b.id === id + "#pic")) btn.push(["이미지 선택", "이미지와 명칭을 함께 옮깁니다", () => { hwSel = hwPartGroup(id + "#pic"); drawHw(); }]);
+    // '이미지 선택' 단추는 뺐다(2026-12-03 사용자 지시). 이미지·명칭은 상자를 고른 뒤 사진을 한 번 더 눌러 함께 고른다(hwPartGroup)
   }
   // 연결 기기 수량(2026-12-01 사용자 요청: 여러 대인 기기는 몇 대인지 적는다)은 '연결 설정' 창의 한 칸이다(2026-12-02, officePlacePick)
   if (/\/target:\d+$/.test(id) || /\/input:\d+$/.test(id) || /^office:\d+$/.test(id)) btn.push(["제외", "그림에서 제외합니다", () => hwRemove(id), true]);
@@ -134,7 +138,29 @@ function hwMiniButtons(id) {
     }]);
     btn.push(["열 삭제", "이 열을 그림에서 삭제합니다", () => hwRemove("frame:" + gid), true]);
   }
+  const box = HW && HW.boxes.find((x) => x.id === id);
+  if (box && hwInDialog() && hwEditing()) btn.push(["위치·크기", "X·Y·너비·높이를 숫자로 정합니다", (r) => hwPickBox(r, box)]);
   return btn;
+}
+// 위치·크기 숫자 입력(2026-12-03 사용자 점검: 끌기로는 높이 170 같은 값을 정확히 줄 수 없었다). 그림 좌표(화면에 보이는 그림 기준)로 보이고,
+// 바꾼 만큼 옮기고 늘인다(saveHw: 위치 조정 방식은 더한 거리, '수정2'는 좌표). 크기를 바꿀 수 없는 상자는 X·Y 만
+async function hwPickBox(rect, b) {
+  const sz = HW_SIZE_KINDS.includes(b.kind), cur = [b.x, b.y, b.w, b.h].map((v) => Math.round(v));
+  const names = sz ? ["X", "Y", "너비", "높이"] : ["X", "Y"];
+  const v = await hwPop(rect, (box, close) => {
+    box.innerHTML = "<h4>위치·크기</h4><div class=\"row\">" + names.map((n, i) => "<label>" + n + " <input type=\"text\" inputmode=\"numeric\" maxlength=\"6\" style=\"width:64px\" value=\"" + cur[i] + "\"></label>").join("")
+      + "<button class=\"primary\">확인</button></div>";
+    const ins = [...box.querySelectorAll("input")];
+    const ok = () => { const n = ins.map((x) => Number(x.value.trim())); if (n.every((x) => Number.isFinite(x))) close(n); else ins.find((x, i) => !Number.isFinite(n[i])).select(); };
+    box.querySelector("button.primary").addEventListener("click", ok);
+    for (const x of ins) x.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) ok(); });
+    ins[0].select();
+  });
+  if (!v) return;
+  const o = hwOffsets(), add = (k, dx, dy) => { if (!dx && !dy) return; const c = o[k] || { dx: 0, dy: 0 }; o[k] = { dx: Math.round(c.dx + dx), dy: Math.round(c.dy + dy) }; };
+  add(b.id, v[0] - cur[0], v[1] - cur[1]);
+  if (sz) add("size:" + b.id, v[2] - cur[2], v[3] - cur[3]);
+  if (JSON.stringify(o) !== JSON.stringify(hwOffsets())) saveHw(o);
 }
 // 도구줄 단추를 성격별로 묶는다(2026-12-01 사용자 요청: 기능을 흩어 놓지 말고 비슷한 것끼리 옆에 두거나 대분류 단추를 눌러 고르게).
 // 차례: 그 상자의 주된 수정 → '구성 ▾' → '추가 ▾'(…추가) → '순서 ▾' → '원복 ▾'(원래 위치로·크기 원래대로) → 빨간 단추(제외·삭제)는 끝에 떼어 둔다.

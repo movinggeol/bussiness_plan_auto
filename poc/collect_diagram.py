@@ -214,6 +214,8 @@ def assign(prj: Project, col: dict, layout: dict) -> tuple[dict, list, dict]:
 
     members, unplaced = {}, []
     for g in col.get("groups", []):
+        if not g.get("collector"):                    # 빈 그룹(2026-12-03 사용자 결정)은 2.7.1 집계 포인트에 나오지 않는다
+            continue
         c = resolve(prj, g["collector"])
         ci = None
         if c is not None and c.id in visible:

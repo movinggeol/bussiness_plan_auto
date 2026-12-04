@@ -9,6 +9,7 @@
     --accent:#2e75b6; --accent2:#245f96; --accent-bg:#eaf2fb; --accent-off:#b5c6d8;
     --ok:#1a7a3c; --ok-bg:#e8f5ec; --ok-line:#a9d7b7;
     --warn:#8a4b00; --warn-bg:#fff6e3; --warn-line:#e5b85c;
+    --process-band:#FFAEAE;                            /* 공정명 띠(그림의 hw_diagram.PROCESS_FILL 과 같은 분홍. 수정 창의 공정 머리줄) */
     --orange:#e07800;                                  /* 값이 어긋남을 알리는 작은 '!' 표시(.warnMark) */
     --bad:#b3261e; --bad2:#8c1d18; --bad-bg:#fdeeec; --bad-line:#f1b9b4;
     /* 색: 검증 결과의 종류(배치 수량, 데이터 수집 구성, 빠진 것, 기준정보, 그 밖) */

@@ -19,8 +19,10 @@ function tickList(box, checked) {   // 기준정보 H/W 설비 고르기(체크 
   }
 }
 function tickedIds(box) { return [...box.querySelectorAll("input:checked")].map((x) => x.value); }
+const groupName = (g) => (g.collector ? eqName(g.collector) : "빈 그룹");   // 그룹을 가리키는 이름(집계 장치가 없으면 빈 그룹, 2026-12-03)
 function groupText(g) {             // collection.group_label 과 같은 모양
   const t = g.targets.map(eqName).join(", ") || "대상 없음";
+  if (!g.collector) return (g.process ? g.process + " · " : "") + t + " (집계 장치 없음)";
   return (g.process ? g.process + " · " : "") + t + " ← " + eqName(g.collector) + "(" + (g.kind === "new" ? "신규" : "기존") + ")";
 }
 function drawColGroups() {          // 수집 그룹을 카드로 보인다(2026-11-24 사용자 요청: 목록이 보기 불편했다)
@@ -40,16 +42,17 @@ function drawColGroups() {          // 수집 그룹을 카드로 보인다(2026
   order.forEach(([g, i, p]) => {
     if (proc && p !== lastP) {
       lastP = p;
-      const hd = document.createElement("li"), nm = document.createElement("span"), n = document.createElement("span"), add1 = document.createElement("button");
+      // 공정 머리줄은 그림의 공정명 띠와 같은 분홍 띠, 그 공정의 카드는 왼쪽에 같은 색 띠(2026-12-03 사용자 지적: 어느 그룹이 어느 공정인지
+      // 알아보기 어려웠다). 공정마다 두던 '그룹 추가'는 없앴다(위의 '그룹 추가' 하나, 새 그룹은 마지막 그룹의 공정을 따른다)
+      const hd = document.createElement("li"), nm = document.createElement("span"), n = document.createElement("span");
       hd.className = "phd";
       nm.textContent = p;
       n.className = "n"; n.textContent = "그룹 " + order.filter((x) => x[2] === p).length + "개";
-      add1.textContent = "그룹 추가"; add1.title = p + "에 그룹을 넣습니다"; add1.type = "button";
-      add1.addEventListener("click", () => { openGroupForm(null); $("cgProcess").value = p; cgOpenSig = JSON.stringify(readGroupForm().g || null); previewSoon(); });   // 공정을 넣은 채 연 그대로면 미리 보기 그대로
-      hd.append(nm, n, add1);
+      hd.append(nm, n);
       ul.append(hd);
     }
     const li = document.createElement("li"), add = (cls, text) => { const d = document.createElement("div"); d.className = cls; if (text != null) d.textContent = text; li.append(d); return d; };
+    if (proc) li.className = "inp";                 // 공정 안의 카드(왼쪽 분홍 띠)
     const head = add("gt"), no = document.createElement("span"), badge = document.createElement("span"), title = document.createElement("span");
     no.className = "gn"; no.textContent = "그룹 " + (i + 1);     // 그림(작업판·미리 보기)의 번호와 같다(2026-11-27 사용자 요청)
     badge.className = "gk"; badge.textContent = g.kind === "new" ? "신규" : "기존";
@@ -61,6 +64,7 @@ function drawColGroups() {          // 수집 그룹을 카드로 보인다(2026
     // 첫 줄은 "그룹 N"·신규/기존, 그 아래에 든 설비를 한 줄에 하나씩 "- 명칭"으로(2026-12-02 사용자 지시)
     title.textContent = hwCard ? "" : groupText(g);
     head.append(no, badge, title);
+    if (proc && p) title.after(Object.assign(document.createElement("span"), { className: "gp", textContent: p }));   // 카드에도 공정 이름(HW 구성도 카드의 제목 칸은 비어 있다)
     if (hwCard) {
       const list = add("geqs");
       for (const n of eqs) list.append(Object.assign(document.createElement("div"), { textContent: "- " + n }));
@@ -90,18 +94,29 @@ function drawColGroups() {          // 수집 그룹을 카드로 보인다(2026
   if (!colEdit.groups.length) manageRow(ul, "수집 그룹이 없습니다. \"그룹 추가\"로 만듭니다.");
   else if (proc && !order.length) manageRow(ul, spaces.length ? "공정별 그림에 나오는 그룹이 없습니다. \"그룹 추가\"로 만들고 공정을 정합니다."
     : "공정을 정한 그룹이 없습니다. \"그룹 추가\"에서 공정을 선택하면 그 공정의 공간이 생깁니다.");
+  // 공정별 그림에 나오지 않는 그룹은 보이지 않으므로 몇 개가 어디 있는지 알린다(2026-12-03 사용자 점검: 복사로 온 빈 그룹 9·10을
+  // 공정별 그림에서 찾지 못해 지우지 못했다). 목록에 넣지 않는 것은 2026-12-01 사용자 지시(두 그림을 따로 다룸)대로다
+  const hidden = proc ? colEdit.groups.map((g, i) => [g, i]).filter(([g]) => !procOf(g)) : [];
+  if (proc && hidden.length && order.length)
+    manageRow(ul, "공정별 그림에 나오지 않는 그룹: " + hidden.map(([, i]) => "그룹 " + (i + 1)).join(", "), "그룹별 그림에서 고치거나 삭제합니다.");
   $("colGroupsHead").textContent = proc ? "공정별 수집 그룹" : "수집 그룹";
   previewSoon();
 }
 function openGroupForm(i) {
   // 탭은 저절로 바꾸지 않는다(2026-11-27 사용자 요청: 수정·추가를 누르면 구성 탭으로 바뀌었다). 바뀌는 곳 강조는 구성 탭에서 보인다
   cgIndex = i;
-  const g = i == null ? { id: "", collector: S.equipment[0] ? S.equipment[0].id : "", kind: "new", link: "유선", process: "", location: "", targets: [],
-    plc: true, port: "", port_down: "", inputs: [], standard: "", manual: false, data: [], data_type: "", cycle: "" } : colEdit.groups[i];
+  // 새 그룹은 마지막 그룹의 설정(집계 장치·구분·공정·PLC·사람이 입력 등)을 따른다. 대상 설비·데이터는 비운다(2026-12-03 사용자 지적:
+  // 태블릿 그룹 7개를 만들 때마다 기본값 '첫 설비, PLC 체크'를 같은 값으로 고쳤다). 그룹이 없으면 처음 기본값
+  const last = colEdit.groups[colEdit.groups.length - 1];
+  const g = i != null ? colEdit.groups[i] : last ? { ...last, id: "", location: "", targets: [], inputs: [], standard: "", data: [] }
+    : { id: "", collector: S.equipment[0] ? S.equipment[0].id : "", kind: "new", link: "유선", process: "", location: "", targets: [],
+      plc: true, port: "", port_down: "", inputs: [], standard: "", manual: false, data: [], data_type: "", cycle: "" };
   const sel = $("cgCollector");
   sel.innerHTML = "";
+  sel.add(new Option("(없음) 틀만 그립니다", ""));   // 빈 그룹(2026-12-03 사용자 결정)
   for (const e of S.equipment) sel.add(new Option(e.name, e.id));
   sel.value = g.collector;
+  $("cgUpper").checked = g.upper_line != null ? g.upper_line : !!g.collector;
   $("cgKind").value = g.kind; $("cgLink").value = g.link;
   const pr = $("cgProcess");
   pr.innerHTML = "";
@@ -116,6 +131,7 @@ function openGroupForm(i) {
   $("cgPlc").checked = g.plc; $("cgPort").value = g.port; $("cgStandard").value = g.standard;
   $("cgPortDown").value = g.port_down || "";
   $("cgInputs").value = (g.inputs || []).map((x) => x.ref + (x.data.length ? ": " + x.data.join(", ") : "")).join("\n");
+  cgPlcBefore = null;
   $("cgManual").checked = g.manual; $("cgType").value = g.data_type; $("cgCycle").value = g.cycle;
   $("cgData").value = g.data.join("\n");
   syncFields();
@@ -135,8 +151,20 @@ function cgShow(on) {
   if (!on && $("cgDlg").open) $("cgDlg").close();
 }
 $("cgDlg").addEventListener("close", () => { if (!$("colForm").hidden) $("cgCancel").click(); });   // Esc 로 닫으면 취소
-for (const ev of ["input", "change"]) $("cgDlg").addEventListener(ev, () => previewSoon());
-$("cgCollector").addEventListener("change", () => { drawTargetChips(); });   // 고치던 그룹을 버리고 강조를 푼다(집계 장치는 대상 후보에서 뺀다)
+for (const ev of ["input", "change"]) $("cgDlg").addEventListener(ev, () => { $("cgMsg").textContent = readGroupForm().err || ""; previewSoon(); });   // 틀린 값은 고치는 즉시 알린다
+// 사람이 입력하면 PLC 를 끄고 PLC 칸을 숨긴다(2026-12-03 사용자 지적). 다시 끄면 체크하기 전의 PLC 로 되돌린다(같은 날 사용자 점검:
+// 꺼도 PLC 가 켜지지 않았다)
+let cgPlcBefore = null;
+$("cgManual").addEventListener("change", () => {
+  if ($("cgManual").checked) { cgPlcBefore = $("cgPlc").checked; $("cgPlc").checked = false; }
+  else { $("cgPlc").checked = cgPlcBefore != null ? cgPlcBefore : true; cgPlcBefore = null; }   // 사람 입력으로 저장된 그룹은 기본(PLC 켬)
+  applyColFields();
+});
+$("cgCollector").addEventListener("change", () => {
+  drawTargetChips();
+  $("cgUpper").checked = !!$("cgCollector").value;   // 상위 시스템 선의 기본: 집계 장치가 있으면 잇는다(2026-12-03)
+  applyColFields();                                  // 집계 장치가 없으면 PLC·표준 연계 칸을 숨긴다
+});   // 고치던 그룹을 버리고 강조를 푼다(집계 장치는 대상 후보에서 뺀다)
 // 대상 설비(2026-11-27 사용자 요청: 기준정보 설비를 체크 상자로 모두 늘어놓지 않는다). 연결 기기와 같은 방식: 고른 것만 항목 단추(× 빼기,
 // 끌어 순서 바꾸기), "추가…"에서 기준정보 설비와 기준정보 밖 설비를 고르거나 직접 적는다. 값은 #cgTargets(체크)와 #cgFree(쉼표)에 두고
 // 순서는 cgTargetOrder 에 둔다(이전 "그 밖의 대상" 칸은 여기에 합쳤다)
@@ -214,12 +242,15 @@ function readGroupForm() {
     location: $("cgLocation").value.trim(), targets, plc: $("cgPlc").checked, port: $("cgPort").value.trim(), port_down: $("cgPortDown").value.trim(),
     inputs: keepUnder($("cgInputs").value.split("\n").map((ln) => ln.trim()).filter(Boolean).map((ln) => {
       const [ref, rest] = ln.split(/:(.*)/s); return { ref: ref.trim(), data: splitList(rest || "") }; })),
-    standard: $("cgStandard").value, manual: $("cgManual").checked,
+    standard: $("cgCollector").value ? $("cgStandard").value : "", manual: $("cgManual").checked, upper_line: $("cgUpper").checked,
     data: $("cgData").value.split("\n").map((s) => s.trim()).filter(Boolean), data_type: $("cgType").value.trim(), cycle: $("cgCycle").value.trim() };
-  if (!g.collector) return { err: "집계 장치를 선택하십시오." };
+  if (!g.collector || g.manual) g.plc = false;       // 빈 그룹과 사람 입력 그룹에는 PLC 가 없다(2026-12-03)
+  if (!g.collector && g.manual) return { err: "사람이 입력하는 그룹은 입력 장치(태블릿 등)를 집계 장치 칸에서 선택하십시오." };
+  if (g.upper_line === !!g.collector) delete g.upper_line;   // 기본과 같으면 적지 않는다(collection.normalize 와 같다)
   if (targets.includes(g.collector)) return { err: "집계 장치를 대상 설비로 선택할 수 없습니다." };
   if (cgIndex == null) {
-    const used = new Set(colEdit.groups.map((x) => x.id));
+    // 저장된 구성의 식별자도 피한다(2026-12-03: 지운 그룹의 식별자를 새 그룹이 받으면 옛 그룹의 자리가 새 그룹에 붙었다)
+    const used = new Set(colEdit.groups.concat((S.collection && S.collection.groups) || []).map((x) => x.id));
     let n = 1;
     while (used.has("g" + n)) n += 1;
     g.id = "g" + n;
@@ -248,7 +279,9 @@ $("colAdd").addEventListener("click", () => {
   openGroupForm(null);
   // 공정별 그림에서는 첫 공정 공간(없으면 고객사 공정 목록의 첫 공정)으로 시작한다(공정이 없으면 이 그림에 나오지 않는다, 2026-12-01).
   // 연 그대로면 미리 보기 그대로
-  const p0 = colMode !== "collect" && byProcess() ? (colSpaces()[0] || (S.processes || [])[0]) : "";
+  // 마지막 그룹의 공정이 이 그림의 공정 공간이면 그것을 따른다(2026-12-03 사용자 점검: 다른 칸은 마지막 그룹을 따르는데 공정만 첫 공정으로 돌아갔다)
+  const lastP = (colEdit.groups[colEdit.groups.length - 1] || {}).process;
+  const p0 = colMode !== "collect" && byProcess() ? (colSpaces().includes(lastP) ? lastP : colSpaces()[0] || (S.processes || [])[0]) : "";
   if (p0) { $("cgProcess").value = p0; cgOpenSig = JSON.stringify(readGroupForm().g || null); }
 });
 // 설비 이미지 창(2026-11-30 사용자 요청: 미리 보기 위 단추로 옮기고, 한데 늘어놓지 않고 상위 시스템·연결 기기 등으로 나눠 보인다)
@@ -377,7 +410,7 @@ async function officePlacePick(i, ref, rect, more) {   // more: 왼쪽 행에서
     // '수정2'는 놓은 자리가 붙일 곳·자리를 정하므로 두 칸을 두지 않는다(2026-12-03 사용자 결정: 틀 안에 놓으면 그 틀에 붙고, 모든 틀 밖이면 뗀다)
     const cv = hwCanvasOn();
     let h = "<h4>" + hwEsc(hwEqName(ref)) + " 연결</h4><div class=\"pair " + (cv ? "q2" : "q4") + "\">" + (cv ? "" : "<label><span class=\"sec\">붙일 곳</span><select class=\"place\" data-k=\"at\">" + o("||", "붙이지 않음(오른쪽 열)")
-      + gs.filter((x) => !x.manual).map((g) => o(g.id + "||", "그룹 " + (gs.indexOf(g) + 1) + " · " + hwEqName(g.collector))).join("")
+      + gs.filter((x) => !x.manual).map((g) => o(g.id + "||", "그룹 " + (gs.indexOf(g) + 1) + " · " + groupName(g))).join("")
       + colSpaces().map((p) => o("||" + p, "공정 공간 · " + p)).join("") + "</select></label>"
       + "<label><span class=\"sec\">배치할 자리</span><select class=\"place\" data-k=\"place\"" + (on ? "" : " disabled title=\"붙일 곳을 정하면 선택할 수 있습니다\"") + ">"
       + so("place:in", "틀 안", at.place === "below" ? "" : "place:in") + so("place:below", "틀 아래(틀은 감싸지 않음)", at.place === "below" ? "place:below" : "") + "</select></label>")
@@ -418,7 +451,7 @@ async function manualPlacePick(m, rect) {
     const o = (value, label, cur) => "<option value=\"" + hwEsc(value) + "\"" + (value === cur ? " selected" : "") + ">" + hwEsc(label) + "</option>";
     let at = o("|", "붙이지 않음(맨 아래 줄)", now);
     for (const g of groups.filter((x) => !x.manual)) {
-      at += o(g.id + "|", no(g) + " · " + hwEqName(g.collector) + " 틀", now);
+      at += o(g.id + "|", no(g) + " · " + groupName(g) + " 틀", now);
       for (const t of g.targets) at += o(g.id + "|" + t, no(g) + " · " + hwEqName(t) + " 아래", now);
     }
     box.innerHTML = "<h4>" + hwEsc(hwEqName(m.collector)) + " 연결</h4><div class=\"pair q2\"><label><span class=\"sec\">붙일 곳</span><select class=\"place\" data-k=\"at\">" + at + "</select></label>"

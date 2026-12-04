@@ -66,7 +66,14 @@ const key = async (code, keyName, vk, modifiers = 0) => {
 };
 const SHIFT = 8, CTRL = 2;
 const shot = async (suffix) => { if (shotPath) writeFileSync(shotPath.replace(/[.]png$/, suffix + ".png"), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64")); };
-const mouse = (type, x, y, extra = {}) => send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: 1, clickCount: 1, ...extra });
+// 누르기 전에 HW 구성도의 새 그림 받기가 끝나기를 기다린다(받는 동안은 상자를 누르지 못한다, 25_boards.js hwSwapImg)
+async function imgSettled() {
+  for (let i = 0; i < 200; i++) { if (!(await evaluate("typeof hwImgBusy === 'function' && hwImgBusy()"))) return; await sleep(50); }
+}
+const mouse = async (type, x, y, extra = {}) => {
+  if (type === "mousePressed") await imgSettled();
+  return send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: 1, clickCount: 1, ...extra });
+};
 async function dragMouse(from, to, steps = 8) {
   await mouse("mouseMoved", from[0], from[1], { button: "none", buttons: 0 });
   await mouse("mousePressed", from[0], from[1]);
@@ -2198,7 +2205,11 @@ async function main() {
     // 표준 연계(2.8)는 2026-11-26 부터 이 모양에서 고른다(데이터 집계 포인트 모양에는 수집 그룹 칸이 없다)
     // 라인 묶음 칸은 2026-11-30 부터 보이지 않는다(사용자 지시: 그룹 합치기는 구성 탭의 그림에서)
     const shown = () => evaluate(`["cgLink", "cgStandard", "cgType", "cgCycle", "cgProcess", "cgLocation", "cgPort", "cgPortDown", "colLines"]
-      .map((id) => id === "colLines" ? !!document.getElementById("colLineBox") : !document.getElementById(id).closest(".cgrid > *").hidden)`);
+      .map((id) => id === "colLines" ? !!document.getElementById("colLineBox") : !document.getElementById(id).closest(".cgrid .sub, .cgrid > *").hidden)`);
+    // PLC·통신 방식·PLC 아래 통신은 한 줄 세 칸(2026-12-03 사용자 요청): 같은 줄에 있고 위 끝이 같다
+    const plcRow = await evaluate(`(() => { const r = document.getElementById("cgPlc").closest(".cgrid > *");
+      return [r === document.getElementById("cgPort").closest(".cgrid > *"), r === document.getElementById("cgPortDown").closest(".cgrid > *")]; })()`);
+    if (plcRow.join() !== "true,true") throw new Error("PLC 줄: " + JSON.stringify(plcRow));
     const cols0 = await evaluate("document.getElementById('colColumns').value");   // 새 고객사는 공정별로 시작한다
     await val("colColumns", "group");
     let vis = await shown();
@@ -2209,6 +2220,25 @@ async function main() {
     if (JSON.stringify(vis) !== "[false,true,false,false,true,true,false,false,false]") throw new Error("공정별 열·PLC 없음의 칸: " + JSON.stringify(vis));
     await evaluate("document.getElementById('cgPlc').click(); 0");
     await val("colColumns", cols0);
+    // 빈 그룹(2026-12-03 사용자 결정): 집계 장치 '(없음)'이면 PLC·통신·표준 연계 칸이 숨고 상위 시스템 선은 기본 꺼짐, 그룹 값은 PLC 없음
+    await val("cgCollector", "");
+    const empty = await evaluate(`(() => { const r = readGroupForm(); return [["cgPlc", "cgPort", "cgStandard"].map((id) => !document.getElementById(id).closest(".cgrid .sub, .cgrid > *").hidden),
+      document.getElementById("cgUpper").checked, r.err || "", r.g && r.g.collector, r.g && r.g.plc, r.g && "upper_line" in r.g]; })()`);
+    if (JSON.stringify(empty) !== JSON.stringify([[false, false, false], false, "", "", false, false])) throw new Error("빈 그룹 칸: " + JSON.stringify(empty));
+    await evaluate("document.getElementById('cgUpper').click(); 0");
+    if (!(await evaluate("readGroupForm().g.upper_line === true"))) throw new Error("빈 그룹의 상위 시스템 선 켜기");
+    // 사람이 입력하면 PLC 를 끄고 칸을 숨긴다. 집계 장치가 없으면 바로 알린다(2026-12-03 사용자 지적)
+    await evaluate("document.getElementById('cgManual').click(); document.getElementById('cgDlg').dispatchEvent(new Event('change')); 0");
+    const man = await evaluate(`[document.getElementById("cgMsg").textContent, readGroupForm().err || ""]`);
+    if (!man[0] || man[0] !== man[1]) throw new Error("사람 입력·집계 장치 없음 알림: " + JSON.stringify(man));
+    await val("cgCollector", "data_collector");
+    await evaluate("document.getElementById('cgPlc').checked = true; document.getElementById('cgManual').click(); document.getElementById('cgManual').click(); 0");
+    const manPlc = await evaluate(`[document.getElementById("cgPlc").checked, !document.getElementById("cgPlc").closest(".cgrid .sub, .cgrid > *").hidden, readGroupForm().g.plc]`);
+    if (JSON.stringify(manPlc) !== "[false,false,false]") throw new Error("사람 입력 그룹의 PLC: " + JSON.stringify(manPlc));
+    await evaluate("document.getElementById('cgManual').click(); document.getElementById('cgPlc').checked = true; applyColFields(); 0");
+    // 사람이 입력을 다시 끄면 체크하기 전의 PLC 로 되돌린다(2026-12-03 사용자 점검: 꺼도 PLC 가 켜지지 않았다)
+    const plcBack = await evaluate("document.getElementById('cgManual').click(); const a = document.getElementById('cgPlc').checked; document.getElementById('cgManual').click(); [a, document.getElementById('cgPlc').checked]");
+    if (JSON.stringify(plcBack) !== "[false,true]") throw new Error("사람 입력을 끈 뒤 PLC: " + JSON.stringify(plcBack));
     // 숨긴 칸의 값도 지우지 않고 저장한다(공정은 공정별 열에서 고친다)
     await val("cgCollector", "data_collector");
     await val("cgProcess", "침지");
@@ -2244,14 +2274,24 @@ async function main() {
     const pv = await evaluate(`[[...document.querySelectorAll('#colGroups li.phd')].map((li) => li.firstChild.textContent).join(), !document.getElementById('colProcEdit').hidden,
       !document.getElementById('colLineBox'), document.getElementById('colGroupsHead').textContent]`);
     if (!pv[0].includes("침지") || !pv[1] || !pv[2] || pv[3] !== "공정별 수집 그룹") throw new Error("공정별 묶음: " + JSON.stringify(pv));
+    // 공정 머리줄에는 '그룹 추가'가 없고, 공정 안 카드마다 그 공정 이름 표가 있다(2026-12-03 사용자 지적)
+    const pcard = await evaluate(`[document.querySelectorAll('#colGroups li.phd button').length,
+      [...document.querySelectorAll('#colGroups li.inp')].every((li) => { let h = li.previousElementSibling; while (h && !h.classList.contains('phd')) h = h.previousElementSibling;
+        return !!h && (li.querySelector('.gp') || {}).textContent === h.firstChild.textContent; }), document.querySelectorAll('#colGroups li.inp').length > 0]`);
+    if (JSON.stringify(pcard) !== "[0,true,true]") throw new Error("공정별 카드의 공정 표: " + JSON.stringify(pcard));
     // 공정별 그림에는 그 그림에 나오는 그룹만 보인다(2026-12-01 사용자 지시: 그룹별 그림의 그룹이 '나오지 않는 그룹'으로 함께 떴다).
-    // 공간에 없는 공정의 그룹을 하나 더해 보고, 목록에 나오지 않는지 본다
+    // 공간에 없는 공정의 그룹을 하나 더해 보고, 카드로 나오지 않고 목록 끝에 번호만 알리는지 본다(2026-12-03 사용자 점검: 찾지 못해 지우지 못했다)
     const pv2 = await evaluate(`(() => { colEdit.groups.push({ ...clone(colEdit.groups[0]), id: "gx", process: "" }); drawColGroups();
       const cards = [...document.querySelectorAll('#colGroups li:not(.phd)')].filter((li) => li.querySelector('.gn')).length;
       const want = colEdit.groups.filter((g) => colSpaces().includes(g.process)).length;
-      const r = [cards, want, document.getElementById('colGroups').textContent.includes('나오지 않는')];
+      const r = [cards, want, document.getElementById('colGroups').lastElementChild.textContent.includes('공정별 그림에 나오지 않는 그룹: 그룹 ' + colEdit.groups.length)];
       colEdit.groups.pop(); drawColGroups(); return r; })()`);
-    if (pv2[0] !== pv2[1] || pv2[2]) throw new Error("공정별 그림의 그룹 목록: " + JSON.stringify(pv2));
+    if (pv2[0] !== pv2[1] || !pv2[2]) throw new Error("공정별 그림의 그룹 목록: " + JSON.stringify(pv2));
+    // 새 그룹의 공정은 마지막 그룹의 공정을 따른다(2026-12-03 사용자 점검: 다른 칸과 달리 첫 공정으로 돌아갔다)
+    const lastP = await evaluate(`(() => { const sp = colSpaces(); if (sp.length < 2) return "공간 하나"; const g = colEdit.groups[colEdit.groups.length - 1], keep = g.process;
+      g.process = sp[1]; document.getElementById('colAdd').click(); const r = document.getElementById('cgProcess').value === sp[1];
+      g.process = keep; document.getElementById('cgCancel').click(); return r; })()`);
+    if (lastP !== true && lastP !== "공간 하나") throw new Error("새 그룹의 공정: " + JSON.stringify(lastP));
     await val("colColumns", "group");
     const gv = await evaluate(`[document.querySelectorAll('#colGroups li.phd').length, document.getElementById('colProcEdit').hidden, !document.getElementById('colLineBox')]`);
     if (JSON.stringify(gv) !== "[0,false,true]") throw new Error("수집 그룹별 묶음: " + JSON.stringify(gv));   // 공정 목록 단추는 그룹별 그림에서도(12-01)
@@ -2417,6 +2457,23 @@ async function main() {
     // 위치 탭은 그림 둘레에 도화지 여백을 두고(viewBox 가 음수에서 시작), 선 손잡이(wire:)를 준다(2026-11-30 사용자 요청)
     if (!(await evaluate("document.getElementById('hwSvg').viewBox.baseVal.x < 0 && hwPad() > 0 && HW.boxes.some((b) => b.kind === 'wire' && b.id.startsWith('wire:obus:'))")))
       throw new Error("위치 탭 도화지 여백·선 손잡이");
+    // 선 손잡이는 끄는 동안 이어진 선의 자리(snap)에 붙는다(2026-12-03 사용자 요청, PPT 처럼). 맞출 자리에서 4 떨어진 곳으로 끌면 그 자리로
+    // 이 그림에 이어진 선이 없으면 첫 선 손잡이에 맞출 자리를 하나 주어 화면의 맞춤만 본다(서버의 자리 계산은 test_hw_diagram 이 본다)
+    const ws = await evaluate(`(() => { let b = HW.boxes.find((x) => x.kind === "wire" && (x.snap || []).length);
+      if (!b) { const w = HW.boxes.find((x) => x.kind === "wire"); if (!w) return "없음"; b = { ...w, snap: [(w.axis === "x" ? w.x + w.w / 2 : w.y + w.h / 2) + 10] }; }
+      const vert = b.axis === "x", own = vert ? b.x + b.w / 2 : b.y + b.h / 2, t = b.snap[0], m = t - own + 4;
+      const d = { type: "move", ids: [b.id], raw: vert ? [m, 0] : [0, m], start: { x: 0, y: 0 } }, keep = hwDrag; hwDrag = d;
+      try { hwWireSnap(d, b, 16); return [d.snapped, Math.round((vert ? d.dx : d.dy) * 10) / 10 === Math.round((t - own) * 10) / 10]; } finally { hwDrag = keep; hwClearGuides(); drawHw(); } })()`);
+    if (JSON.stringify(ws) !== "[true,true]") throw new Error("선 손잡이 맞춤: " + JSON.stringify(ws));
+    // 펼친 메뉴가 있을 때의 Esc 는 메뉴만 닫는다(2026-12-03 사용자 점검: '되돌리고 닫기'를 물었다)
+    const esc = await evaluate(`(() => { const m = document.getElementById('colAlignMnu'), hid = m.hidden; m.hidden = false; m.querySelector('.mbtn').click();
+      const open1 = !m.querySelector('.mpop').hidden; document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      const r = [open1, m.querySelector('.mpop').hidden, document.getElementById('askDlg').open, document.getElementById('colDlg').open];
+      if (document.getElementById('askDlg').open && askDone) askDone(false); m.hidden = hid; return r; })()`);
+    if (JSON.stringify(esc) !== "[true,true,false,true]") throw new Error("메뉴가 열린 때의 Esc: " + JSON.stringify(esc));
+    // 상자 도구줄: 집계 장치에도 수량(상자마다 적은 대수, 2026-12-03 사용자 결정)과 위치·크기 숫자 입력(같은 날 사용자 점검)
+    const mb = await evaluate("hwMiniButtons('group:g1/collector').map((b) => b[0])");
+    if (!mb.some((t) => /^수량 \d+대$/.test(t)) || !mb.includes("위치·크기")) throw new Error("집계 장치 도구줄: " + JSON.stringify(mb));
     await shot("_hw");
     // 확대·축소는 설치 위치도와 같은 오른쪽 아래 단추를 쓰고, 배율은 작업판마다 따로 기억한다
     const w0 = await evaluate("document.getElementById('hwCanvas').offsetWidth");
@@ -2731,7 +2788,8 @@ async function main() {
     await until("hwEditing() && hwInDialog() && !document.getElementById('colAutoAll').hidden", "틀 고치기(같은 화면)", 20000);
     const fid = "frame:" + gid;
     await tapHw(`group:${gid}/collector`, 0.5, 0.15);
-    await until(miniHas("데이터 항목") + " && !document.querySelector('#hwSvg .zr')", "상자 도구줄");
+    // 집계 장치도 크기 점이 있다(2026-12-03 사용자 점검: 상위 시스템·집계 장치·PLC 크기를 바꿀 수 없었다)
+    await until(miniHas("데이터 항목") + " && document.querySelectorAll('#hwSvg .zr').length === 3", "상자 도구줄");
     if (await evaluate("[...document.querySelectorAll('#hwMini button')].some((b) => /틀 선택|구역 선택/.test(b.textContent))")) throw new Error("상자 도구줄에 '틀 선택'이 남아 있습니다");
     // 붙일 곳이 없는 사람 입력 그룹에는 '틀 아래로'·'틀 안으로'가 없다(붙일 틀이 없다, 2026-12-01 사용자 지시)
     const lone = await evaluate("(S.collection.groups.find((g) => g.manual && !g.host) || {}).id || ''");
@@ -3105,6 +3163,7 @@ async function main() {
       // 연결 기기 수량(2026-12-01 사용자 요청: 기준정보 총 수량을 띄우지 말고 몇 대인지 적는다): 적지 않았으면 1대, 적으면 그 대수, 1로 되돌리면 지운다
       // 수량은 '연결 설정' 창의 한 칸이고 도구줄 단추는 없다(2026-12-02 사용자 지시: 도구줄 항목 4개 이하)
       if (tb.some((t) => t.startsWith("수량"))) throw new Error("연결 기기 도구줄에 수량 단추: " + JSON.stringify(tb));
+      if (tb.includes("이미지 선택")) throw new Error("연결 기기 도구줄에 '이미지 선택'(2026-12-03 사용자 지시로 뺌): " + JSON.stringify(tb));
       const oi = await evaluate(`readColForm().office.indexOf(${JSON.stringify(ref)})`);
       if (!(await evaluate(`hwRun({ op: "set_office_count", index: ${oi}, n: 3 }, "")`))) throw new Error("연결 기기 수량 저장");   // 끝날 때까지 기다린다(다음 고치기와 겹치지 않게)
       await until(`(S.collection.office_counts || {})[${JSON.stringify(ref)}] === 3`, "연결 기기 수량 3대", 20000);
@@ -3124,6 +3183,9 @@ async function main() {
       // 이미지와 그 명칭은 함께 고르고 함께 옮긴다(2026-12-02 사용자 요청)
       const pg = await evaluate(`hwPartGroup("office:${oi}#pic")`);
       if (JSON.stringify(pg) !== JSON.stringify([`office:${oi}#pic`, `office:${oi}#name`])) throw new Error("이미지와 명칭 함께 고르기: " + JSON.stringify(pg));
+      // 늘 붙어 있다(2026-12-03 사용자 결정): 명칭 하나만 고른 것(범위 고르기, Shift 누름)도 끌 때는 이미지와 함께
+      const tp = await evaluate(`hwTieParts(["office:${oi}#name", "office:${oi}#text"])`);
+      if (JSON.stringify([...tp].sort()) !== JSON.stringify([`office:${oi}#name`, `office:${oi}#pic`, `office:${oi}#text`])) throw new Error("이미지와 명칭 늘 함께: " + JSON.stringify(tp));
       // 상자의 '원복 ▾'(위치·크기)은 최근 저장본(창을 연 때)으로 돌린다(2026-12-02 사용자 결정). 그때와 같으면 단추가 없다
       const bid = `office:${oi}`, keyOf = `JSON.stringify([hwOffsets()["${bid}"] || null, hwOffsets()["size:${bid}"] || null])`;
       const saved0 = await evaluate(`JSON.stringify([(colSavedOffsets() || {})["${bid}"] || null, (colSavedOffsets() || {})["size:${bid}"] || null])`);
@@ -3169,6 +3231,12 @@ async function main() {
         const want = await evaluate(`hwBoxActions(${JSON.stringify(boxId)}).map((a) => a[0]).filter((t) => !${JSON.stringify(skip)}.includes(t))`);
         const rc = await evaluate(`(() => { const r = document.querySelector(${JSON.stringify(rowSel)}).getBoundingClientRect(); return [r.x + 60, r.y + r.height / 2]; })()`);
         await mouse("mousePressed", rc[0], rc[1]); await mouse("mouseReleased", rc[0], rc[1], { buttons: 0 });
+        if (!want.length) {                              // 도구줄에 더 보일 단추가 없으면 '수정' 칸도 없다(2026-12-03 '이미지 선택'을 뺀 뒤의 연결 기기)
+          await until("!!document.querySelector('.hwPop')", "왼쪽 행 팝업 " + boxId);
+          if (await evaluate("[...document.querySelectorAll('.hwPop .sec')].some((x) => x.textContent === '수정')")) throw new Error("빈 '수정' 칸 " + boxId);
+          await evaluate("hwClosePop(); 0");
+          continue;
+        }
         await until("[...document.querySelectorAll('.hwPop .sec')].some((x) => x.textContent === '수정')", "왼쪽 행 팝업의 수정 " + boxId);
         const got = await evaluate(`[...document.querySelectorAll('.hwPop .opt[data-v^="act:"]')].map((b) => b.dataset.full)`);
         // 크기·위치 되돌리기는 '원복 ▾' 하나로 묶고, 누르면 그 아래에 '크기'·'위치'가 펼쳐진다(2026-12-02 사용자 요청)

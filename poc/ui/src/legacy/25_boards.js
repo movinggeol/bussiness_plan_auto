@@ -10,6 +10,23 @@ function hwPartGroup(id) {
   const pair = [m[1] + "#pic", m[1] + "#name"].filter((x) => HW.boxes.some((b) => b.id === x));
   return pair.includes(id) ? pair : [id];
 }
+// 이미지와 명칭은 늘 붙어 있다(2026-12-03 사용자 결정): 고른 것에 둘 중 하나가 있으면 다른 하나도 넣는다(끌기·범위 고르기·Shift 누름)
+// 새 그림을 받는 동안 상자를 누르지 못하게 한다(2026-12-03 사용자 점검: 실행 취소 뒤 상자는 새 자리로 바뀌었는데 그림은 아직 앞의 것이라
+// 다음 끌기가 엉뚱한 상자(틀 이동, 프린터 크기)에 들어갔다). 그림을 다 받으면(읽지 못해도) 다시 누를 수 있다
+let hwImgSeq = 0;
+const hwImgBusy = () => $("hwSvg").style.pointerEvents === "none";
+function hwSwapImg(b) {
+  const img = $("hwImg"), svg = $("hwSvg"), seq = ++hwImgSeq;
+  const done = () => { if (seq === hwImgSeq) svg.style.pointerEvents = ""; };
+  svg.style.pointerEvents = "none";
+  img.addEventListener("load", done, { once: true });
+  img.addEventListener("error", done, { once: true });
+  setTimeout(done, 8000);                          // 받기가 끝나지 않아도 오래 막지 않는다
+  img.src = hwImgSrc(b);
+}
+function hwTieParts(ids) {
+  return [...new Set(ids.flatMap((id) => hwPartGroup(id)))];
+}
 let HW = null, hwSel = [], hwDrag = null, hwZoom = 1, hwUndoStack = [], hwRedoStack = [];
 let cSel = null;                                   // 데이터 집계 포인트 탭에서 고른 설비 표시(S.layout.items 의 번호)
 // 작업판은 늘 위치 다듬기(2026-11-27 사용자 요청: 기본은 위치 다듬기로 보이고, '구성'의 기능과 모습은 '수정' 창의 미리 보기에서).
@@ -110,7 +127,7 @@ async function loadHwNow() {
   $("hwEmpty").hidden = !empty;
   $("hwEmpty").textContent = empty;
   if (b === "collect" && !HW.has_drawing) $("hwImg").removeAttribute("src");
-  else $("hwImg").src = hwImgSrc(b);              // 집계 탭: 설비는 화면이 그린다
+  else hwSwapImg(b);                               // 집계 탭: 설비는 화면이 그린다
   drawHw();
   if (cEditing()) drawColZones();                  // 데이터 집계 포인트 수정 창의 원 목록
 }

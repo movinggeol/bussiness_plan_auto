@@ -332,7 +332,7 @@ async function hwSlotClick(sid, rect, s0) {           // s0: 빈 자리 상자 �
 async function hwEditData(id, rect) {
   const gid = id.startsWith("manual:") ? id.slice(7) : hwGroupOf(id), g = hwGroup(gid);
   if (!g) return;
-  const v = await hwPickLines(rect, "데이터 항목 · " + hwEqName(g.collector), g.data);
+  const v = await hwPickLines(rect, "데이터 항목 · " + groupName(g), g.data);
   if (v) hwRun({ op: "set_data", id: gid, lines: v }, "데이터 항목을 수정했습니다");
 }
 async function hwEditLink(id, rect) {
@@ -354,7 +354,7 @@ async function hwRemove(id) {                            // 고른 상자를 그
   if (/^upper:\d+$/.test(id)) return hwRun({ op: "remove_upper", index: +m[0] }, "상위 시스템을 제외했습니다");
   if (/^manual:/.test(id)) return hwRun({ op: "remove_group", id: id.slice(7) }, "입력 장치를 삭제했습니다");
   if (/\/plc$/.test(id)) return hwRun({ op: "set_plc", id: gid, on: false }, "PLC를 제외했습니다");
-  if (gid && hwGroup(gid) && await ask(hwEqName(hwGroup(gid).collector) + " 열을 그림에서 삭제하시겠습니까? 실행 취소할 수 있습니다."))
+  if (gid && hwGroup(gid) && await ask(groupName(hwGroup(gid)) + " 열을 그림에서 삭제하시겠습니까? 실행 취소할 수 있습니다."))
     return hwRun({ op: "remove_group", id: gid }, "열을 삭제했습니다");
 }
 // 표준연계 자동 구성의 설비 체크 목록(2026-12-02 사용자 결정 가안: 자동 구성이 모든 대상 설비를 넣어 일부만 쓰려면 하나씩 빼야 했다).

@@ -7,12 +7,13 @@ const COL_FIELDS = {                                 // 칸 식별자: (hw 모�
   colPerRow: (hw) => hw, colColumns: (hw) => hw,
   cgLink: (hw) => !hw,                              // HW 구성도는 연결(유선·무선)을 그리지 않는다
   cgProcess: (hw) => hw && byProcess(), cgLocation: (hw) => hw && byProcess(),   // 공정별 열의 제목과 설치 위치
-  cgPlc: (hw) => hw,
-  cgPort: (hw) => hw && $("cgPlc").checked, cgPortDown: (hw) => hw && $("cgPlc").checked,   // PLC 위·아래 선의 글자
+  cgUpper: (hw) => hw,                              // 상위 시스템 선(2026-12-03)
+  cgPlc: (hw) => hw && !!$("cgCollector").value && !$("cgManual").checked,   // PLC 는 집계 장치 아래에만(빈 그룹·사람 입력 그룹에는 없다, 2026-12-03)
+  cgPort: (hw) => COL_FIELDS.cgPlc(hw) && $("cgPlc").checked, cgPortDown: (hw) => COL_FIELDS.cgPlc(hw) && $("cgPlc").checked,   // PLC 위·아래 선의 글자
   // 입력 장치 칸은 보이지 않는다(2026-12-01 사용자 지시: 대상 설비 칸이 대신한다). 저장된 입력 장치는 숨긴 칸에 그대로 남아 저장 때 함께 보낸다
   cgInputs: () => false, cgData: (hw) => hw,
   // 2.8 표준연계 그림·게이트웨이 점검에 쓴다. 2026-11-26 부터 데이터 집계 포인트 모양에는 수집 그룹이 없으므로 HW 구성도 모양에서 고른다
-  cgStandard: () => true,
+  cgStandard: () => !!$("cgCollector").value,       // 표준 연계는 집계 장치가 있는 그룹만(2026-12-03)
   cgType: () => false, cgCycle: () => false,
 };
 function applyColFields() {
@@ -21,6 +22,8 @@ function applyColFields() {
   // 여러 그룹을 큰 틀 하나로 합치는 것은 그룹 틀을 골라 "한 틀로 묶기"로 한다). 저장된 라인 묶음(이름 띠)은 그대로 그린다
   $("colProcEdit").hidden = !hw;                     // 공정 목록을 고치는 단추(2026-12-01 작업판의 "공정" 단추를 옮겨 와 그룹별 그림에서도 보인다)
   for (const [id, show] of Object.entries(COL_FIELDS)) {   // 칸과 그 앞의 이름표(격자의 한 쌍)를 함께 숨긴다
+    const sub = $(id) && $(id).closest(".cgrid .sub");    // 한 줄 안의 칸(PLC 줄의 통신 칸, 2026-12-03)은 그 칸만 숨긴다
+    if (sub) { sub.hidden = !show(hw); continue; }
     const cell = $(id) && $(id).closest(".cgrid > *");
     if (!cell) continue;
     cell.hidden = !show(hw);
@@ -158,7 +161,8 @@ function colFitW() {                                 // 그림 전체가 칸에 
   return img.naturalWidth ? Math.min((bw - (add ? 24 : 0)) / (1 + add), bh * img.naturalWidth / img.naturalHeight) : bw;
 }
 function applyColZoom() { if (!$("colPrevBox").hidden) $("colPrevInner").style.width = Math.round(colFitW() * colZoom) + "px"; if (colBeforeOn) colPlaceBefore(); }
-$("colPrev").addEventListener("load", applyColZoom);
+$("colPrev").addEventListener("load", () => { $("colPrev").style.visibility = ""; applyColZoom(); });
+$("colPrev").addEventListener("error", () => { $("colPrev").style.visibility = "hidden"; });   // 깨진 그림 표시 대신 빈 칸
 new ResizeObserver(() => applyColZoom()).observe($("colPrevBox"));
 function setColZoom(z, cx, cy) {
   const box = $("colPrevBox"), inner = $("colPrevInner");
@@ -314,7 +318,7 @@ $("colImport").addEventListener("click", async () => {
   const pid = $("colImportDoc").value;
   if (!pid) { $("colMsg").textContent = "등록한 사업계획서가 없습니다."; return; }
   const r = await api("/api/collection/import?doc=" + encodeURIComponent(pid), undefined, true);
-  if (!r.ok) { $("colMsg").textContent = errorText(r); return; }
+  if (!r.ok) { failText("colMsg", "가져오지 못했습니다: " + errorText(r)); return; }
   if (colEdit.groups.length && !await ask("지금 수집 그룹 " + colEdit.groups.length + "개를 가져온 " + r.groups.length +
       "개로 바꾸고 라인 묶음을 비웁니다. 저장하기 전에는 파일이 바뀌지 않습니다. 계속하시겠습니까?")) return;
   colEdit.groups = r.groups;
@@ -452,6 +456,8 @@ function dialogEsc(id, onEsc, onClose) {
 }
 // '수정' 창의 Esc 는 먼저 열린 팝업·도구줄·글 칸·선택을 닫는다. 그런 것이 없을 때만 '닫기'와 같다
 dialogEsc("colDlg", () => {
+  // 펼친 메뉴(정렬 ▾ 등)가 있으면 메뉴만 닫는다(2026-12-03 사용자 점검: 메뉴를 닫으려던 Esc 가 '되돌리고 닫기'를 물었다)
+  if (document.querySelector("#colDlg .mpop:not([hidden])")) { closeMenus(); return; }
   if (colRevertMode) { colRevertSet(false); return; }   // 원복 고르기를 그만둔다
   if (colNotePlace || hwLinkFrom) { if (colNotePlace) colNotePlaceSet(false); if (hwLinkFrom) hwLinkEnd(); return; }   // 메모 둘 자리·지시선 고르기를 그만둔다
   if (hwPopEl || document.getElementById("hwMini") || document.querySelector(".noteEdit") || hwSel.length) return;   // 각자의 처리기(hwKey 등)가 닫는다
@@ -558,8 +564,8 @@ function previewSoon() {
     const r = await api("/api/hw/preview/pack", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }, true);
     if (seq !== colPrevSeq) return;
     if (!r.ok) {
-      $("colPrevNote").textContent = r.offline ? OFFLINE : "그릴 수 없습니다: " + errorText(r);
       $("colPrevNote").classList.remove("mark");
+      failText("colPrevNote", r.offline ? OFFLINE : "그릴 수 없습니다: " + errorText(r));   // 미리 보기는 앞 그림 그대로라 실패를 눈에 띄게(2026-12-03)
       return;
     }
     const geo = { w: r.w, h: r.h, boxes: r.boxes };
@@ -572,8 +578,10 @@ function previewSoon() {
     }
     const bin = atob(r.png), bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    if (colPrevUrl) URL.revokeObjectURL(colPrevUrl);
+    // 앞 그림 주소는 새 그림을 받은 뒤 놓는다(2026-12-03 사용자 지적: 창을 열 때 미리 보기가 한 번 깨진 그림으로 나왔다. 놓은 주소를 다시 읽었다)
+    const old = colPrevUrl;
     colPrevUrl = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+    if (old) $("colPrev").addEventListener("load", () => URL.revokeObjectURL(old), { once: true });
     $("colPrev").src = colPrevUrl;
     drawPrevMark(geo, mark || []);
     hwCloseMini();

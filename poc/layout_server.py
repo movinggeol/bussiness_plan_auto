@@ -256,7 +256,7 @@ class App:
         """수집 구성을 확인해 collection.json 에 저장한다(바꾸기 전 사본을 남긴다).
         순번으로 가리키던 위치 조정(상위 시스템·연결 기기·대상 설비)은 새 순번으로 옮긴다(2026-11-27: 구성은 '수정' 창에서만 고치므로
         창에서 상위 시스템을 빼거나 순서를 바꾸면 위치 조정이 다른 상자에 붙었다. edit_collection 과 같은 처리)."""
-        from hw_diagram import carry_offsets, load_offsets, pin_legacy_offsets, save_offsets
+        from hw_diagram import carry_offsets, keep_frame_places, load_offsets, pin_legacy_offsets, save_offsets
         old = self.collection()
         pin_legacy_offsets(self.dir)                     # 열 기준을 바꿔 저장해도 예전 위치 조정은 원래 열 기준 것으로 남는다
         try:
@@ -267,6 +267,10 @@ class App:
         for mode in ("group", "process"):                # 두 그림의 위치 조정 모두(그림마다 따로, 2026-11-27·11-30)
             offsets = load_offsets(self.dir, mode)
             moved = carry_offsets(self.project(), old, new, offsets, mode)   # 순번 옮기기, 다른 틀로 간 상자는 버린다(2026-11-30)
+            # 그룹을 더하거나 빼거나 순서를 바꾸면 열 자리가 바뀐다. 옮겨 둔 그룹 틀은 그림의 제자리에 남긴다(2026-12-03 사용자 지적:
+            # 저장하면 옛 위치 조정이 바뀐 열 자리에 더해져 틀이 겹쳤다. 묶기·풀기와 같은 처리)
+            if mode == "group" and [g["id"] for g in old["groups"]] != [g["id"] for g in new["groups"]] and any(k.startswith("frame:") for k in moved):
+                moved = keep_frame_places(self.project(), old, new, offsets, moved, mode)
             if moved != offsets:
                 save_offsets(self.dir, moved, mode)
         self._canvas_sync(old, new)
