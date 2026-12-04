@@ -558,6 +558,7 @@ function previewSoon() {
     const base = readColForm();
     base.lines = base.lines.filter((ln) => ln.name);
     base._figure = $("colColumns").value;            // 고치는 그림(그룹별·공정별, 2026-11-30). 반영 전 상자도 같은 그림으로 견준다
+    if (hwCanvasOn()) base._canvas = 1;              // '수정2' 창: 작업판과 같은 좌표 배치로 그린다(2026-12-04: 옮기기 전 그림으로 돌아갔다)
     const dr = draftGroups();
     const data = dr ? { ...base, groups: dr.groups } : base;
     // 그림과 상자를 한 요청으로 받는다(2026-12-02 전사 점검 4단계: 그림·상자를 따로 물어 서버가 같은 배치를 두세 번 계산했다)

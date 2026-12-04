@@ -114,10 +114,11 @@ def layout(prj: Project, col: dict, mode: str, fig: dict) -> dict:
     return layout_hw(prj, col, 1.0, None, False, figure_mode(col, mode), pins=fig)
 
 
-def screen(prj: Project, col: dict, mode: str, fig: dict) -> dict:
-    """화면에 줄 상자 자리(hw_diagram.geometry_for_screen 과 같은 모양). 상자의 offset 은 없고 선 손잡이·표기만 옮긴 거리를 가진다."""
+def screen(prj: Project, col: dict, mode: str, fig: dict, geo: dict | None = None) -> dict:
+    """화면에 줄 상자 자리(hw_diagram.geometry_for_screen 과 같은 모양). 상자의 offset 은 없고 선 손잡이·표기만 옮긴 거리를 가진다.
+    geo: 이미 계산한 layout(같은 배치를 두 번 계산하지 않게)."""
     from hw_diagram import geometry_for_screen
-    geo = layout(prj, col, mode, fig)
+    geo = geo or layout(prj, col, mode, fig)
     out = geometry_for_screen(prj, col, False, mode, geo.get("wires") or {}, geo=geo)
     out["fixed"] = True                              # 좌표 방식 배치의 상자 자리라는 표시(화면이 옮긴 거리 대신 더 옮긴 양을 보낸다)
     keys = canvas_keys(geo["boxes"])

@@ -328,7 +328,7 @@
   - 창 배치(2026-11-24 사용자 요청: 창이 불편하다): 화면 너비만큼 넓게 열고 왼쪽에 입력, 오른쪽에 HW 구성도 미리 보기를 둔다.
     2026-11-27 사용자 요청(실제로는 오른쪽 미리 보기를 봐야 하는데 작다)으로 왼쪽을 이전의 절반 정도(1 : 3, 최소 340px)로 줄이고, 왼쪽의
     이름표 폭·글자·여백·단추를 같은 비율로 줄였다(그룹 카드는 한 줄에 하나).
-    미리 보기는 입력이 멈추고 0.6초 뒤 저장 전 내용으로 다시 그린다(`/api/hw/preview/pack`: 그림과 상자를 배치 한 번으로 함께 받는다, 2026-12-02). 상위 시스템 항목은 끌어 놓아 순서(위에서 아래)를 바꾼다.
+    미리 보기는 입력이 멈추고 0.6초 뒤 저장 전 내용으로 다시 그린다(`/api/hw/preview/pack`: 그림과 상자를 배치 한 번으로 함께 받는다, 2026-12-02). '수정2' 창은 `_canvas` 를 함께 보내 작업판과 같은 좌표 배치(저장된 배치에 고친 구성을 맞춘 것, `hw_canvas.after_edit`)로 그린다(2026-12-04 사용자 지적: 틀을 옮겨 둔 뒤 그룹 '수정'을 누르면 미리 보기가 옮기기 전 그림으로 돌아갔다). 상위 시스템 항목은 끌어 놓아 순서(위에서 아래)를 바꾼다.
     상위 시스템 항목을 누르면 "상위 시스템" 창(명칭·사진)이 열린다(2026-11-27 사용자 요청, HW 구성도 작업판과 같은 창). 이 창에서 연 경우 명칭은
     수집 구성 창의 목록만 고치고 "저장" 때 반영한다. 사진은 바로 올리고, 명칭을 바꾸면 올려 둔 사진도 새 명칭으로 옮긴다(`openUpperFromCol`, `upOkCol`).
     수집 그룹은 카드로 보인다(신규·기존 표시, 공정·대상 ← 집계 장치, 요약 한 줄, 입력 장치, 데이터 항목 8개까지). 2026-11-27 사용자 요청(그룹 상자가
@@ -541,7 +541,7 @@ python bpa.py sync <고객사 폴더> <문서.hwpx> -o <결과.hwpx> [--no-colle
 | POST | `/api/collection/edit` | `{op, ...}` | 구성 모드의 고치기 하나(`collection.apply_edit`의 `EDIT_OPS`: add_upper, move_upper, remove_upper, add_group, remove_group, move_group, set_collector, add_target, remove_target, move_target, set_plc, set_port, set_data, add_input, remove_group_input, add_office, remove_office, move_office, set_link, set_count, set_space_process, attach_input, set_input_under, set_host, set_place, set_office_at, set_office_place, set_office_side, merge_groups, unmerge_line, add_zone, remove_zone, set_zone_host, add_zone_item, set_zone_item, remove_zone_item, move_zone_item). 저장 전 사본을 남기고 위치 조정을 새 순번으로 옮긴다(다른 틀로 간 상자의 위치 조정은 버린다, `carry_offsets`). `{ok, collection}` |
 | POST | `/api/hw/render` | | `hw.png` 생성 |
 | POST | `/api/collect/preview` | 데이터 수집 구성(저장 전) | 창의 데이터 집계 포인트 모양 미리 보기(지금 도면의 2.7.1, PNG 너비 1600). 도면 그림이 없거나 입력이 틀리면 400과 오류 |
-| POST | `/api/hw/preview/pack` | 데이터 수집 구성(저장 전) | 데이터 수집 구성 창의 미리 보기 그림과 상자 `{ok, w, h, boxes, png(base64)}`. 배치를 한 번만 계산하고 그림은 줄이지 않는다(2026-12-02 전사 점검 4단계: 그림과 상자를 따로 물어 같은 배치를 두세 번 계산했고, 1600 으로 줄이는 데만 0.2초가 들었다. 풀잎라인 자료로 303 → 229 ms, PNG 515 → 423 KB). 파일은 바꾸지 않는다. 입력이 틀리면 400과 오류 |
+| POST | `/api/hw/preview/pack` | 데이터 수집 구성(저장 전) | 데이터 수집 구성 창의 미리 보기 그림과 상자 `{ok, w, h, boxes, png(base64)}`. `_canvas` 가 있으면('수정2' 창) 좌표 배치로 그린다. 배치를 한 번만 계산하고 그림은 줄이지 않는다(2026-12-02 전사 점검 4단계: 그림과 상자를 따로 물어 같은 배치를 두세 번 계산했고, 1600 으로 줄이는 데만 0.2초가 들었다. 풀잎라인 자료로 303 → 229 ms, PNG 515 → 423 KB). 파일은 바꾸지 않는다. 입력이 틀리면 400과 오류 |
 | POST | `/api/hw/preview` | 데이터 수집 구성(저장 전) | 미리 보기 그림만(PNG, 너비 1600). 창은 `/api/hw/preview/pack` 을 쓴다 |
 | POST | `/api/hw/preview/geo`, `/api/collect/preview/geo` | 데이터 수집 구성(저장 전) | 미리 보기 그림의 상자 `{ok, w, h, boxes[{id, kind, x, y, w, h, sig, label}]}`(그림 좌표). 창이 바뀌는 상자를 찾는 데 쓴다 |
 | POST | `/api/hw/drop` | `{id, dx, dy, figure}` | 위치 탭에서 끌어 놓은 상자 하나로 구성도 바꾼다(공정, 붙일 곳, 틀 안·아래, 3장 "끌어 놓아 구성 바꾸기"). 바꿀 것이 없으면 `{ok, changed: false}`, 바꾸면 구성을 저장하고(백업) 위치 조정을 옮겨 `{ok, changed: true, message}`(2026-11-30, 판 번호 38. 틀 아래 테두리에 걸쳐 놓으면 틀 안, `set_office_side`·`office_side`·라인 `box`·`band` 를 더해 판 번호 40) |
@@ -737,3 +737,4 @@ python -m unittest test_collection test_hw_diagram     # 전체 명령은 README
 | 2026-12-03 | 선 손잡이 맞춤(사용자 요청): 끄는 동안 이어진 선의 자리에 바로 붙는다(`wire_snaps`·`hwWireSnap`). 3장 |
 | 2026-12-03 | 수정 창의 공정별 수집 그룹 목록(사용자 지적): 공정 머리줄을 그림의 공정명 띠 색으로, 카드에 공정 이름·같은 색 띠, 공정마다의 "그룹 추가"를 뺌. 3장 |
 | 2026-12-03 | HW 구성도 테스트 고객사 3종 보고서 반영(docs/group_form_plan.md 5장): 수량 표기를 상자마다 적은 대수로(사용자 결정, `counts` 의 `c`·`i`, `qty_mark`, 구성 점검도 그 대수로), 메모 줄바꿈을 줄로 나눔, 메모 상자는 글보다 작아지지 않음, 공정별 목록의 숨은 그룹 안내, 새 그룹의 공정, PLC 되돌림, 메뉴 Esc, 메모 관리 삭제, 쌓인 기기 선, 새 그림 받는 동안 누르기 막음, 크기 점 범위·왼쪽 위 점·Alt, 위치·크기 숫자 입력, 열 순서 단추와 '수정2' 틀 자리 |
+| 2026-12-04 | '수정2' 창의 미리 보기(사용자 지적: 그룹 '수정'을 누르면 옮기기 전 그림으로 돌아갔다): 창이 `_canvas` 를 보내면 `App._hw_draft` 가 저장된 좌표 배치에 고친 구성을 맞춘 배치(`hw_canvas.after_edit`)로 그림·상자를 준다(`/api/hw/preview/pack`·`/api/hw/preview`·`/api/hw/preview/geo`). 시험 `test_hw_canvas.TestFileAndSavedLayout.test_dialog_preview_uses_the_canvas_in_edit2` |

@@ -308,20 +308,34 @@ class App:
         data = {k: v for k, v in data.items() if k not in ("_area_pins", "_zones")}   # 집계 장치·집계 원은 2.1 그림과 관계없다
         slots = bool(data.pop("_slots", False))           # 빈 자리만큼 비운 그림(창 미리 보기에서 구성을 고칠 때, 2026-11-27)
         fig = data.pop("_figure", None)                   # 그릴 그림(group | process, 없으면 사업계획서에 넣는 그림, 2026-11-30)
+        canvas = bool(data.pop("_canvas", False))         # '수정2' 창의 미리 보기(좌표 배치로 그린다)
         for key in ("pictures", "headings", "renamed"):
             if key not in data and key in cur:
                 data[key] = cur[key]
         prj = self.project()
         col = check_input(data, prj)
         mode = figure_mode(col, fig)
-        return prj, col, fig, slots, mode, carry_offsets(prj, cur, col, load_offsets(self.dir, mode), mode)
+        if canvas:
+            # '수정2' 창: 저장하면 쓸 좌표 배치(작업판 그림의 배치에 고친 구성을 맞춘 것, sync_after_edit 와 같다)로 그린다
+            # (2026-12-04 사용자 지적: 틀을 옮겨 둔 뒤 그룹 '수정'을 누르면 미리 보기가 옮기기 전 위치 조정 그림으로 돌아갔다)
+            import hw_canvas as hc
+            pins = hc.after_edit(prj, cur, col, mode, hc.ensure(prj, cur, figure_mode(cur, fig))[0])
+            return prj, col, fig, False, mode, None, pins
+        return prj, col, fig, slots, mode, carry_offsets(prj, cur, col, load_offsets(self.dir, mode), mode), None
 
     def hw_preview(self, data: dict) -> bytes:
         """데이터 수집 구성 창의 미리 보기: 저장하지 않은 구성으로 2.1 HW 구성도를 그린다(PNG, 너비 1600, 파일은 바꾸지 않는다).
         입력이 틀리면 CollectionError. 창은 그림과 상자를 함께 받는 hw_preview_pack 을 쓴다."""
-        from hw_diagram import render
-        prj, col, fig, slots, mode, offsets = self._hw_draft(data)
+        from hw_diagram import draw_hw, render
+        prj, col, fig, slots, mode, offsets, pins = self._hw_draft(data)
         buf = io.BytesIO()
+        if pins is not None:                             # '수정2' 창: 좌표 배치 그대로
+            from PIL import Image
+            from hw_canvas import layout
+            from hw_diagram import W
+            im = draw_hw(prj, col, layout(prj, col, mode, pins))
+            im.resize((max(1, round(im.width * 1600 / W)), max(1, round(im.height * 1600 / W))), Image.LANCZOS).save(buf, "PNG")
+            return buf.getvalue()
         render(prj, col, width=1600, slots=slots, mode=fig, offsets=offsets).save(buf, "PNG")
         return buf.getvalue()
 
@@ -331,9 +345,14 @@ class App:
         다시 줄이는 데만 0.2초가 들었다). 그림은 줄이지 않는다(창이 칸에 맞춰 줄인다. 줄인 것보다 PNG 도 작다). 상자는 preview_geometry 와 같다."""
         import base64
         from hw_diagram import draw_hw, geometry_for_screen, layout_hw
-        prj, col, fig, slots, mode, offsets = self._hw_draft(data)
-        geo = layout_hw(prj, col, 1.0, offsets, slots, mode)
-        out = self._preview_boxes(geometry_for_screen(prj, col, slots, fig, offsets, geo=geo), slots)
+        prj, col, fig, slots, mode, offsets, pins = self._hw_draft(data)
+        if pins is not None:                             # '수정2' 창: 좌표 배치 그대로(작업판 그림과 같은 상자 자리)
+            from hw_canvas import layout, screen
+            geo = layout(prj, col, mode, pins)
+            out = self._preview_boxes(screen(prj, col, mode, pins, geo=geo), False)
+        else:
+            geo = layout_hw(prj, col, 1.0, offsets, slots, mode)
+            out = self._preview_boxes(geometry_for_screen(prj, col, slots, fig, offsets, geo=geo), slots)
         buf = io.BytesIO()
         draw_hw(prj, col, geo).save(buf, "PNG")
         out["png"] = base64.b64encode(buf.getvalue()).decode("ascii")
@@ -385,7 +404,10 @@ class App:
         좌표는 그림 좌표(미리 보기 PNG 는 이 그림을 줄인 것)다. which: hw | collect. 입력이 틀리면 CollectionError."""
         if which == "hw":
             from hw_diagram import geometry_for_screen
-            prj, col, fig, slots, mode, offsets = self._hw_draft(data)   # 미리 보기 그림과 같은 위치 조정(hw_preview)
+            prj, col, fig, slots, mode, offsets, pins = self._hw_draft(data)   # 미리 보기 그림과 같은 위치 조정(hw_preview)
+            if pins is not None:                         # '수정2' 창: 좌표 배치
+                from hw_canvas import screen
+                return self._preview_boxes(screen(prj, col, mode, pins), False)
             return self._preview_boxes(geometry_for_screen(prj, col, slots, fig, offsets), slots)
         from collection import check_input
         cur = load_collection(self.dir)

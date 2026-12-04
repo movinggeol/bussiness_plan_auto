@@ -364,6 +364,41 @@ class TestFileAndSavedLayout(unittest.TestCase):
             self.assertIn("group:g2/target:mon", fig["boxes"])
             self.assertTrue(fig["on"])
 
+    def test_dialog_preview_uses_the_canvas_in_edit2(self):
+        """'수정2' 창의 미리 보기(_canvas)는 작업판과 같은 좌표 배치로 그린다(2026-12-04 사용자 지적: 틀을 옮겨 둔 뒤 그룹 '수정'을 누르면
+        미리 보기가 옮기기 전 위치 조정 그림으로 돌아갔다). 고친 구성의 새 상자는 after_edit 처럼 채우고, 파일은 바꾸지 않는다.
+        '수정' 창(_canvas 없음)은 지금처럼 위치 조정 그림이다."""
+        import io
+        from PIL import Image
+        from layout_server import App
+        prj, col = _project(), _collection()
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            prj.save(pdir / "project.json")
+            (pdir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+            prj.base_dir = pdir
+            fig = move(prj, col, "group", freeze(prj, col, "group"), {"move": {"frame:g1": {"dx": 0, "dy": 400}}})
+            save_fig(tmp, "group", {**fig, "on": True})
+            files = {p.name: p.read_bytes() for p in pdir.iterdir()}
+            app = App(pdir)
+            want = {b["id"]: (b["x"], b["y"]) for b in screen(prj, col, "group", fig)["boxes"]}
+            draft = json.loads(json.dumps(col))
+            draft["groups"][1]["data"] = ["수온", "가동 시간"]                # 그룹 칸에서 고치는 중(저장 전)
+            draft["groups"][1]["targets"].append("mon")
+            for req in ({**draft, "_figure": "group", "_canvas": 1}, {**col, "_figure": "group", "_canvas": 1}):
+                pack = app.hw_preview_pack(dict(req))
+                got = {b["id"]: (b["x"], b["y"]) for b in pack["boxes"]}
+                self.assertEqual(got["frame:g1"], want["frame:g1"])          # 옮겨 둔 틀이 제자리에 있다
+                geo = app.preview_geometry("hw", dict(req))                  # 반영 전 상자(바뀌는 곳 견주기)도 같은 배치
+                self.assertEqual({b["id"]: (b["x"], b["y"]) for b in geo["boxes"]}["frame:g1"], want["frame:g1"])
+                with Image.open(io.BytesIO(app.hw_preview(dict(req)))) as im:
+                    self.assertEqual(im.width, 1600)
+            n = lambda req: sum(b["id"].startswith("group:g2/target:") for b in app.hw_preview_pack(req)["boxes"])   # noqa: E731
+            self.assertEqual(n({**draft, "_figure": "group", "_canvas": 1}), n({**col, "_figure": "group", "_canvas": 1}) + 1)   # 더한 대상 설비
+            old = {b["id"]: (b["x"], b["y"]) for b in app.hw_preview_pack({**col, "_figure": "group"})["boxes"]}
+            self.assertNotEqual(old["frame:g1"], want["frame:g1"])          # '수정' 창은 위치 조정 그림(좌표 배치를 쓰지 않는다)
+            self.assertEqual({p.name: p.read_bytes() for p in pdir.iterdir()}, files)   # 파일은 그대로
+
     def test_clean_fig_rejects_bad_values(self):
         for bad in (None, {}, {"boxes": []}, {"boxes": {"a": 1}}, {"boxes": {"a": {"x": "1", "y": 0}}}, {"boxes": {"a": {"x": True, "y": 0}}},
                     {"boxes": {"a": {"x": 0, "y": 0, "w": 10}}}, {"boxes": {"a": {"x": 0, "y": 1e12}}}):
