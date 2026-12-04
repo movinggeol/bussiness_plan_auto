@@ -170,7 +170,7 @@ python bpa.py form <고객사 폴더> <문서.hwpx> [--write]       맞는 사�
 | PDF 에서 도구 그림의 글자가 뭉개짐(HW 구성도 2000px 가 563px 로) | 한글 PDF 저장은 그림 파일의 해상도 정보로 화소를 정한다. 정보가 없으면 96dpi(JPEG 72dpi) | `hwpx_doc.print_ready`(문서에 넣는 모든 그림에 300dpi 정보) | `test_hwpx_doc.TestPrintReady` |
 | 본문보다 좁은 그림이 오른쪽에 붙음 | 양식 그림 문단의 정렬(오른쪽·양쪽)을 따름 | `grow_picture` 가 좁은 그림 문단을 가운데 정렬 | `TestGrownPicture.test_narrow_picture_is_centered_and_keeps_its_scale` |
 | 표준연계 그림이 양식 예시의 2배 넘게 커져 절이 한 쪽 늘어남 | 내용이 좁은 그림(한 열)도 본문 너비까지 키움 | `grow_picture(width_ratio)`, `diagrams.apply_standard` | 같은 테스트 |
-| 쪽에서 나뉜 2.2·1.6 표의 다음 쪽에 머리글이 없음, 표가 다음 쪽으로 넘어가면 표 뒤의 주석이 앞 쪽에 남음 | 양식의 머리글 칸이 제목 줄로 지정되지 않음, 나눌 수 있게 바꾼 표가 그 문단과 떨어짐 | `sync._repeat_header`, `_allow_split`(holdAnchorAndSO) | `TestDraft2027.test_split_tables_repeat_their_header` |
+| 쪽에서 나뉜 2.2·1.6 표의 다음 쪽에 머리글이 없음, 표가 다음 쪽으로 넘어가면 표 뒤의 주석이 앞 쪽에 남음 | 양식의 머리글 칸이 제목 줄로 지정되지 않음, 나눌 수 있게 바꾼 표가 그 문단과 떨어짐 | (2026-12-04 사용자 결정으로 없앰: 양식의 표 속성은 바꾸지 않는다) 전에는 `sync._repeat_header`, `_allow_split`(holdAnchorAndSO)로 바꿨다 | `TestDraft2027.test_tables_keep_form_settings` |
 | HW 구성도에서 좁은 상자의 이름이 옆 상자와 겹침 | 이름을 한 줄로 적음 | `hw_diagram.name_lines` 등([collection.md](collection.md) 4장) | `test_hw_diagram.TestNameWrap` |
 | 작성된 문서에 처음 반영하면 같은 그림이 "다시 그린 그림"으로 나옴 | 초안과 작성 문서의 그림 줄이는 방법이 다름 | `layout.fit_into`, `diagrams.render_hw_fit` | `TestDraft2027.test_unchanged_pictures_are_not_reported_after_the_draft` |
 | 정부일반형 양식마다 "[2.7.3] 표를 찾지 못했습니다" | 2.5 절에 수집 표가 없는 양식 | `collection._plan_table_findings` | `TestDraft2027.test_section_without_plan_table_is_not_reported` |

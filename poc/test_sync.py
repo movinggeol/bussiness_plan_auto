@@ -94,41 +94,12 @@ class TestSpecForDoc(unittest.TestCase):
         self.assertEqual(spec_for_doc(e, base=doc_spec), ["-게이트웨이: cMT-G02X", "제작공급사 : 주식회사 큐이노텍"])
 
 
-class TestAllowSplit(unittest.TestCase):
-    """표 쪽 나눔: 행 수가 줄어도 글 줄 수가 늘면 나눌 수 있게 바꾼다(2026-11-23 담꽃 초안의 4.3 이 쪽 끝에서 잘림)."""
-
-    def _tbl(self, rows):
-        t = _table([(r, 0, 1, 1, text) for r, text in enumerate(rows)])
-        etree.SubElement(t.tbl, HP + "pos", treatAsChar="1")
-        t.tbl.set("pageBreak", "NONE")
-        return t
-
-    def _paras(self, t, row, n):
-        sub = next(c for c in t.cells() if c.row == row).tc.find("hp:subList", NS)
-        for _ in range(n - 1):
-            etree.SubElement(etree.SubElement(sub, HP + "p"), HP + "run")
-
-    def test_fewer_rows_but_more_lines_allows_split(self):
-        from sync import Change, _allow_split, _table_size
-        t = self._tbl(["머리글", "예시1", "예시2", "예시3", "합계"])
-        old = _table_size(t)
-        for r in (2, 3):                                   # 예시 행 둘을 지운 셈(행 수 5 -> 3)
-            t.tbl.remove(t.tbl.findall("hp:tr", NS)[2])
-        t.tbl.set("rowCnt", "3")
-        self._paras(Table(t.tbl), 1, 12)                   # 남은 설비 행의 규격이 12줄
-        t = Table(t.tbl)
-        changes = []
-        _allow_split(t, "4.3 H/W 구입비", old, changes)
-        self.assertEqual((t.tbl.get("pageBreak"), t.tbl.find("hp:pos", NS).get("treatAsChar")), ("CELL", "0"))
-        self.assertEqual([c.field for c in changes], ["쪽 경계 나눔"])
-
-    def test_same_size_keeps_setting(self):
-        from sync import _allow_split, _table_size
-        t = self._tbl(["머리글", "설비", "합계"])
-        old = _table_size(t)
-        changes = []
-        _allow_split(t, "4.3 H/W 구입비", old, changes)
-        self.assertEqual((t.tbl.get("pageBreak"), changes), ("NONE", []))
+def table_settings(t: Table) -> tuple:
+    """표 속성(쪽 경계 나눔, 제목 줄 반복, 위치)과 제목 줄로 지정한 칸. 문서 반영은 이 값을 바꾸지 않는다(2026-12-04 사용자 결정)."""
+    pos = t.tbl.find("hp:pos", NS)
+    keys = ("treatAsChar", "holdAnchorAndSO", "horzRelTo", "horzAlign")
+    return (t.tbl.get("pageBreak"), t.tbl.get("repeatHeader"), tuple(pos.get(k) for k in keys) if pos is not None else None,
+            sorted((c.row, c.col) for c in t.cells() if c.tc.get("header") == "1"))
 
 
 class TestDiffRows(unittest.TestCase):
@@ -281,11 +252,22 @@ class TestSyncPulip(unittest.TestCase):
 
     def test_no_change_master_only_fixes_rules(self):
         changes, _, findings, _ = self._run(Project.load(SAMPLES / "project_fixture.json"))
-        # 규격에 모델명·제조사 줄을 넣어 4.3 이 길어지므로 쪽 경계에서 나눌 수 있게 바꾼다(2026-11-23부터).
         # 표의 설비명은 기준정보 표기로 통일한다(2026-11-24): 문서 "관제 모니터"·"태블릿PC" -> "관제모니터"·"태블릿 PC"
-        self.assertEqual(sorted({c.field for c in changes}), ["규격", "명칭", "쪽 경계 나눔"])
+        self.assertEqual(sorted({c.field for c in changes}), ["규격", "명칭"])
         self.assertTrue(all(c.before.replace(" ", "") == c.after.replace(" ", "") for c in changes if c.field == "명칭"))
         self.assertEqual(findings, [])
+
+    def test_tables_keep_document_settings(self):
+        """회귀(2026-12-04 사용자 지적, 2027 양식): 규격 줄이 늘어 4.3 이 커지면 표를 셀 단위로 나뉘는 표(글자처럼 취급 해제,
+        pageBreak=CELL)로 바꾸고 머리글 줄을 반복하게 했다. 원래 통째로 다음 쪽으로 넘어가던 표가 넘치는 부분만 다음 쪽으로 나뉘었다.
+        표 속성은 문서 그대로 두고 행과 글만 고친다."""
+        from hwpx_doc import HwpxDoc
+        d0 = HwpxDoc(str(SAMPLES / "plan_v5.hwpx"))
+        changes, notes, _, d = self._run(Project.load(SAMPLES / "project_fixture.json"))
+        self.assertNotIn("표 속성", {c.item for c in changes})
+        self.assertEqual([n for n in notes if "한 쪽보다 길어졌습니다" in n], [])       # 한 쪽에 들어가는 표는 알리지 않는다
+        for head in ("도입예정 장비 세부내역", "H/W 구입비"):
+            self.assertEqual(table_settings(d.table_after(head)), table_settings(d0.table_after(head)), head)
 
     def test_master_order_and_group_do_not_rewrite_document(self):
         # 기준정보의 설비 순서(견적서 순서)나 자동 분류한 구분이 문서와 달라도 문서의 행 순서·구분·"설치 하드웨어" 문장은 그대로 둔다
@@ -300,7 +282,7 @@ class TestSyncPulip(unittest.TestCase):
         next(e for e in prj.equipment if e.name == "관제모니터").group = "센서"
         changes, _, findings, d = self._run(prj)
         self.assertEqual(findings, [])
-        self.assertEqual(sorted({c.field for c in changes}), ["규격", "명칭", "쪽 경계 나눔"])   # 순서를 뒤집지 않았을 때와 같다
+        self.assertEqual(sorted({c.field for c in changes}), ["규격", "명칭"])   # 순서를 뒤집지 않았을 때와 같다
         flat = lambda xs: [x.replace(" ", "") for x in xs]      # noqa: E731  (설비명 표기는 기준정보로 통일되므로 띄어쓰기는 빼고 견준다)
         self.assertEqual(flat(names(d, "도입예정 장비 세부내역", 0)), flat(names(d0, "도입예정 장비 세부내역", 0)))
         self.assertEqual(flat(names(d, "H/W 구입비(B)", 2)), flat(names(d0, "H/W 구입비(B)", 2)))

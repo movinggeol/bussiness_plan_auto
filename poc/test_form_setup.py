@@ -322,9 +322,10 @@ class TestDraft2027(unittest.TestCase):
         self.assertEqual([m for m in check_collection_doc(plain, prj, col) if "표를 찾지 못했습니다" in m],
                          ["[2.7.3] 'AI 제조데이터 수집' 다음의 표를 찾지 못했습니다"])
 
-    def test_split_tables_repeat_their_header(self):
-        """회귀(2026-11-25 한글 PDF 확인): 쪽에서 나뉜 2.2·1.6 표의 다음 쪽에 머리글이 나오지 않았다. 양식의 머리글 칸이 제목 줄로
-        지정되어 있지 않아서다. 도구가 표를 나눌 수 있게 바꿀 때 첫 줄 칸이 덮는 줄을 제목 줄로 정한다."""
+    def test_tables_keep_form_settings(self):
+        """회귀(2026-12-04 사용자 지적, 2027 양식): 2.2·1.6 표를 셀 단위로 나뉘는 표로 바꾸고 첫 줄 칸이 덮는 줄을 제목 줄로 정해,
+        통째로 다음 쪽으로 넘어가던 표가 넘치는 부분만 머리글과 함께 다음 쪽으로 나뉘었다. 양식의 표 속성은 그대로 둔다."""
+        from test_sync import table_settings
         from sync_plan import plan
         from sync_run import run_sync
         with tempfile.TemporaryDirectory() as tmp:
@@ -333,20 +334,29 @@ class TestDraft2027(unittest.TestCase):
             p = plan(pdir, AI, "p1")
             only = [it["key"] for it in p["items"] if it["check"]]
             doc = open_doc(run_sync(pdir, AI, pdir / "out" / "d.hwpx", only=only, state_key="p1")["files"]["hwpx"], pdir)
-            for key, depth in (("t22", 3), ("t16", 2)):
-                t = find_table(doc, key)
-                self.assertEqual(t.tbl.get("repeatHeader"), "1", key)
-                heads = {c.row for c in t.cells() if c.tc.get("header") == "1"}
-                self.assertEqual(heads, set(range(depth)), key)
-        # 커진 표를 나눌 수 있게 바꿀 때 표와 그 문단을 같은 쪽에 둔다(표 뒤의 주석이 표보다 앞 쪽에 남지 않게, 2026-11-26)
-        from hwpx_doc import NS
-        from sync import _allow_split
-        doc = attach(HwpxDoc(str(AI)), preset_form(""))
-        t = find_table(doc, "t22")
-        pos = t.tbl.find("hp:pos", NS)
-        self.assertEqual(pos.get("treatAsChar"), "1")
-        _allow_split(t, "2.2", (1, 1), [])
-        self.assertEqual((pos.get("treatAsChar"), pos.get("holdAnchorAndSO"), t.tbl.get("pageBreak")), ("0", "1", "CELL"))
+            src = open_doc(AI, pdir)
+            for key in ("t22", "t16", "t43"):
+                self.assertEqual(table_settings(find_table(doc, key)), table_settings(find_table(src, key)), key)
+
+    def test_long_table_is_reported_not_changed(self):
+        """회귀(2026-12-04 2027 식품일반 양식 담꽃 초안 한글 PDF): 1.6 표가 설비 행으로 한 쪽보다 길어져 쪽 끝에서 잘렸다(8쪽에 제목만,
+        9쪽에 'PC' 행까지). 표 속성은 바꾸지 않고(사용자 결정) '[확인 필요]'로 알린다. 한 쪽에 들어가는 표는 알리지 않는다
+        (test_sync.test_tables_keep_document_settings)."""
+        from sync_plan import plan
+        from sync_run import run_sync
+        from test_sync import table_settings
+        food = form27("식품일반", "구축지원사업")
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            prj = small_project(pdir)
+            prj.equipment += [Equipment(f"e{k}", f"설비{k}", group="자동화 설비", unit_price=100000, spec="규격", qty_new={"가공": 1})
+                              for k in range(12)]
+            prj.save(pdir / "project.json")
+            r = run_sync(pdir, food, pdir / "out" / "l.hwpx", only=[it["key"] for it in plan(pdir, food, "p1")["items"] if it["check"]],
+                         state_key="p1")
+            self.assertEqual([n.split(":")[0] for n in r["notes"] if "한 쪽보다 길어졌습니다" in n], ["[확인 필요] 1.6 SW·HW 보유현황"])
+            doc, src = open_doc(r["files"]["hwpx"], pdir), open_doc(food, pdir)
+            self.assertEqual(table_settings(find_table(doc, "t16")), table_settings(find_table(src, "t16")))
 
     def test_zero_quantity_equipment_leaves_the_tables(self):
         """회귀(2026-11-26 화면 시연): 설비 표에서 수량을 0 으로 줄인 설비가 2.2 에 빈 행으로 남고, 1.6 에는 신규 도입 √ 와 금액이

@@ -240,17 +240,18 @@ class TestDraft(unittest.TestCase):
         self.assertFalse(HwpxDoc(str(FORM)).find_picture("bpa:legend"))        # 계획은 양식 파일을 바꾸지 않는다
         self.assertNotIn("draft", [it["key"] for it in plan(self.dir, PULIP / "plan_v5.hwpx", "p1")["items"]])
 
-    def test_draft_tables_can_split(self):
-        """회귀(2026-11-30 전 영역 기능 시험, 2026·2027 제조AI특화 초안 한글 PDF): 초안은 예시 행이 많은 양식에서 시작해 표가 줄어든 것으로
-        세어져 2.2·4.3 표가 '글자처럼 취급'(나뉘지 않는 표)으로 남았다. 앞 그림을 본문 너비로 키운 뒤 4.3 은 제목만 남은 빈 쪽 다음 쪽에
-        쪽 본문을 넘어 그려졌고, 2.2 는 제목만 앞 쪽 끝에 남았다. 초안에서 도구가 다시 만든 표는 쪽 경계에서 나눌 수 있게 둔다."""
+    def test_draft_keeps_table_settings(self):
+        """회귀(2026-12-04 사용자 지적, 2027 양식 초안): 초안에서 도구가 다시 만든 표(1.6, 2.2, 4.3)를 셀 단위로 나뉘는 표로 바꾸고
+        머리글 줄을 반복하게 해, 통째로 다음 쪽으로 넘어가던 2.2 표가 넘치는 부분만 다음 쪽으로 나뉘었다. 양식의 표 속성은 그대로 둔다
+        (사용자 결정: 기존 양식의 표 설정은 바꾸지 않고 항목만 추가한다. 2026-11-30 에 나뉘는 표로 바꾸던 것을 되돌림)."""
         from form_config import find_table, open_doc
         from sync_run import run_sync
+        from test_sync import table_settings
         r = run_sync(self.dir, FORM, self.dir / "out" / "split.hwpx", state_key="p1")
-        doc = open_doc(r["files"]["hwpx"], self.dir)
+        doc, src = open_doc(r["files"]["hwpx"], self.dir), open_doc(FORM, self.dir)
+        self.assertEqual([c for c in r["changes"] if "표 속성" in c], [])
         for key in ("t16", "t22", "t43"):
-            t = find_table(doc, key)
-            self.assertEqual((t.tbl.find("hp:pos", NS).get("treatAsChar"), t.tbl.get("pageBreak")), ("0", "CELL"), key)
+            self.assertEqual(table_settings(find_table(doc, key)), table_settings(find_table(src, key)), key)
 
     def test_draft_from_form(self):
         from sync_run import run_sync

@@ -207,59 +207,54 @@ def _fill_sum_row(t: Table, first: int, n: int) -> None:
             _set_tc(c.tc, text)
 
 
-def _table_size(t: Table) -> tuple[int, int]:
-    """표 크기 (행 수, 글 줄 수). 글 줄 수는 행마다 가장 많은 문단 수를 더한 값(행 높이의 어림)."""
-    lines: dict[int, int] = {}
-    for c in t.cells():
-        lines[c.row] = max(lines.get(c.row, 1), len(c.tc.findall(".//hp:p", NS)))
-    return t.rows, sum(lines.values())
+# 표 속성(글자처럼 취급, 쪽 경계 나눔, 제목 줄 반복)은 바꾸지 않는다. 행과 글만 고친다(2026-12-04 사용자 결정: "기존 양식에서 표
+# 같은 것의 설정을 바꾸지 마라, 항목 추가만 해라"). 전에는 커진 표를 셀 단위로 나뉘는 표로 바꾸고 머리글 줄을 반복하게 해서,
+# 2027 양식에서 통째로 다음 쪽으로 넘어가던 2.2 표가 넘치는 부분만 다음 쪽으로 나뉘었다.
+# 대신 행이 늘어 한 쪽보다 길어진 나뉘지 않는 표는 알림만 남긴다(_overflow_notes, 같은 날 사용자 결정 "바꾸지 않고 알림만").
+OVERFLOW_TABLES = (("t16", "1.6 SW·HW 보유현황"), ("t22", "2.2 도입예정 장비 세부내역"), ("t43", "4.3 H/W 구입비"),
+                   ("t44", "4.4 N/W 구축비"))
 
 
-def _repeat_header(t: Table) -> None:
-    """나뉜 표의 다음 쪽에 머리글 줄이 다시 나오게 한다: 첫 줄 칸이 덮는 줄(세로 병합 포함)을 제목 줄(header=1)로 정한다.
-    공고 양식의 머리글 칸은 제목 줄 지정이 없어(header=0), 쪽에서 나뉜 2.2 표의 다음 쪽에 머리글 없이 숫자만 나왔다
-    (2026-11-25 2027 양식 한글 PDF 확인). 표 속성 repeatHeader 도 켠다. 변경 기록에는 넣지 않는다(내용이 아니다)."""
+def _table_height(t: Table) -> int:
+    """표 높이의 어림값(HWPUNIT). 칸 높이(cellSz)와, 문단 수 x 한 줄 칸의 가장 작은 높이 가운데 큰 값을 칸 높이로 보고, 열마다
+    위에서 아래로 더한 값 가운데 가장 큰 값. 행을 늘리며 세로 병합 칸의 높이는 고치지 않으므로 열마다 더한 값이 다를 수 있다.
+    좁은 칸에서 접히는 줄은 세지 못해 실제보다 작을 수 있다."""
     cells = t.cells()
-    depth = max((c.row + c.rowspan for c in cells if c.row == 0), default=0)
-    if not depth or depth >= t.rows:
-        return
-    t.tbl.set("repeatHeader", "1")
+    one = [int(c.tc.find("hp:cellSz", NS).get("height")) for c in cells
+           if c.rowspan == 1 and len(c.tc.findall(".//hp:p", NS)) == 1]
+    line = min(one, default=0)
+    cols: dict[int, int] = {}
     for c in cells:
-        if c.row < depth:
-            c.tc.set("header", "1")
+        h = max(int(c.tc.find("hp:cellSz", NS).get("height")), len(c.tc.findall(".//hp:p", NS)) * line)
+        for k in range(c.col, c.col + c.colspan):
+            cols[k] = cols.get(k, 0) + h
+    return max(cols.values(), default=0)
 
 
-def _allow_split(t: Table, sec: str, old: tuple[int, int], changes: list[Change], force: bool = False) -> None:
-    """행이나 글 줄이 늘어난 표를 쪽 경계에서 나눌 수 있게 바꾼다. old: 고치기 전 _table_size.
-
-    공고 양식처럼 예시 행이 많은 표는 행 수가 줄어도 규격 글이 길어 표가 더 높아질 수 있다(2026-11-23 담꽃 초안의 4.3 이
-    쪽 끝에서 잘렸다). 그래서 행 수와 글 줄 수 가운데 하나라도 늘면 바꾼다.
-
-    '글자처럼 취급'(treatAsChar=1)인 표는 쪽 나눔 설정과 관계없이 나뉘지 않아, 커지면 통째로 다음 쪽으로
-    넘어가고 제목만 남은 쪽이 생긴다(풀잎라인 4.3 시험에서 확인). 같은 문서에서 실제로 나뉘는 표의 설정
-    (treatAsChar=0, pageBreak=CELL)으로 맞추고, 가로 위치는 가운데로 둔다. 머리글 반복은 문서 설정을 따른다.
-
-    force(양식 초안): 크기와 관계없이 바꾼다. 초안은 예시 행이 많은 양식에서 시작해 행·글 줄 수가 줄어든 것으로 세어지고,
-    글 줄 수는 문단 수라 좁은 칸에서 접히는 줄을 세지 못하며, 앞의 예시 그림을 본문 너비로 키워(grow_picture) 표가 아래로
-    밀린다. 회귀(2026-11-30 전 영역 기능 시험, 2026·2027 제조AI특화 초안 한글 PDF): 4.3 은 제목만 남은 빈 쪽 다음 쪽에
-    쪽 본문을 넘어 그려졌고, 2.2 는 제목만 앞 쪽 끝에 남았다.
-    """
-    _repeat_header(t)                    # 표가 작아져도 한다(다른 내용이 늘어 표가 쪽 끝에 걸릴 수 있다)
-    rows, lines = _table_size(t)
-    if not force and rows <= old[0] and lines <= old[1]:
-        return
+def _unsplit_height(doc: HwpxDoc, key: str) -> tuple[int, int] | None:
+    """쪽에서 나뉘지 않는 표('글자처럼 취급'이거나 쪽 경계 '나누지 않음')의 (어림 높이, 쪽 본문 높이). 나뉘는 표이거나 표·쪽 설정이
+    없으면 None."""
+    t = find_table(doc, key)
+    if t is None:
+        return None
     pos = t.tbl.find("hp:pos", NS)
-    before = f"글자처럼 취급={pos.get('treatAsChar')}, 쪽 나눔={t.tbl.get('pageBreak')}"
-    if pos.get("treatAsChar") == "1" or t.tbl.get("pageBreak") != "CELL":
-        t.tbl.set("pageBreak", "CELL")
-        if pos.get("treatAsChar") == "1":
-            pos.set("treatAsChar", "0")
-            pos.set("horzRelTo", "COLUMN")
-            pos.set("horzAlign", "CENTER")
-            # 개체와 조판부호(표가 든 문단)를 같은 쪽에 둔다. 끄면 표가 통째로 다음 쪽으로 넘어갈 때 표 뒤의 문단(2.2 의
-            # "* 기존장비는 …" 주석)이 앞 쪽에 남아 표보다 먼저 나왔다(2026-11-26 한글 PDF 확인)
-            pos.set("holdAnchorAndSO", "1")
-        changes.append(Change(sec, "표 속성", "쪽 경계 나눔", before, "글자처럼 취급=0, 쪽 나눔=CELL(셀 단위)"))
+    if not ((pos is not None and pos.get("treatAsChar") == "1") or t.tbl.get("pageBreak") == "NONE"):
+        return None
+    body = doc.body_size(t.tbl)
+    return None if body is None else (_table_height(t), body[1])
+
+
+def _overflow_notes(doc: HwpxDoc, before: dict[str, tuple[int, int] | None]) -> list[str]:
+    """반영으로 한 쪽보다 길어진 나뉘지 않는 표를 알린다. before: 반영 전 _unsplit_height. 표 속성은 바꾸지 않는다.
+    회귀(2026-12-04 2027 식품일반 양식 담꽃 초안 한글 PDF): 1.6 표가 26행에서 36행이 되어 8쪽에는 제목만 남고, 9쪽에는 'PC' 행까지만
+    찍혀 기반기술 행들이 PDF에 나오지 않았다. 반영 전부터 길었던 표는 알리지 않는다(어림값이라 원본이 실제로는 맞을 수 있다)."""
+    out = []
+    for key, sec in OVERFLOW_TABLES:
+        now, old = _unsplit_height(doc, key), before.get(key)
+        if now and now[0] > now[1] and not (old and old[0] > old[1]):
+            out.append(f"[확인 필요] {sec}: 행이 늘어 표가 한 쪽보다 길어졌습니다. 이 표는 쪽에서 나뉘지 않는 설정이라 쪽 끝에서 잘릴 수 "
+                       "있습니다. 한글에서 표 속성의 '글자처럼 취급'을 끄고 '쪽 경계에서'를 '셀 단위로 나눔'으로 바꾸거나 행을 줄이십시오")
+    return out
 
 
 # ---------- 2.2 ----------
@@ -269,7 +264,6 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
     행은 두 칸 방식처럼 첫 설비 행을 원형으로 다시 만든다. 공정은 이름으로, 없으면 머리글 경로로 맞춘다."""
     from table_layout import qty_label
     sec = "2.2 도입예정 장비 세부내역"
-    old_size = _table_size(t)
     cells = t.cells()
     first = lay.header_rows
     # "계" 행과 단가·금액 열은 없을 수 있다(경기도형 유형1 공고 양식, 해성메탈 V4.1). 없으면 설비 행만 다시 만든다
@@ -365,7 +359,6 @@ def _sync_22_single(doc: HwpxDoc, prj: Project, changes: list[Change], t: Table,
         if has_total and c.row == first + n and c.formula is None and c.col in want:
             _set_tc(c.tc, want[c.col])
     _diff_rows(sec, old, new, labels, changes)
-    _allow_split(t, sec, old_size, changes, force=draft)
     return old, new, tot.get("new", tot.get("sum"))
 
 
@@ -381,7 +374,6 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
     # 작성된 문서는 읽지 못하면 여기까지 오지 않는다(table_layout.unsupported), 초안은 _sync_tables 가 열 구성을 먼저 확인한다
     if lay.qty_style != PAIR:
         return _sync_22_single(doc, prj, changes, t, lay, draft)
-    old_size = _table_size(t)
     cells = t.cells()
     first = max(c.row + c.rowspan for c in cells if c.row == 0)          # 머리글 다음 행
     top = {norm(c.text): c.col for c in cells if c.row == 0}
@@ -451,7 +443,6 @@ def sync_22(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
     recalc_table(t)
     _fill_sum_row(t, first, n)
     _diff_rows(sec, old, new, labels, changes)
-    _allow_split(t, sec, old_size, changes, force=draft)
     return old, new, proc.get(norm("합계"))
 
 
@@ -460,7 +451,6 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
     """draft(양식 초안): 양식의 예시 행에서 순서·설비명 표기·구분을 가져오지 않는다(sync_22 와 같다)."""
     sec = "4.3 H/W 구입비"
     t = find_table(doc, "t43")
-    old_size = _table_size(t)
     cells = t.cells()
     hdr = {norm(c.text): c.col for c in cells if c.row == 0}
     col = {k: next(c for kk, c in hdr.items() if kk.startswith(k)) for k in ("품명", "규격", "단가", "수량", "소계")}
@@ -616,7 +606,6 @@ def sync_43(doc: HwpxDoc, prj: Project, changes: list[Change], draft: bool = Fal
             _set_tc(total_cell.tc, want)
     _diff_rows(sec, old, new, {"구분": "구분", "규격": "규격", "단가": f"단가({unit})", "수량": "수량",
                                "소계": f"소계({unit})"}, changes)
-    _allow_split(t, sec, old_size, changes, force=draft)
     return old, new
 
 
@@ -665,7 +654,6 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
     if t is None:
         notes.append("[확인 필요] 이 양식에는 1.6 SW·HW 보유현황 표가 없어 고치지 않았습니다")
         return
-    old_size = _table_size(t)
     cells = t.cells()
     h = {norm(c.text): c.col for c in cells if c.row == 1}
     from table_layout import col16
@@ -782,7 +770,6 @@ def sync_16(doc: HwpxDoc, prj: Project, changes: list[Change], notes: list[str] 
             if c not in (0, 1, own_col, new_col, imp_col, no_col, amt_col):
                 _set_tc(cell.tc, "")
         changes.append(Change(sec, e.name, "행 추가", "없음", "있음"))
-    _allow_split(t, sec, old_size, changes, force=draft)
 
 
 # ---------- 4.4 ----------
@@ -803,7 +790,6 @@ def sync_44(doc: HwpxDoc, prj: Project, changes: list[Change]) -> None:
         last = t.cell(tot.row, t.cols - 1) if tot is not None else None
         if last is not None and not cell_number(last.text):
             return       # 이미 "해당 없음"이고 합계 0: 양식의 행(충남 "N/W 공사 | 해당 없음")을 바꾸지 않는다(5단계)
-    old_size = _table_size(t)
     cells = t.cells()
     total_row = next(c.row for c in cells if norm(c.text).startswith("합계"))
     # 금액 단위는 양식 설정을 따른다(2026-12-02 전사 점검: 경기도형처럼 4.4 가 "원" 단위인 양식에 천원으로 써 1000분의 1이 되었다. 4.3 과 같다)
@@ -867,7 +853,6 @@ def sync_44(doc: HwpxDoc, prj: Project, changes: list[Change]) -> None:
         if c.row == 1 + n and c.formula is not None:
             set_formula_expr(c, f"=SUM(?2:?{1 + n})")
     recalc_table(t)
-    _allow_split(t, sec, old_size, changes)
 
 
 # ---------- 4.2 할인 ----------
@@ -1239,6 +1224,7 @@ def sync_all(doc: HwpxDoc, prj: Project, color: str | None = None, parts=PARTS, 
     draft: 공고 양식에서 초안을 만든다(2.2 공정 열, 1.6 기존 설비 행). 양식의 본문 문장은 예시이므로 고치지 않는다."""
     changes: list[Change] = []
     notes: list[str] = []
+    before = {k: _unsplit_height(doc, k) for k, _ in OVERFLOW_TABLES}
     if "t16" in parts or "tables" in parts:
         notes += [f"[확인 필요] 기준정보: {m}" for m in zero_price_notes(prj)]
     if "t16" in parts:
@@ -1264,6 +1250,7 @@ def sync_all(doc: HwpxDoc, prj: Project, color: str | None = None, parts=PARTS, 
             notes.append(f"[확인 필요] 2.2 도입예정 장비 세부내역: 2.2·4.x 표와 본문 문장을 반영하지 않았습니다. {gap}")
         else:
             _sync_tables(doc, prj, changes, notes, draft)
+    notes += _overflow_notes(doc, before)
     if "legend" in parts:
         ref = apply_legend(doc, prj, color, legend_found, grow=draft)
         notes.append(f"범례 그림을 다시 그렸습니다({ref})")
