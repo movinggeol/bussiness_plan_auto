@@ -2761,6 +2761,45 @@ async function main() {
     await evaluate("(() => { const s = document.getElementById('colColumns'); s.value = 'group'; s.dispatchEvent(new Event('change', { bubbles: true })); return 0; })()");
     await until("hwInDialog() && HW && HW.mode === 'group' && !colDirty()", "그룹별 그림", 20000);
     if (await evaluate("!!document.getElementById('colDocFig')")) throw new Error("'문서에 넣기' 칸이 남아 있습니다");
+    {   // 그룹 강조(2026-12-04 사용자 요청): 그림의 그룹 위에 마우스를 두면 그 그룹 카드가, 카드에 두면 그림의 그 그룹이 강조된다
+      const move = (p) => mouse("mouseMoved", p[0], p[1], { button: "none", buttons: 0 });
+      const fid = await evaluate("(HW.boxes.find((b) => /^frame:[^/#]+$/.test(b.id) && document.querySelector('#colGroups li[data-gid=\"' + b.id.slice(6) + '\"]')) || {}).id");
+      if (!fid) throw new Error("카드가 있는 그룹 틀이 없습니다");
+      const gid = fid.slice(6), sel = `#colGroups li[data-gid="${gid}"]`;
+      const state = () => evaluate(`JSON.stringify({ hov: [...document.querySelectorAll('#colGroups li.hov')].map((li) => li.dataset.gid), ghl: document.querySelectorAll('#hwSvg .ghl rect').length })`);
+      await evaluate(`document.querySelector('#hwSvg rect[data-hw="${fid}"]').scrollIntoView({ block: "center", inline: "center" }); 0`);
+      await sleep(300);
+      await move(await evaluate(`(() => { const r = document.querySelector('#hwSvg rect[data-hw="${fid}"]').getBoundingClientRect(); return [r.x + r.width * 0.5, r.y + 6]; })()`));
+      await until(`document.querySelector('${sel}').classList.contains('hov') && document.querySelectorAll('#colGroups li.hov').length === 1 && !!document.querySelector('#hwSvg .ghl rect')`, "그림 → 카드 강조").catch(async (e) => { throw new Error(e.message + " " + await state()); });
+      await move(await evaluate(`(() => { const li = document.querySelector('${sel}'); li.scrollIntoView({ block: "nearest" }); const r = li.getBoundingClientRect(); return [r.x + 20, r.y + r.height / 2]; })()`));
+      await until(`document.querySelector('${sel}').classList.contains('hov') && !!document.querySelector('#hwSvg .ghl rect')`, "카드 → 그림 강조").catch(async (e) => { throw new Error(e.message + " " + await state()); });
+      await shot("_group_hover");
+      await move(await evaluate(`(() => { const r = document.getElementById('colSave').getBoundingClientRect(); return [r.x - 40, r.y + r.height / 2]; })()`));
+      await until("!document.querySelector('#colGroups li.hov') && !document.querySelector('#hwSvg .ghl')", "마우스를 떼면 강조 없음").catch(async (e) => { throw new Error(e.message + " " + await state()); });
+      // 공정별 그림: 그룹 틀이 없어 그룹의 상자들을 감싼 영역 하나로 강조하고, 상자 사이 빈 곳(집계 장치와 PLC 사이)에서도 그 그룹을 찾는다
+      await evaluate("(() => { const s = document.getElementById('colColumns'); s.value = 'process'; s.dispatchEvent(new Event('change', { bubbles: true })); return 0; })()");
+      await until("hwInDialog() && HW && HW.mode === 'process' && !colDirty() && colMoveShown", "공정별 그림", 20000);
+      const pg = await evaluate(`(() => { const b = HW.boxes.find((x) => /^group:[^/]+\\/collector$/.test(x.id) && document.querySelector('#colGroups li[data-gid="' + x.id.slice(6).split('/')[0] + '"]'));
+        if (!b) return null; const gid = b.id.slice(6).split('/')[0], a = colGroupAreas(HW.boxes).get(gid)[0];
+        return { gid, n: HW.boxes.filter((x) => colBoxGid(x) === gid).length, frame: HW.boxes.some((x) => x.id === 'frame:' + gid), a, c: [b.x, b.y, b.w, b.h] }; })()`);
+      if (!pg) throw new Error("공정별 그림에 카드가 있는 그룹이 없습니다 " + await evaluate("JSON.stringify(HW.boxes.map((b) => b.id))"));
+      if (pg.frame || pg.n < 2) throw new Error("공정별 그림의 그룹 상자: " + JSON.stringify(pg));
+      // 집계 장치 상자 바로 아래(영역 안, 상자 밖)
+      const gap = [pg.c[0] + pg.c[2] / 2, pg.c[1] + pg.c[3] + Math.min(8, (pg.a.y + pg.a.h - pg.c[1] - pg.c[3]) / 2)];
+      const onFig = await evaluate(`(() => { const sv = document.getElementById('hwSvg'); sv.scrollIntoView({ block: "nearest" });
+        const r = document.querySelector('#hwSvg rect[data-hw="group:${pg.gid}/collector"]'); r.scrollIntoView({ block: "center", inline: "center" });
+        const p = new DOMPoint(${gap[0]}, ${gap[1]}).matrixTransform(sv.getScreenCTM()); return [p.x, p.y]; })()`);
+      await sleep(300);
+      await move(await evaluate(`(() => { const sv = document.getElementById('hwSvg'), p = new DOMPoint(${gap[0]}, ${gap[1]}).matrixTransform(sv.getScreenCTM()); return [p.x, p.y]; })()`));
+      const psel = `#colGroups li[data-gid="${pg.gid}"]`;
+      await until(`document.querySelector('${psel}').classList.contains('hov') && document.querySelectorAll('#hwSvg .ghl rect').length === 1`, "공정별 그림 → 카드 강조").catch(async (e) => { throw new Error(e.message + " " + JSON.stringify({ pg, onFig }) + " " + await state()); });
+      await shot("_group_hover_process");
+      await move(await evaluate(`(() => { const li = document.querySelector('${psel}'); li.scrollIntoView({ block: "nearest" }); const r = li.getBoundingClientRect(); return [r.x + 20, r.y + r.height / 2]; })()`));
+      await until(`document.querySelector('${psel}').classList.contains('hov') && document.querySelectorAll('#hwSvg .ghl rect').length === 1`, "카드 → 공정별 그림 강조").catch(async (e) => { throw new Error(e.message + " " + await state()); });
+      await move(await evaluate(`(() => { const r = document.getElementById('colSave').getBoundingClientRect(); return [r.x - 40, r.y + r.height / 2]; })()`));
+      await evaluate("(() => { const s = document.getElementById('colColumns'); s.value = 'group'; s.dispatchEvent(new Event('change', { bubbles: true })); return 0; })()");
+      await until("hwInDialog() && HW && HW.mode === 'group' && !colDirty()", "그룹별 그림으로", 20000);
+    }
     const tapHw = async (id, fx = 0.5, fy = 0.5, shift = false, twice = false) => {
       await evaluate(`document.querySelector('#hwSvg rect[data-hw="${id}"]').scrollIntoView({ block: "center", inline: "center" }); 0`);
       // 그림이 멈춘 뒤 누른다(움직이는 중에 누르면 브라우저가 보낸 이동이 끌기로 쳐진다)

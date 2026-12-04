@@ -516,6 +516,9 @@ import AskDialog from "./AskDialog.vue";
   #colPrevMark ellipse { animation:colMarkBlink 1.2s ease-in-out infinite alternate; }
   @keyframes colMarkBlink { from { stroke-opacity:1; } to { stroke-opacity:0.35; } }
   #colPrevNote.mark { color:var(--accent2); font-weight:bold; }
+  /* 그룹 강조(2026-12-04 사용자 요청): 미리 보기의 그룹과 왼쪽 그룹 카드 중 한쪽에 마우스를 두면 둘 다 강조 */
+  #hwSvg .ghl rect, #colPrevMark .ghl rect { fill:rgba(46,117,182,0.08); stroke:var(--accent); stroke-width:3; vector-effect:non-scaling-stroke; animation:none; }
+  #colGroups.cards li.hov { box-shadow:0 0 0 2px var(--accent); background:var(--accent-bg); }   /* 공정 카드의 왼쪽 분홍 띠는 그대로 */
   /* 집계 장치 후보(2026-11-26 사용자 요청): 도면에 놓인 그 설비마다 점선 원. 누르면 그 설비가 이 그룹의 집계 장치가 된다(지금 것은 진한 원) */
   #colPrevMark .cand { fill:rgba(255,255,255,0.01); stroke:#2e75b6; stroke-width:3; stroke-dasharray:6 4; vector-effect:non-scaling-stroke; pointer-events:auto; cursor:pointer; }
   #colPrevMark .cand:hover { fill:rgba(46,117,182,0.14); }

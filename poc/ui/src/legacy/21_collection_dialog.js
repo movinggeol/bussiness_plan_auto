@@ -53,6 +53,9 @@ function drawColGroups() {          // 수집 그룹을 카드로 보인다(2026
     }
     const li = document.createElement("li"), add = (cls, text) => { const d = document.createElement("div"); d.className = cls; if (text != null) d.textContent = text; li.append(d); return d; };
     if (proc) li.className = "inp";                 // 공정 안의 카드(왼쪽 분홍 띠)
+    li.dataset.gid = g.id;                          // 카드에 마우스를 두면 미리 보기의 그 그룹을 강조(colHover, 2026-12-04 사용자 요청)
+    li.addEventListener("pointerenter", () => colHover(g.id));
+    li.addEventListener("pointerleave", () => colHover(""));
     const head = add("gt"), no = document.createElement("span"), badge = document.createElement("span"), title = document.createElement("span");
     no.className = "gn"; no.textContent = "그룹 " + (i + 1);     // 그림(작업판·미리 보기)의 번호와 같다(2026-11-27 사용자 요청)
     badge.className = "gk"; badge.textContent = g.kind === "new" ? "신규" : "기존";

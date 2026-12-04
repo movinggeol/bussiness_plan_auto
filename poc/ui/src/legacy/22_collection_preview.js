@@ -529,7 +529,73 @@ function readColForm() {
 // 미리 보기: 입력이 멈추고 0.6초 뒤 저장 전 내용으로 서버가 그린다(/api/hw/preview, 파일은 바꾸지 않는다)
 // 그룹을 고치는 동안(2026-11-26 사용자 요청): 고치는 그룹을 넣어 그리고, 반영 전 구성과 견주어 바뀌는 상자를 파란 테두리로 강조한다.
 // 상자 비교는 서버가 주는 상자의 내용 요약값(sig)으로 한다(자리만 밀린 상자는 강조하지 않는다). "그룹 반영"·"취소"를 누르면 강조가 없어진다.
-let colPrevTimer = null, colPrevUrl = null, colPrevSeq = 0, colBaseGeo = { key: "", geo: null };
+let colPrevTimer = null, colPrevUrl = null, colPrevSeq = 0, colBaseGeo = { key: "", geo: null }, colPrevGeo = null;
+// 미리 보기와 왼쪽 그룹 카드를 함께 강조한다(2026-12-04 사용자 요청): 그림에서 그룹 위에 마우스를 두면 그 그룹 카드를,
+// 카드에 두면 그림의 그 그룹을 파란 테두리로 보인다. 작업판 그림(colMoveBox)과 저장 전 미리 보기(colPrevBox) 모두 같다
+function colBoxGid(b) {                              // 상자가 속한 수집 그룹 id(틀 안의 상자 포함, 없으면 "")
+  return hwBoxGid(b) || hwGroupOf(b.id) || (/^frame:/.test(b.frame || "") ? b.frame.slice(6).split("#")[0] : "");
+}
+function colHoverView() {                            // 지금 보이는 미리 보기의 [svg, 상자]
+  if (!$("colDlg").open) return null;
+  if (colMoveShown && HW && hwInDialog()) return [$("hwSvg"), HW.boxes];
+  if (!$("colPrevBox").hidden && colPrevGeo) return [$("colPrevMark"), colPrevGeo.boxes];
+  return null;
+}
+// 그룹마다 강조하고 마우스로 찾는 영역. 그룹별 그림은 그룹 틀(이어지는 틀 #2 포함), 공정별 그림처럼 그룹 틀이 없으면
+// 그 그룹의 상자(집계 장치, PLC, 대상 설비, 입력 장치 등)를 모두 감싸는 사각형 하나(상자 사이 빈 곳도 그 그룹)
+function colGroupAreas(boxes) {
+  const by = new Map();
+  for (const b of boxes) {
+    const gid = colBoxGid(b);
+    if (!gid) continue;
+    if (!by.has(gid)) by.set(gid, { frames: [], all: [] });
+    const s = by.get(gid);
+    s.all.push(b);
+    if (b.kind === "frame" && /^frame:/.test(b.id)) s.frames.push(b);
+  }
+  const out = new Map();
+  for (const [gid, s] of by) {
+    if (s.frames.length) { out.set(gid, s.frames.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h }))); continue; }
+    const x0 = Math.min(...s.all.map((b) => b.x)), y0 = Math.min(...s.all.map((b) => b.y));
+    const x1 = Math.max(...s.all.map((b) => b.x + b.w)), y1 = Math.max(...s.all.map((b) => b.y + b.h));
+    out.set(gid, [{ x: x0, y: y0, w: x1 - x0, h: y1 - y0 }]);
+  }
+  return out;
+}
+let colHoverGid = "";
+function colHover(gid, fromFig) {
+  const changed = gid !== colHoverGid;
+  colHoverGid = gid;
+  for (const li of $("colGroups").querySelectorAll("li[data-gid]")) {
+    const on = !!gid && li.dataset.gid === gid;
+    li.classList.toggle("hov", on);
+    if (on && fromFig && changed) li.scrollIntoView({ block: "nearest" });   // 목록 밖의 카드는 보이게
+  }
+  document.querySelectorAll("#hwSvg .ghl, #colPrevMark .ghl").forEach((n) => n.remove());
+  const v = gid && colHoverView();
+  if (!v) return;
+  const [sv, boxes] = v, areas = colGroupAreas(boxes).get(gid) || [];
+  if (!areas.length) return;
+  const g = el("g", { class: "ghl", "pointer-events": "none" }, sv);
+  for (const b of areas) el("rect", { x: b.x - 6, y: b.y - 6, width: b.w + 12, height: b.h + 12, rx: 8 }, g);
+}
+function colHoverAt(e, view) {                       // 마우스 자리의 그룹(그 자리를 덮는 그룹 영역 중 가장 작은 것)
+  if (e.buttons || !view) return colHover("");      // 끄는 동안은 강조하지 않는다
+  const [sv, boxes] = view, m = sv.getScreenCTM();
+  if (!m) return;
+  const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+  let best = null, gid = "";
+  for (const [g, rs] of colGroupAreas(boxes))
+    for (const b of rs) {
+      if (p.x < b.x || p.y < b.y || p.x > b.x + b.w || p.y > b.y + b.h) continue;
+      if (!best || b.w * b.h < best.w * best.h) { best = b; gid = g; }
+    }
+  colHover(gid, true);
+}
+for (const id of ["colMoveBox", "colPrevBox"]) {
+  $(id).addEventListener("pointermove", (e) => colHoverAt(e, colHoverView()));
+  $(id).addEventListener("pointerleave", () => colHover(""));
+}
 async function previewGeo(data) {                    // 반영 전 구성의 상자(바뀌는 곳 견주기)
   const r = await api("/api/hw/preview/geo", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }, true);
   return r.ok ? r : null;
@@ -603,7 +669,9 @@ function previewSoon() {
     colPrevUrl = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
     if (old) $("colPrev").addEventListener("load", () => URL.revokeObjectURL(old), { once: true });
     $("colPrev").src = colPrevUrl;
+    colPrevGeo = geo;
     drawPrevMark(geo, mark || []);
+    if (colHoverGid) colHover(colHoverGid);           // 다시 그린 뒤에도 마우스를 둔 그룹 강조를 남긴다
     hwCloseMini();
     groupBadges($("colPrevMark"), geo.boxes, data.groups);   // 카드와 같은 그룹 번호
     $("colPrevNote").classList.toggle("mark", !!(mark && mark.length));
