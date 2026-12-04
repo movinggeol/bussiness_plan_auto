@@ -12,7 +12,7 @@ function locRow(name, old, ph = "예: 세척실", what = "위치") {
   inp.type = "text"; inp.maxLength = 30; inp.value = name; inp.placeholder = ph;
   const del = document.createElement("button");
   del.type = "button"; del.className = "danger"; del.textContent = "삭제"; del.title = "이 " + what + "을(를) 삭제합니다";
-  del.addEventListener("click", () => li.remove());
+  del.addEventListener("click", () => { li.remove(); if (what === "위치") locNotes(); });   // 남은 줄의 겹침 표시를 다시 본다
   // 설치 위치 행의 이름 칸은 도면에서 읽은 장소를 고르는 칸을 겸한다(2026-11-30 사용자 요청으로 선택 상자를 두었다가 2026-12-02 사용자 요청:
   // 마우스로만 고르는 선택 상자 대신 글을 치면 맞는 장소만 남는 목록, 가나다순). 목록에 없는 이름을 적으면 그 이름(대체 이름)을 쓴다
   const combo = what === "위치";
@@ -67,11 +67,24 @@ function locSimilar(li) {                           // 이 행과 비슷한 읽�
   }
   return score >= 0.6 ? best : "";
 }
+// 같은 위치를 여러 줄 넣지 않는다(2026-12-04 사용자 요청: 같은 이름의 줄이 여러 개 생겼다). 띄어쓰기는 무시하고 견준다(서버 set_locations 와 같다).
+// 다른 줄이 쓴 이름은 읽은 장소 목록에서 빼고, 겹치는 줄은 이름 칸을 오류 색으로 두고 '같은 위치가 있습니다'를 보이며, 저장하지 않는다
+function locTaken(li) {                            // 다른 줄들이 쓴 이름(띄어쓰기 뺀 열쇠)
+  return new Set([...$("locList").children].filter((x) => x !== li && x.querySelector("input")).map((x) => locKey(x.querySelector("input").value)).filter(Boolean));
+}
+function locDups() {                               // 이름이 다른 줄과 겹치는 줄
+  const rows = [...$("locList").children].filter((x) => x.querySelector("input")), count = {};
+  for (const li of rows) { const k = locKey(li.querySelector("input").value); if (k) count[k] = (count[k] || 0) + 1; }
+  return rows.filter((li) => count[locKey(li.querySelector("input").value)] > 1);
+}
 function locNotes() {                              // 행 오른쪽: 그 위치에 나눈 수량, 읽은 장소와 맞지 않으면 비슷한 장소 또는 '도면에 없음'
+  const dups = new Set(locDups());
   for (const li of $("locList").children) {
     const box = li.querySelector(".locInfo");
     if (!box) continue;
     box.innerHTML = "";
+    li.classList.toggle("dup", dups.has(li));
+    if (dups.has(li)) box.append(Object.assign(document.createElement("span"), { className: "bad", textContent: "같은 위치가 있습니다", title: "한 줄을 삭제하거나 이름을 바꾸십시오" }));
     const n = li.dataset.old != null ? qtyAt(li.dataset.old) : 0;
     if (n) box.append(Object.assign(document.createElement("span"), { textContent: n + "대", title: "이 위치에 나눈 수량" }));
     const v = li.querySelector("input").value.trim();
@@ -91,9 +104,10 @@ function locSyncPick(li, typing = false) {       // 이름 칸이 읽은 장소�
 // 읽은 장소 목록(#locDrop, 이름 칸 아래에 뜬다). 가나다순이고, 글을 치면 적은 글을 띄어쓰기를 무시하고 품는 장소만 남긴다. 누르거나 화살표로
 // 펼칠 때 이름 칸이 이미 읽은 장소와 같으면 모두 보인다(다른 장소로 바꿔 고를 수 있게). 위아래 화살표로 옮기고 Enter 로 고르며, Esc 는 목록만 닫는다
 let locDropFor = null, locDropAt = -1;
-function locDropNames(li, typing) {
-  const v = li.querySelector("input").value, k = locKey(v).toLowerCase();
-  return !k || (!typing && locHit(v)) ? locRoomNames : locRoomNames.filter((n) => locKey(n).toLowerCase().includes(k));
+function locDropNames(li, typing) {                // 다른 줄이 이미 쓴 장소는 빼고 보인다(같은 위치를 두 번 넣지 않게)
+  const v = li.querySelector("input").value, k = locKey(v).toLowerCase(), taken = locTaken(li);
+  const names = !k || (!typing && locHit(v)) ? locRoomNames : locRoomNames.filter((n) => locKey(n).toLowerCase().includes(k));
+  return names.filter((n) => !taken.has(locKey(n)));
 }
 function locDropShow(li, typing = false) {
   const ul = $("locDrop"), inp = li.querySelector("input");
@@ -213,6 +227,14 @@ $("locAdd").addEventListener("click", () => {
 $("locClose").addEventListener("click", () => { clearTimeout(locTimer); $("locDlg").close(); });
 $("locDlg").addEventListener("close", locDropHide);
 $("locSave").addEventListener("click", async () => {
+  const dup = locDups();
+  if (dup.length) {                                  // 같은 위치가 두 번 있으면 저장하지 않고 그 줄로 간다
+    const inp = dup[dup.length - 1].querySelector("input");
+    locNotes();
+    $("locMsg").textContent = "같은 위치가 두 번 있습니다: " + inp.value.trim() + ". 한 줄을 삭제하거나 이름을 바꾸십시오.";
+    inp.focus(); inp.select();
+    return;
+  }
   const rows = [...$("locList").children], names = rows.map((li) => li.querySelector("input").value.trim()), renamed = {};
   rows.forEach((li, i) => { if (li.dataset.old != null && names[i] !== li.dataset.old) renamed[li.dataset.old] = names[i]; });
   if (!(await locConfirm(rows, names, renamed))) return;

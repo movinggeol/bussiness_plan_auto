@@ -783,6 +783,9 @@ async function main() {
     await until("document.getElementById('locDlg').open && document.getElementById('locList').classList.contains('rooms')", "읽은 장소 목록");
     if ((await evaluate("document.getElementById('locRead').textContent")) !== "다시 읽기") throw new Error("도면 읽기 단추");
     if (await evaluate("!!document.querySelector('#locList select')")) throw new Error("선택 상자가 남아 있습니다");
+    // 다른 줄이 쓴 장소는 목록에서 빠진다(2026-12-04 사용자 요청: 같은 위치를 두 번 넣지 않게). 시험 도면의 장소는 지금 위치 이름과 같으므로,
+    // 모든 장소를 보려고 원래 줄의 이름을 잠시 바꿔 둔다(저장하지 않고 닫는다)
+    await evaluate(`(() => { for (const i of document.querySelectorAll('#locList li input')) if (locHit(i.value)) i.value += " 이전"; locNotes(); return 0; })()`);
     const drop = () => evaluate("(() => { const u = document.getElementById('locDrop'); return u.hidden ? null : [...u.children].map((o) => o.textContent); })()");
     // 위치 추가: 새 이름 칸에 포커스가 가고 읽은 장소가 모두 가나다순으로 펼쳐진다
     await evaluate("document.getElementById('locAdd').click(); 0");
@@ -813,6 +816,25 @@ async function main() {
         o.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true })); o.click(); return 0; })()`);
       if ((await cur())[0] !== other || (await drop())) throw new Error("마우스로 고르기: " + JSON.stringify(await cur()));
     }
+    // 같은 위치는 두 번 넣지 못한다(2026-12-04 사용자 요청): 줄을 더하면 다른 줄이 쓴 장소는 목록에 없고, 띄어쓰기만 다른 같은 이름을 적으면
+    // 두 줄 모두 표시되며 저장하지 않는다. 한 줄을 지우면 표시가 사라진다
+    const used = (await cur())[0];
+    await evaluate("document.getElementById('locAdd').click(); 0");
+    await sleep(150);                                    // 새 줄로 목록이 밀리면 펼친 장소 목록이 닫힌다(창 스크롤). 닫혔으면 화살표로 다시 편다
+    if (!(await drop())) await key("ArrowDown", "ArrowDown", 40);
+    const d2 = await drop();
+    if (!d2 || d2.includes(used) || d2.length !== names.length - 1) throw new Error("다른 줄이 쓴 장소: " + JSON.stringify([used, d2]));
+    await evaluate("locDropHide(); 0");                  // Esc 는 목록이 이미 닫혔으면 창을 닫으므로 쓰지 않는다
+    const dupSt = await evaluate(`(() => { const i = ${lastInp}; i.value = " " + ${JSON.stringify(used.replace(/\s+/g, ""))} + " ";
+      i.dispatchEvent(new Event("input", { bubbles: true })); const marked = document.querySelectorAll('#locList li.dup').length;
+      document.getElementById('locSave').click();
+      return [marked, document.getElementById('locMsg').textContent, document.getElementById('locDlg').open, document.activeElement === i]; })()`);
+    if (dupSt[0] !== 2 || !dupSt[1].includes("같은 위치가 두 번") || !dupSt[2] || !dupSt[3]) throw new Error("같은 위치 겹침: " + JSON.stringify(dupSt));
+    const dupAfter = await evaluate(`(() => { [...document.querySelectorAll('#locList li')].pop().querySelector("button.danger").click();
+      ${lastInp}.focus(); return document.querySelectorAll('#locList li.dup').length; })()`);
+    if (dupAfter) throw new Error("줄을 지운 뒤에도 겹침 표시: " + dupAfter);
+    await evaluate("document.getElementById('locMsg').textContent = ''; 0");
+    await sleep(150);                                    // 줄을 지워 목록이 밀린 스크롤이 끝난 뒤 편다(스크롤은 펼친 목록을 닫는다)
     // Esc 는 펼친 목록만 닫고 창은 그대로 둔다
     await key("ArrowDown", "ArrowDown", 40);
     if (!(await drop())) throw new Error("화살표로 목록이 펼쳐지지 않았습니다");
