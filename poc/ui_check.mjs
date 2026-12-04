@@ -1616,7 +1616,9 @@ async function main() {
   // 설비 추가 창의 명칭 ▼(자주 쓰는 설비, 2026-11-27 시연 회의): 라이브러리 이름이 목록에 있고, 고르면 그 이름의 라이브러리 사진을 골라 둔다.
   // 저장하지 않고 닫는다(시험 작업 폴더에는 다른 고객사가 없어 값 채우기는 단위 테스트 test_library.TestPresets 에서 본다)
   await check("equipment_presets_pick", async () => {
-    await evaluate("openEquipment(null); 0");
+    // 앞서 연 창이 남긴 목록을 비우고 연다: 목록이 다시 찬 뒤에야 이번 loadPresets 가 끝난 것이다(2026-12-03, Edge 에서 늦게 온 응답이
+    // 아래에서 바꿔 넣은 eqPresets 를 덮었다)
+    await evaluate("document.getElementById('eqPresets').innerHTML = ''; openEquipment(null); 0");
     await until("document.getElementById('eqDlg').open && document.getElementById('eqName').getAttribute('list') === 'eqPresets' && document.querySelectorAll('#eqPresets option').length > 0", "자주 쓰는 설비 목록");
     await evaluate(`(() => { const i = document.getElementById("eqName"); i.value = "데이터 수집장치"; i.dispatchEvent(new Event("input", { bubbles: true })); return 0; })()`);
     const got = await evaluate("[eqPending && eqPending.lib, !!document.querySelector('#eqPic img'), document.getElementById('eqMsg').textContent]");
