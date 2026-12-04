@@ -366,7 +366,10 @@ class TestZones(Base):
         a0, a1 = auto["areas"][0], sized["areas"][0]
         self.assertEqual((a1["rx"], a1["ry"]), (300, 120))
         self.assertEqual((a1["cx"], a1["cy"]), (a0["cx"], a0["cy"]))        # 크기만 바뀌고 가운데는 그대로
-        self.assertEqual(sum(1 for ln in auto["lines"] if ln.get("arrow")), 1)   # 목록에 없는 이름은 마지막 상위 시스템으로
+        # 목록에 없는 이름은 잇지 않는다(2026-12-04 사용자 요청: 이전에는 마지막 상위 시스템으로 이어 화면의 '목록에 없음'과 그림이 달랐다)
+        self.assertFalse([ln for ln in auto["lines"] if ln.get("arrow") or ln.get("dot")])
+        self.assertFalse(auto["zone_paths"] if "zone_paths" in auto else [a for a in auto["areas"] if a.get("path")])
+        self.assertNotIn("없는 시스템", auto["areas"][0].get("label", ""))
 
     def test_empty_zone_list_draws_nothing_but_uppers(self):
         geo = layout_collect(_project(), _collection(), _layout(), self.dir, {}, zones=[])

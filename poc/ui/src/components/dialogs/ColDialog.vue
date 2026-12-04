@@ -25,7 +25,7 @@
     </section>
     <div id="colZoneBox" hidden>
       <h3>집계 포인트</h3>
-      <p class="hint">도면에서 설비를 눌러 선택하고 상위 시스템을 정한 뒤 '포인트 만들기'를 누릅니다. 포인트를 선택한 상태에서 설비를 누르면 추가하거나 제외합니다. 테두리 점을 끌면 크기가 바뀌고, 수정하면 바로 저장됩니다.</p>
+      <p class="hint">도면에서 설비를 누르거나 빈 곳을 끌어 선택하고 '포인트 만들기'를 누른 뒤 목록에서 연결할 상위 시스템을 고릅니다. 포인트를 선택한 상태에서 설비를 누르면 추가하거나 제외합니다. 테두리 점을 끌면 크기가 바뀌고, 수정하면 바로 저장됩니다.</p>
       <ul id="colZones" class="msg rows"></ul>
       <div id="colZoneStyle" class="cgrid" hidden title="선택한 포인트의 모양">
         <label for="colZoneColor">색</label><span><input type="color" id="colZoneColor"> <button id="colZoneColorAuto" title="신규·기존 색으로 되돌립니다">자동</button></span>
@@ -33,7 +33,7 @@
         <label for="colZoneLine">외곽선</label><select id="colZoneLine"><option value="solid">실선</option><option value="dash">점선</option><option value="none">없음</option></select>
         <span></span><span><button id="colZoneReset" title="색·투명도·외곽선·크기·위치를 처음대로">기본으로</button></span>
       </div>
-      <div class="row"><select id="colZoneTo" title="새 포인트를 이을 상위 시스템"></select><button id="colZoneMake" disabled>포인트 만들기</button><span id="colZoneNote" class="msgtxt"></span></div>
+      <div class="row"><button id="colZoneMake" disabled>포인트 만들기</button><span id="colZoneNote" class="msgtxt"></span></div>
     </div>
     <section class="csec" id="colSecCols">
       <div class="csh"><h3>열 구성</h3></div>

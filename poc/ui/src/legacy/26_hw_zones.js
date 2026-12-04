@@ -198,7 +198,8 @@ function hwPointerDown(ev) {
   if (id && /^pframe:[^/]+\/head$/.test(id)) id = id.replace(/\/head$/, "");   // 공정명 띠는 그 공간 틀과 하나(2026-12-01 사용자 요청: 띠만 따로 끌렸다)
   if (hwEditing() && hwFrameSizeDown(ev)) return;          // 고른 틀의 크기 점
   cSel = null;
-  if (cEditing() && !(id && /^link:/.test(id))) {      // 수정 창: 원을 누르면 그 원을 고르고(끌면 옮긴다), 빈 곳을 누르면 고르기를 푼다
+  // 수정 창: 원을 누르면 그 원을 고르고(끌면 옮긴다), 빈 곳을 누르면 고르기를 푼다. Shift·Ctrl 을 누르고 빈 곳을 끌면 고른 것을 두고 더한다(cBandPick)
+  if (cEditing() && !(id && /^link:/.test(id)) && !(!id && (ev.shiftKey || ev.ctrlKey || ev.metaKey))) {
     cZone = id && id.startsWith("area:") ? cZoneOfBox(id) : null;
     cPick = [];
     drawColZones();
@@ -498,11 +499,12 @@ async function hwEndDrag() {
   hwDrag = null;
   if (d.type === "item") { await moveCollectItem(d); return; }
   if (d.type === "resize") {
-    if (d.under != null && !d.dx && !d.dy) { cClickItem(d.under); drawHw(); return; }   // 누르기만 함: 아래 설비
+    if (d.under != null && cTap(d)) { cClickItem(d.under); drawHw(); return; }   // 누르기만 함(떨림 포함): 아래 설비
     await cResizeEnd(d); return;
   }
   if (d.type === "fsize") { await hwFrameSizeEnd(d); return; }
   if (d.type === "band") {
+    if (d.dx != null && cEditing()) { hwSel = d.base; await cBandPick(d); return; }   // 집계 포인트 수정 창: 범위에 든 설비를 고른다(상자는 고르지 않는다)
     if (d.dx != null) {                          // 범위에 다 들어간 상자를 고른다(열 틀처럼 큰 상자는 다 감쌀 때만)
       const x0 = Math.min(d.start.x, d.start.x + d.dx), x1 = Math.max(d.start.x, d.start.x + d.dx);
       const y0 = Math.min(d.start.y, d.start.y + d.dy), y1 = Math.max(d.start.y, d.start.y + d.dy);

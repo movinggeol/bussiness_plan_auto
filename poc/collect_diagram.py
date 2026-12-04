@@ -421,7 +421,10 @@ def layout_collect(prj: Project, col: dict, layout: dict, project_dir, offsets: 
     direct = zones is not None
     if direct:                                         # 집계 원: 사람이 고른 설비와 연결만 쓴다
         unplaced, skipped, auto = [], [], None
-        areas = zone_areas(prj, lay, zones, card)
+        # 상위 시스템 목록에 없는 연결(이름을 바꾸거나 뺀 경우)은 잇지 않은 것으로 본다(2026-12-04 사용자 요청: 마지막 상위 시스템으로
+        # 이어 그리면 화면의 '목록에 없음'과 그림이 달랐다)
+        known = lambda to: to if to and _upper_index(col, to) is not None else ""   # noqa: E731
+        areas = zone_areas(prj, lay, [{**z, "to": known(z.get("to"))} for z in zones], card)
     else:
         members, unplaced, office = assign(prj, col, lay)
         skipped = [g["id"] for g in unplaced if g["id"] in set(skip)]
@@ -576,7 +579,7 @@ def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, 
       내려오는 자리는 원 중 가장 오른쪽 것의 닿는 자리다(2026-11-30 사용자 요청: 원 하나면 꺾임 없이 곧게 내려온다).
       원이 상자보다 왼쪽에만 있으면 상자 오른쪽으로 조금 나가서 내려온다. 위 상자의 선일수록 바깥으로 나가 깊이 내려온다
       (아래 상자의 선과 통신 표기를 가로지르지 않는다)
-    - 상위 시스템 목록에 없는 이름이면 마지막 상위 시스템으로 본다. 연결 대상이 "" 이면 잇지 않는다.
+    - 연결 대상이 "" 이거나 상위 시스템 목록에 없는 이름이면 잇지 않는다(2026-12-04, 이전에는 마지막 상위 시스템으로 봤다).
     - 꺾이는 자리 옮기기(2026-11-30 사용자 요청: 설치 위치도 지시선처럼): 위치 조정 offsets 의 "wire:bus"(집계 선 높이, dy),
       "wire:u<순번>:x"(내려오는 세로 선의 가로 자리, dx), "wire:u<순번>:y"(원으로 갈라지는 가로 선의 높이, dy). 손잡이 목록을 돌려준다"""
     offsets = offsets or {}
@@ -588,7 +591,9 @@ def _zone_lines(col: dict, areas: list[dict], uppers: list[dict], bus_y: float, 
         if not a.get("to"):
             continue
         t = _upper_index(col, a["to"])
-        by_t.setdefault(last if t is None or t > last else t, []).append(a)
+        if t is None:
+            continue
+        by_t.setdefault(min(t, last), []).append(a)
     ex, ey = uppers[last]["x"] + uppers[last]["w"] / 2, uppers[last]["y"] + uppers[last]["h"]
     targets = [{"kind": "area", "tone": a["kind"], "cx": a["cx"], "cy": a["cy"], "rx": a["rx"], "ry": a["ry"]} for a in by_t.get(last, [])]
     if targets:

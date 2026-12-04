@@ -157,7 +157,6 @@
   #colZones li > span:first-child { flex:1 1 100%; }
   #colZones li select { flex:1 1 auto; min-width:0; }
   #colZoneBox .row { flex-wrap:wrap; gap:var(--sp-2); }
-  #colZoneBox #colZoneTo { flex:1 1 100%; min-width:0; }
   #colZoneBox #colZoneNote { flex:1 1 100%; }
   #colZoneStyle { margin:var(--sp-2) 0 var(--sp-3); }                /* 고른 원의 모양: 색·투명도·외곽선 */
   #colZones li > #colZoneStyle { flex:1 1 100%; margin:var(--sp-2) 0 0; padding-top:var(--sp-3); border-top:1px dashed var(--line2); }   /* 고른 포인트 행 안에 펼친다(2026-12-01) */

@@ -23,6 +23,8 @@ function cZoneOfBox(id) {
   const z = (HW.auto_zones || []).find((x) => x.key === id);
   return z ? z.id : null;
 }
+// 연결 이름에 맞는 상위 시스템(띄어쓰기 무시, 서버 collect_diagram._upper_index 와 같은 기준). 없으면 ""
+function cUpperOf(to, ups) { const k = (to || "").replace(/\s+/g, ""); return k ? ups.find((u) => u.replace(/\s+/g, "") === k) || "" : ""; }
 function cZoneName(zid) { return "포인트 " + (cZonesNow().findIndex((z) => z.id === zid) + 1); }   // 화면 이름(2026-12-01 사용자 요청: '원' 대신 '포인트')
 function cZoneObj(zid) { const n = cZoneName(zid); return n + ("2459".includes(n.slice(-1)) ? "를" : "을"); }   // 목적격 조사(숫자 읽기: 이·사·오·구는 "를")
 // 원 목록과 배치를 함께 바꿔 바로 저장한다. mutate(items)가 든 설비를 고친다. 설비가 하나도 없는 원은 지운다. 실행 취소는 둘을 함께 되돌린다
@@ -51,6 +53,8 @@ async function cApply(zones, mutate, msg, dropOffset) {   // dropOffset: 함께 
   $("colMsg").textContent = msg;
   return true;
 }
+// 누르기인가: 끈 거리(그림 좌표 dx·dy)가 화면 3픽셀 미만(2026-12-04, 설치 위치 탭의 hwEndDrag 와 같은 기준)
+function cTap(d) { const a = ($("hwSvg").getScreenCTM() || { a: 1 }).a || 1; return Math.abs(d.dx || 0) * a < 3 && Math.abs(d.dy || 0) * a < 3; }
 function cClickItem(i) {
   if (cZone) { cToggleMember(i); return; }
   cPick = cPick.includes(i) ? cPick.filter((x) => x !== i) : cPick.concat(i);
@@ -63,14 +67,32 @@ async function cToggleMember(i) {
   await cApply(cZonesNow(), (items) => { if (inside) delete items[i].area; else items[i].area = ZM + zid; },
     cZoneName(zid) + (inside ? "에서 제외했습니다: " : "에 추가했습니다: ") + eqName(it.eq));
 }
+// 끌어서 고르기(2026-12-04 사용자 요청): 수정 창에서 빈 곳을 끌어 범위를 그리면 그 안에 설치 지점이 든 설비를 고른다(그림에 보이는 설비만).
+// 고른 포인트가 있으면(Shift·Ctrl 을 누르고 끌 때) 그 포인트에 넣고, 없으면 '포인트 만들기'로 고른 설비에 더한다
+async function cBandPick(d) {
+  const x0 = Math.min(d.start.x, d.start.x + d.dx), x1 = Math.max(d.start.x, d.start.x + d.dx);
+  const y0 = Math.min(d.start.y, d.start.y + d.dy), y1 = Math.max(d.start.y, d.start.y + d.dy);
+  const shown = new Set([...$("hwSvg").querySelectorAll(".hi[data-item]")].map((e) => +e.getAttribute("data-item")));
+  const hits = [...shown].filter((i) => {
+    const it = S.layout.items[i];
+    if (!it) return false;
+    const [x, y] = cpt(it.x, it.y);
+    return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+  }).sort((a, b) => a - b);
+  if (cZone) {
+    const zid = cZone, mem = cMembers(zid), add = hits.filter((i) => !mem.includes(i));
+    if (add.length) { await cApply(cZonesNow(), (items) => { for (const i of add) items[i].area = ZM + zid; }, cZoneName(zid) + "에 " + add.length + "대를 추가했습니다"); return; }
+  } else cPick = [...new Set(cPick.concat(hits))];
+  drawHw(); drawColZones();
+}
 async function cMakeZone() {
   const pick = cPick.filter((i) => S.layout.items[i]);
   if (!pick.length) return;
-  const to = $("colZoneTo").value, zones = cZonesNow();
+  const zones = cZonesNow();                       // 새 포인트는 잇지 않는다(2026-12-04 사용자 요청: 만들자마자 선이 이어졌다. 목록의 연결 상자에서 고른다)
   let n = 1;
   while (zones.some((z) => z.id === "z" + n)) n++;
   const id = "z" + n;
-  zones.push({ id, to });
+  zones.push({ id, to: "" });
   cPick = []; cZone = id;
   if (!(await cApply(zones, (items) => { for (const i of pick) items[i].area = ZM + id; }, "집계 포인트를 만들었습니다(" + pick.length + "대)"))) cZone = null;
 }
@@ -131,10 +153,11 @@ function drawColZones() {                          // 왼쪽 목록: 원마다 �
     t.addEventListener("click", () => { cZone = cZone === z.id ? null : z.id; cPick = []; drawHw(); drawColZones(); });
     const sel = document.createElement("select");
     sel.title = "연결할 상위 시스템";
+    // 맨 위는 '연결 없음', 그 아래는 상위 시스템 목록뿐이다(2026-12-04 사용자 요청: 목록에 없는 이름을 '(목록에 없음)'으로 두고 그림은
+    // 마지막 상위 시스템에 이었다). 목록에 없는 이름은 서버도 잇지 않으므로 '연결 없음'으로 보인다
+    sel.add(new Option("연결 없음", ""));
     for (const u of ups) sel.add(new Option("연결: " + u, u));
-    if (z.to && !ups.includes(z.to)) sel.add(new Option("연결: " + z.to + "(목록에 없음)", z.to));
-    sel.add(new Option("연결하지 않음", ""));
-    sel.value = z.to;
+    sel.value = cUpperOf(z.to, ups);
     sel.addEventListener("change", (e) => {
       e.stopPropagation();
       const all = cZonesNow(), x = all.find((q) => q.id === z.id);
@@ -163,11 +186,6 @@ function drawColZones() {                          // 왼쪽 목록: 원마다 �
     if (cZone === z.id) li.append(st);
     ul.append(li);
   }
-  const toSel = $("colZoneTo"), keep = toSel.options.length ? toSel.value : null;   // 새 원의 연결(처음은 마지막 상위 시스템)
-  toSel.innerHTML = "";
-  for (const u of ups) toSel.add(new Option("연결: " + u, u));
-  toSel.add(new Option("연결하지 않음", ""));
-  toSel.value = keep != null && [...toSel.options].some((o) => o.value === keep) ? keep : (ups.length ? ups[ups.length - 1] : "");
   const cur = cZone && zones.find((z) => z.id === cZone);   // 고른 원의 모양(2026-11-27 사용자 요청: 투명도·색·외곽선)
   $("colZoneStyle").hidden = !cur;
   if (cur && cStyleShown !== cZone) requestAnimationFrame(() => $("colZoneStyle").scrollIntoView({ block: "nearest" }));   // 고른 원이 바뀔 때만
@@ -185,7 +203,7 @@ function drawColZones() {                          // 왼쪽 목록: 원마다 �
   $("colZoneMake").disabled = !cPick.length;
   $("colZoneMake").textContent = cPick.length ? "포인트 만들기(" + cPick.length + "대)" : "포인트 만들기";
   $("colZoneNote").textContent = cZone ? cZoneName(cZone) + " 선택: 설비를 누르면 추가하거나 제외합니다. 테두리의 점을 끌어 크기를 바꿉니다."
-    : cPick.length ? "더 누르거나 '포인트 만들기'를 누릅니다." : "도면에서 설비를 눌러 선택합니다. 포인트와 설비는 끌어 옮깁니다.";
+    : cPick.length ? "더 누르거나 '포인트 만들기'를 누릅니다." : "도면에서 설비를 누르거나 빈 곳을 끌어 선택합니다. 포인트와 설비는 끌어 옮깁니다.";
 }
 $("colZoneMake").addEventListener("click", cMakeZone);
 function cZoneAutoColor(zid) {                     // 자동 색: 든 설비에 신규가 있으면 신규 색

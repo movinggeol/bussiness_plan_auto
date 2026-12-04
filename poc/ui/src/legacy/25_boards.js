@@ -281,7 +281,9 @@ function updateCollectFrame(i, tmp) {
 async function moveCollectItem(d) {
   const it = S.layout.items[d.i], f = HW.map.f;
   const dx = Math.round(d.dx / f), dy = Math.round(d.dy / f);
-  if (it && !dx && !dy && cEditing()) { cClickItem(d.i); return; }   // 수정 창: 누르기만 했으면 원 만들기로 고르거나 고른 원에 넣고 뺀다
+  // 수정 창: 누르기만 했으면 원 만들기로 고르거나 고른 원에 넣고 뺀다. 화면 3픽셀 미만의 떨림도 누르기다(2026-12-04 사용자 요청: 포인트를 고른 채
+  // 안의 설비 점을 누르면 빠져야 하는데, 누를 때의 작은 움직임이 옮기기로 쳐져 점만 조금 움직였다)
+  if (it && cEditing() && cTap(d)) { cClickItem(d.i); return; }
   if (!it || (!dx && !dy)) { cSel = it ? d.i : null; hwSel = []; drawHw(); return; }   // 누르기만 했으면 고른다(같은 원의 설비도 옅게 보인다)
   cSel = d.i;
   const before = clone(S.layout.items);

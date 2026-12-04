@@ -3409,14 +3409,32 @@ async function main() {
       await mouse("mouseMoved", c[0], c[1], { button: "none", buttons: 0 });
       await mouse("mousePressed", c[0], c[1]); await mouse("mouseReleased", c[0], c[1], { buttons: 0 });
     };
-    await press('#hwSvg .hi[data-item="0"]');
-    await press('#hwSvg .hi[data-item="1"]');
-    await until("cPick.length === 2 && !document.getElementById('colZoneMake').disabled && document.querySelectorAll('#hwSvg .hi.on').length === 2", "두 설비 고르기");
+    // 끌어서 고르기(2026-12-04 사용자 요청): 빈 곳에서 두 설비를 감싸게 끌면 둘 다 고른다. 누르기로 고르기는 아래 '빼고 다시 넣기'에서 본다
+    const band = await evaluate(`(() => {
+      const rs = [...document.querySelectorAll('#hwSvg .hi[data-part="item"]')].map((e) => e.getBoundingClientRect());
+      const x0 = Math.min(...rs.map((r) => r.left)), y0 = Math.min(...rs.map((r) => r.top)), x1 = Math.max(...rs.map((r) => r.right)), y1 = Math.max(...rs.map((r) => r.bottom));
+      const sv = document.getElementById('hwSvg'), box = sv.getBoundingClientRect();
+      const empty = (x, y) => { const e = document.elementFromPoint(x, y); return e && sv.contains(e) && !e.closest('[data-hw], [data-item], [data-rs]'); };
+      for (let k = 20; k < 600; k += 10) {
+        const a = [Math.max(box.left + 2, x0 - k), Math.max(box.top + 2, y0 - k)], b = [Math.min(box.right - 2, x1 + k), Math.min(box.bottom - 2, y1 + k)];
+        if (empty(...a)) return [a, b];
+      }
+      return null; })()`);
+    if (!band) throw new Error("끌기를 시작할 빈 곳이 없습니다");
+    await dragMouse(band[0], band[1]);
+    await until("cPick.length === 2 && !document.getElementById('colZoneMake').disabled && document.querySelectorAll('#hwSvg .hi.on').length === 2 && !hwSel.length", "끌어서 두 설비 고르기");
     await shot("_zonepick");
-    if (await evaluate("document.getElementById('colZoneTo').value") !== "Edge PC") throw new Error("새 원의 연결 기본값(마지막 상위 시스템)");
+    // 새 포인트는 잇지 않는다(2026-12-04 사용자 요청: 만들자마자 선이 이어졌다). 목록의 연결 상자에서 고르면 그때 선을 긋는다
+    if (await evaluate("!!document.getElementById('colZoneTo')")) throw new Error("만들기 옆의 연결 선택 상자가 남아 있습니다");
     await evaluate("document.getElementById('colZoneMake').click(); 0");
-    await until("HW.zones && cZone && HW.zones.some((z) => z.id === cZone && z.to === 'Edge PC') && S.layout.items[0].area === '@' + cZone && S.layout.items[1].area === '@' + cZone && !unsaved", "원 만들기(바로 저장)", 20000);
+    await until("HW.zones && cZone && HW.zones.some((z) => z.id === cZone && z.to === '') && S.layout.items[0].area === '@' + cZone && S.layout.items[1].area === '@' + cZone && !unsaved", "원 만들기(바로 저장)", 20000);
     const zid = await evaluate("cZone");
+    if (await evaluate("!!document.querySelector('#hwSvg rect[data-hw=\"wire:bus\"]') || !!(HW.zone_paths || {})[cZone]")) throw new Error("새 포인트에 선이 그려졌습니다");
+    // 연결 상자: 맨 위 '연결 없음', 그 아래는 상위 시스템 목록만
+    const opts = await evaluate(`[...document.querySelector('#colZones li.on select').options].map((o) => o.value)`);
+    if (JSON.stringify(opts) !== JSON.stringify(["", ...(await evaluate("readColForm().upper"))])) throw new Error("연결 상자 항목: " + JSON.stringify(opts));
+    await evaluate(`(() => { const s = document.querySelector('#colZones li.on select'); s.value = "Edge PC"; s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    await until(`HW.zones.find((z) => z.id === '${zid}').to === 'Edge PC' && !unsaved`, "연결 고르기", 20000);
     // 선의 꺾이는 자리(2026-11-30 사용자 요청: 설치 위치도 지시선처럼): 집계 선을 아래로 끌면 높이만 바뀐다
     await until("!!document.querySelector('#hwSvg rect[data-hw=\"wire:bus\"]')", "집계 선 손잡이", 20000);
     const wb = await center('#hwSvg rect[data-hw="wire:bus"]');
@@ -3429,8 +3447,17 @@ async function main() {
     // 고른 원에서 설비를 빼고 다시 넣는다. 처리 끝의 그림 다시 그리기(완료 문구)까지 기다린 뒤 다음을 누른다(2026-11-30: 저장만 보고
     // 바로 누르면 다시 그리는 도중의 도형을 눌러 누르기가 빠지고 '원에 넣기'가 가끔 시간을 넘겼다)
     await evaluate("document.getElementById('colMsg').textContent = ''; 0");
-    await press('#hwSvg .hi[data-item="1"]');
-    await until(`S.layout.items[1].area === undefined && HW.zones.some((z) => z.id === '${zid}') && !unsaved && document.getElementById('colMsg').textContent !== ''`, "원에서 빼기", 20000);
+    // 포인트를 고른 채 안의 설비 점을 누르면 뺀다. 누를 때 2픽셀 흔들려도 옮기지 않고 누르기로 본다(2026-12-04 사용자 요청: 떨림이 옮기기로 쳐졌다)
+    const xy1 = await evaluate("JSON.stringify([S.layout.items[1].x, S.layout.items[1].y])");
+    {
+      const c = await center('#hwSvg .hi[data-item="1"]');
+      await mouse("mouseMoved", c[0], c[1], { button: "none", buttons: 0 });
+      await mouse("mousePressed", c[0], c[1]);
+      await mouse("mouseMoved", c[0] + 2, c[1] + 1);
+      await mouse("mouseReleased", c[0] + 2, c[1] + 1, { buttons: 0 });
+    }
+    await until(`S.layout.items[1].area === undefined && HW.zones.some((z) => z.id === '${zid}') && !unsaved && document.getElementById('colMsg').textContent !== ''`, "원에서 빼기(떨린 누르기)", 20000);
+    if (await evaluate("JSON.stringify([S.layout.items[1].x, S.layout.items[1].y])") !== xy1) throw new Error("떨린 누르기로 설비가 옮겨졌습니다");
     await evaluate("document.getElementById('colMsg').textContent = ''; 0");
     await press('#hwSvg .hi[data-item="1"]');
     await until(`S.layout.items[1].area === '@${zid}' && !unsaved && document.getElementById('colMsg').textContent !== ''`, "원에 넣기", 20000);
@@ -3512,9 +3539,9 @@ async function main() {
     // 실행 취소 한 번이면 '기본으로' 전(옮긴 거리 포함)으로 돌아간다
     await evaluate("hwUndo()");
     await until(`(HW.boxes.find((q) => q.id === '${aid}').offset || {}).dx > 0 && HW.zones.find((q) => q.id === '${zid}').color === '#03C75A'`, "기본으로 되돌리기", 20000);
-    // 나머지: 옮기기, 색 네 번(색 칸, HEX 칸, 빨간색, 되돌린 색. 2026-12-02부터 빨간색도 저장), 투명도, 외곽선, 연결, 크기, 넣기, 빼기, 선 높이, 원 만들기
-    // 열세 번이면 자동 영역(원 목록 없음)으로 돌아간다
-    for (let n = 0; n < 13; n++) { await evaluate("hwUndo()"); await sleep(150); }
+    // 나머지: 옮기기, 색 네 번(색 칸, HEX 칸, 빨간색, 되돌린 색. 2026-12-02부터 빨간색도 저장), 투명도, 외곽선, 연결 빼기, 크기, 넣기, 빼기, 선 높이,
+    // 연결 고르기(2026-12-04: 새 포인트는 잇지 않아 목록에서 고른다), 원 만들기. 열네 번이면 자동 영역(원 목록 없음)으로 돌아간다
+    for (let n = 0; n < 14; n++) { await evaluate("hwUndo()"); await sleep(150); }
     await until("HW.zones === null && S.layout.items[0].area === undefined && S.layout.items[1].area === undefined && !unsaved", "실행 취소", 20000);
     // 통신 표기: 기본 작업판에서는 눌러도 창이 뜨지 않고(보기 전용, 2026-11-27), '수정' 창의 위치 탭에서 누르면 고르는 창이 뜬다
     if (await evaluate("!!document.querySelector('#hwSvg rect[data-hw=\"link:upper\"]')")) {
