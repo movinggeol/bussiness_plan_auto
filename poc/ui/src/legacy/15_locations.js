@@ -124,12 +124,15 @@ function locDropShow(li, typing = false) {
     ul.append(o);
   });
   locDropAt = Math.min(locDropAt, names.length - 1);
-  const r = inp.getBoundingClientRect();
-  Object.assign(ul.style, { left: r.left + "px", top: r.bottom + 2 + "px", minWidth: r.width + "px" });
   ul.hidden = false;
-  if (r.bottom + 2 + ul.offsetHeight > innerHeight - 8 && r.top - 2 - ul.offsetHeight >= 8) ul.style.top = r.top - 2 - ul.offsetHeight + "px";   // 아래가 모자라면 위로
+  locDropPlace();
   inp.setAttribute("aria-expanded", "true");
   locDropMark();
+}
+function locDropPlace() {                          // 펼친 목록을 이름 칸 바로 아래(아래가 모자라면 위)에 둔다
+  const ul = $("locDrop"), r = locDropFor.querySelector("input").getBoundingClientRect();
+  Object.assign(ul.style, { left: r.left + "px", top: r.bottom + 2 + "px", minWidth: r.width + "px" });
+  if (r.bottom + 2 + ul.offsetHeight > innerHeight - 8 && r.top - 2 - ul.offsetHeight >= 8) ul.style.top = r.top - 2 - ul.offsetHeight + "px";   // 아래가 모자라면 위로
 }
 function locDropMark() {
   const ul = $("locDrop");
@@ -173,7 +176,14 @@ $("locDrop").addEventListener("click", (ev) => {
   const o = ev.target.closest("li[data-name]");
   if (o && locDropFor) locDropPick(locDropFor, o.dataset.name);
 });
-$("locDlg").addEventListener("scroll", (ev) => { if (ev.target !== $("locDrop")) locDropHide(); }, true);   // 창 안이 밀리면 목록이 칸에서 떨어진다
+// 창 안이 밀리면 목록이 이름 칸을 따라간다(2026-12-04 사용자 요청: '위치 추가'로 새 줄까지 밀리면 펼친 목록이 닫혔다).
+// 이름 칸이 밀린 칸 밖으로 완전히 나가면 그때만 닫는다
+$("locDlg").addEventListener("scroll", (ev) => {
+  if (ev.target === $("locDrop") || !locDropFor || $("locDrop").hidden) return;
+  const r = locDropFor.querySelector("input").getBoundingClientRect(), box = ev.target instanceof Element ? ev.target.getBoundingClientRect() : null;
+  if (!locDropFor.isConnected || (box && (r.bottom <= box.top || r.top >= box.bottom))) locDropHide();
+  else locDropPlace();
+}, true);
 async function locLoadRooms() {
   clearTimeout(locTimer);
   const r = await api("/api/rooms", undefined, true);

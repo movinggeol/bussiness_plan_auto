@@ -892,8 +892,16 @@ async function main() {
     // 두 줄 모두 표시되며 저장하지 않는다. 한 줄을 지우면 표시가 사라진다
     const used = (await cur())[0];
     await evaluate("document.getElementById('locAdd').click(); 0");
-    await sleep(150);                                    // 새 줄로 목록이 밀리면 펼친 장소 목록이 닫힌다(창 스크롤). 닫혔으면 화살표로 다시 편다
-    if (!(await drop())) await key("ArrowDown", "ArrowDown", 40);
+    // 새 줄까지 창 안이 밀려도 펼친 목록은 닫히지 않고 이름 칸 바로 아래를 따라간다(2026-12-04 사용자 요청: 위치 추가 뒤 목록이 닫혔다).
+    // 밀리는 칸을 조금 더 밀어 보아도 그대로다
+    const under = `(() => { const u = document.getElementById('locDrop'), r = ${lastInp}.getBoundingClientRect(), d = u.getBoundingClientRect();
+      return !u.hidden && Math.abs(d.left - r.left) < 2 && (Math.abs(d.top - r.bottom - 2) < 2 || Math.abs(d.bottom - r.top + 2) < 2); })()`;
+    await sleep(150);
+    if (!(await evaluate(under))) throw new Error("위치 추가 뒤 펼친 목록이 닫히거나 이름 칸에서 떨어졌습니다");
+    const scrolled = await evaluate(`(() => { for (let e = ${lastInp}.parentElement; e; e = e.parentElement)
+      if (e.scrollHeight > e.clientHeight + 4 && e.scrollTop > 4) { e.scrollTop -= 4; return true; } return false; })()`);
+    await sleep(150);
+    if (scrolled && !(await evaluate(under))) throw new Error("창 안을 밀자 펼친 목록이 닫히거나 이름 칸에서 떨어졌습니다");
     const d2 = await drop();
     if (!d2 || d2.includes(used) || d2.length !== names.length - 1) throw new Error("다른 줄이 쓴 장소: " + JSON.stringify([used, d2]));
     await evaluate("locDropHide(); 0");                  // Esc 는 목록이 이미 닫혔으면 창을 닫으므로 쓰지 않는다
@@ -906,7 +914,6 @@ async function main() {
       ${lastInp}.focus(); return document.querySelectorAll('#locList li.dup').length; })()`);
     if (dupAfter) throw new Error("줄을 지운 뒤에도 겹침 표시: " + dupAfter);
     await evaluate("document.getElementById('locMsg').textContent = ''; 0");
-    await sleep(150);                                    // 줄을 지워 목록이 밀린 스크롤이 끝난 뒤 편다(스크롤은 펼친 목록을 닫는다)
     // Esc 는 펼친 목록만 닫고 창은 그대로 둔다
     await key("ArrowDown", "ArrowDown", 40);
     if (!(await drop())) throw new Error("화살표로 목록이 펼쳐지지 않았습니다");
