@@ -205,12 +205,15 @@ def _pic(w: int, h: int, clip_top: int = 0, inline: bool = True, dim=(56280, 484
 
 
 def _pic_doc(tmp: str, body: list[str]):
-    """그림 틀(body: 문단마다 그림 하나, "cell:" 로 시작하면 표 칸 안)만 든 작은 HWPX 를 만들어 연다."""
+    """그림 틀(body: 문단마다 그림 하나, "cell:" 로 시작하면 표 칸 안, "text:" 로 시작하면 글자 문단)만 든 작은 HWPX 를 만들어 연다."""
     import zipfile
     from pathlib import Path
     from hwpx_doc import HwpxDoc
     paras = []
     for pic in body:
+        if pic.startswith("text:"):
+            paras.append(f'<hp:p><hp:run><hp:t>{pic[5:]}</hp:t></hp:run></hp:p>')
+            continue
         if pic.startswith("cell:"):
             pic = (f'<hp:tbl><hp:tr><hp:tc><hp:subList><hp:p><hp:run>{pic[5:]}</hp:run><hp:linesegarray/></hp:p>'
                    '</hp:subList></hp:tc></hp:tr></hp:tbl>')
@@ -225,6 +228,28 @@ def _pic_doc(tmp: str, body: list[str]):
         z.writestr("Contents/section0.xml", sec)
         z.writestr("BinData/image1.png", _png((750, 611)))
     return HwpxDoc(str(path))
+
+
+class TestSlotPicture(unittest.TestCase):
+    """자동 생성 그림의 자리 찾기(HwpxDoc.slot_picture)."""
+
+    def test_small_strip_before_drawing_is_not_the_slot(self):
+        """회귀(2026-12-04 담꽃 v3.1): 2.3 절의 도면 그림(40633x37623) 앞에 색 안내 띠(15907x2930)가 있으면 띠를 설치 위치도 자리로
+        골라, 도면을 띠 크기로 줄여 넣고 도면 그림은 그대로 두었다. 절에서 가장 큰 그림보다 많이 작은 그림은 자리로 쓰지 않는다."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = _pic_doc(tmp, ["text:2.3 주요 장비 설치 위치도", _pic(15907, 2930), _pic(40633, 37623), "text:2.4 다음 절"])
+            strip, drawing = (p for p, *_ in doc.pictures())
+            hit = doc.slot_picture("bpa:layout", "주요 장비 설치 위치도", 0)
+            self.assertIs(hit[0], drawing)
+            self.assertEqual(hit[4], "위치")
+
+    def test_only_picture_is_used_even_if_small(self):
+        """절의 그림이 작은 것 하나뿐이면 그것을 쓴다(작다는 것은 같은 절의 가장 큰 그림에 견준다)."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            doc = _pic_doc(tmp, ["text:2.3 주요 장비 설치 위치도", _pic(15907, 2930)])
+            self.assertIs(doc.slot_picture("bpa:layout", "주요 장비 설치 위치도", 0)[0], doc.pictures()[0][0])
 
 
 class TestFitFrames(unittest.TestCase):

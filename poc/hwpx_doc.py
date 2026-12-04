@@ -330,6 +330,21 @@ def set_tc_lines(tc, lines: list[str]) -> None:
         sub.append(p)
 
 
+SLOT_MIN_AREA = 0.25          # 그림 자리로 쓰는 최소 넓이: 절에서 가장 큰 그림 넓이에 대한 비(HwpxDoc.slot_picture)
+
+
+def _pic_area(pic) -> int:
+    """그림이 문서에 놓인 넓이(hp:sz, 없으면 hp:curSz 의 가로x세로, HWPUNIT). 크기 정보가 없으면 0."""
+    for name in ("hp:sz", "hp:curSz"):
+        el = pic.find(name, NS)
+        if el is not None:
+            try:
+                return int(el.get("width", 0)) * int(el.get("height", 0))
+            except ValueError:
+                return 0
+    return 0
+
+
 def set_picture_tag(pic, tag: str, note: str = "") -> None:
     """그림 설명문(개체 속성의 설명) 첫 줄에 표시를 남긴다. 한글에서 다시 저장해도 유지된다."""
     com = pic.find("hp:shapeComment", NS)
@@ -965,6 +980,11 @@ class HwpxDoc:
         표시 base_tag(k=0) 또는 "base_tag#k+1"인 그림이 있으면 그것을, 없으면 heading 절의 그림 가운데 자동 생성 표시(bpa:)가
         없는 첫 그림을 쓴다(범례처럼 다른 표시가 있는 그림은 건드리지 않는다). (그림, ref, 경로, 표시, 찾은 방법)을 돌려주고,
         자리가 없으면 None. exclude: 이미 다른 자리로 정한 그림 파일(BinData 경로). 표시가 없는 그림을 고를 때 건너뛴다.
+
+        표시가 없는 그림 가운데 문서에 놓인 넓이가 절에서 가장 큰 것의 SLOT_MIN_AREA 배보다 작은 그림(색 안내 띠 등)은 자리로 쓰지 않는다.
+        회귀(2026-12-04 담꽃 v3.1): 2.3 절의 도면 그림 앞에 "신규도입장비·기존 장비" 색 안내 띠(56x10mm)가 있어, 그 띠를 첫 그림으로
+        골라 도면을 띠 크기로 줄여 넣었고 도면 그림은 그대로 남았다. 가장 큰 그림은 exclude 와 관계없이 정한다(두 번째 도면이 앞 도면의
+        자리를 뺀 나머지 작은 그림을 잡지 않도록).
         """
         tag = base_tag if k == 0 else f"{base_tag}#{k + 1}"
         hit = self.find_picture(tag)
@@ -972,8 +992,12 @@ class HwpxDoc:
             return (*hit, tag, "표시")
         # 다른 자동 생성 그림(범례 등)과 그림 파일을 함께 쓰는 그림도 건드리지 않는다(문서가 같은 그림을 두 곳에 넣은 경우).
         tagged = {href for _, _, href, comment in self.pictures() if comment.split(chr(10), 1)[0].strip().startswith("bpa:")}
-        for pic, ref, href, comment in self.pictures_in_section(heading):
-            if not comment.split(chr(10), 1)[0].strip().startswith("bpa:") and href not in tagged and href not in (exclude or ()):
+        free = [x for x in self.pictures_in_section(heading)
+                if not x[3].split(chr(10), 1)[0].strip().startswith("bpa:") and x[2] not in tagged]
+        big = max((a for a in map(_pic_area, (x[0] for x in free)) if a), default=0)
+        for pic, ref, href, comment in free:
+            area = _pic_area(pic)
+            if href not in (exclude or ()) and not (area and area < big * SLOT_MIN_AREA):
                 return pic, ref, href, tag, "위치"
         return None
 
