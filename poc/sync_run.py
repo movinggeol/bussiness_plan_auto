@@ -321,7 +321,8 @@ def run_sync(project_dir: str | Path, doc_path: str | Path, out_path: str | Path
                 notes.append(f"[확인 필요] '{meta['name']}' 도면의 설치 위치도를 넣지 못했습니다: '{heading(doc, "layout")}' 절에 "
                              f"{k + 1}번째 도면을 넣을 그림이 없습니다. 도면마다 그림 하나씩 쓰므로, 한글에서 2.3 절에 그림을 하나 더 넣은 뒤 다시 반영하십시오")
                 continue
-            notes.append(f"설치 위치도 그림을 다시 그렸습니다('{meta['name']}' 도면, " + apply_layout(doc, prj, lay, pdir, color, slot=k, hit=hit, grow=draft) + ")")
+            done = apply_layout(doc, prj, lay, pdir, color, slot=k, hit=hit, grow=draft, drawing_id=meta["id"])
+            notes.append(f"설치 위치도 그림을 다시 그렸습니다('{meta['name']}' 도면, {done})")
             applied.append(key)
         notes = _without_layout_section(notes)
     if "legend" in applied and not any(k.startswith("layout:") for k in applied):

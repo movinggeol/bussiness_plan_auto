@@ -2189,22 +2189,49 @@ async function main() {
     return await evaluate("S.plans[S.plans.length - 1].version");
   });
 
-  // PPT 내보내기: 설치 위치도·HW 구성도 도구 줄에 단추가 있고, 도면·범례 슬라이드가 든 PPT 를 받는다.
-  await check("ppt_export", async () => {
-    const n = await evaluate("document.querySelectorAll('.pptBtn').length");
-    if (n !== 2) throw new Error("PPT 단추 수: " + n);
-    const r = await evaluate("postJson('/api/export/pptx', {})");
-    if (!r.ok || !r.slides.includes("범례")) throw new Error("PPT 내보내기: " + JSON.stringify(r));
+  // 그림 메뉴의 이미지 파일 주고받기(2026-12-04 사용자 지시: PPT 는 빼고 이미지 파일로만, docs/figure_image.md):
+  // PNG 로 받고, 올린 그림은 메뉴에 알리고 다운로드도 그 그림이며, "자동 그림으로 되돌리기"로 지운다
+  await check("figure_image_files", async () => {
+    const n = await evaluate("[document.querySelectorAll('.pptBtn, .pptInBtn').length, document.querySelectorAll('.figDown').length, document.querySelectorAll('.figUp').length]");
+    if (n[0] !== 0 || n[1] !== 2 || n[2] !== 2) throw new Error("단추 수(PPT, 다운로드, 업로드): " + JSON.stringify(n));
+    const r = await evaluate("postJson('/api/figure/png', { key: figureKey() })");
+    if (!r.ok || r.uploaded || !/\.png$/.test(r.file)) throw new Error("그림 만들기: " + JSON.stringify(r));
     const res = await fetch(new URL("/out/" + encodeURIComponent(r.file) + "?download=1", url));
     const body = new Uint8Array(await res.arrayBuffer());
-    if (!res.ok || body[0] !== 0x50 || body[1] !== 0x4b) throw new Error("PPT 내려받기: " + res.status);
-    return r.slides.join(", ");
+    if (!res.ok || body[0] !== 0x89 || body[1] !== 0x50) throw new Error("PNG 내려받기: " + res.status);
+    // 업로드(파일 고르기 창 대신 같은 요청을 보낸다): 메뉴가 올린 그림을 알리고 되돌리기 단추를 보인다
+    const up = await evaluate(`(async () => { const c = document.createElement('canvas'); c.width = 40; c.height = 30;
+      const g = c.getContext('2d'); g.fillStyle = '#7030A0'; g.fillRect(0, 0, 40, 30);
+      const f = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+      figKey = figureKey(); const dt = new DataTransfer(); dt.items.add(new File([f], '고친 그림.png', { type: 'image/png' }));
+      figInput.files = dt.files; figInput.dispatchEvent(new Event('change')); return 1; })()`);
+    await until("(S.figure_uploads || {})[figureKey()]", "그림 업로드");
+    // 올린 그림은 작업판 위 흰 도화지에 띄우고(2026-12-04 사용자 요청), '이미지 올림' 버전으로 남긴다
+    await until("!document.getElementById('figView').hidden && document.getElementById('figViewImg').naturalWidth === 40", "올린 그림 띄우기");
+    const vs = await evaluate("api('/api/versions?key=' + encodeURIComponent(figureKey()), undefined, true)");
+    if (!vs.ok || vs.versions[0].source !== "이미지 올림" || vs.current !== vs.versions[0].v) throw new Error("올린 그림 버전: " + JSON.stringify(vs.versions && vs.versions[0]));
+    await evaluate("document.getElementById('figViewAuto').click(); 0");
+    await until("document.getElementById('figView').hidden", "자동 그림 보기");
+    await evaluate("document.querySelector('#layTools .mnu.files .mbtn').click(); 0");
+    if (await evaluate("document.querySelector('#layTools .figShow').hidden")) throw new Error("'올린 그림 보기' 단추가 없습니다");
+    await evaluate("document.querySelector('#layTools .figShow').click(); 0");
+    await until("!document.getElementById('figView').hidden", "올린 그림 다시 보기");
+    await evaluate("document.querySelector('#layTools .mnu.files .mbtn').click(); 0");
+    const menu = await evaluate("[document.querySelector('#layTools .figNow').textContent, document.querySelector('#layTools .figRevert').hidden]");
+    if (!menu[0].includes("고친 그림.png") || menu[1]) throw new Error("올린 그림 알림: " + JSON.stringify(menu));
+    const r2 = await evaluate("postJson('/api/figure/png', { key: figureKey() })");
+    if (!r2.ok || !r2.uploaded) throw new Error("올린 그림 내려받기: " + JSON.stringify(r2));
+    await evaluate("window.__asked = ''; document.querySelector('#layTools .figRevert').click(); 0");   // 확인 창은 점검이 '확인'으로 답한다
+    await until("!(S.figure_uploads || {})[figureKey()] && document.getElementById('figView').hidden", "자동 그림으로 되돌리기");
+    if (!(await evaluate("String(window.__asked).includes('올린 그림')"))) throw new Error("되돌리기 확인 문구: " + await evaluate("window.__asked"));
+    return r.file + ", " + up;
   });
 
   // PPT 올리기와 그림 버전(2026-11-26, docs/ppt_roundtrip.md): 버전 저장·되돌리기, 내보낸 PPT 를 그대로 올리면 바뀐 것이 없다
+  // PPT 단추는 화면에서 뺐다(2026-12-04). PPT 올리기는 서버 요청으로만 확인한다
   await check("ppt_reimport_and_versions", async () => {
-    const n = await evaluate("[document.querySelectorAll('.pptInBtn').length, document.querySelectorAll('.verBtn').length]");
-    if (n[0] !== 2 || n[1] !== 2) throw new Error("단추 수: " + JSON.stringify(n));
+    const n = await evaluate("document.querySelectorAll('.verBtn').length");
+    if (n !== 2) throw new Error("버전 단추 수: " + n);
     const x0 = await evaluate("S.layout.items[0].x");
     await evaluate("document.querySelector('#layTools .verBtn').click(); 0");
     await until("document.getElementById('verDlg').open", "버전 창");
@@ -2235,12 +2262,6 @@ async function main() {
       return { ...r, exported: e.slides }; })()`);
     if (!r.ok || r.figures.length !== 1 || r.figures[0].key !== "layout:" + (await evaluate("S.drawing_id")) || r.figures.some((f) => f.changes.length)
       || r.exported.length !== 2 || r.exported[1] !== "범례") throw new Error("PPT 읽기: " + JSON.stringify(r).slice(0, 300));
-    await evaluate("document.querySelector('#layTools .pptInBtn').click(); 0");
-    await until("document.getElementById('pptDlg').open", "PPT 올리기 창");
-    await evaluate(`pptImport = ${JSON.stringify(r)}; drawPpt(); 0`);
-    const txt = await evaluate("document.getElementById('pptBody').textContent");
-    if (!txt.includes("바뀐 것이 없습니다") || !(await evaluate("document.getElementById('pptApply').disabled"))) throw new Error("PPT 창: " + txt.slice(0, 200));
-    await evaluate("document.getElementById('pptClose').click(); 0");
     return r.figures.map((f) => f.label).join(", ");
   });
 

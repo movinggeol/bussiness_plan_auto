@@ -15,7 +15,7 @@ P3 가운데 수집 구성(`collection.json`)과 2.1 HW 구성도 자동 생성,
 | 폴더 | 내용 |
 |---|---|
 | `poc/` | 코드와 테스트 |
-| `docs/` | 설계 문서. 설치 위치도 배치 도구는 [docs/layout_tool.md](docs/layout_tool.md), 화면 공용 규격과 용어는 [docs/ui_guide.md](docs/ui_guide.md), 화면의 Vue 구성과 빌드는 [docs/vue_ui.md](docs/vue_ui.md), 데이터 수집 구성과 2.1 HW 구성도는 [docs/collection.md](docs/collection.md), 번호·범례·반영 규칙은 [docs/hw_diagram_legend_plan.md](docs/hw_diagram_legend_plan.md), 공고 양식에서 초안 만들기는 [docs/form_draft.md](docs/form_draft.md), 다른 사업 양식 설정(`form.json`)은 [docs/form_config.md](docs/form_config.md), 2.7.1 데이터 집계 포인트 그림은 [docs/collect_point_plan.md](docs/collect_point_plan.md), 설치 위치별 설비 표와 도면 장소 이름으로 자동 배치는 [docs/location_table.md](docs/location_table.md), 설비 부분 찾기(Claude Code 구독 또는 API)는 [docs/plan_review.md](docs/plan_review.md), 도면 PPT 내보내기는 [docs/ppt_export.md](docs/ppt_export.md), 고친 PPT 다시 올리기와 그림 버전은 [docs/ppt_roundtrip.md](docs/ppt_roundtrip.md), 2.1·2.7.1 그림 편집 화면의 시안 비교(아직 도구에 넣지 않음)는 [docs/diagram_editor_design.md](docs/diagram_editor_design.md), Q-MES-PlanMgr-Cloud 서버에 붙이는 설계안(결정 대기)은 [docs/qmes_integration.md](docs/qmes_integration.md), 서버 대신 각자 PC에서 실행 파일로 쓰는 설계안(결정 대기)은 [docs/local_exe.md](docs/local_exe.md), 한글·PowerPoint 가 없는 PC(Q-MES 운영 서버 등)의 동작은 [docs/no_office.md](docs/no_office.md), 협의 항목은 [docs/open_issues.md](docs/open_issues.md) |
+| `docs/` | 설계 문서. 설치 위치도 배치 도구는 [docs/layout_tool.md](docs/layout_tool.md), 화면 공용 규격과 용어는 [docs/ui_guide.md](docs/ui_guide.md), 화면의 Vue 구성과 빌드는 [docs/vue_ui.md](docs/vue_ui.md), 데이터 수집 구성과 2.1 HW 구성도는 [docs/collection.md](docs/collection.md), 번호·범례·반영 규칙은 [docs/hw_diagram_legend_plan.md](docs/hw_diagram_legend_plan.md), 공고 양식에서 초안 만들기는 [docs/form_draft.md](docs/form_draft.md), 다른 사업 양식 설정(`form.json`)은 [docs/form_config.md](docs/form_config.md), 2.7.1 데이터 집계 포인트 그림은 [docs/collect_point_plan.md](docs/collect_point_plan.md), 설치 위치별 설비 표와 도면 장소 이름으로 자동 배치는 [docs/location_table.md](docs/location_table.md), 설비 부분 찾기(Claude Code 구독 또는 API)는 [docs/plan_review.md](docs/plan_review.md), 도면 PPT 내보내기는 [docs/ppt_export.md](docs/ppt_export.md), 고친 PPT 다시 올리기와 그림 버전은 [docs/ppt_roundtrip.md](docs/ppt_roundtrip.md), 그림을 이미지 파일로 주고받기(사업계획서에 올린 그림 넣기)는 [docs/figure_image.md](docs/figure_image.md), 2.1·2.7.1 그림 편집 화면의 시안 비교(아직 도구에 넣지 않음)는 [docs/diagram_editor_design.md](docs/diagram_editor_design.md), Q-MES-PlanMgr-Cloud 서버에 붙이는 설계안(결정 대기)은 [docs/qmes_integration.md](docs/qmes_integration.md), 서버 대신 각자 PC에서 실행 파일로 쓰는 설계안(결정 대기)은 [docs/local_exe.md](docs/local_exe.md), 한글·PowerPoint 가 없는 PC(Q-MES 운영 서버 등)의 동작은 [docs/no_office.md](docs/no_office.md), 협의 항목은 [docs/open_issues.md](docs/open_issues.md) |
 | `samples/pulip/` | 검증용 사본(풀잎라인 v4.0·v5.0 사업계획서, 견적서, 도면)과 설비 마스터·배치 자료 |
 | `samples/templates/` | 라이브러리 양식 사본(수정전후 대비표), 공고 양식 사본(`forms/2026/<사업>_2026/form.hwpx`: 제조AI특화, 전북지역특화형, 정부일반형, 경기도형 유형1, 충남 소기업형 사업계획서 양식을 HWPX로 바꾼 것. 폴더 이름 앞에 번호가 붙은 것도 있다. 2027 양식은 `forms/2027/`) |
 | `out/` | 실행 산출물(HWPX, PDF, 확인용 그림). 다시 만들 수 있으므로 지워도 된다 |
@@ -128,7 +128,7 @@ npm --prefix ui ci
 npm --prefix ui run proto
 
 # 테스트
-python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_hw_canvas test_ui_build test_history test_company_copy test_no_office
+python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text test_layout test_master_edit test_collection test_workspace test_legend test_sync_plan test_hw_diagram test_collect_diagram test_ui test_draft test_review test_ppt test_table_layout test_picture_text test_library test_exchange test_standard_diagram test_doc_import test_room_find test_form_setup test_ppt_import test_local_exe test_biz_forms test_job_progress test_nas_store test_hw_notes test_hw_canvas test_ui_build test_history test_company_copy test_no_office test_figure_upload
 ```
 
 ## 규칙
@@ -227,9 +227,11 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
   지침과 요청문을 `poc/review_prompt.md`에 따로 두었다([docs/plan_review.md](docs/plan_review.md)). 기본은 Claude Code 구독으로 처리해 추가 비용이 없고,
   83쪽 문서에 Opus 5.5로 약 4분, Sonnet 5.5로 약 6분, Haiku 5.5로 약 8분 걸렸다. 창 아래 "도구 대조"에는 `bpa.py check`와 같은
   표 대조 결과(1.6·2.2·4.3·4.4)를 찾기 전에도 보이고, Claude가 짚지 않은 차이는 "도구 대조만"으로 표시한다. 묶음을 골라 함께 고칠 수 있다.
-- **PPT 다운로드**: 설치 위치도·HW 구성도 도구 줄의 "PPT 다운로드"로 모든 도면의 설치 위치도, 범례, 데이터 집계 포인트, HW 구성도를
-  PowerPoint에서 도형 하나씩 고칠 수 있는 `out/도면.pptx`로 받는다([docs/ppt_export.md](docs/ppt_export.md)).
-- **PPT 업로드·버전**: 고친 PPT를 "PPT 업로드"로 올리면 옮긴 설비·카드·지시선·요소·상자를 찾아 보이고, 고른 것을 반영하면 그림마다
+- **그림 이미지 파일**: 작업판 도구 줄의 "그림 ▾"에서 지금 그림을 PNG 로 내려받고, 고친 그림 파일을 올리면 사업계획서 반영 때 그 그림 자리에
+  올린 그림을 넣는다. 올린 그림은 작업판 위 흰 도화지에 띄우고("자동 그림 보기"로 작업판), 그림 버전("이미지 올림")으로도 남아 버전 창에서 다시
+  불러온다. "자동 그림으로 되돌리기"로 지우면 다시 도구가 그린다. 자료는 고객사 폴더의 `figure_uploads/`([docs/figure_image.md](docs/figure_image.md)).
+- **PPT 다운로드·업로드(화면에서 뺌, 2026-12-04)**: 화면 단추는 없고 서버 기능만 남았다. 모든 도면의 설치 위치도, 범례, 데이터 집계 포인트, HW 구성도를
+  PowerPoint에서 도형 하나씩 고칠 수 있는 PPT 로 만들고([docs/ppt_export.md](docs/ppt_export.md)), 고친 PPT를 올리면 옮긴 설비·카드·지시선·요소·상자를 찾아 보이고, 고른 것을 반영하면 그림마다
   새 버전이 된다. 새로 그린 도형은 "Claude로 읽기"를 누를 때만 Claude가 뜻을 읽어 제안한다. "버전"에서 설치 위치도(도면마다),
   데이터 집계 포인트(도면마다), HW 구성도의 버전을 저장하고 되돌린다([docs/ppt_roundtrip.md](docs/ppt_roundtrip.md)). 자료는 고객사 폴더의
   `versions/`, `ppt_exports/`(내보낸 위치 기록), `ppt_imports/`(올린 PPT)에 둔다.
@@ -273,6 +275,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 | `room_find.py`, `room_prompt.md`, `card_arrange.py` | 장소별 자동 배치: 도면에서 장소 이름·자리 찾기(Claude Code CLI, 누를 때와 도면을 올릴 때만, 요청문은 `room_prompt.md`), 설치 위치와 맞추기, 방 영역 찾기, 설치 위치대로 다시 놓을 자리(`rooms.json`), 카드 정돈(도면 밖 변마다 한 줄, 곧은 지시선, 벽을 덜 지나는 꺾임)([docs/location_table.md](docs/location_table.md)) |
 | `job_progress.py` | 오래 걸리는 작업(설비 부분 찾기, 고친 결과 보기, 사업계획서 반영, 장소 찾기, PPT Claude 읽기)의 진행률 어림: 경과 시간 / 최근 걸린 시간(`out/job_times.json`), 끝나기 전 95% 까지. 화면은 진행 문구 아래 막대와 % 로 보인다 |
 | `pptx_writer.py`, `diagram_ppt.py` | PPTX 직접 작성(도형·글자·선·그림·묶음, 다시 읽을 표시), 설치 위치도·범례·데이터 집계 포인트·HW 구성도를 도형으로 내보내기 |
+| `figure_upload.py` | 그림 메뉴에서 올린 그림 파일 보관(`figure_uploads/`): 사업계획서 반영 때 그 그림 자리에 자동 그림 대신 넣는다([docs/figure_image.md](docs/figure_image.md)) |
 | `ppt_import.py`, `ppt_prompt.md`, `ppt_auto.ps1`, `diagram_versions.py` | 고친 PPT 다시 읽기·비교·반영, Claude로 새 도형 읽기(슬라이드 그림은 PowerPoint로, 요청문은 `ppt_prompt.md`), 그림 버전 |
 | `hw_notes.py` | HW 구성도 메모: 옛 메모(상위 시스템 옆 상자·노란 메모, 연결 기기 메모)를 도면에서 추가하는 메모(`notes`, 지시선은 `inner_links`)로 한 번 자동 변환(바꾸기 전 사본, [docs/hw_notes.md](docs/hw_notes.md)) |
 | `hw_diagram.py` | 2.1 HW 구성도(라인 묶음 양식, 수집 그룹별·공정별 열) 자동 배치·위치 조정(`hw_layout.json`)·그리기 |
@@ -313,7 +316,7 @@ python -m unittest test_form_config test_hwpx_doc test_p1 test_sync test_text te
 ## 현재 제약과 확인하지 못한 것
 
 - 배치 화면(`poc/ui`)은 머리 없는 Chrome과 Edge에서 자동 점검한다(41개 항목: 누르기로 놓기와 수량 제한, 도면 밖에 놓기, 카드 방식의 위치점과 꺾인 선, 실제 마우스로 끌어다 놓기,
-  실행 취소, 확대·축소, 여러 개 다루기, 설비 정보, 색상, 저장 실패, 도면 교체, 문서 반영, 관리, 수집 구성, 목록 접고 펴기, 파일 끌어 놓기, 번호 고치기, 지시선 점선·누르기·모양, 맞춰 붙이기, 도면 가운데 두기, 창 옮기기·크기 기억, 설비 부분 찾기 창, PPT 내보내기 등).
+  실행 취소, 확대·축소, 여러 개 다루기, 설비 정보, 색상, 저장 실패, 도면 교체, 문서 반영, 관리, 수집 구성, 목록 접고 펴기, 파일 끌어 놓기, 번호 고치기, 지시선 점선·누르기·모양, 맞춰 붙이기, 도면 가운데 두기, 창 옮기기·크기 기억, 설비 부분 찾기 창, 그림 이미지 파일 주고받기 등).
   **Firefox 는 이 PC에 설치되어 있지 않아 확인하지 못했다.** 화면에서 실행하는 문서 반영의 PDF·대비표 생성은 자동 점검에는
   넣지 않았고, 2026-11-18 사본 작업 폴더에서 서버 API로 직접 실행해 확인했다. 그 밖의 한계는 [docs/layout_tool.md](docs/layout_tool.md) 10장에 적었다.
 - `samples/pulip`의 `project.json`, `overrides.json`, `layout.json`, `drawing.png`는 배치 화면에서 바뀐다. 테스트는 이 파일들

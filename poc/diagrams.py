@@ -250,14 +250,16 @@ def render_hw_fit(prj: Project, col: dict, ratio: float | None, color: str | Non
 
 # ---------- 문서의 그림 교체 ----------
 def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0, hit=None, grow: bool = False,
-                     natural_w: int | None = None) -> str:
+                     natural_w: int | None = None, keep_px: bool = False) -> str:
     """표시(tag)가 있는 그림, 없으면 heading 절의 자동 생성 표시가 없는 첫 그림을 바꾼다. 기존 그림의 픽셀 크기(비율)를 유지한다.
 
     make(size): 기존 그림의 (너비, 높이)를 받아 새 그림을 돌려준다(틀 비율에 맞춰 그릴 수 있게).
     slot: 도면이 여러 개일 때 몇 번째 도면의 그림인지(0부터, HwpxDoc.slot_picture).
+    keep_px: 올린 그림(2026-12-04 사용자 요청: 화질). 기존 그림의 화소 크기로 줄이지 않고 틀 비율만 맞추며(layout.fit_keep),
+      JPEG 자리는 높은 품질로 저장한다(layout.encode_picture).
     """
     from hwpx_doc import set_picture_tag
-    from layout import fit_into, shrink_for_page
+    from layout import encode_picture, fit_into, fit_keep, shrink_for_page
 
     hit = hit or doc.slot_picture(tag, heading, slot)
     if hit is None:
@@ -267,9 +269,12 @@ def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0
         size, fmt = old.size, (old.format or "PNG")
     buf = io.BytesIO()
     # grow(양식 초안): 틀 비율에 맞추지 않고 그린 그대로 넣은 뒤 틀을 본문 너비로 키운다(HwpxDoc.grow_picture)
-    new = shrink_for_page(make(None)) if grow else fit_into(make(size), size)
-    new.save(buf, format=fmt)
-    doc.replace_bin(href, buf.getvalue())
+    new = shrink_for_page(make(None)) if grow else (fit_keep if keep_px else fit_into)(make(size), size)
+    if keep_px:
+        doc.replace_bin(href, encode_picture(new, fmt))
+    else:
+        new.save(buf, format=fmt)
+        doc.replace_bin(href, buf.getvalue())
     set_picture_tag(pic, tag, note)
     # natural_w: 본문 너비에 해당하는 그림 화소 너비. 그보다 좁게 그린 그림(표준연계 한 열 880)은 그 비율의 NARROW_BOOST 배까지만 키운다
     ratio = min(1.0, NARROW_BOOST * new.width / natural_w) if natural_w else 1.0
@@ -283,10 +288,25 @@ def apply_hw(doc, prj: Project, col: dict, color: str | None = None, heading: st
     """문서의 2.1 HW 구성도 그림을 수집 구성으로 다시 그려 바꾼다(그림 틀 비율에 맞춰 세로 간격을 늘린다).
 
     hit: 미리 정한 자리(문서 반영 계획에서 정한 그림). 없으면 여기서 찾는다.
+    그림 메뉴에서 올린 그림이 있으면 그리지 않고 그 그림을 넣는다(figure_upload, 2026-12-04).
     """
+    up = uploaded("hw", prj.base_dir)                 # 그림 메뉴에서 올린 그림(2026-12-04)
+    if up:
+        return _replace_picture(doc, HW_TAG, heading, lambda size: up[0], UPLOAD_NOTE, hit=hit, grow=grow,
+                                keep_px=True) + f", {up[1]}"
     return _replace_picture(doc, HW_TAG, heading,
                             lambda size: render_hw_fit(prj, col, size[1] / size[0] if size else None, color),
                             "수집 구성(collection.json)으로 자동 생성한 HW 구성도입니다. 이 줄을 지우지 마십시오.", hit=hit, grow=grow)
+
+
+UPLOAD_NOTE = "그림 메뉴에서 올린 그림입니다(자동 그림으로 되돌리면 다시 그립니다). 이 줄을 지우지 마십시오."
+
+
+def uploaded(key: str, pdir) -> tuple | None:
+    """그림 메뉴에서 올린 그림(figure_upload)과 알림에 붙일 말. 없으면 None."""
+    import figure_upload
+    im = figure_upload.image(pdir, key) if pdir is not None else None
+    return (im, figure_upload.doc_note(pdir, key)) if im is not None else None
 
 
 
@@ -313,6 +333,10 @@ def apply_collect(doc, prj: Project, col: dict, layout: dict, project_dir, color
     작성된 사업계획서에도 쓴다(2026-11-25 사용자 요청, 전에는 양식 초안에서만 그렸다).
     drawing_id: 그 도면에서 화면으로 옮긴 위치(collect_layout.json)를 쓴다. skip: 다른 도면에 놓인 그룹(그리지 않는다)."""
     from form_config import heading as form_heading
+    up = uploaded(f"collect:{drawing_id}", project_dir) if drawing_id else None    # 그림 메뉴에서 올린 그림(2026-12-04)
+    if up:
+        return _replace_picture(doc, COLLECT_TAG, heading or form_heading(doc, "collect"), lambda size: up[0], UPLOAD_NOTE,
+                                hit=hit, grow=grow, keep_px=True) + f", {up[1]}"
     return _replace_picture(doc, COLLECT_TAG, heading or form_heading(doc, "collect"),
                             lambda size: render_collect(prj, col, layout, project_dir, color, None, drawing_id, skip),
                             "배치와 수집 구성으로 자동 생성한 데이터 집계 포인트입니다. 이 줄을 지우지 마십시오.", hit=hit,

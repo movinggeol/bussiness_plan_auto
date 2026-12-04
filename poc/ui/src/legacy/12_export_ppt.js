@@ -20,16 +20,105 @@ for (const m of document.querySelectorAll(".mnu")) {
 }
 document.addEventListener("pointerdown", (ev) => { if (!ev.target.closest(".mnu")) closeMenus(); }, true);
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && document.querySelector(".mpop:not([hidden])")) closeMenus(); });
-// PPT 내보내기: 지금 보는 그림 하나(설치 위치도는 범례 한 장을 붙인다)를 도형 단위로 고칠 수 있는 PPT 로 받는다
-// (2026-11-27 사용자 요청: 고객사 전체를 한 파일로 하지 않고 그림마다 따로).
-for (const b of document.querySelectorAll(".pptBtn")) b.addEventListener("click", async () => {
+// ---- 그림을 이미지 파일로 주고받기(2026-12-04 사용자 지시: PPT 는 빼고 이미지 파일로만, docs/figure_image.md). 모든 작업판의 "그림 ▾"
+// 다운로드: 사업계획서에 넣는 그림(올린 그림이 있으면 그 그림)을 PNG 로 받는다. 업로드: 올린 그림을 사업계획서 반영 때 이 그림 자리에
+// 자동 그림 대신 넣는다(사용자 결정). 올린 동안 작업판에서 고친 것은 사업계획서 그림에 들어가지 않으므로 메뉴에 알린다
+const figInput = document.createElement("input");
+figInput.type = "file"; figInput.accept = ".png,.jpg,.jpeg,.bmp"; figInput.hidden = true;
+document.body.append(figInput);
+let figKey = "";                                     // 업로드를 누른 때의 그림(파일을 고르는 동안 작업판이 바뀌어도 그 그림에 넣는다)
+function figMenuSync() {
+  const up = ((S && S.figure_uploads) || {})[figureKey()];
+  for (const m of document.querySelectorAll(".mnu.files")) {
+    const now = m.querySelector(".figNow");
+    now.hidden = !up;
+    now.textContent = up ? "사업계획서에 올린 그림 '" + up.name + "'을 넣습니다. 작업판에서 고친 것은 들어가지 않습니다." : "";
+    m.querySelector(".figRevert").hidden = !up;
+    m.querySelector(".figShow").hidden = !up || !figAuto.has(figureKey());
+  }
+}
+// ---- 올린 그림 보기(2026-12-04 사용자 요청: 업로드한 그림을 흰 도화지에 띄워 보고, 버전으로도 불러온다)
+// 올린 그림이 있는 그림은 작업판 위에 그 그림을 덮어 보인다. "자동 그림 보기"를 누르면 이 화면을 쓰는 동안 그 그림은 작업판을 보이고,
+// 메뉴의 "올린 그림 보기"로 다시 띄운다. 휠로 확대·축소, 끌어서 이동(작업판과 같은 조작, 2026-11-27 규칙). 작업판 크기에 맞춰 처음 띄운다
+const figAuto = new Set();                           // 작업판(자동 그림)을 보기로 한 그림 키
+let figVz = null;                                    // {k, x, y}: 올린 그림의 배율과 왼쪽 위 자리(화면 픽셀)
+function figViewSync() {
+  const key = figureKey(), up = ((S && S.figure_uploads) || {})[key];
+  const on = !!up && !figAuto.has(key);
+  $("figView").hidden = !on;
+  if (!on) return;
+  $("figViewName").textContent = "올린 그림 '" + up.name + "'(사업계획서 반영 때 넣습니다)";
+  const img = $("figViewImg"), tag = key + "|" + up.time + "|" + up.name + "|" + up.w + "x" + up.h;
+  if (img.dataset.tag !== tag) {
+    img.dataset.tag = tag; figVz = null; img.style.visibility = "hidden";
+    img.src = viewUrl("/api/figure/image?key=" + encodeURIComponent(key) + "&t=" + Date.now());
+  } else if (!figVz) figViewFit();
+}
+// 배율은 그림의 너비·높이로 준다(2026-12-04 사용자 요청: 화질. CSS 배율 변환으로 줄이면 브라우저가 거칠게 줄여 글자가 뭉개졌다)
+function figViewPut() {
+  const im = $("figViewImg"), s = im.style;
+  s.left = figVz.x + "px"; s.top = figVz.y + "px";
+  s.width = im.naturalWidth * figVz.k + "px"; s.height = im.naturalHeight * figVz.k + "px";
+}
+function figViewFit() {
+  const im = $("figViewImg"), pane = $("figViewPane"), pw = pane.clientWidth, ph = pane.clientHeight;
+  if (!im.naturalWidth || !pw || !ph) return;
+  const k = Math.min(pw / im.naturalWidth, ph / im.naturalHeight) * 0.95;
+  figVz = { k, x: (pw - im.naturalWidth * k) / 2, y: (ph - im.naturalHeight * k) / 2 };
+  figViewPut(); im.style.visibility = "";
+}
+$("figViewImg").addEventListener("load", figViewFit);
+$("figViewAuto").addEventListener("click", () => { figAuto.add(figureKey()); figViewSync(); figMenuSync(); });
+for (const b of document.querySelectorAll(".figShow")) b.addEventListener("click", () => { figAuto.delete(figureKey()); figViewSync(); figMenuSync(); });
+$("figViewPane").addEventListener("wheel", (ev) => {
+  if (!figVz) return;
+  ev.preventDefault();
+  const r = $("figViewPane").getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+  const k = Math.min(20, Math.max(0.05, figVz.k * (ev.deltaY < 0 ? 1.15 : 1 / 1.15)));
+  figVz = { k, x: px - (px - figVz.x) * k / figVz.k, y: py - (py - figVz.y) * k / figVz.k };   // 마우스 자리를 기준으로
+  figViewPut();
+}, { passive: false });
+$("figViewPane").addEventListener("pointerdown", (ev) => {
+  if (!figVz || (ev.button !== 0 && ev.button !== 1)) return;
+  ev.preventDefault();
+  const pane = $("figViewPane"), s = { x: ev.clientX, y: ev.clientY, x0: figVz.x, y0: figVz.y };
+  pane.setPointerCapture(ev.pointerId); pane.classList.add("drag");
+  const mv = (e) => { figVz.x = s.x0 + e.clientX - s.x; figVz.y = s.y0 + e.clientY - s.y; figViewPut(); };
+  const up = () => { pane.removeEventListener("pointermove", mv); pane.removeEventListener("pointerup", up); pane.removeEventListener("pointercancel", up); pane.classList.remove("drag"); };
+  pane.addEventListener("pointermove", mv); pane.addEventListener("pointerup", up); pane.addEventListener("pointercancel", up);
+});
+$("figViewPane").addEventListener("dblclick", figViewFit);   // 두 번 누르면 다시 맞춤
+window.addEventListener("resize", () => { if (!$("figView").hidden) figViewFit(); });
+for (const m of document.querySelectorAll(".mnu.files")) m.querySelector(".mbtn").addEventListener("click", figMenuSync);
+for (const b of document.querySelectorAll(".figDown")) b.addEventListener("click", async () => {
   if (!(await flushSave())) return;
-  const r = await postJson("/api/export/pptx", { key: figureKey() });
+  const r = await postJson("/api/figure/png", { key: figureKey() });
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
-  setStatus("PPT를 만들었습니다: " + r.slides.join(", "));
+  setStatus("그림 파일을 만들었습니다: " + r.file + (r.uploaded ? "(올린 그림)" : ""));
   location.href = viewUrl("/out/" + encodeURIComponent(r.file) + "?download=1");
 });
+for (const b of document.querySelectorAll(".figUp")) b.addEventListener("click", () => { figKey = figureKey(); figInput.value = ""; figInput.click(); });
+figInput.addEventListener("change", async () => {
+  const f = figInput.files[0];
+  if (!f) return;
+  const r = await api("/api/figure/upload", { method: "POST", headers: { "X-Filename": encodeURIComponent(f.name), "X-Figure": encodeURIComponent(figKey) }, body: f }, true);
+  if (!r.ok) { setStatus(errorText(r), true); return; }
+  S.figure_uploads = r.uploads;
+  if (figKey === figureKey()) { figAuto.delete(figKey); figViewSync(); }   // 올린 그림을 작업판에 띄운다
+  figMenuSync();
+  setStatus("올린 그림을 사업계획서 반영 때 넣습니다: " + r.item.name + (r.version ? "(버전 v" + r.version.v + ")" : ""));
+});
+for (const b of document.querySelectorAll(".figRevert")) b.addEventListener("click", async () => {
+  if (!await ask("올린 그림을 지우고 도구가 그린 그림으로 되돌리시겠습니까?")) return;
+  const r = await postJson("/api/figure/revert", { key: figureKey() });
+  if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
+  S.figure_uploads = r.uploads;
+  figViewSync();
+  figMenuSync();
+  setStatus("자동 그림으로 되돌렸습니다. 사업계획서 반영 때 도구가 그립니다");
+});
 // ---- PPT 올리기(고친 PPT 를 도구 자료로 되돌림)와 그림 버전(2026-11-26 사용자 결정, docs/ppt_roundtrip.md)
+// PPT 다운로드·업로드 단추는 화면에서 뺐다(2026-12-04). 아래 PPT 올리기 창의 동작은 단추 없이 남아 있다(서버 API 와 함께, docs/figure_image.md)
 let pptImport = null, pptTimer = null, pptKey = "";
 function pptLabel() {                              // 창에 보일 지금 그림 이름(diagram_versions.figure_label 과 같은 꼴)
   if (board === "hw") return "HW 구성도";

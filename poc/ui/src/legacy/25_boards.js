@@ -68,6 +68,7 @@ function applyBoard() {
   if (board !== "collect") cSel = null;
   if (S && (sb || wasSb)) drawList();
   if (sb) { setPlacing(null); hwDrawSelection(); if (HW) drawHw(); } else { drawSelection(); if (S && S.drawing) sizeSvg(); loadOverlay(); }
+  figViewSync();                                     // 올린 그림이 있는 그림은 작업판 위에 그 그림을 띄운다(2026-12-04)
 }
 // ---- 보기 필터(2026-11-30 사용자 결정): ① 설치 위치 단계에서 집계 원을 흐리게 겹쳐 본다(눌리지 않는다, 고치기는 ② 의 '수정').
 // ② 집계 포인트 단계는 설비 표시를 늘 보인다(같은 날 사용자 요청으로 '설비 보기' 체크를 뺐다). 켜고 끈 것은 이 브라우저에 기억한다

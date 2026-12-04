@@ -8,7 +8,8 @@
       <span id="drTabs" class="tabs steps"><button id="tabLayout" class="on" title="도면에 설비를 배치합니다">① 설치 위치</button><button id="tabCollect" title="집계 포인트와 연결을 봅니다(변경은 '수정')">② 집계 포인트</button></span>
       <span id="viewOpts"><label class="vopt" id="viewZonesRow" title="집계 포인트를 흐리게 겹쳐 봅니다(보기 전용)"><input type="checkbox" id="viewZones"> 집계 보기</label></span>
       <!-- 도구 줄(2026-11-26 사용자 요청: 단추가 흩어져 처음 쓰는 사람이 불편하다. 모을 것은 모으고, 묶음 단추를 누르면 세부 단추가 뜨게).
-           한 줄: 이름, 탭(또는 구성·위치 다듬기), 편집(실행 취소·다시 실행), 그 작업판의 도구, 오른쪽 끝 "그림·PPT ▾"(새 창으로 띄우기, 버전, PPT 다운로드·업로드).
+           한 줄: 이름, 탭(또는 구성·위치 다듬기), 편집(실행 취소·다시 실행), 그 작업판의 도구, 오른쪽 끝 "그림 ▾"(새 창으로 띄우기, 버전, 이미지 파일 다운로드·업로드).
+           PPT 다운로드·업로드는 화면에서 뺐다(2026-12-04 사용자 지시: PPT 는 빼고 이미지 파일로만. docs/figure_image.md).
            설치 위치도의 표시 방식·지시선·크기는 "표시 ▾" 안에, HW 구성도의 자동 정렬은 "자동 정렬 ▾" 안에 둔다. 장소로 놓기는 설비 표 아래(수량을 넣은 다음 단계)로 옮겼다 -->
       <span id="hwTools" class="tgrp" hidden>
       <span class="grp edit"><button id="hwUndo" title="실행 취소 (Ctrl+Z)" disabled>↶ 실행 취소</button><button id="hwRedo" title="다시 실행 (Ctrl+Y)" disabled>↷ 다시 실행</button></span>
@@ -17,9 +18,10 @@
       <button id="stdBtn" title="2.8 표준연계 그림을 수정합니다">표준연계</button>
       <button id="colBtn" title="수집 그룹과 그림 구성을 수정합니다">수정</button>
       <button id="colBtn2" title="상자를 놓은 자리에 두고 수정합니다">수정2</button>   <!-- 좌표 방식(2026-12-02 사용자 결정, docs/hw_canvas_plan.md) -->   <!-- 이름 "수정"(2026-11-26 사용자 요청: "데이터 수집 구성"은 창 이름이라 단추에 맞지 않는다) -->
-      <span class="mnu files"><button class="mbtn" title="그림 보기·버전, PPT 주고받기" aria-haspopup="true" aria-expanded="false">그림·PPT ▾</button><div class="mpop" hidden>
+      <span class="mnu files"><button class="mbtn" title="그림 보기·버전, 이미지 주고받기" aria-haspopup="true" aria-expanded="false">그림 ▾</button><div class="mpop" hidden>
         <div class="msec">그림</div><button id="hwRenderLay" title="설치 위치도를 새 창에 엽니다" hidden>새 창으로 띄우기 · 설치 위치도</button><button id="hwRender" title="그림을 만들어 새 창에 엽니다">새 창으로 띄우기</button><button class="verBtn" title="이 그림의 버전을 봅니다">버전</button>
-        <div class="msec">PPT</div><button class="pptBtn" title="이 그림을 PPT로 받습니다">다운로드</button><button class="pptInBtn" title="수정한 PPT를 업로드합니다">업로드</button></div></span>
+        <div class="msec">이미지 파일</div><button class="figDown" title="이 그림을 PNG로 받습니다">다운로드</button><button class="figUp" title="고친 그림을 사업계획서에 넣습니다">업로드</button>
+        <div class="figNow" hidden></div><button class="figShow" title="올린 그림을 작업판에 띄웁니다" hidden>올린 그림 보기</button><button class="figRevert" title="도구가 그린 그림으로 되돌립니다" hidden>자동 그림으로 되돌리기</button></div></span>
       </span>
       <span id="layTools" class="tgrp">
       <span class="grp edit"><button id="undo" title="실행 취소 (Ctrl+Z)" disabled>↶ 실행 취소</button><button id="redo" title="다시 실행 (Ctrl+Y)" disabled>↷ 다시 실행</button></span>
@@ -40,9 +42,10 @@
         <option value="key">신규·기존 범례</option>
         <option value="list">설치 장비 목록</option>
       </select>
-      <span class="mnu files"><button class="mbtn" title="그림 보기·버전, PPT 주고받기" aria-haspopup="true" aria-expanded="false">그림·PPT ▾</button><div class="mpop" hidden>
+      <span class="mnu files"><button class="mbtn" title="그림 보기·버전, 이미지 주고받기" aria-haspopup="true" aria-expanded="false">그림 ▾</button><div class="mpop" hidden>
         <div class="msec">그림</div><button id="render" title="설치 위치도를 새 창에 엽니다">새 창으로 띄우기 · 설치 위치도</button><button id="renderCol" title="데이터 집계 포인트를 새 창에 엽니다">새 창으로 띄우기 · 데이터 집계 포인트</button><button class="verBtn" title="이 그림의 버전을 봅니다">버전</button>
-        <div class="msec">PPT</div><button class="pptBtn" title="이 그림을 PPT로 받습니다">다운로드</button><button class="pptInBtn" title="수정한 PPT를 업로드합니다">업로드</button></div></span>
+        <div class="msec">이미지 파일</div><button class="figDown" title="이 그림을 PNG로 받습니다">다운로드</button><button class="figUp" title="고친 그림을 사업계획서에 넣습니다">업로드</button>
+        <div class="figNow" hidden></div><button class="figShow" title="올린 그림을 작업판에 띄웁니다" hidden>올린 그림 보기</button><button class="figRevert" title="도구가 그린 그림으로 되돌립니다" hidden>자동 그림으로 되돌리기</button></div></span>
       </span>
     </div>
     <div id="stageWrap">
@@ -53,6 +56,10 @@
         <button id="zoomReset" title="화면에 맞춤">100%</button>
         <button id="zoomIn" title="확대">+</button>
       </div>
+      <!-- 올린 그림 보기(2026-12-04 사용자 요청: 업로드한 그림을 흰 도화지에 띄워 본다). 올린 그림이 있으면 작업판 위에 덮어 보이고,
+           "자동 그림 보기"로 작업판(도구가 그린 그림)으로 돌아간다. 휠로 확대·축소, 끌어서 이동 -->
+      <div id="figView" hidden><div id="figViewBar"><span id="figViewName"></span><button id="figViewAuto" title="도구가 그린 그림을 봅니다">자동 그림 보기</button></div>
+        <div id="figViewPane"><img id="figViewImg" alt="올린 그림" draggable="false"></div></div>
       <div id="placeHint" hidden></div>
       <div id="notice" hidden></div>
     </div>
@@ -62,7 +69,14 @@
 <style>
   /* ---- 가운데: 위쪽에 작업판 도구 줄, 아래에 도면 ---- */
   #stageBox { position:relative; overflow:hidden; display:flex; flex-direction:column; }
-  /* 도구 줄은 두 줄이다. 첫 줄: 작업판 이름, 탭, 오른쪽에 그림·PPT 만들기. 둘째 줄: 편집 도구(실행 취소, 표시 방식, 요소 배치 등) */
+  /* 올린 그림 보기(2026-12-04): 작업판 위에 흰 도화지로 덮는다. 위쪽 띠에 파일 이름과 "자동 그림 보기" */
+  #figView { position:absolute; inset:0; z-index:15; display:flex; flex-direction:column; background:var(--panel2); }
+  #figView[hidden] { display:none; }
+  #figViewBar { display:flex; align-items:center; gap:var(--sp-3); padding:var(--sp-1) var(--sp-4); border-bottom:1px solid var(--line2); background:var(--panel); font-size:var(--fs-md); }
+  #figViewPane { position:relative; flex:1; overflow:hidden; cursor:grab; background:#fff; }
+  #figViewPane.drag { cursor:grabbing; }
+  #figViewImg { position:absolute; left:0; top:0; max-width:none; user-select:none; box-shadow:0 0 0 1px var(--line2); image-rendering:auto; }
+  /* 도구 줄은 두 줄이다. 첫 줄: 작업판 이름, 탭, 오른쪽에 그림 메뉴. 둘째 줄: 편집 도구(실행 취소, 표시 방식, 요소 배치 등) */
   #tools { display:flex; flex-wrap:wrap; align-items:center; column-gap:var(--sp-3); row-gap:0; padding:var(--sp-1) var(--sp-4); border-bottom:1px solid var(--line2); background:var(--panel2); }
   #tools > *, #tools .tgrp > * { margin-block:1px; }
   #tools { position:relative; z-index:20; }
@@ -85,6 +99,7 @@
   .mpop > button:hover { background:var(--hover); }
   .mpop .msec { padding:var(--sp-2) var(--sp-4) var(--sp-1); color:var(--sub); font-size:var(--fs-sm); }
   .mpop .msec:not(:first-child) { border-top:1px solid var(--line2); margin-top:var(--sp-2); padding-top:var(--sp-3); }
+  .mpop .figNow { max-width:240px; padding:var(--sp-1) var(--sp-4); color:var(--sub); font-size:var(--fs-sm); overflow-wrap:anywhere; }   /* 올린 그림 안내 */
   .mpop.form { min-width:260px; gap:var(--sp-3); }
   .mpop.form label { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-4); color:var(--sub); font-size:var(--fs-md); }
   .mpop.form label:has(> select[hidden]) { display:none; }       /* 지시선은 번호+사진(지시선) 방식에서만 */

@@ -606,6 +606,30 @@ def shrink_for_page(im: Image.Image) -> Image.Image:
     return im
 
 
+UPLOAD_MAX = 4000              # 올린 그림을 문서에 넣을 때 긴 변 화소 상한(그보다 크면 줄인다)
+
+
+def fit_keep(im: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """올린 그림을 기존 그림 틀 비율(size)에 맞추되 화소는 줄이지 않는다(2026-12-04 사용자 요청: 올린 그림의 화질).
+    전에는 기존 그림의 화소 크기(양식 그림은 수백 화소인 것도 있다)로 줄여 넣어 글자가 뭉개졌다. 남는 곳은 흰색으로 채운다.
+    긴 변이 UPLOAD_MAX 를 넘으면 그만큼만 줄인다(문서가 너무 커지지 않게)."""
+    im = im.convert("RGB")
+    if max(im.size) > UPLOAD_MAX:
+        im.thumbnail((UPLOAD_MAX, UPLOAD_MAX), Image.LANCZOS)
+    k = max(im.width / size[0], im.height / size[1])
+    return fit_into(im, (max(1, round(size[0] * k)), max(1, round(size[1] * k))))
+
+
+def encode_picture(im: Image.Image, fmt: str) -> bytes:
+    """문서의 그림 파일 형식(fmt)으로 저장한 바이트. JPEG 는 높은 품질(95, 색 줄임 없음)로 저장한다(기본 75 는 글자 둘레가 번졌다)."""
+    buf = io.BytesIO()
+    if fmt.upper() in ("JPEG", "JPG"):
+        im.convert("RGB").save(buf, format="JPEG", quality=95, subsampling=0)
+    else:
+        im.save(buf, format=fmt)
+    return buf.getvalue()
+
+
 def fit_into(im: Image.Image, size: tuple[int, int]) -> Image.Image:
     """그림을 size 안에 비율을 지켜 넣고 남는 곳은 흰색으로 채운다(문서의 기존 그림 틀 비율 유지).
 
@@ -626,13 +650,15 @@ def fit_into(im: Image.Image, size: tuple[int, int]) -> Image.Image:
 
 
 def apply_layout(doc, prj: Project, layout: dict, project_dir: str | Path, color: str | None = None,
-                 heading: str | None = None, slot: int = 0, hit=None, grow: bool = False) -> str:
+                 heading: str | None = None, slot: int = 0, hit=None, grow: bool = False, drawing_id: str | None = None) -> str:
     """문서의 설치 위치도 그림을 배치 자료로 다시 그려 교체하고 표시를 남긴다.
 
     slot: 몇 번째 도면인지(0부터). 도면마다 그림 하나씩 쓴다(HwpxDoc.slot_picture): 표시(bpa:layout, 두 번째부터 bpa:layout#2 …)
     -> heading 절의 자동 생성 표시가 없는 첫 그림. 자리가 없으면 ValueError. 기존 그림 틀의 가로세로 비율을 유지한다.
     hit: 미리 정한 자리(slot_picture 의 값, 문서 반영 계획 sync_plan.picture_slots). 없으면 여기서 찾는다.
+    drawing_id: 그 도면 id. 그림 메뉴에서 올린 그림(figure_upload, 2026-12-04)이 있으면 그리지 않고 그 그림을 넣는다.
     """
+    from diagrams import UPLOAD_NOTE, uploaded
     from form_config import heading as form_heading
     from hwpx_doc import set_picture_tag
 
@@ -644,12 +670,17 @@ def apply_layout(doc, prj: Project, layout: dict, project_dir: str | Path, color
     with Image.open(io.BytesIO(doc.data[href])) as old:
         size, fmt = old.size, (old.format or "PNG")
     # grow(양식 초안): 양식의 예시 그림 틀에 맞추지 않고 그린 그대로 넣은 뒤 틀을 본문 너비로 키운다(HwpxDoc.grow_picture)
-    drawn = render_layout(prj, layout, project_dir, color=color)
-    new = shrink_for_page(drawn) if grow else fit_into(drawn, size)
-    buf = io.BytesIO()
-    new.save(buf, format=fmt)
-    doc.replace_bin(href, buf.getvalue())
-    set_picture_tag(pic, tag, "배치 자료로 자동 생성한 설치 위치도입니다. 이 줄을 지우지 마십시오.")
+    up = uploaded(f"layout:{drawing_id}", project_dir) if drawing_id else None
+    drawn = up[0] if up else render_layout(prj, layout, project_dir, color=color)
+    # 올린 그림은 화소를 줄이지 않고 틀 비율만 맞춘다(fit_keep, 2026-12-04 사용자 요청: 화질)
+    new = shrink_for_page(drawn) if grow else (fit_keep(drawn, size) if up else fit_into(drawn, size))
+    if up:
+        doc.replace_bin(href, encode_picture(new, fmt))
+    else:
+        buf = io.BytesIO()
+        new.save(buf, format=fmt)
+        doc.replace_bin(href, buf.getvalue())
+    set_picture_tag(pic, tag, UPLOAD_NOTE if up else "배치 자료로 자동 생성한 설치 위치도입니다. 이 줄을 지우지 마십시오.")
     if grow and doc.grow_picture(pic, new.size) is not None:
         size = new.size
-    return f"{ref} {href} {size[0]}x{size[1]}, 찾은 방법: {how}"
+    return f"{ref} {href} {size[0]}x{size[1]}, 찾은 방법: {how}" + (f", {up[1]}" if up else "")

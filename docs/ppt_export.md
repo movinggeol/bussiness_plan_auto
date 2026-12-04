@@ -3,6 +3,8 @@
 작성: 2026-11-20. 대상 코드: `poc/pptx_writer.py`(PPTX 작성), `poc/diagram_ppt.py`(도면 → 도형), `layout_server.export_ppt`,
 화면의 "PPT 다운로드" 단추. 테스트: `poc/test_ppt.py`, `test_ui`의 `ppt_export`.
 
+> 2026-12-04 사용자 지시("PPT는 빼고 이미지 파일로만")로 화면의 PPT 다운로드·업로드 단추를 뺐다. 서버 기능은 남아 있고, 화면은 그림 이미지 파일로 주고받는다([figure_image.md](figure_image.md)).
+
 ## 1. 목적
 
 사용자 요청(2026-11-20): "도면 관련된 것을 PPT 파일로 내보내기도 가능하도록. PPT 파일로 빼내서 개별 요소를 선택 및 수정 가능하도록."

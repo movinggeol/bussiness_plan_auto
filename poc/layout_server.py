@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from PIL import Image
 
+import figure_upload
 import ui_build
 from collection import (CollectionError, check_collection, collection_rev, free_names, group_label, load_collection, missing_parts,
                         save_input, set_picture)
@@ -191,6 +192,7 @@ class App:
                             "qty": e.qty_label(), "number": number.get(e.id)} for e in prj.equipment],
             "legend_style": legend_style(prj), "legend_defaults": LEGEND_DEFAULTS,
             "checks": checks,
+            "figure_uploads": figure_upload.listing(self.dir),   # 그림 메뉴에서 올린 그림 {그림 키: {name, time}}(2026-12-04)
         }
 
     def quote_quantities(self) -> dict:
@@ -1629,6 +1631,66 @@ class App:
             return {"ok": False, "errors": [f"{name}.pptx가 PowerPoint에서 열려 있어 저장하지 못했습니다. 닫은 뒤 다시 하십시오."]}
         return {"ok": True, "file": Path(r["file"]).name, "slides": r["slides"]}
 
+    # ---- 그림을 이미지 파일로 주고받기(figure_upload.py, 2026-12-04 사용자 요청, docs/figure_image.md)
+    def figure_png(self, key: str) -> dict:
+        """그림 하나를 PNG(out/<그림 이름>.png)로 만든다. 사업계획서에 넣는 그림과 같다: 올린 그림이 있으면 그 그림, 없으면 도구가 그린 그림."""
+        from diagram_versions import VersionError, _check_key, figure_label
+        try:
+            kind, did = _check_key(self.dir, key)
+            name = re.sub(r'[<>:"/\\|?*\s.]+', "_", figure_label(self.dir, key)).strip("_")
+        except VersionError as e:
+            return {"ok": False, "errors": [str(e)]}
+        im = figure_upload.image(self.dir, key)
+        if im is None:
+            prj, col = self.project(), self.collection()
+            if kind == "hw":
+                from diagrams import render_hw_fit
+                if not col["groups"] and not col.get("office"):
+                    return {"ok": False, "errors": ["HW 구성도에 그릴 수집 그룹이 없습니다."]}
+                im = render_hw_fit(prj, col, None)
+            else:
+                lays = layouts(self.dir)
+                meta, lay = next((m, ly) for m, ly in lays if m["id"] == did)
+                f = self.drawing_file(lay)
+                if f is None or not f.exists():
+                    return {"ok": False, "errors": ["도면 그림이 없습니다."]}
+                if kind == "layout":
+                    im = render_layout(prj, lay, self.dir)
+                else:
+                    from collect_diagram import groups_elsewhere, render as render_collect
+                    skip = groups_elsewhere(prj, col, lay, [ly for m, ly in lays if m["id"] != did])
+                    im = render_collect(prj, col, lay, self.dir, None, None, did, skip)
+        out = self.dir / OUT_DIR / f"{name}.png"
+        out.parent.mkdir(exist_ok=True)
+        try:
+            im.save(out, "PNG")
+        except PermissionError:
+            return {"ok": False, "errors": [f"{name}.png가 다른 프로그램에서 열려 있어 저장하지 못했습니다. 닫은 뒤 다시 하십시오."]}
+        return {"ok": True, "file": out.name, "uploaded": figure_upload.image(self.dir, key) is not None}
+
+    def upload_figure(self, key: str, filename: str, body: bytes) -> dict:
+        """올린 그림 파일을 그 그림의 사업계획서 그림으로 둔다. uploads: 올린 그림 목록(화면의 S.figure_uploads)."""
+        from diagram_versions import save_version
+        try:
+            item = figure_upload.save(self.dir, key, filename, body)
+        except figure_upload.UploadError as e:
+            return {"ok": False, "errors": [str(e)]}
+        # 올린 그림은 버전으로도 남긴다(2026-12-04 사용자 요청: 버전에서 다시 불러온다). 같은 그림·같은 자료면 새로 만들지 않는다
+        ver = save_version(self.dir, key, "이미지 올림", item["name"])
+        return {"ok": True, "item": item, "uploads": figure_upload.listing(self.dir), "version": ver}
+
+    def figure_image(self, key: str) -> bytes | None:
+        """작업판에 띄울 올린 그림(PNG). 없거나 모르는 그림이면 None."""
+        try:
+            figure_upload._check_key(self.dir, key)
+        except figure_upload.UploadError:
+            return None
+        return figure_upload.png_bytes(self.dir, key)
+
+    def figure_revert(self, key: str) -> dict:
+        """올린 그림을 지워 자동 그림으로 되돌린다."""
+        return {"ok": True, "removed": figure_upload.remove(self.dir, key), "uploads": figure_upload.listing(self.dir)}
+
     # ---- 고친 PPT 다시 올리기와 그림 버전(ppt_import.py, diagram_versions.py, 2026-11-26 사용자 결정 docs/ppt_roundtrip.md)
     def pptx_read(self, filename: str, body: bytes, key: str = "") -> dict:
         """올린 PPT 를 내보낸 기록과 비교한다. 파일은 ppt_imports/ 에 두고(Claude로 읽기에 쓴다) 결과를 기억한다.
@@ -2164,6 +2226,12 @@ def make_handler(studio: Studio):
                     self._json(app.rooms_regions((parse_qs(url.query).get("drawing") or [""])[0] or None))
                 elif path == "/api/pptx/status":          # 새 도형 Claude 로 읽기의 상태와 제안(ppt_import.py)
                     self._json(app.pptx_status((parse_qs(url.query).get("import") or [""])[0]))
+                elif path == "/api/figure/image":         # 올린 그림 ?key=그림 키(작업판에 띄운다, 2026-12-04)
+                    png = app.figure_image((parse_qs(url.query).get("key") or [""])[0])
+                    if png is None:
+                        self._json({"ok": False, "errors": ["올린 그림이 없습니다"]}, 404)
+                    else:
+                        self._send(200, png, "image/png")
                 elif path == "/api/versions":             # 그림 버전 목록 ?key=layout:<도면 id>|collect:<도면 id>|hw
                     self._json(app.versions((parse_qs(url.query).get("key") or [""])[0]))
                 elif path == "/api/sync/plan":           # 반영할 항목(바뀐 항목 미리 고름, 처음 바꾸는 그림)
@@ -2413,6 +2481,14 @@ def make_handler(studio: Studio):
                     self._json(app.quote_action(action, file, data))
                 elif path == "/api/master/rebuild":        # {"apply": false} 바뀔 내용만, true 면 다시 만들어 저장
                     self._json(app.rebuild_master(bool(data.get("apply"))))
+                elif path == "/api/figure/png":           # {"key": 그림 키} 그림 하나를 PNG 로(out/<그림 이름>.png)
+                    req = json.loads(body.decode("utf-8")) if body else {}
+                    self._json(app.figure_png(str(req.get("key", ""))))
+                elif path == "/api/figure/upload":        # 올린 그림 파일(본문, X-Filename, X-Figure: 그림 키)
+                    self._json(app.upload_figure(header("X-Figure"), header("X-Filename"), body))
+                elif path == "/api/figure/revert":        # {"key"} 올린 그림을 지워 자동 그림으로
+                    req = json.loads(body.decode("utf-8")) if body else {}
+                    self._json(app.figure_revert(str(req.get("key", ""))))
                 elif path == "/api/pptx/read":            # 고친 PPT 올리기(본문은 파일, X-Filename): 바뀐 것 목록
                     self._json(app.pptx_read(header("X-Filename"), body, header("X-Figure")))
                 elif path == "/api/pptx/claude":          # {"import_id", "key"} 새 도형을 Claude 로 읽는다(누를 때만, 따로 실행)
