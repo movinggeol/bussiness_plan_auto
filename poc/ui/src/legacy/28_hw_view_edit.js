@@ -228,6 +228,14 @@ function hwKey(ev) {                               // HW 구성도 작업판의 
   // 고른 상자를 한 번에 삭제(2026-12-02 사용자 점검: Delete 가 듣지 않았고 하나씩만 지웠다). 실행 취소 한 번으로 되돌린다(33_hw_canvas.js)
   else if ((ev.key === "Delete" || ev.key === "Backspace") && board === "hw" && hwInDialog() && $("colDlg").open && hwSel.length && !hwDrag) { ev.preventDefault(); hwRemoveMany(hwSel); }
   else if (ev.key === "Escape") { hwArmSet(null); hwClosePop(); hwSel = []; cSel = null; cPick = []; cZone = null; drawHw(); if (cEditing()) drawColZones(); }
+  // 끄는 중의 방향키(2026-12-04 사용자 요청: 마우스로 들고 있어도 방향키로 딸깍딸깍·꾹 누른 만큼 옮긴다). 1씩, Shift 와 함께 10씩. 놓으면 끈 거리와 함께 저장한다
+  else if (ARROWS[ev.key] && board === "hw" && hwDrag && hwDrag.type === "move" && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+    ev.preventDefault();
+    const k = ev.shiftKey ? 10 : 1;
+    hwDrag.kx = (hwDrag.kx || 0) + ARROWS[ev.key][0] * k; hwDrag.ky = (hwDrag.ky || 0) + ARROWS[ev.key][1] * k;
+    hwDrag.raw = hwDrag.raw || [0, 0];
+    hwMoveTo(hwDrag);
+  }
   // 방향키: 고른 상자를 1씩, Shift 와 함께 10씩 옮긴다(2026-11-30 사용자 요청: 세세한 위치는 누른 뒤 방향키로. 설치 위치도와 같다)
   else if (ARROWS[ev.key] && board === "hw" && !hwDrag && hwSel.length && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
     ev.preventDefault();

@@ -1,6 +1,10 @@
 // 고른 상자의 구성 단추 [글자, 툴팁, 실행, 빨간 글자]. 작업판(예전 구성 모드)과 '수정' 창 미리 보기가 함께 쓴다
 function hwMiniButtons(id) {
   const gid = hwGroupOf(id), g = gid && hwGroup(gid), btn = [];
+  // '수정' 창에서는 왼쪽 패널(수집 그룹 창, 상위 시스템·연결 기기 목록)에서 고칠 수 있는 것을 도구줄·하위 메뉴에 두지 않는다
+  // (2026-12-04 사용자 지시: 여기서 띄울 고유한 것만). 데이터 항목, PLC, 통신 방식, 대상 설비 추가, 집계 장치 바꾸기, 선 표기, 상위 시스템 이름·이미지,
+  // 제외·열 삭제(목록의 ×·카드의 삭제)는 패널에서 고친다. Delete 키로 빼기는 그대로다(hwRemove)
+  const panel = hwInDialog();
   const ilm = /^ilink:(\d+)$/.exec(id);
   if (ilm) {                                         // 요소 잇는 선(2026-12-02): 화살표, 방향 바꾸기, 제외
     const k = +ilm[1], il = (S.collection.inner_links || [])[k];
@@ -66,27 +70,30 @@ function hwMiniButtons(id) {
     const i = +om[1], ref = readColForm().office[i];
     // 단추 하나로 연결 팝업을 연다(2026-12-01 사용자 요청: '붙일 곳: 그룹 2' 대신 설정 이름으로, 팝업의 '배치할 자리'와 겹치는 '틀 아래로' 단추는 뺐다)
     if (ref != null) btn.push(["연결 설정", hwCanvasOn() ? "선 붙는 쪽·수량을 정합니다" : "붙일 곳·자리·선·수량을 정합니다", (r) => officePlacePick(i, ref, r)]);
+    // 상자 외곽선(2026-12-04 사용자 요청: 관제 모니터처럼 이미지 바깥에 외곽선. 메모 형태의 외곽선 설정을 그대로 쓴다)
+    if (ref != null) btn.push(["외곽선", "외곽선 종류·색을 정합니다", (r) => hwNoteShape("obox", i, (S.collection.office_style || {})[ref] || {}, r)]);
     // 메모는 설비에 붙이지 않고 미리 보기 머리의 '메모 ▾ › 메모 추가'로 도면에 둔다(2026-12-02 사용자 지시, docs/hw_notes.md)
     // '이미지 선택' 단추는 뺐다(2026-12-03 사용자 지시). 이미지·명칭은 상자를 고른 뒤 사진을 한 번 더 눌러 함께 고른다(hwPartGroup)
   }
   // 연결 기기 수량(2026-12-01 사용자 요청: 여러 대인 기기는 몇 대인지 적는다)은 '연결 설정' 창의 한 칸이다(2026-12-02, officePlacePick)
-  if (/\/target:\d+$/.test(id) || /\/input:\d+$/.test(id) || /^office:\d+$/.test(id)) btn.push(["제외", "그림에서 제외합니다", () => hwRemove(id), true]);
+  if (/\/target:\d+$/.test(id) || /\/input:\d+$/.test(id) || /^office:\d+$/.test(id)) { if (!panel) btn.push(["제외", "그림에서 제외합니다", () => hwRemove(id), true]); }
   else if (/^manual:/.test(id)) {
-    btn.push(["데이터 항목", "입력하는 데이터 항목을 수정합니다", (r) => hwEditData(id, r)]);
+    if (!panel) btn.push(["데이터 항목", "입력하는 데이터 항목을 수정합니다", (r) => hwEditData(id, r)]);
     // 붙일 곳(2026-11-30 시연 회의 조치: 바깥 TCP-IP 기기를 그룹·공정에 맞춘다). 수집 그룹 또는 그 그룹의 대상 설비 아래
     // 붙일 곳·배치할 자리는 '연결 설정' 창 하나(2026-12-02 사용자 지시: 도구줄 항목 4개 이하, manualPlacePick)
     const m = hwGroup(id.slice(7));
     // '수정2'는 놓은 자리가 붙일 곳을 정하므로 사람 입력 그룹의 연결 설정(붙일 곳·자리)은 두지 않는다(2026-12-03 사용자 결정)
     if (m && !hwCanvasOn()) btn.push(["연결 설정", "붙일 곳·자리를 정합니다", (r) => manualPlacePick(m, r)]);
-    btn.push(["제외", "그림에서 제외합니다", () => hwRemove(id), true]);
+    if (!panel) btn.push(["제외", "그림에서 제외합니다", () => hwRemove(id), true]);
   }
   else if (/^upper:\d+$/.test(id)) {
-    const i = +id.split(":")[1];                     // 창 미리 보기에서는 창의 상위 시스템 목록을 고친다(칩을 누른 것과 같다)
+    if (panel) return btn;                           // 이름·이미지와 제외는 왼쪽 '상위 시스템' 목록에서(행 누르기, ×)
+    const i = +id.split(":")[1];
     btn.push(["이름·이미지", "이름과 이미지를 수정합니다", () => openUpper(i)]);
     // 옆 상자·메모는 도면에서 추가하는 메모가 대신한다(2026-12-02 사용자 지시: 메모가 옆 상자 기능을 흡수, docs/hw_notes.md)
     btn.push(["제외", "이 상위 시스템을 제외합니다", () => hwRemove(id), true]);
   }
-  else if (/^link:/.test(id)) btn.push(["표기 바꾸기", "선 위에 적을 통신 방식", (r) => hwEditLink(id, r)]);
+  else if (/^link:/.test(id)) { if (!panel) btn.push(["표기 바꾸기", "선 위에 적을 통신 방식", (r) => hwEditLink(id, r)]); }   // 창에서는 선 표기·통신 방식 칸
   else if (/^unote:\d+$/.test(id)) {                // 상위 시스템 옆 상자·메모
     const k = +id.split(":")[1], nt = (S.collection.upper_notes || [])[k];
     if (nt) {
@@ -125,7 +132,7 @@ function hwMiniButtons(id) {
       btn.push(["입력 장치 추가", "이 공정에 입력 장치를 추가합니다", (r) => hwSlotClick("slot:input:" + cur, r, { accept: "eq", process: cur })]);
     }
   }
-  else if (g && !g.manual) {
+  else if (g && !g.manual && !panel) {
     btn.push(["데이터 항목", "수집하는 데이터 항목을 수정합니다", (r) => hwEditData(id, r)]);
     btn.push([g.plc ? "PLC 제외" : "PLC 추가", "PLC를 거쳐 수집하는지 정합니다", () => hwRun({ op: "set_plc", id: gid, on: !g.plc }, g.plc ? "PLC를 제외했습니다" : "PLC를 추가했습니다")]);
     // 빈 자리("+ 대상 설비") 대신(2026-11-30 구성 탭을 위치 탭으로 합침)
@@ -138,29 +145,7 @@ function hwMiniButtons(id) {
     }]);
     btn.push(["열 삭제", "이 열을 그림에서 삭제합니다", () => hwRemove("frame:" + gid), true]);
   }
-  const box = HW && HW.boxes.find((x) => x.id === id);
-  if (box && hwInDialog() && hwEditing()) btn.push(["위치·크기", "X·Y·너비·높이를 숫자로 정합니다", (r) => hwPickBox(r, box)]);
   return btn;
-}
-// 위치·크기 숫자 입력(2026-12-03 사용자 점검: 끌기로는 높이 170 같은 값을 정확히 줄 수 없었다). 그림 좌표(화면에 보이는 그림 기준)로 보이고,
-// 바꾼 만큼 옮기고 늘인다(saveHw: 위치 조정 방식은 더한 거리, '수정2'는 좌표). 크기를 바꿀 수 없는 상자는 X·Y 만
-async function hwPickBox(rect, b) {
-  const sz = HW_SIZE_KINDS.includes(b.kind), cur = [b.x, b.y, b.w, b.h].map((v) => Math.round(v));
-  const names = sz ? ["X", "Y", "너비", "높이"] : ["X", "Y"];
-  const v = await hwPop(rect, (box, close) => {
-    box.innerHTML = "<h4>위치·크기</h4><div class=\"row\">" + names.map((n, i) => "<label>" + n + " <input type=\"text\" inputmode=\"numeric\" maxlength=\"6\" style=\"width:64px\" value=\"" + cur[i] + "\"></label>").join("")
-      + "<button class=\"primary\">확인</button></div>";
-    const ins = [...box.querySelectorAll("input")];
-    const ok = () => { const n = ins.map((x) => Number(x.value.trim())); if (n.every((x) => Number.isFinite(x))) close(n); else ins.find((x, i) => !Number.isFinite(n[i])).select(); };
-    box.querySelector("button.primary").addEventListener("click", ok);
-    for (const x of ins) x.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) ok(); });
-    ins[0].select();
-  });
-  if (!v) return;
-  const o = hwOffsets(), add = (k, dx, dy) => { if (!dx && !dy) return; const c = o[k] || { dx: 0, dy: 0 }; o[k] = { dx: Math.round(c.dx + dx), dy: Math.round(c.dy + dy) }; };
-  add(b.id, v[0] - cur[0], v[1] - cur[1]);
-  if (sz) add("size:" + b.id, v[2] - cur[2], v[3] - cur[3]);
-  if (JSON.stringify(o) !== JSON.stringify(hwOffsets())) saveHw(o);
 }
 // 도구줄 단추를 성격별로 묶는다(2026-12-01 사용자 요청: 기능을 흩어 놓지 말고 비슷한 것끼리 옆에 두거나 대분류 단추를 눌러 고르게).
 // 차례: 그 상자의 주된 수정 → '구성 ▾' → '추가 ▾'(…추가) → '순서 ▾' → '원복 ▾'(원래 위치로·크기 원래대로) → 빨간 단추(제외·삭제)는 끝에 떼어 둔다.

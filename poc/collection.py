@@ -25,6 +25,8 @@ collection.json (프로젝트 폴더에 둔다)
                                                   spans 는 줄 안 글자 범위의 색·굵게, 형태 값은 _note_shape 와 같고 round 는 둥근 모서리
   "obj_groups": [{"fig": "group", "keys": ["note:n1", "upper:AI Server"]}],
                                                   그림별 그룹(선택, 2026-12-02): 함께 고르고 함께 옮기는 요소들(열쇠는 inner_links 와 같다)
+  "obj_ungrouped": [{"fig": "group", "gid": "g2"}],
+                                                  수집 그룹은 기본으로 그 그룹의 상자를 한 그룹으로 다룬다(2026-12-04 사용자 지시). '그룹 해제'한 수집 그룹(선택)
   "process_flow": true,                           공정별 그림에서 공정 목록 순서대로 이웃한 공정을 회색 화살표로 잇는다(선택, 2026-12-02, 담꽃 V3.1 2.1)
   "process_row_link": "gap",                      다음 줄 집계 장치로 가는 선의 길(선택, 2026-12-02): gap 은 윗줄 틀 사이로 내려와 줄 사이를 지난다(담꽃 V3.1 2.1).
                                                   없으면 왼쪽 여백으로 내려간다. row_link 는 그룹별 그림의 것
@@ -247,6 +249,9 @@ def normalize(col: dict) -> dict:
     ocnt = _office_counts(col.get("office_counts"), out["office"])   # 연결 기기 수량(2026-12-01): 그림 이름 뒤에 적는 대수
     if ocnt:
         out["office_counts"] = ocnt
+    osty = _office_style(col.get("office_style"), out["office"])   # 연결 기기 상자의 외곽선(2026-12-04)
+    if osty:
+        out["office_style"] = osty
     # 상위 시스템 옆 상자·메모(2026-11-30, Figma (주)풀잎라인_v5.0 2.1: AI Server 옆 'GPU 서버' 상자와 노란 메모). 없는 상위 시스템의 것은 버린다
     notes = []
     for x in col.get("upper_notes") or []:
@@ -274,6 +279,9 @@ def normalize(col: dict) -> dict:
     ogs = _obj_groups(col.get("obj_groups"), out)   # 그림별 그룹(2026-12-02, docs/hw_notes.md)
     if ogs:
         out["obj_groups"] = ogs
+    off = _obj_ungrouped(col.get("obj_ungrouped"), out)   # 기본 그룹(수집 그룹)을 해제한 것(2026-12-04)
+    if off:
+        out["obj_ungrouped"] = off
     std = normalize_std(col.get("std"))            # 2.8 표준연계를 사용자가 고친 값(2026-11-30). 없으면 수집 그룹으로 자동
     if std is not None:
         out["std"] = std
@@ -470,6 +478,19 @@ def _obj_groups(raw, col: dict) -> list[dict]:
     return out
 
 
+def _obj_ungrouped(raw, col: dict) -> list[dict]:
+    """기본 그룹을 해제한 수집 그룹(2026-12-04 사용자 지시: 그룹으로 생성한 것은 기본으로 그룹): [{fig, gid}]. 없는 그룹은 뺀다."""
+    gids = {g["id"] for g in col.get("groups") or []}
+    out = []
+    for x in raw or []:
+        if not isinstance(x, dict):
+            continue
+        item = {"fig": "group" if _text(x.get("fig")) == "group" else "process", "gid": _text(x.get("gid"))}
+        if item["gid"] in gids and item not in out:
+            out.append(item)
+    return out
+
+
 def _inner_links(raw, col: dict) -> list[dict]:
     """공정 안 요소 잇기(2026-12-02 사용자 결정, docs/hw_inner_links.md): [{fig: group|process, from, to, arrow?}].
     끝이 없어진 선(설비·그룹·구역 요소 삭제), 같은 두 요소의 겹친 선, 자기 자신을 잇는 선은 버린다"""
@@ -525,6 +546,23 @@ def _office_counts(raw, office: list[str]) -> dict:
             continue
         if _text(ref) in office and 2 <= n <= 999:
             out[_text(ref)] = n
+    return out
+
+
+def _office_style(raw, office: list[str]) -> dict:
+    """연결 기기 상자의 외곽선 {기기: {"border": dashed|solid, "edge": "#rrggbb"}}(2026-12-04 사용자 요청: 관제 모니터처럼 이미지 바깥에
+    외곽선. 메모 형태의 외곽선 설정과 같은 값). 외곽선이 없으면(none·빈 값) 버린다. 색이 없으면 신규·기존 색으로 그린다."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in raw.items():
+        if _text(k) not in office or not isinstance(v, dict) or _text(v.get("border")) not in ("dashed", "solid"):
+            continue
+        st = {"border": _text(v.get("border"))}
+        edge = _text(v.get("edge")).lower()
+        if re.fullmatch(r"#[0-9a-f]{6}", edge):
+            st["edge"] = edge
+        out[_text(k)] = st
     return out
 
 
@@ -1331,7 +1369,7 @@ EDIT_OPS = ("add_upper", "move_upper", "remove_upper", "add_group", "remove_grou
             "add_office", "remove_office", "move_office", "set_link", "set_count", "set_space_process",
             "attach_input", "set_input_under", "set_host", "set_place",
             "set_office_at", "set_office_place", "set_process", "add_upper_note", "set_upper_note", "remove_upper_note",
-            "set_office_side", "set_office_count", "set_note_shape", "merge_groups", "unmerge_line", "add_zone", "remove_zone", "set_zone_host", "add_zone_item",
+            "set_office_side", "set_office_count", "set_office_style", "set_note_shape", "merge_groups", "unmerge_line", "add_zone", "remove_zone", "set_zone_host", "add_zone_item",
             "set_zone_item", "remove_zone_item", "move_zone_item", "add_office_note", "set_office_note", "remove_office_note",
             "add_inner_link", "set_inner_link", "remove_inner_link",
             "add_note", "set_note", "remove_note", "add_obj_group", "remove_obj_group")
@@ -1730,6 +1768,29 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             os_.pop(ref, None)
         if not os_:
             col.pop("office_side")
+    elif name == "set_office_style":                 # 연결 기기 상자의 외곽선(2026-12-04 사용자 요청). border: none|dashed|solid, edge: 색(빈 값이면 기본)
+        ref = col["office"][idx("index", col["office"])]
+        st = dict((col.get("office_style") or {}).get(ref) or {})
+        if "border" in op:
+            b = _text(op.get("border"))
+            if b and b not in NOTE_BORDERS:
+                raise CollectionError("외곽선 종류가 올바르지 않습니다")
+            st["border"] = b
+        if "edge" in op:
+            e = _text(op.get("edge")).lower()
+            if e and not re.fullmatch(r"#[0-9a-f]{6}", e):
+                raise CollectionError("외곽선 색이 올바르지 않습니다")
+            st["edge"] = e
+        if "border" in op and st["border"] in ("", "none"):
+            st = {}                                  # 없음: 외곽선(과 그 색)을 지운다
+        elif st.get("edge") and st.get("border") not in ("dashed", "solid"):
+            st["border"] = "dashed"                  # 색만 고르면 점선으로 그린다
+        sty = {**(col.get("office_style") or {}), ref: st}
+        sty = _office_style(sty, col["office"])
+        if sty:
+            col["office_style"] = sty
+        else:
+            col.pop("office_style", None)
     elif name == "set_office_count":                 # 연결 기기 수량(2026-12-01 사용자 요청). 1 이하·빈 값이면 지운다
         ref = col["office"][idx("index", col["office"])]
         try:
@@ -1803,6 +1864,18 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
                 notes[k]["spans"] = spans
             else:
                 notes[k].pop("spans", None)
+    elif name in ("add_obj_group", "remove_obj_group") and _text(op.get("gid")):
+        # 수집 그룹의 기본 그룹(2026-12-04 사용자 지시): 해제하면 obj_ungrouped 에 남기고, 다시 그룹으로 하면 지운다
+        fig, gid = ("group" if _text(op.get("fig")) == "group" else "process"), _text(op.get("gid"))
+        if not any(g["id"] == gid for g in col["groups"]):
+            raise CollectionError("수집 그룹을 찾지 못했습니다")
+        off = [x for x in col.get("obj_ungrouped") or [] if x != {"fig": fig, "gid": gid}]
+        if name == "remove_obj_group":
+            off.append({"fig": fig, "gid": gid})
+        if off:
+            col["obj_ungrouped"] = off
+        else:
+            col.pop("obj_ungrouped", None)
     elif name in ("add_obj_group", "remove_obj_group"):   # 그림별 그룹·그룹 해제(2026-12-02, docs/hw_notes.md)
         fig = "group" if _text(op.get("fig")) == "group" else "process"
         groups = col.setdefault("obj_groups", [])
@@ -1897,6 +1970,12 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         col["office_notes"] = [x for x in col["office_notes"] if x["office"] in col["office"]]
         if not col["office_notes"]:
             del col["office_notes"]
+    if "office_style" in col:                        # 뺀 연결 기기의 외곽선도 뗀다(2026-12-04)
+        osty = _office_style(col["office_style"], col["office"])
+        if osty:
+            col["office_style"] = osty
+        else:
+            del col["office_style"]
     if "office_side" in col:                         # 뺀 연결 기기의 선 붙는 쪽도 뗀다
         oside = _office_side(col["office_side"], col["office"])
         if oside:

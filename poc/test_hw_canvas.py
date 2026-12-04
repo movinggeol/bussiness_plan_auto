@@ -141,6 +141,19 @@ class TestNothingElseMoves(unittest.TestCase):
             for g in (sized, pinned):
                 self.assertEqual((_box(g, i)["w"], _box(g, i)["h"]), (_box(geo, i)["w"] + 40, _box(geo, i)["h"] + 30), i)
 
+    def test_location_box_can_be_resized(self):
+        """공정 열의 설치 위치 상자(loc)도 끌어서 늘이고 줄인다(2026-12-04 사용자 지시: 숫자 입력 '위치·크기' 대신 끌기로)."""
+        from test_hw_diagram import _process_collection
+        prj, col = _project(), _process_collection()
+        geo = layout_hw(prj, col, 1.0, {}, False, "process")
+        i = next(b["id"] for b in geo["boxes"] if b["kind"] == "loc")
+        fig = move(prj, col, "process", freeze(prj, col, "process", {}), {"size": {i: {"dx": 60, "dy": 20}}})
+        b = _box(layout(prj, col, "process", fig), i)
+        self.assertAlmostEqual(b["w"], _box(geo, i)["w"] + 60, places=2)
+        self.assertAlmostEqual(b["h"], _box(geo, i)["h"] + 20, places=2)
+        small = move(prj, col, "process", fig, {"size": {i: {"dx": 0, "dy": -1000}}})   # 줄여도 글이 들어갈 만큼은 남긴다
+        self.assertEqual(_box(layout(prj, col, "process", small), i)["h"], 30.0)
+
     def test_new_group_frames_do_not_overlap(self):
         """그룹을 여럿 더하면 새 틀은 먼저 둔 새 틀과도 겹치지 않게 둔다(2026-12-03 사용자 지적: 저장하면 그림이 겹쳐 깨졌다)."""
         prj, col = _project(), _collection()

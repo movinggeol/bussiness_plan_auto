@@ -322,7 +322,7 @@ def apply_pins(boxes: list[dict], pins: dict) -> dict:
         if p:
             b["x"], b["y"] = float(p["x"]), float(p["y"])
             if "w" in p and "h" in p:
-                lo = (FRAME_MIN, FRAME_MIN) if b["kind"] in ("frame", "zone") else PIN_MIN
+                lo = (FRAME_MIN, FRAME_MIN) if b["kind"] in ("frame", "zone") else b["nat"] if b.get("outline") else PIN_MIN
                 if b["kind"] == "unote":               # 메모는 글이 넘치지 않게 글 크기보다 작게 두지 않는다(2026-12-03 사용자 점검: 글을 고쳐도
                     lo = (b["w"], b["h"])              # 처음 '메모' 크기에 머물러 글이 넘쳤다). b 는 아직 글에 맞춘 자동 크기다
                 b["w"], b["h"] = max(lo[0], float(p["w"])), max(lo[1], float(p["h"]))
@@ -512,7 +512,8 @@ def _locations(groups: list[dict]) -> list[str]:
 PART_KINDS = ("collector", "target", "input", "office", "plc", "zdev")
 # 크기를 바꿀 수 있는 상자(위치 조정 "size:<상자>"): 틀·구역과 설비·기기·구역 요소(2026-12-01 사용자 요청: 태블릿 PC 같은 설비도 틀 크기 조정)
 SIZE_KINDS = ("frame", "zone", "target", "input", "office", "zdev", "ztext", "zlist", "unote",   # unote: 메모(2026-12-01)
-              "upper", "device", "collector", "plc")   # 상위 시스템·망 장비·집계 장치·PLC(2026-12-03 사용자 점검: VPN 라우터 이름이 가렸다)
+              "upper", "device", "collector", "plc",   # 상위 시스템·망 장비·집계 장치·PLC(2026-12-03 사용자 점검: VPN 라우터 이름이 가렸다)
+              "loc")                                   # 공정 열의 설치 위치(2026-12-04 사용자 지시: 끌어서 늘이고 줄인다)
 NOTE_EDGE = "#404040"           # 모양을 정한 메모의 외곽선 색(점선·실선, 2026-12-01)
 NOTE_KEYS = ("fill", "border", "edge", "ink", "size")
 NOTE_RADIUS = 18                                       # 둥근 메모(옆 상자)의 모서리 반지름
@@ -543,6 +544,12 @@ def _dashed_round_rect(d, box, fill: str, width: int, dash: int, r: float = 18) 
     for (cx, cy, a0) in ((x0 + r, y0 + r, 180), (x1 - r, y0 + r, 270), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90)):
         d.arc([cx - r, cy - r, cx + r, cy + r], a0, a0 + 90, fill=fill, width=width)   # 메모 모양 값(배경·외곽선·외곽선 색·글자 색·글자 크기, collection._note_shape)
 BOX_SIZE_MIN = (100.0, 80.0)  # 설비·기기 상자를 줄일 때의 가장 작은 너비·높이
+LOC_SIZE_MIN = (60.0, 30.0)   # 설치 위치(실 이름) 상자를 줄일 때의 가장 작은 너비·높이(자동 높이 44, 2026-12-04)
+
+
+def size_min(kind: str) -> tuple[float, float]:
+    """크기를 줄일 때의 가장 작은 너비·높이(두 방식이 같이 쓴다)."""
+    return (FRAME_MIN, FRAME_MIN) if kind in ("frame", "zone") else LOC_SIZE_MIN if kind == "loc" else BOX_SIZE_MIN
 # 배치할 자리(틀 안·틀 아래)를 정하는 기기: 연결 기기, 사람 입력 그룹, 입력 장치
 PLACED_RE = re.compile(r"office:\d+|manual:[^/#]+|group:[^/#]+/input:\d+")
 PART_LABELS = {"pic": "이미지", "name": "명칭", "text": "설명"}
@@ -618,6 +625,8 @@ def part_boxes(b: dict) -> dict[str, list[float]]:
             out["text"] = [x0 + 6, y0 + 56 + ph + extra, x1 - 6, y0 + 56 + ph + extra + len(lines) * 30]
         return out
     if k in ("office", "zdev"):                                        # 구역의 기기도 연결 기기처럼 사진과 이름(2026-11-30)
+        if b.get("outline") and b.get("nat"):                         # 외곽선을 둔 기기: 이미지·명칭은 자동 크기 그대로(외곽선만 크기가 바뀐다)
+            x1, y1 = x0 + b["nat"][0], y0 + b["nat"][1]
         return {"pic": [x0 + 20, y0 + 8, x1 - 20, y1 - 46], "name": [x0, y1 - 44, x1, y1 - 6]}
     if k == "device":
         return {"name": [x0, y0, x1, y0 + 40], "pic": [x0 + 10, y0 + 44, x1 - 10, y1 - 6]}
@@ -1402,6 +1411,12 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         om_ = re.fullmatch(r"office:(\d+)", b["id"])
         if om_ and int(om_.group(1)) < len(office):
             b["count"] = ocnt.get(office[int(om_.group(1))], 1)
+    # 외곽선을 둔 연결 기기(2026-12-04 사용자 지시: 크기를 바꾸면 외곽선만 커지고 줄고, 안의 이미지·명칭은 크기를 바꾸지 않는다).
+    # 자동 크기(nat)를 남겨 두고 part_boxes 가 이미지·명칭을 그 크기로 상자 왼쪽 위에 둔다. 상자는 그보다 작게 줄지 않는다
+    osty = col.get("office_style") or {}
+    for b in boxes:
+        if b["kind"] == "office" and osty.get(b.get("ref")):
+            b["outline"], b["nat"] = True, (b["w"], b["h"])
     known = {b["id"] for b in boxes}
     parent_of = {b["id"]: b["frame"] for b in boxes if b.get("frame")}   # 상자 → 든 틀(안쪽 그룹 틀 → 라인 틀, 구역 요소 → 구역 → 틀)
     row_top = lambda a, b_: min((x["y"] for x in boxes[a:b_] if x["kind"] in ("frame", "phead", "line", "zone") and not x.get("inner")),   # noqa: E731
@@ -1426,7 +1441,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         b["y"] += dy
         sz = offsets.get("size:" + b["id"]) if b["kind"] not in ("frame", "zone") else None
         if sz and b["kind"] in SIZE_KINDS:            # 설비·기기 상자 크기: 오른쪽·아래로 늘이거나 줄인다(사진·이름은 새 크기에 맞춰 가운데)
-            lo = (b["w"], b["h"]) if b["kind"] == "unote" else BOX_SIZE_MIN   # 메모는 글 크기보다 작게 두지 않는다(2026-12-03, apply_pins 와 같다)
+            lo = (b["w"], b["h"]) if b["kind"] == "unote" else b["nat"] if b.get("outline") else size_min(b["kind"])   # 메모는 글 크기보다 작게 두지 않는다(2026-12-03, apply_pins 와 같다)
             b["w"] = max(lo[0], b["w"] + sz["dx"])
             b["h"] = max(lo[1], b["h"] + sz["dy"])
         if b["kind"] in PART_KINDS:
@@ -2132,6 +2147,13 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                 if pic is not None:
                     _paste_fit(im, pic, pt["pic"])
             elif k == "office":
+                st = (col.get("office_style") or {}).get(b["ref"])   # 상자 외곽선(2026-12-04 사용자 요청: 관제 모니터처럼 이미지 바깥에)
+                if st:
+                    ec = st.get("edge") or kc(b["color"])
+                    if st["border"] == "solid":
+                        d.rectangle([x0, y0, x1, y1], outline=ec, width=lw)
+                    else:
+                        _dashed_rect(d, [x0, y0, x1, y1], ec, lw, dash)
                 if pic is not None:
                     _paste_fit(im, pic, pt["pic"])
                     _center_text(d, pt["name"], name, f_name, INK)
@@ -2286,6 +2308,27 @@ def box_sig(b: dict) -> str:
     return hashlib.md5(json.dumps(keep, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:10]
 
 
+def inner_visible(fb: dict, geo: dict) -> list[float] | None:
+    """그리지 않는 안쪽 그룹 틀(inner)의 보이는 범위 [x, y, w, h](2026-12-04 사용자 지시: 투명한 틀의 여백 때문에 다른 것과 맞추지 못했다).
+    그 틀에 든 상자(구역 안 요소 포함)와 그 그룹의 집계 장치·PLC 묶음 상자(wraps)를 감싼다. 든 것이 없으면 None."""
+    by_id = {b["id"]: b for b in geo["boxes"]}
+
+    def inside(b: dict) -> bool:
+        fid, n = b.get("frame"), 0
+        while fid and n < 6:
+            if fid == fb["id"]:
+                return True
+            fid, n = (by_id.get(fid) or {}).get("frame"), n + 1
+        return False
+    gid = fb["id"][len("frame:"):]
+    rs = [(b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]) for b in geo["boxes"] if b["kind"] != "slot" and inside(b)]
+    rs += [(w["x"], w["y"], w["x"] + w["w"], w["y"] + w["h"]) for w in geo.get("wraps") or [] if w["id"].startswith(f"group:{gid}/")]
+    if not rs:
+        return None
+    x0, y0 = min(r[0] for r in rs), min(r[1] for r in rs)
+    return [round(x0, 1), round(y0, 1), round(max(r[2] for r in rs) - x0, 1), round(max(r[3] for r in rs) - y0, 1)]
+
+
 def wire_snaps(hd: dict, lines: list[dict]) -> list[float]:
     """선 손잡이를 끌 때 맞출 자리(2026-12-03 사용자 요청: 다음 줄로 내려가는 선을 좌우로 옮길 때 그 아래로 이어지는 지시선과 곧게 맞도록,
     PPT 처럼 끄는 동안 붙는다). 손잡이가 옮기는 선 마디의 두 끝 높이(세로 손잡이) 또는 두 끝 가로 자리(가로 손잡이)에서 이어지는 같은 방향
@@ -2337,6 +2380,11 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str 
             out[-1]["size"] = offsets["size:" + b["id"]]
         if b.get("inner"):                             # 라인 틀 안의 그룹 틀(그림에는 그리지 않는다)
             out[-1]["inner"] = True
+            vis = inner_visible(b, geo)
+            if vis:                                    # 보이는 범위(2026-12-04 사용자 지시: 그리지 않는 틀의 여백으로 고르거나 맞추지 않는다)
+                out[-1]["vis"] = vis
+        if b.get("outline"):                           # 외곽선을 둔 연결 기기(화면이 왼쪽·위로 늘일 때 이미지를 제자리에 둔다)
+            out[-1]["outline"] = True
         if b.get("outside"):                           # 틀 아래에 둔 기기(화면이 끌어 놓기로 틀 안·아래를 바꿀지 미리 본다)
             out[-1]["outside"] = True
         if "process" in b:                             # 공정별 공간 틀: 그 공간의 공정("" 이면 공정 없음). 화면의 "공정:" 단추가 쓴다

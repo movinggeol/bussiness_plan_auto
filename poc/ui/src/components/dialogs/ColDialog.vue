@@ -45,7 +45,7 @@
         <label for="colBand" class="spaceRow">공정명 띠</label><select id="colBand" class="spaceRow" title="공정별 그림의 틀 위 분홍 공정명 띠"><option value="">보이기</option><option value="off">숨기기</option></select>
         <!-- 공정 순서 화살표(2026-12-02 사용자 요청, 담꽃 V3.1 2.1): 공정 목록 순서대로 이웃한 공정을 잇는다 -->
         <label for="colFlow" class="spaceRow">공정 순서 선</label><select id="colFlow" class="spaceRow" title="공정 목록 순서대로 공정을 화살표로 잇습니다"><option value="">없음</option><option value="on">화살표로 잇기</option></select>
-        <label for="colPerRow">한 줄 칸 수</label><select id="colPerRow" title="HW 구성도 한 줄에 배치할 칸 수"><option value="">자동(그림 너비에 맞춤)</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option></select>
+        <!-- "한 줄 칸 수" 칸은 없앴다(2026-12-04 사용자 지시: 사람이 직접 배치한다). 저장된 per_row·process_per_row 는 자동 배치(처음 그림)에만 쓴다 -->
         <!-- 다음 줄 집계 장치로 가는 선의 길(2026-12-02 사용자 요청, 담꽃 V3.1 2.1): 왼쪽 여백 또는 윗줄 틀 사이로 내려와 줄 사이를 지난다 -->
         <label for="colRowLink">다음 줄 잇기</label><select id="colRowLink" title="다음 줄 집계 장치로 가는 선의 길"><option value="">왼쪽 여백</option><option value="gap">줄 사이(틀 사이로)</option></select>
       </div>

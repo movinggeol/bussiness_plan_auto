@@ -24,7 +24,7 @@ import re
 from pathlib import Path
 
 from equipment import Project
-from hw_diagram import (BOX_SIZE_MIN, FRAME_MIN, HW_CANVAS_FILE, OFFSET_MODES, PIN_MIN, PIN_SKIP, SIZE_KINDS, TIED_PARTS, canvas_keys,
+from hw_diagram import (FRAME_MIN, HW_CANVAS_FILE, OFFSET_MODES, PIN_MIN, PIN_SKIP, SIZE_KINDS, TIED_PARTS, canvas_keys, size_min,
                         figure_mode, layout_hw, load_offsets, tie_parts)
 
 LIMIT = 40000.0                  # 좌표·거리 값의 한계(잘못된 값이 그림을 끝없이 넓히지 않게)
@@ -348,7 +348,7 @@ def move(prj: Project, col: dict, mode: str, fig: dict, data: dict) -> dict:
         if b is None or b["kind"] not in SIZE_KINDS:
             continue
         dx, dy = _delta(v, "크기")
-        lo = (FRAME_MIN, FRAME_MIN) if b["kind"] in ("frame", "zone") else BOX_SIZE_MIN
+        lo = size_min(b["kind"])
         pin = spots.setdefault(keys[bid], _pin_of(b, shift))
         pin["w"], pin["h"] = round(max(lo[0], b["w"] + dx), 3), round(max(lo[1], b["h"] + dy), 3)
     tied = set()                                       # 이미지·명칭은 하나만 옮겨도 둘 다 옮긴다(둘 다 보내면 한 번만, hw_diagram.tie_parts)

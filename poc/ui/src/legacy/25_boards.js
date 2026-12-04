@@ -174,7 +174,7 @@ function drawHw() {
     // 지시선(ilink)은 선 자체를 누르는 자리로 둔다(2026-12-03 사용자 지시: 가운데 사각형 손잡이 없이 선 어디를 눌러도 도구줄)
     const r = b.kind === "area" ? el("ellipse", { cx: b.x + b.w / 2, cy: b.y + b.h / 2, rx: b.w / 2, ry: b.h / 2, class: cls, "data-hw": b.id }, sv)
       : b.kind === "ilink" && b.pts ? el("polyline", { points: b.pts.map((q) => q.join(",")).join(" "), class: cls + " ilk", "data-hw": b.id, "data-parent": "" }, sv)
-      : el("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: cls + (b.parent ? " part" : "") + (b.kind === "link" ? " lk" : "") + (b.kind === "ilink" ? " ilk" : "") + (b.kind === "wire" ? " wr ax-" + b.axis : ""), "data-hw": b.id, "data-parent": b.parent || "" }, sv);
+      : el("rect", { ...hwVisAttrs(b), class: cls + (b.parent ? " part" : "") + (b.kind === "link" ? " lk" : "") + (b.kind === "ilink" ? " ilk" : "") + (b.kind === "wire" ? " wr ax-" + b.axis : ""), "data-hw": b.id, "data-parent": b.parent || "" }, sv);
     const t = document.createElementNS("http://www.w3.org/2000/svg", "title");
     t.textContent = b.label;
     r.append(t);

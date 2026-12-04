@@ -4,7 +4,7 @@
 let colMode = "hw";
 const byProcess = () => $("colColumns").value === "process";   // 고치는 그림(= 사업계획서에 넣는 그림)이 공정별 그림인가
 const COL_FIELDS = {                                 // 칸 식별자: (hw 모양인가) => 보이는가. 여기 없는 칸은 두 모양 모두 보인다
-  colPerRow: (hw) => hw, colColumns: (hw) => hw,
+  colColumns: (hw) => hw,
   cgLink: (hw) => !hw,                              // HW 구성도는 연결(유선·무선)을 그리지 않는다
   cgProcess: (hw) => hw && byProcess(), cgLocation: (hw) => hw && byProcess(),   // 공정별 열의 제목과 설치 위치
   cgUpper: (hw) => hw,                              // 상위 시스템 선(2026-12-03)
@@ -37,9 +37,8 @@ $("colColumns").addEventListener("change", () => {    // 고칠 그림을 바꾼
   // 위치 탭에서 바꾸면 바로 저장하고 그 그림의 위치를 다듬는다(자동 동기화). 구성 탭은 저장 전 미리 보기
   if (colMode !== "collect") { if (hwInDialog()) loadHw(); setColTab(colTab, colTab === "move"); }
 });
-// 한 줄 칸 수는 그림마다 따로(per_row: 그룹별, process_per_row: 공정별). 칸 값은 colEdit 에 바로 적는다
+// 그림마다 따로 둔 칸 값을 보인다. '한 줄 칸 수' 칸은 없앴다(2026-12-04 사용자 지시: 사람이 직접 배치한다)
 function colPerRowShow() {
-  const v = colEdit[byProcess() ? "process_per_row" : "per_row"]; $("colPerRow").value = v ? String(v) : "";
   $("colBand").value = colEdit.process_band === false ? "off" : "";
   $("colRowLink").value = colEdit[byProcess() ? "process_row_link" : "row_link"] || "";
   $("colFlow").value = colEdit.process_flow ? "on" : "";
@@ -57,10 +56,6 @@ $("colRowLink").addEventListener("change", () => {   // 그림마다 따로(row_
 $("colBand").addEventListener("change", () => {
   if ($("colBand").value === "off") colEdit.process_band = false; else delete colEdit.process_band;
   previewSoon();
-});
-$("colPerRow").addEventListener("change", () => {
-  const k = byProcess() ? "process_per_row" : "per_row";
-  if ($("colPerRow").value) colEdit[k] = +$("colPerRow").value; else delete colEdit[k];
 });
 // 공정별 그림의 공간: 수집 그룹이 쓰는 공정(고객사 공정 목록 순서). collection.space_list 와 같다
 // (2026-12-01 사용자 결정: 그룹 추가에서 공정을 고르므로 공간을 따로 고르지 않는다. 전에는 '공정 공간' 칸에서 골랐다)
@@ -87,6 +82,8 @@ function applyColMode() {
   // 연결 기기(이전 사무실 기기)는 2.1 의 오른쪽 열. 집계 원은 도면의 설비를 직접 고른다. 연결 기기 묶음(colSecOffice)째 위에서 숨긴다
 }
 function openCollection() {
+  // HW 구성도는 늘 좌표 배치('수정2')로 연다(2026-12-04 사용자 지시: 위치 조정 방식의 '수정'을 없앰, 33_hw_canvas.js)
+  if (!$("colDlg").open) hwCanvas = board !== "collect";
   if (!$("colDlg").open) colTakeSnap();              // 열었을 때 상태(수정 전·후 비교, 2026-12-02)
   colMode = board === "collect" ? "collect" : "hw";
   applyColMode();
@@ -218,7 +215,7 @@ $("colDlg").addEventListener("close", () => {
 // 있으면 먼저 저장하게 한다. 창을 처음 열면 위치 다듬기(작업판과 같은 깨끗한 그림)
 let colTab = "move";
 function colDirty() {                                // 창의 구성이 저장한 구성과 다른가(위치 다듬기 전에 저장하게 한다)
-  const keys = ["upper", "upper_link", "office", "office_link", "groups", "lines", "per_row", "process_per_row", "process_band", "row_link", "process_row_link", "process_flow", "inner_links", "office_at", "upper_notes", "office_side", "office_counts", "zones", "office_notes"];
+  const keys = ["upper", "upper_link", "office", "office_link", "groups", "lines", "per_row", "process_per_row", "process_band", "row_link", "process_row_link", "process_flow", "inner_links", "office_at", "upper_notes", "office_side", "office_counts", "office_style", "zones", "office_notes"];
   const a = readColForm(), b = S.collection;
   const pick = (x) => JSON.stringify(keys.map((k) => x[k] ?? null).concat([x.columns === "process" ? "process" : "group"]));
   return pick(a) !== pick(b);

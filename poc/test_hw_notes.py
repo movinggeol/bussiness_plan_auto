@@ -74,6 +74,22 @@ class TestNoteData(unittest.TestCase):
                 apply_edit(col, prj, bad)
 
 
+    def test_collection_group_is_a_group_by_default(self):
+        """수집 그룹은 기본으로 그룹이다(2026-12-04 사용자 지시). '그룹 해제'는 obj_ungrouped 에 남고, 다시 '그룹'이면 지운다.
+        지운 수집 그룹의 기록은 정리에서 빠진다. 기본 그룹을 함께 고르는 것은 화면(hwObjGroups)이 상자 id 로 정한다."""
+        prj, col = _project(), _with_notes()
+        gid = col["groups"][0]["id"]
+        col = apply_edit(col, prj, {"op": "remove_obj_group", "fig": "group", "gid": gid})
+        self.assertEqual(normalize(col)["obj_ungrouped"], [{"fig": "group", "gid": gid}])
+        col = apply_edit(col, prj, {"op": "remove_obj_group", "fig": "process", "gid": gid})    # 그림마다 따로
+        self.assertEqual(len(col["obj_ungrouped"]), 2)
+        col = apply_edit(col, prj, {"op": "add_obj_group", "fig": "group", "gid": gid})
+        self.assertEqual(col["obj_ungrouped"], [{"fig": "process", "gid": gid}])
+        with self.assertRaises(CollectionError):
+            apply_edit(col, prj, {"op": "remove_obj_group", "fig": "group", "gid": "없는 그룹"})
+        gone = normalize(dict(col, groups=[g for g in col["groups"] if g["id"] != gid]))
+        self.assertNotIn("obj_ungrouped", gone)
+
     def test_line_break_inside_a_line_becomes_lines(self):
         """2026-12-03 사용자 점검: 메모 칸에서 Shift+Enter 로 줄을 바꾸면 한 줄 안에 줄바꿈이 저장되어 구성도 전체를 그리지 못했다."""
         prj, col = _project(), _with_notes()

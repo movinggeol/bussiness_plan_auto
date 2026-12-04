@@ -364,7 +364,7 @@ function hwNoteInline(id, which, k, nt) {
   ta.addEventListener("blur", () => finish(true));
 }
 let hwNoteShapeSeq = 0;                              // 메모 형태 창을 고른 뒤 다시 열지 정하는 차례(다른 편집을 열면 바뀐다)
-async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 메모, 순번 k) | note(도면에서 추가한 메모, id k)
+async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 메모, 순번 k) | note(도면에서 추가한 메모, id k) | obox(연결 기기 상자, 순번 k)
   const fill = nt.fill || "", border = nt.border || "", edge = nt.edge || "", ink = nt.ink || "", size = String(nt.size || "");
   const round = nt.round === true ? "1" : "0";        // 모서리는 각지게(기본)·둥글게 둘(2026-12-02 사용자 지시)
   const v = await hwPop(rect, (box, close) => {
@@ -374,6 +374,19 @@ async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 
       + "\" data-v=\"" + key + ":" + hwEsc(v) + "\">" + hwEsc(l) + "</button>").join("") + "</div>";
     const clr = (id, val, on, reset, label) => "<div class=\"clr" + (on ? " on" : "") + "\"><input type=\"color\" id=\"" + id + "\" value=\"" + val + "\" aria-label=\"" + label + "\">"
       + (reset ? "<button type=\"button\" class=\"opt\" data-v=\"" + reset + ":\" title=\"기본 색으로 되돌립니다\">기본</button>" : "") + "</div>";
+    // 연결 기기 상자(obox, 2026-12-04 사용자 요청: 관제 모니터처럼 이미지 바깥에 외곽선)는 외곽선 줄만. 메모 형태의 외곽선 줄과 같은 칸이고,
+    // 기본은 외곽선 없음, 색을 정하지 않으면 신규·기존 색이다
+    if (which === "obox") {
+      box.innerHTML = "<h4>외곽선</h4><div class=\"shapeGrid\"><span></span><span class=\"hd\">종류</span><span class=\"hd\">색</span>"
+        + "<span class=\"lb\">외곽선</span>" + seg("border", [["", "없음"], ["dashed", "점선"], ["solid", "실선"]], border === "none" ? "" : border)
+        + clr("noteEdgePick", edge || "#404040", !!edge, edge ? "edge" : "", "외곽선 색") + "</div>";
+      box.classList.add("wide", "shape");
+      for (const b of box.querySelectorAll("button.opt")) b.addEventListener("click", () => close(b.dataset.v));
+      const ep = box.querySelector("#noteEdgePick");
+      ep.addEventListener("change", () => close("edge:" + ep.value.toLowerCase()));
+      setTimeout(() => { if (document.getElementById("noteEdgePick")) hexInput("noteEdgePick"); });
+      return;
+    }
     box.innerHTML = "<h4>메모 형태</h4><div class=\"shapeGrid\"><span></span><span class=\"hd\">종류</span><span class=\"hd\">색</span>"
       + "<span class=\"lb\">배경</span>" + seg("fill", [["", "기본"], ["none", "없음"]], /^#/.test(fill) ? "#" : fill)
       + clr("noteFillPick", /^#/.test(fill) ? fill : "#fff200", /^#/.test(fill), "", "배경 색")
@@ -409,13 +422,15 @@ async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 
   const mark = hwNoteShapeSeq = hwNoteShapeSeq + 1;
   const again = () => {
     if (hwNoteShapeSeq !== mark || hwPopEl || document.querySelector(".noteRich, .noteEdit") || !$("colDlg").open) return;
-    const n2 = which === "note" && (S.collection.notes || []).find((n) => n.id === k);
+    const n2 = which === "note" ? (S.collection.notes || []).find((n) => n.id === k)
+      : which === "obox" ? (S.collection.office_style || {})[S.collection.office[k]] || {} : null;
     if (n2) hwNoteShape(which, k, n2, rect);
   };
   if ({ fill, border, edge, ink, size, round }[key] === val) { again(); return; }
-  const ok = await hwRun(which === "note" ? { op: "set_note_shape", id: k, [key]: val } : { op: "set_note_shape", which, note: k, [key]: val }, "메모 형태를 바꿨습니다");
+  const ok = await hwRun(which === "note" ? { op: "set_note_shape", id: k, [key]: val } : which === "obox" ? { op: "set_office_style", index: k, [key]: val }
+    : { op: "set_note_shape", which, note: k, [key]: val }, which === "obox" ? "외곽선을 바꿨습니다" : "메모 형태를 바꿨습니다");
   // 사용자가 직접 고른 빨간색은 막지 않고 메모 바로 옆에 작게 알린다(2026-12-02 사용자 결정. 도구가 스스로 빨간색을 쓰지는 않는다)
-  if (ok && /^#/.test(val) && isRed(val)) hwSideNote((which === "note" ? "note:" : which === "office" ? "onote:" : "unote:") + k, RED_NOTE);
+  if (ok && /^#/.test(val) && isRed(val)) hwSideNote((which === "note" ? "note:" : which === "office" ? "onote:" : which === "obox" ? "office:" : "unote:") + k, RED_NOTE);
   if (ok) again();
 }
 function hwSideNote(id, text) {                      // 그림 상자 바로 옆의 작은 알림
@@ -475,15 +490,37 @@ $("colNoteAdd").addEventListener("click", () => {
   colNotePlaceSet(true);
 });
 // 그룹(2026-12-02 사용자 지시, 이름 '그룹 / 그룹 해제'): 그림별 obj_groups. 그룹에 든 상자를 누르면 그룹 전체를 고르고 함께 옮긴다
+// 수집 그룹은 기본으로 그룹이다(2026-12-04 사용자 지시: 그룹으로 생성한 것은 기본으로 그룹 기능을 적용). 그 수집 그룹의 상자(틀, 집계 장치,
+// 데이터 항목, PLC, 대상 설비, 입력 장치, 장소 등)를 함께 고르고 옮긴다. '그룹 해제'하면 obj_ungrouped 에 남는다. 사람이 묶은 그룹에 든 상자는 그쪽을 따른다.
+// 그룹 안 상자 하나는 두 번 눌러 고른다(hwDown)
 function hwGroupKeys(ids) {                         // 고른 상자 → 그룹 열쇠(그림·명칭 조각은 그 상자로, 열쇠 없는 선 표기·범례 등은 뺀다)
   return [...new Set(ids.map((id) => (HW.boxes.find((b) => b.id === id.split("#")[0]) || {}).key).filter(Boolean))];
 }
+function hwBoxGid(b) {                              // 상자가 속한 수집 그룹 id(없으면 "")
+  const m = /^(?:group:([^/#]+)\/|frame:([^/#:]+)$|manual:([^/#]+)$)/.exec(b.id);
+  if (m) return m[1] || m[2] || m[3];
+  return b.kind === "loc" && /^frame:/.test(b.frame || "") ? b.frame.slice(6) : "";
+}
+function hwObjGroups() {                            // 지금 그림의 그룹 [{ids, keys, gid?}]: 사람이 묶은 그룹, 그다음 수집 그룹의 기본 그룹
+  const col = S.collection, fig = HW.mode;
+  const out = (col.obj_groups || []).filter((g) => g.fig === fig)
+    .map((g) => ({ keys: g.keys, ids: HW.boxes.filter((b) => g.keys.includes(b.key)).map((b) => b.id) }));
+  const used = new Set(out.flatMap((g) => g.ids));
+  const off = new Set((col.obj_ungrouped || []).filter((x) => x.fig === fig).map((x) => x.gid));
+  const by = {};
+  for (const b of HW.boxes) {
+    const gid = b.id.includes("#") || used.has(b.id) ? "" : hwBoxGid(b);
+    if (gid && !off.has(gid)) (by[gid] = by[gid] || []).push(b);
+  }
+  for (const [gid, bs] of Object.entries(by)) if (bs.length >= 2) out.push({ gid, ids: bs.map((b) => b.id), keys: bs.map((b) => b.key).filter(Boolean) });
+  return out;
+}
 function hwGroupExpand(ids) {
-  const keyOf = (id) => hwGroupKeys([id])[0];
-  const out = new Set(ids);
+  const groups = hwObjGroups(), out = new Set(ids);
   for (const id of ids) {
-    const g = (S.collection.obj_groups || []).find((x) => x.fig === HW.mode && x.keys.includes(keyOf(id)));
-    if (g) for (const k of g.keys) { const b = HW.boxes.find((x) => x.key === k); if (b) out.add(b.id); }
+    const g = groups.find((x) => x.ids.includes(id.split("#")[0]));
+    // 수집 그룹의 틀은 틀만 고른다(틀 크기·한 틀로 묶기 도구. 틀을 옮기면 든 상자는 서버가 함께 옮긴다, hw_canvas.move)
+    if (g && !(g.gid && hwIsFrame(id))) for (const x of g.ids) out.add(x);
   }
   return [...out];
 }
@@ -491,13 +528,23 @@ function hwMultiMini() {                             // 둘 이상 고른 상자
   if (!(board === "hw" && hwInDialog()) || hwSel.length < 2 || colRevertMode) return;
   // 범위로 고르면 설비의 그림·명칭 조각과 선 표기(OPC-UA 등)가 함께 골라진다. 그것 때문에 '그룹'이 뜨지 않았다(2026-12-02 사용자 지적):
   // 조각은 그 상자로 보고, 묶을 수 없는 것은 빼고 묶을 수 있는 상자가 둘 이상이면 띄운다
-  const keys = hwGroupKeys(hwSel);
+  const keys = hwGroupKeys(hwSel), base = [...new Set(hwSel.map((id) => id.split("#")[0]))];
   const btn = [], pair = hwLinkPair();
   if (pair && !(S.collection.inner_links || []).some((x) => x.fig === HW.mode && [x.from, x.to].sort().join() === [pair[0].key, pair[1].key].sort().join()))
     btn.push(["선으로 잇기", "먼저 선택한 상자에서 나중 상자로 잇습니다", () => hwRun({ op: "add_inner_link", fig: HW.mode, from: pair[0].key, to: pair[1].key }, "선으로 이었습니다")]);
-  const grp = (S.collection.obj_groups || []).find((g) => g.fig === HW.mode && g.keys.length === keys.length && g.keys.every((k) => keys.includes(k)));
-  if (grp) btn.push(["그룹 해제", "묶은 상자를 따로 선택하고 옮깁니다", () => hwRun({ op: "remove_obj_group", fig: HW.mode, key: grp.keys[0] }, "그룹을 해제했습니다")]);
+  const grp = hwObjGroups().find((g) => g.ids.length === base.length && g.ids.every((x) => base.includes(x)));
+  // 해제한 수집 그룹의 상자만 골랐으면 '그룹'은 그 수집 그룹을 다시 기본 그룹으로 한다
+  const gids = new Set(base.map((id) => hwBoxGid(HW.boxes.find((b) => b.id === id) || { id: "" })));
+  const offGid = gids.size === 1 && [...gids][0] && (S.collection.obj_ungrouped || []).some((x) => x.fig === HW.mode && x.gid === [...gids][0]) ? [...gids][0] : "";
+  if (grp) btn.push(["그룹 해제", "묶은 상자를 따로 선택하고 옮깁니다", () => hwRun(grp.gid ? { op: "remove_obj_group", fig: HW.mode, gid: grp.gid }
+    : { op: "remove_obj_group", fig: HW.mode, key: grp.keys[0] }, "그룹을 해제했습니다")]);
+  else if (offGid) btn.push(["그룹", "함께 선택하고 함께 옮깁니다", () => hwRun({ op: "add_obj_group", fig: HW.mode, gid: offGid }, "그룹으로 묶었습니다")]);
   else if (keys.length >= 2) btn.push(["그룹", "함께 선택하고 함께 옮깁니다", () => hwRun({ op: "add_obj_group", fig: HW.mode, keys }, "그룹으로 묶었습니다")]);
+  // 끌어 고른 것에 수집 그룹이 둘 이상이면 "틀로 묶기"(2026-12-04 사용자 지시: '모든 그룹 한 틀로' 대신). 그룹별 그림의 라인 묶음(merge_groups)
+  const many = [...new Set(base.map((id) => hwBoxGid(HW.boxes.find((b) => b.id === id) || { id: "" })))]
+    .filter((g) => g && hwGroup(g) && !hwGroup(g).manual);
+  if (HW.mode !== "process" && many.length >= 2 && !hwSameBox(many))
+    btn.push(["틀로 묶기", "고른 그룹들을 틀 하나로 묶습니다", () => hwRun({ op: "merge_groups", ids: many }, "틀로 묶었습니다")]);
   const node = $("hwSvg").querySelector('.hb[data-hw="' + hwSel[hwSel.length - 1] + '"]');
   if (node && btn.length) hwMiniBar(node, btn);
 }

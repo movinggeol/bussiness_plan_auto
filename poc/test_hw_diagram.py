@@ -1949,6 +1949,72 @@ class TestFrameEdits1130(unittest.TestCase):
         self.assertEqual(normalize({**col2, "office_counts": {"mon": "x", "pop": 1000, "없음": 4}}).get("office_counts"), None)
         self.assertNotIn("office_counts", normalize({**col2, "office": ["pop"]}))   # 기기를 빼면 그 수량도 지운다
 
+    def test_office_box_outline(self):
+        """2026-12-04 사용자 요청: 연결 기기(관제 모니터 등)도 이미지 바깥에 외곽선을 둔다. 메모 형태의 외곽선 설정(점선·실선, 색)을 그대로 쓰고,
+        기본은 외곽선 없음, 색을 정하지 않으면 신규·기존 색. 색만 고르면 점선, '없음'으로 지우고, 기기를 빼면 함께 지운다."""
+        from collection import CollectionError, apply_edit
+        prj = _project()
+        col = normalize({"upper": ["MES"], "office": ["mon", "pop"],
+                         "groups": [{"id": "g1", "collector": "col", "kind": "new", "targets": ["feeder"], "data": ["가동"]}]})
+        plain = draw_hw(prj, col, layout_hw(prj, col, mode="group")).convert("RGB")
+        col2 = apply_edit(col, prj, {"op": "set_office_style", "index": 0, "border": "solid", "edge": "#2e75b6"})
+        self.assertEqual(col2["office_style"], {"mon": {"border": "solid", "edge": "#2e75b6"}})
+        g = layout_hw(prj, col2, mode="group")
+        b = _box(g, "office:0")
+        im = draw_hw(prj, col2, g).convert("RGB")
+        x, y = round(b["x"] + b["w"] / 2), round(b["y"] + 1)               # 위쪽 외곽선 가운데
+        self.assertEqual(im.getpixel((x, y)), (0x2e, 0x75, 0xb6))
+        self.assertNotEqual(plain.getpixel((x, y)), (0x2e, 0x75, 0xb6))    # 정하지 않으면 외곽선이 없다
+        self.assertEqual(apply_edit(col, prj, {"op": "set_office_style", "index": 1, "edge": "#7030a0"})["office_style"], {"pop": {"border": "dashed", "edge": "#7030a0"}})
+        self.assertNotIn("office_style", apply_edit(col2, prj, {"op": "set_office_style", "index": 0, "border": "none"}))
+        with self.assertRaises(CollectionError):
+            apply_edit(col, prj, {"op": "set_office_style", "index": 0, "border": "wavy"})
+        self.assertNotIn("office_style", normalize({**col2, "office": ["pop"]}))   # 기기를 빼면 외곽선도 지운다
+
+    def test_outline_resize_keeps_picture(self):
+        """2026-12-04 사용자 지시: 외곽선을 둔 연결 기기는 크기를 바꾸면 외곽선만 커지고 줄며, 안의 이미지·명칭은 크기를 바꾸지 않는다.
+        외곽선이 없으면 전처럼 이미지가 상자를 따라 커진다. 좌표 배치(apply_pins)도 같고, 자동 크기보다 작게 줄지 않는다."""
+        from collection import apply_edit
+        from hw_diagram import apply_pins, canvas_keys
+        prj = _project()
+        col = normalize({"upper": ["MES"], "office": ["mon"],
+                         "groups": [{"id": "g1", "collector": "col", "kind": "new", "targets": ["feeder"], "data": ["가동"]}]})
+        lined = apply_edit(col, prj, {"op": "set_office_style", "index": 0, "border": "solid"})
+        size = {"size:office:0": {"dx": 80, "dy": 60}}
+        for c, keep in ((lined, True), (col, False)):
+            b0 = _box(layout_hw(prj, c, mode="group"), "office:0")
+            b1 = _box(layout_hw(prj, c, offsets=size, mode="group"), "office:0")
+            self.assertEqual((b1["w"], b1["h"]), (b0["w"] + 80, b0["h"] + 60))          # 상자(외곽선)는 커진다
+            p0, p1 = b0["parts"]["pic"], b1["parts"]["pic"]
+            same = (round(p1[2] - p1[0], 1), round(p1[3] - p1[1], 1)) == (round(p0[2] - p0[0], 1), round(p0[3] - p0[1], 1))
+            self.assertEqual(same, keep)                                                    # 외곽선이 있으면 이미지 크기 그대로
+        b0 = _box(layout_hw(prj, lined, mode="group"), "office:0")
+        small = _box(layout_hw(prj, lined, offsets={"size:office:0": {"dx": -60, "dy": -60}}, mode="group"), "office:0")
+        self.assertEqual((small["w"], small["h"]), (b0["w"], b0["h"]))                     # 자동 크기보다 작게 줄지 않는다
+        geo = layout_hw(prj, lined, mode="group")
+        boxes = geo["boxes"]
+        b = _box(geo, "office:0")
+        pic0 = list(b["parts"]["pic"])
+        key = canvas_keys(boxes)["office:0"]
+        apply_pins(boxes, {"boxes": {key: {"x": b["x"], "y": b["y"], "w": b["w"] + 100, "h": b["h"] + 50}}})
+        self.assertEqual([round(v, 1) for v in b["parts"]["pic"]], [round(v, 1) for v in pic0])
+
+    def test_inner_frame_visible(self):
+        """2026-12-04 사용자 지시: 그리지 않는 안쪽 그룹 틀(묶음 틀 안)의 여백까지 고르기·맞춤에 잡혀 다른 것과 맞추지 못했다.
+        화면 값에 보이는 범위(vis: 든 상자와 집계 장치·PLC 묶음 상자를 감싼 곳)를 준다. 그 범위는 틀보다 작고 든 상자를 모두 감싼다."""
+        prj = _project()
+        col = self._col(lines=[{"name": "라인A", "groups": ["g1", "g2"], "box": True, "band": False}])
+        boxes = geometry_for_screen(prj, col, mode="group")["boxes"]
+        by = {b["id"]: b for b in boxes}
+        f1 = by["frame:g1"]
+        self.assertTrue(f1["inner"])
+        x, y, w, h = f1["vis"]
+        self.assertTrue(x > f1["x"] and x + w < f1["x"] + f1["w"] and y + h < f1["y"] + f1["h"])   # 틀의 여백은 빠진다
+        for b in boxes:
+            if b.get("frame") == "frame:g1" and b["kind"] not in ("slot", "part"):
+                self.assertTrue(x <= b["x"] and b["x"] + b["w"] <= x + w + 0.2 and y <= b["y"] and b["y"] + b["h"] <= y + h + 0.2, b["id"])
+        self.assertNotIn("vis", by["frame:g3"])                                              # 그리는 틀은 그대로
+
     def test_note_shape_size_and_frame(self):
         """2026-12-01 사용자 요청: 메모는 노란 것 말고도 배경색 유무(색 고르기)와 외곽선(점선·실선)을 고르고, 틀 안에서 위치·크기를 자유롭게.
         모양 값 정리·고치기(set_note_shape), 그림(배경 없음·실선이면 안은 흰 바탕, 테두리는 NOTE_EDGE), 크기 점(size:onote:i),

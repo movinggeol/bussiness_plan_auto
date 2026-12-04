@@ -2,10 +2,12 @@
 // 기존 '수정' 창을 그대로 쓰되, 상자의 자리를 "자동 배치 + 옮긴 거리"(hw_layout.json) 대신 좌표(hw_canvas.json)로 저장한다.
 // 도구는 사람이 시킬 때만 상자를 옮긴다: 상자 하나를 옮겨도 다른 상자·틀은 그대로, 틀은 따라 늘지 않는다('내용에 맞춤'으로 맞춘다).
 // 끄는 중 맞춤은 좌우 대칭 하나(든 틀의 가운데, 건너편 상자와 짝). 줄 맞춤은 '정렬 ▾' 명령으로 한다.
-// 서버는 POST /api/hw/canvas {figure, do}(layout_server.App.hw_canvas). 기존 '수정'은 그대로이고, 그 창에서 저장하면 기존 방식으로 돌아간다.
-let hwCanvas = false;                                 // 수정 창이 '수정2'로 열렸는가
+// 서버는 POST /api/hw/canvas {figure, do}(layout_server.App.hw_canvas). 위치 조정 방식의 기존 '수정' 단추는 없앴고(2026-12-04 사용자 지시),
+// HW 구성도의 '수정' 단추가 이 방식으로 연다(openCollection). 위치 조정만 있는 그림은 처음 열 때 지금 그림을 굳혀 좌표로 만든다(hw_canvas.ensure).
+let hwCanvas = false;                                 // 수정 창이 좌표 배치로 열렸는가(HW 구성도면 늘 true, openCollection)
 const hwCanvasOn = () => hwCanvas && board === "hw" && $("colDlg").open;
-const hwCanvasFig = () => (HW && HW.mode) || hwFig || undefined;
+// 고치는 그림: 창에서 고른 그림(hwFig)이 먼저다(2026-12-04: 그림을 바꿔도 지금 그림(HW.mode)을 다시 받아 그림이 바뀌지 않았다)
+const hwCanvasFig = () => hwFig || (HW && HW.mode) || undefined;
 const hwAsk = (t) => (typeof ask === "function" ? ask(t) : Promise.resolve(confirm(t)));   // 앱 안 확인 창(ask)이 있으면 그것
 function hwCanvasPost(body, fig) { return postJson("/api/hw/canvas", { figure: fig || hwCanvasFig(), ...body }); }
 // 그림을 받는 주소의 덧붙임: '수정2'는 좌표 배치, 기존 '수정' 창은 위치 조정 그림(수정2 배치를 쓰는 그림이어도)
@@ -54,10 +56,8 @@ async function hwCanvasStep(o, from, to) {           // 실행 취소·다시 �
   hwCanvasShow(r);
 }
 // ---- 열고 닫기 ----
-$("colBtn2").addEventListener("click", () => { hwCanvas = true; openCollection(); });
 $("colDlg").addEventListener("close", () => { if (hwCanvas) { hwCanvas = false; if (sbOn()) loadHw(); } });
-function hwCanvasOpened() {                           // 창을 연 뒤(openCollection 끝): 제목과 '수정2' 전용 단추. 제목은 수정2 일 때만 바꾼다(그 밖은 applyColMode)
-  if (hwCanvas) $("colTitle").textContent = "HW 구성도 수정2";
+function hwCanvasOpened() {                           // 창을 연 뒤(openCollection 끝): 좌표 배치 전용 단추. 제목은 applyColMode("HW 구성도 수정")
   if (board === "hw" && (hwCanvas || (HW && HW.fixed))) loadHw();   // 작업판 그림을 이 창의 보기(좌표 배치 / 위치 조정 그림)로 다시 받는다
   $("colAlignMnu").hidden = !hwCanvas;
   if (hwCanvas) $("colPrevNote").textContent = "상자는 놓은 자리에 그대로 있습니다. 누른 채 멈추면 좌우 대칭에 맞춥니다";
@@ -171,7 +171,7 @@ function hwGuideLayer() {
 // ② 가까운 상자: 가장 가까운 상자(셋까지)의 왼쪽·가운데·오른쪽, 위·가운데·아래와 거의 같으면 그 줄에(2026-12-03 사용자 요청)
 // ①·②는 화면 16픽셀 이내, 가로·세로를 따로 맞추고 더 가까운 것을 쓴다
 function hwCanvasApply(d, mv, thr, st, stAt) {
-  const top = mv.filter((b) => !hwCarried(b.id, d.ids) && b.kind !== "part");
+  const top = mv.filter((b) => !hwCarried(b.id, d.ids) && b.kind !== "part").map(hwVis);   // 보이는 범위로 잰다(그리지 않는 틀의 여백 빼기, 2026-12-04)
   const raw = d.raw || [d.dx || 0, d.dy || 0];
   d.adj = { x: 0, y: 0 };
   if (!top.length) { hwMoveTo(d); return; }

@@ -16,8 +16,9 @@
       <!-- "공정" 단추는 '수정' 창의 "공정 목록"으로 옮겼다(2026-12-01 사용자 요청) -->
       <!-- 2.8 표준연계는 HW 구성도 제목 옆 단추로 연다(2026-12-01 사용자 요청: 왼쪽 목록에 따로 두지 않는다) -->
       <button id="stdBtn" title="2.8 표준연계 그림을 수정합니다">표준연계</button>
+      <!-- 이름 "수정"(2026-11-26 사용자 요청: "데이터 수집 구성"은 창 이름이라 단추에 맞지 않는다). 좌표 방식('수정2', 2026-12-02, docs/hw_canvas_plan.md)으로 연다.
+           위치 조정 방식의 기존 '수정'은 없앴다(2026-12-04 사용자 지시: '수정'을 없애고 '수정2'를 '수정'으로) -->
       <button id="colBtn" title="수집 그룹과 그림 구성을 수정합니다">수정</button>
-      <button id="colBtn2" title="상자를 놓은 자리에 두고 수정합니다">수정2</button>   <!-- 좌표 방식(2026-12-02 사용자 결정, docs/hw_canvas_plan.md) -->   <!-- 이름 "수정"(2026-11-26 사용자 요청: "데이터 수집 구성"은 창 이름이라 단추에 맞지 않는다) -->
       <span class="mnu files"><button class="mbtn" title="그림 보기·버전, 이미지 주고받기" aria-haspopup="true" aria-expanded="false">그림 ▾</button><div class="mpop" hidden>
         <div class="msec">그림</div><button id="hwRenderLay" title="설치 위치도를 새 창에 엽니다" hidden>새 창으로 띄우기 · 설치 위치도</button><button id="hwRender" title="그림을 만들어 새 창에 엽니다">새 창으로 띄우기</button><button class="verBtn" title="이 그림의 버전을 봅니다">버전</button>
         <div class="msec">이미지 파일</div><button class="figDown" title="이 그림을 PNG로 받습니다">다운로드</button><button class="figUp" title="고친 그림을 사업계획서에 넣습니다">업로드</button>
