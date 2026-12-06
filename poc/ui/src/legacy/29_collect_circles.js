@@ -693,8 +693,8 @@ function noteShapeText(nt) {
 function noteLinkLabel(key) {
   const b = HW && HW.boxes.find((x) => x.key === key);
   if (b) return b.label;
-  const m = /^(?:upper|office):(.+)$/.exec(key);
-  return m ? hwEqName(m[1]) : key;
+  const m = /^(upper|office):(.+)$/.exec(key);
+  return m ? hwEqName(m[1] === "office" ? officeBase(m[2]) : m[2]) : key;
 }
 // 지우는 동안 목록을 막는다: 지운 줄은 바로 빼고, 서버 처리(저장·다시 읽기)가 끝나 목록을 다시 그릴 때까지 다른 줄을 누르지 못하게 한다
 // (2026-12-03 사용자 점검: 늦게 다시 그려져 줄이 밀리고, 다음 누름이 다른 메모를 지우려 했다)

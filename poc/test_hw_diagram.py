@@ -2224,3 +2224,77 @@ class TestFrameEdits1130(unittest.TestCase):
             self.assertIsNone(g2["office:0"].get("frame"))
             self.assertAlmostEqual(g2["office:0"]["x"], m["x"], delta=1)                  # 놓은 자리에 남는다
             self.assertAlmostEqual(g2["office:0"]["y"], m["y"] + far, delta=1)
+
+
+class TestOfficeInstances(unittest.TestCase):
+    """같은 연결 기기를 여러 번 놓기(2026-12-04 사용자 요청, 담꽃 V3.1 2.1 의 공정마다 태블릿 PC). 놓은 것마다 상자가 따로 생기고,
+    이름·이미지·색은 같은 기기의 것이며 놓은 번호("~2")는 그림·화면·PPT 어디에도 나오지 않는다."""
+
+    def _col(self, **extra):
+        return normalize({"upper": ["MES"], "office": ["pop", "pop~2", "PC - 생산량", "PC - 생산량~2"], "groups": [
+            {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "targets": ["침지기", "feeder"], "data": ["가동"]},
+            {"id": "g2", "collector": "col", "kind": "new", "process": "포장", "targets": ["포장기"], "data": ["수온"]}], **extra})
+
+    def test_each_instance_is_its_own_box_with_the_same_name(self):
+        from hw_diagram import canvas_keys
+        prj, col = _project(), self._col()
+        self.assertEqual(validate(col, prj), [])
+        geo = layout_hw(prj, col, mode="group")
+        boxes = [_box(geo, f"office:{i}") for i in range(4)]
+        self.assertEqual([b["name"] for b in boxes], ["POP", "POP", "PC - 생산량", "PC - 생산량"])
+        self.assertEqual([b["ref"] for b in boxes], ["pop", "pop", "PC - 생산량", "PC - 생산량"])
+        self.assertEqual(len({(b["x"], b["y"]) for b in boxes}), 4)                         # 자리가 따로다
+        self.assertEqual([b["color"] for b in boxes[:2]], ["new", "new"])
+        self.assertEqual(boxes[0]["pic"], boxes[1]["pic"])
+        keys = canvas_keys(geo["boxes"])                                                # 좌표 배치·지시선·그룹의 열쇠는 놓은 것마다 따로
+        self.assertEqual([keys[f"office:{i}"] for i in range(4)], ["office:pop", "office:pop~2", "office:PC - 생산량", "office:PC - 생산량~2"])
+        scr = geometry_for_screen(prj, col, offsets={}, mode="group")
+        self.assertFalse(any("~" in (b.get("label") or "") for b in scr["boxes"]))       # 화면의 상자 이름에 번호가 없다
+        self.assertEqual([b["label"] for b in scr["boxes"] if b["id"] in ("office:0", "office:1")], ["POP", "POP"])
+        self.assertEqual(render(prj, col, mode="group").size[0], 2400)
+
+    def test_settings_follow_the_instance(self):
+        prj = _project()
+        col = self._col(office_at={"pop~2": {"host": "g1"}}, office_style={"PC - 생산량~2": {"border": "solid"}},
+                        office_counts={"pop~2": 2}, office_side={"PC - 생산량~2": "top"})
+        geo = layout_hw(prj, col, mode="group")
+        self.assertIsNone(_box(geo, "office:0").get("frame"))                           # 첫째 POP 은 오른쪽 열
+        self.assertEqual((_box(geo, "office:1")["frame"], _box(geo, "office:1")["kind"]), ("frame:g1", "input"))   # 둘째만 그룹 1 틀 안
+        self.assertEqual((_box(geo, "office:0")["count"], _box(geo, "office:1")["count"]), (1, 2))
+        self.assertFalse(_box(geo, "office:2").get("outline"))
+        self.assertTrue(_box(geo, "office:3").get("outline"))                           # 외곽선도 놓은 것마다
+        b3 = _box(geo, "office:3")
+        ends = [ln["pts"][-1] for ln in geo["lines"] if ln.get("dot")]
+        self.assertIn((b3["x"] + b3["w"] / 2, b3["y"]), ends)                           # 선 붙는 쪽(위)도 그 상자에만
+        b2 = _box(geo, "office:2")
+        self.assertNotIn((b2["x"] + b2["w"] / 2, b2["y"]), ends)
+        draw_hw(prj, col, geo)
+
+    def test_inner_links_and_groups_point_at_one_instance(self):
+        prj = _project()
+        col = self._col(inner_links=[{"fig": "group", "from": "office:pop~2", "to": "group:g1/collector"},
+                                     {"fig": "group", "from": "office:pop~9", "to": "group:g1/collector"}],
+                        obj_groups=[{"fig": "group", "keys": ["office:pop", "office:pop~2"]}])
+        self.assertEqual([x["from"] for x in col["inner_links"]], ["office:pop~2"])     # 없는 것을 가리키는 선은 버린다
+        self.assertEqual(col["obj_groups"][0]["keys"], ["office:pop", "office:pop~2"])
+        geo = layout_hw(prj, col, mode="group")
+        ln = next(x for x in geo["lines"] if x.get("ilink") == 0)
+        b1 = _box(geo, "office:1")
+        self.assertTrue(any(b1["x"] - 1 <= x <= b1["x"] + b1["w"] + 1 and b1["y"] - 1 <= y <= b1["y"] + b1["h"] + 1 for x, y in ln["pts"]))
+
+    def test_zone_takes_only_the_first_instance(self):
+        """구역에 넣은 기기는 구역에만 그린다(2026-12-01). 같은 기기를 여러 번 놓았으면 구역이 맡는 것은 첫째 하나뿐이다."""
+        prj = _project()
+        col = self._col(zones=[{"id": "z1", "fig": "group", "items": [{"t": "eq", "ref": "pop"}]}])
+        ids = {b["id"] for b in layout_hw(prj, col, mode="group")["boxes"]}
+        self.assertNotIn("office:0", ids)
+        self.assertTrue({"office:1", "office:2", "office:3", "zone:z1/item:0"} <= ids)
+
+    def test_ppt_has_no_instance_number(self):
+        from diagram_ppt import add_hw_slide
+        from pptx_writer import Deck
+        deck = Deck()
+        add_hw_slide(deck, _project(), self._col(office_at={"pop~2": {"host": "g1"}}))
+        text = repr(deck.slides[-1].shapes)
+        self.assertNotIn("~", text)
+        self.assertEqual(text.count(">POP<"), 2)                                         # 명칭 글자 상자가 놓은 것마다 하나씩

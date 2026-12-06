@@ -292,16 +292,19 @@ function hwPickText(rect, title, options, value, placeholder, sub = "") {      /
 }
 // 기준정보 수량(신규+기존) 가운데 이 그림에 놓지 않은 대수. 연결 기기 수량, 수집 그룹의 집계 장치·대상 설비(수량)·입력 장치, 구역의 기기를 센다.
 // 기준정보 밖 기기나 수량이 0 이면 null
+// 같은 기기를 연결 기기에 여러 번 놓았으면 놓은 것마다의 대수를 더한다(2026-12-04, ref 는 놓은 것의 열쇠여도 된다. 서버 collection.office_placed)
 function hwQtyLeft(ref, col) {
+  ref = officeBase(ref);
   const e = S.equipment.find((x) => x.id === ref), total = e ? (e.qty_new || 0) + (e.qty_existing || 0) : 0;
   if (!total) return null;
-  let used = (col.office || []).includes(ref) ? ((col.office_counts || {})[ref] || 1) : 0;
+  const mine = (col.office || []).filter((k) => masterRef(officeBase(k)) === ref);
+  let used = mine.reduce((s, k) => s + ((col.office_counts || {})[k] || 1), 0);
   for (const g of col.groups || []) {
     if (g.collector === ref) used += 1;
     for (const t of g.targets || []) if (t === ref) used += (g.counts || {})["t:" + t] || 1;
     for (const x of g.inputs || []) if (x.ref === ref) used += 1;
   }
-  if (!(col.office || []).includes(ref)) {           // 연결 기기이면 구역의 같은 기기는 같은 것(한 번만 그린다)
+  if (!mine.length) {                                // 연결 기기이면 구역의 같은 기기는 같은 것(한 번만 그린다)
     for (const z of col.zones || []) for (const it of z.items || []) if (it.t === "eq" && it.ref === ref) used += 1;
   }
   return { total, left: Math.max(0, total - used) };

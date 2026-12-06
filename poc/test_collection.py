@@ -840,7 +840,7 @@ class TestApplyEdit(unittest.TestCase):
         col = self.edit(col, op="add_office", ref="PC - 생산량")
         self.assertEqual(col["office"], ["mon", "Mobile", "PC - 생산량"])
         with self.assertRaises(CollectionError):
-            self.edit(col, op="add_office", ref="관제 모니터")                    # 명칭으로 적어도 같은 설비
+            self.edit(col, op="add_office", ref="관제 모니터")                    # 명칭으로 적어도 같은 설비이고, 기준정보 수량(1대)을 이미 놓았다
         col = self.edit(col, op="move_office", index=2, to=0)
         self.assertEqual(col["office"], ["PC - 생산량", "mon", "Mobile"])
         col = self.edit(col, op="remove_office", index=0)
@@ -873,3 +873,121 @@ class TestApplyEdit(unittest.TestCase):
         # 새 그룹은 대상 설비·데이터 항목이 비어 있지만 그럴 수 있으므로 알리지 않는다(2026-12-04 사용자 지시)
         self.assertEqual(got, ["그룹 5(데이터 수집장치)의 PLC 통신 방식이 없습니다"])
         self.assertTrue(missing_parts(self.prj, normalize({"groups": []}))[0].startswith("집계 장치가 없습니다"))
+
+
+class TestOfficeInstances(unittest.TestCase):
+    """같은 연결 기기를 여러 번 놓기(2026-12-04 사용자 요청: 태블릿 PC 를 둘 이상 놓으면 다시 하나로 합쳐졌다. 담꽃 V3.1 2.1 은 공정마다
+    태블릿 PC·바코드 스캐너가 있다). 놓은 것마다 열쇠("scan", "scan~2")가 따로이고, 설비·이름은 번호를 떼고 찾는다."""
+
+    def setUp(self):
+        self.prj = _project()
+        self.prj.equipment.append(Equipment("scan", "바코드 스캐너", qty_new={"침지": 2}, qty_existing={"포장": 1}))
+        self.col = _collection()
+
+    def edit(self, col, **op):
+        from collection import apply_edit
+        return check_input(apply_edit(col, self.prj, op), self.prj)
+
+    def test_same_device_can_be_added_many_times(self):
+        from collection import office_base, office_placed
+        col = self.edit(self.col, op="add_office", ref="scan")
+        col = self.edit(col, op="add_office", ref="scan")                        # 전에는 "이미 연결 기기에 있습니다"
+        self.assertEqual(col["office"], ["mon", "Mobile", "scan", "scan~2"])
+        col = self.edit(col, op="add_office", ref="바코드 스캐너")                # 명칭으로 적어도 같은 설비의 셋째 것
+        self.assertEqual(col["office"][-1], "scan~3")
+        self.assertEqual([office_base(k) for k in col["office"]], ["mon", "Mobile", "scan", "scan", "scan"])
+        scan = next(x for x in self.prj.equipment if x.id == "scan")
+        self.assertEqual(office_placed(self.prj, col, scan), 3)
+        with self.assertRaises(CollectionError) as cm:                            # 기준정보 수량(3대)을 모두 놓았으면 까닭을 알린다
+            self.edit(col, op="add_office", ref="scan")
+        self.assertIn("기준정보 수량 3대", str(cm.exception))
+        self.assertNotIn("~", str(cm.exception))
+        col = self.edit(col, op="remove_office", index=col["office"].index("scan~2"))   # 하나를 빼면 그것만 빠진다
+        self.assertEqual(col["office"], ["mon", "Mobile", "scan", "scan~3"])
+        col = self.edit(col, op="add_office", ref="scan")                        # 빈 번호 중 가장 작은 것
+        self.assertEqual(col["office"], ["mon", "Mobile", "scan", "scan~3", "scan~2"])
+        col = self.edit(col, op="move_office", index=4, to=0)                    # 순서 바꾸기
+        self.assertEqual(col["office"][0], "scan~2")
+
+    def test_count_is_the_sum_of_instances(self):
+        from collection import office_placed
+        scan = next(x for x in self.prj.equipment if x.id == "scan")
+        col = self.edit(self.col, op="add_office", ref="scan")
+        col = self.edit(col, op="set_office_count", index=2, n=2)
+        self.assertEqual(office_placed(self.prj, col, scan), 2)
+        col = self.edit(col, op="add_office", ref="scan")                        # 3대 중 2대를 놓았으므로 하나 더
+        self.assertEqual((col["office_counts"], office_placed(self.prj, col, scan)), ({"scan": 2}, 3))
+        with self.assertRaises(CollectionError):
+            self.edit(col, op="add_office", ref="scan")
+        # 수집 그룹의 대상 설비로 쓴 대수도 놓은 것으로 센다(화면의 hwQtyLeft 와 같은 셈)
+        used = self.edit(self.edit(self.col, op="add_target", id="g1", ref="scan"), op="set_count", id="g1", role="t", index=1, n=2)
+        used = self.edit(used, op="add_office", ref="scan")
+        with self.assertRaises(CollectionError):
+            self.edit(used, op="add_office", ref="scan")
+
+    def test_settings_are_per_instance(self):
+        col = self.edit(self.edit(self.col, op="add_office", ref="scan"), op="add_office", ref="scan")
+        i1, i2 = col["office"].index("scan"), col["office"].index("scan~2")
+        col = self.edit(col, op="set_office_at", index=i2, host="g1")
+        col = self.edit(col, op="set_office_side", index=i2, side="left")
+        col = self.edit(col, op="set_office_style", index=i2, border="solid")
+        col = self.edit(col, op="set_office_side", index=i1, side="top")
+        col = self.edit(col, op="add_office_note", index=i2, lines=["작업자", "품목코드"])
+        self.assertEqual(col["office_at"], {"scan~2": {"host": "g1"}})
+        self.assertEqual(col["office_side"], {"scan~2": "left", "scan": "top"})
+        self.assertEqual(col["office_style"], {"scan~2": {"border": "solid"}})
+        self.assertEqual(col["office_notes"][0]["office"], "scan~2")
+        col = self.edit(col, op="remove_office", index=i1)                       # 첫째 것을 빼도 둘째 것의 값은 남는다
+        self.assertEqual(col["office"], ["mon", "Mobile", "scan~2"])
+        self.assertEqual((col["office_at"], col["office_side"], col["office_style"]),
+                         ({"scan~2": {"host": "g1"}}, {"scan~2": "left"}, {"scan~2": {"border": "solid"}}))
+        self.assertEqual(len(col["office_notes"]), 1)
+
+    def test_free_text_device_many_times(self):
+        col = self.edit(self.col, op="add_office", ref="Mobile")
+        col = self.edit(col, op="add_office", ref="Mo bile")                      # 띄어쓰기만 다르면 같은 기기
+        self.assertEqual(col["office"], ["mon", "Mobile", "Mobile~2", "Mobile~3"])
+        with self.assertRaises(CollectionError):                                  # 끝의 '~숫자'는 놓은 번호라 이름으로 쓸 수 없다
+            self.edit(col, op="add_office", ref="키오스크~2")
+        self.assertEqual(free_names(self.prj, col).count("Mobile"), 1)
+        self.assertFalse(any("~" in n for n in free_names(self.prj, col)))
+
+    def test_normalize_keeps_keys_and_separates_exact_duplicates(self):
+        self.assertEqual(normalize({"office": ["scan~2", "scan", "Mobile"]})["office"], ["scan~2", "scan", "Mobile"])   # 기존 파일은 그대로
+        col = normalize({"office": ["scan", "scan", "Mobile", "Mobile", "scan~2"], "office_side": {"scan~2": "top", "scan~3": "left"}})
+        self.assertEqual(col["office"], ["scan", "scan~3", "Mobile", "Mobile~2", "scan~2"])   # 글자가 같은 항목은 새 열쇠를 받는다
+        self.assertEqual(len(set(col["office"])), 5)
+        self.assertEqual(col["office_side"], {"scan~2": "top", "scan~3": "left"})
+
+    def test_names_and_checks_count_instances_once(self):
+        from collection import diagram_names, display_name, mentioned_ids, missing_parts, office_base
+        col = self.edit(self.edit(self.col, op="add_office", ref="scan"), op="add_office", ref="scan")
+        self.assertIn("scan", mentioned_ids(self.prj, col))
+        self.assertIn("바코드스캐너", diagram_names(self.prj, col))
+        self.assertFalse(any("~" in n for n in diagram_names(self.prj, col)))
+        self.assertEqual([display_name(self.prj, office_base(k)) for k in col["office"]][-2:], ["바코드 스캐너", "바코드 스캐너"])
+        found = check_collection(self.prj, col) + missing_parts(self.prj, col)
+        self.assertFalse(any("~" in m or "바코드 스캐너" in m for m in found), found)   # 두 번 놓았다고 뜨는 알림이 없다
+        self.assertIn("신규 설비 '바코드 스캐너'이(가) HW 구성도에 없습니다", check_collection(self.prj, self.col))
+
+    def test_removed_equipment_takes_every_instance_and_restores_them(self):
+        from collection import remove_refs, restore_refs
+        col = self.edit(self.edit(self.col, op="add_office", ref="scan"), op="add_office", ref="scan")
+        col = self.edit(col, op="move_office", index=3, to=0)                    # scan~2, mon, Mobile, scan
+        col = self.edit(col, op="set_office_at", index=0, host="g1")
+        col = self.edit(col, op="set_office_count", index=3, n=2)
+        col = self.edit(col, op="set_office_style", index=0, border="dashed", edge="#7030a0")
+        col = self.edit(col, op="add_office_note", index=0, lines=["작업자"])
+        pruned, rec = remove_refs(col, "scan")
+        self.assertEqual(pruned["office"], ["mon", "Mobile"])                    # 놓은 것 모두 뺀다
+        for key in ("office_at", "office_counts", "office_style", "office_notes"):
+            self.assertFalse(pruned.get(key), key)
+        self.assertEqual(normalize(pruned)["office"], ["mon", "Mobile"])
+        back = normalize(restore_refs(pruned, rec, "scan9"))                      # 되살린 설비의 식별자가 달라도 놓은 번호와 값은 그대로
+        self.assertEqual(back["office"], ["scan9~2", "mon", "Mobile", "scan9"])
+        self.assertEqual(back["office_at"], {"scan9~2": {"host": "g1"}})
+        self.assertEqual(back["office_counts"], {"scan9": 2})
+        self.assertEqual(back["office_style"], {"scan9~2": {"border": "dashed", "edge": "#7030a0"}})
+        self.assertEqual([(n["office"], n["lines"]) for n in back["office_notes"]], [("scan9~2", ["작업자"])])
+        old = restore_refs(pruned, {"office": [[0, "scan", {"host": "g1"}]]}, "scan")   # 이 고침 전에 남긴 기록(항목 셋)도 읽는다
+        self.assertEqual((old["office"][0], old["office_at"]), ("scan", {"scan": {"host": "g1"}}))

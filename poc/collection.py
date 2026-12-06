@@ -8,7 +8,16 @@ collection.json (프로젝트 폴더에 둔다)
   "upper": ["AI Server", "MES", "Edge PC"],     상위 시스템(위에서 아래 순서). 마지막이 수집 장치가 붙는 집계 서버
   "upper_link": "OPC-UA",                         집계 서버와 수집 장치 사이 선의 표기
   "office_link": "TCP-IP",                        상위 시스템과 사무실 기기 사이 선의 표기
-  "office": ["control_monitor", "PC - 생산량"],   사무실 기기(HW 구성도 오른쪽 열). 마스터 설비 식별자·명칭 또는 자유 글자
+  "office": ["control_monitor", "PC - 생산량", "tablet_pc", "tablet_pc~2"],
+                                                  연결 기기(HW 구성도 오른쪽 열, 틀에 붙이면 그 틀 안). 마스터 설비 식별자·명칭 또는 자유 글자.
+                                                  같은 기기를 여러 번 놓을 수 있다(2026-12-04 사용자 요청, 담꽃 V3.1 2.1 의 공정마다 태블릿 PC):
+                                                  첫째는 그대로, 둘째부터 끝에 "~2", "~3"(빈 번호 중 가장 작은 것)을 붙인 열쇠로 적는다.
+                                                  설비·이름은 그것을 뗀 값(office_base)으로 찾고, 화면·그림·문서에는 붙인 번호를 보이지 않는다.
+                                                  아래의 기기별 값과 좌표 배치의 열쇠("office:<열쇠>")는 이 열쇠 그대로라 놓은 것마다 따로다
+  "office_at": {"tablet_pc~2": {"host": "g1", "under": "eq_1", "space": "충진", "place": "below"}},   붙일 곳(수집 그룹·그 대상 설비 또는 공정, 틀 아래)
+  "office_side": {"tablet_pc": "top"},            선이 붙는 쪽(top|bottom|left|right, 없으면 자동)
+  "office_counts": {"tablet_pc": 2},              놓은 대수(2 이상만). 기준정보 수량 중 이 그림에 놓은 대수는 같은 기기의 합이다
+  "office_style": {"tablet_pc": {"border": "dashed", "edge": "#7030a0"}},   상자 외곽선
   "lines": [{"name": "두부라인_제조실", "groups": ["g1", "g2"]}],   라인 묶음(HW 구성도의 머리 띠). 그룹 순서가 열 순서다.
                                                   "box": true 면 그 그룹들을 한 틀에 묶고, "band": false 면 이름 띠를 그리지 않는다
   "per_row": 3,                                   HW 구성도 한 줄의 칸 수(선택, 1~12). 없으면 그림 너비에 맞춰 자동으로 나눈다
@@ -194,7 +203,7 @@ def normalize(col: dict) -> dict:
     out["upper"] = _texts(col.get("upper")) or list(DEFAULT_UPPER)
     out["upper_link"] = _text(col.get("upper_link"), DEFAULT_UPPER_LINK)
     out["office_link"] = _text(col.get("office_link"), DEFAULT_OFFICE_LINK)
-    out["office"] = _texts(col.get("office"))
+    out["office"] = _office_keys(_texts(col.get("office")))
     # 라인 묶음. box: 라인의 그룹들을 한 틀에 묶는다, band: 라인 이름 띠(기본 그린다)(2026-11-30 사용자 요청, 담꽃 V3.1 2.1)
     out["lines"] = [{"name": _text(ln.get("name")), "groups": _texts(ln.get("groups")),
                      **({"box": True} if ln.get("box") is True else {}), **({"band": False} if ln.get("band") is False else {})}
@@ -536,6 +545,51 @@ def _note_shape(x: dict) -> dict:
     return out
 
 
+# 같은 연결 기기를 여러 번 놓기(2026-12-04 사용자 요청: "한 종류의 기기를 여러 개 놓을 수도 있어야 한다". 담꽃 V3.1 2.1 은 공정마다 태블릿 PC 가 있다).
+# 연결 기기 목록의 항목은 놓은 것 하나를 가리키는 열쇠다: 첫째는 기기 그대로("tablet_pc"), 둘째부터 "tablet_pc~2", "tablet_pc~3".
+# 기기별 값(office_at 등)과 그림의 열쇠("office:<열쇠>")는 열쇠 그대로 쓰고, 설비·이름·이미지는 office_base 로 번호를 떼고 찾는다
+OFFICE_INST_RE = re.compile(r"(.+)~([2-9]|[1-9]\d{1,2})")
+
+
+def office_base(key: str) -> str:
+    """연결 기기 열쇠에서 놓은 번호("~2")를 뗀 기기(마스터 설비 식별자·명칭 또는 자유 글자). 번호가 없으면 그대로."""
+    m = OFFICE_INST_RE.fullmatch(key or "")
+    return m.group(1) if m else key
+
+
+def office_new_key(office: list[str], base: str) -> str:
+    """연결 기기 목록에 base 를 하나 더 놓을 때의 열쇠: 아직 없으면 base, 있으면 빈 번호 중 가장 작은 것("base~2"부터)."""
+    if base not in office:
+        return base
+    n = 2
+    while f"{base}~{n}" in office:
+        n += 1
+    return f"{base}~{n}"
+
+
+def _office_keys(refs: list[str]) -> list[str]:
+    """연결 기기 목록의 열쇠가 겹치지 않게 한다: 글자가 똑같은 항목이 또 나오면 둘째부터 새 열쇠를 준다(기기별 값이 섞이지 않게)."""
+    out: list[str] = []
+    for i, r in enumerate(refs):
+        out.append(office_new_key(out + refs[i + 1:], office_base(r)) if r in out else r)
+    return out
+
+
+def office_placed(prj: Project, col: dict, e: Equipment) -> int:
+    """기준정보 설비 e 를 이 구성에 놓은 대수(화면의 hwQtyLeft 와 같은 셈): 연결 기기는 놓은 것마다 적은 대수(office_counts, 기본 1)의 합,
+    수집 그룹의 집계 장치·대상 설비(수량)·입력 장치, 구역의 기기(연결 기기로도 놓았으면 같은 것이라 세지 않는다)."""
+    oc = col.get("office_counts") or {}
+    mine = [k for k in col.get("office") or [] if resolve(prj, office_base(k)) is e]
+    used = sum(oc.get(k, 1) for k in mine)
+    for g in col.get("groups") or []:
+        used += 1 if g.get("collector") and resolve(prj, g["collector"]) is e else 0
+        used += sum((g.get("counts") or {}).get(f"t:{t}", 1) for t in g.get("targets") or [] if resolve(prj, t) is e)
+        used += sum(1 for x in g.get("inputs") or [] if resolve(prj, x["ref"]) is e)
+    if not mine:
+        used += sum(1 for z in col.get("zones") or [] for it in z.get("items") or [] if it.get("t") == "eq" and resolve(prj, it["ref"]) is e)
+    return used
+
+
 def _office_counts(raw, office: list[str]) -> dict:
     """연결 기기 수량 {기기: 대수}(2026-12-01 사용자 요청: 여러 대인 기기는 기준정보 총 수량 대신 적은 대수를 그림에 붙인다).
     2~999 만 남긴다(1대는 적지 않는다). 연결 기기 목록에 없는 기기는 버린다."""
@@ -605,6 +659,7 @@ STD_STYLES = ("pic", "pill", "pill_pic")            # 표준연계 시스템 표
 STD_CHAIN_MAX, STD_TARGETS_MAX = 6, 12
 NOTE_LINES_MAX = 30                                 # 상위 시스템 옆 상자·메모의 줄 수(2026-12-01 사용자 지적: 8줄이 넘는 데이터 목록 메모가 잘렸다)
 OFFICE_SIDES = ("top", "bottom", "left", "right")    # 연결 기기 선이 붙는 쪽(office_side). 없으면 자동(세로선을 향한 쪽, 틀에 붙인 기기는 위)
+OFFICE_MAPS = ("office_at", "office_side", "office_counts", "office_style")   # 연결 기기 열쇠마다 두는 값(놓은 것마다 따로)
 # 구역(2026-11-30 사용자 결정: 구성 탭에서 구역을 만들고 그 안에 요소를 더한다. Figma 담꽃 V3.1 2.1 의 작업자 · 태블릿 PC · 데이터 목록 칸)
 ZONES_MAX, ZONE_ITEMS_MAX, ZONE_LINES_MAX = 12, 6, 20
 ZONE_ITEM_KINDS = ("eq", "text", "list")              # 기기(사진·이름, TCP-IP 선으로 잇는다), 글 상자(회색 점선), 데이터 목록(검은 점선)
@@ -783,7 +838,7 @@ def remove_picture(project_dir: str | Path, name: str) -> bool:
 
 def free_names(prj: Project, col: dict) -> list[str]:
     """수집 구성에 나오는 자유 글자 설비(마스터에 없는 대상·사무실 기기) 명칭. 그림을 붙일 수 있다."""
-    refs = list(col["office"]) + list(col.get("upper") or [])
+    refs = [office_base(r) for r in col["office"]] + list(col.get("upper") or [])
     for g in col["groups"]:
         if not manual_box(g):
             refs += g["targets"]
@@ -845,8 +900,25 @@ def remove_refs(col: dict, eq_id: str) -> tuple[dict, dict]:
     col = copy.deepcopy(col)
     rec: dict = {}
     oat = col.get("office_at") or {}
-    rec["office"] = [[i, r, oat.pop(r, None)] for i, r in enumerate(col.get("office") or []) if r == eq_id]
-    col["office"] = [r for r in col.get("office") or [] if r != eq_id]
+    # 같은 기기를 여러 번 놓았으면 모두 뺀다(2026-12-04). 놓은 것마다 붙일 곳과 그 밖의 값(선 붙는 쪽·대수·외곽선·메모)을 함께 적어 둔다
+    mine = [r for r in col.get("office") or [] if office_base(r) == eq_id]
+    rec["office"] = []
+    for i, r in enumerate(col.get("office") or []):
+        if r not in mine:
+            continue
+        more = {k: col[k].pop(r) for k in OFFICE_MAPS if k != "office_at" and r in (col.get(k) or {})}
+        notes = [x for x in col.get("office_notes") or [] if x.get("office") == r]
+        if notes:
+            more["office_notes"] = notes
+        rec["office"].append([i, r, oat.pop(r, None)] + ([more] if more else []))
+    for k in OFFICE_MAPS:
+        if k != "office_at" and k in col and not col[k]:
+            col.pop(k)
+    if mine and col.get("office_notes"):
+        col["office_notes"] = [x for x in col["office_notes"] if x.get("office") not in mine]
+        if not col["office_notes"]:
+            col.pop("office_notes")
+    col["office"] = [r for r in col.get("office") or [] if r not in mine]
     rec["upper"] = [[i, r] for i, r in enumerate(col.get("upper") or []) if r == eq_id]
     col["upper"] = [r for r in col.get("upper") or [] if r != eq_id]
     rec["groups"] = [[i, g] for i, g in enumerate(col["groups"]) if g.get("collector") == eq_id]
@@ -890,11 +962,19 @@ def restore_refs(col: dict, rec: dict, new_id: str) -> dict:
     """remove_refs 의 기록으로 되살린 설비(new_id, 식별자가 바뀌었을 수 있다)를 수집 구성에 다시 넣는다. 이미 있으면 넣지 않는다."""
     import copy
     col = copy.deepcopy(col)
-    for i, _, at in rec.get("office", []):
-        if new_id not in col["office"]:
-            col["office"].insert(min(i, len(col["office"])), new_id)
-            if at:
-                col.setdefault("office_at", {})[new_id] = at
+    for i, old, at, *more in rec.get("office", []):     # 놓은 것마다(2026-12-04): 열쇠의 번호("~2")는 그대로, 기기만 되살린 식별자로
+        m = OFFICE_INST_RE.fullmatch(old or "")
+        key = new_id + (f"~{m.group(2)}" if m else "")
+        if key in col["office"]:
+            continue
+        col["office"].insert(min(i, len(col["office"])), key)
+        if at:
+            col.setdefault("office_at", {})[key] = at
+        for k, v in (more[0] if more else {}).items():
+            if k == "office_notes":
+                col.setdefault(k, []).extend({**x, "office": key} for x in v)
+            elif k in OFFICE_MAPS:
+                col.setdefault(k, {})[key] = v
     for i, _ in rec.get("upper", []):
         if new_id not in col["upper"]:
             col["upper"].insert(min(i, len(col["upper"])), new_id)
@@ -935,7 +1015,7 @@ def removed_names(pdir) -> dict[str, str]:
 
 def mentioned_ids(prj: Project, col: dict) -> set[str]:
     """수집 구성 어딘가(집계 장치, 대상 설비, 사무실 기기)에 나오는 마스터 설비 식별자."""
-    refs = list(col["office"])
+    refs = [office_base(r) for r in col["office"]]
     for g in col["groups"]:
         refs += [g["collector"]] + g["targets"] + [x["ref"] for x in g.get("inputs", [])]
     return {e.id for e in (resolve(prj, r) for r in refs) if e is not None}
@@ -1060,7 +1140,7 @@ def removed_ref_findings(prj: Project, col: dict) -> list[str]:
     if not gone:
         return []
     places = []
-    places += [(r, "연결 기기") for r in col.get("office") or []] + [(r, "상위 시스템") for r in col.get("upper") or []]
+    places += [(office_base(r), "연결 기기") for r in col.get("office") or []] + [(r, "상위 시스템") for r in col.get("upper") or []]
     for g in col["groups"]:
         places += [(g["collector"], "집계 장치")] + [(t, "대상 설비") for t in g["targets"]] + [(x["ref"], "입력 장치") for x in g.get("inputs", [])]
     places += [(t, "표준연계 설비") for t in ((col.get("std") or {}).get("targets") or [])]
@@ -1202,7 +1282,7 @@ def check_collection_doc(doc: HwpxDoc, prj: Project, col: dict) -> list[str]:
 # ---------- 표기 통일 ----------
 def diagram_names(prj: Project, col: dict) -> set[str]:
     """2.1 HW 구성도에 그리는 이름(띄어쓰기 무시): 상위 시스템, 사무실 기기, 집계 장치, 대상 설비, 입력 장치."""
-    refs = list(col.get("upper") or []) + list(col["office"])
+    refs = list(col.get("upper") or []) + [office_base(r) for r in col["office"]]
     for g in col["groups"]:
         refs += [g["collector"]] + g["targets"] + [x["ref"] for x in g.get("inputs", [])]
     return {norm(display_name(prj, r)) for r in refs if r}
@@ -1575,10 +1655,17 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
     elif name == "add_office":
         ref = text("ref")
         e = resolve(prj, ref)
+        if e is None and OFFICE_INST_RE.fullmatch(ref):
+            raise CollectionError("기기 이름 끝에는 '~숫자'를 쓸 수 없습니다(같은 기기를 구분하는 표시입니다)")
         ref = e.id if e is not None else ref
-        if any(norm(o) == norm(ref) or (e is not None and resolve(prj, o) is e) for o in col["office"]):
-            raise CollectionError("이미 연결 기기에 있습니다")
-        col["office"].append(ref)
+        # 같은 기기를 여러 번 놓을 수 있다(2026-12-04 사용자 요청. 전에는 "이미 연결 기기에 있습니다"로 막았다). 놓은 것마다 열쇠가 따로다.
+        # 기준정보 설비를 더 놓을 때는 기준정보 수량 중 남은 대수가 있어야 한다(화면의 '총 n대 중 m대 남음'과 같은 셈)
+        if e is not None and any(resolve(prj, office_base(o)) is e for o in col["office"]):
+            total = e.new_total + e.existing_total
+            if total and office_placed(prj, col, e) >= total:
+                raise CollectionError(f"{e.name}: 기준정보 수량 {total}대를 이 그림에 모두 놓았습니다")
+        same = next((o for o in col["office"] if e is None and norm(office_base(o)) == norm(ref)), None)   # 띄어쓰기만 다른 자유 글자는 같은 기기
+        col["office"].append(office_new_key(col["office"], office_base(same) if same else ref))
     elif name == "remove_office":
         col["office"].pop(idx("index", col["office"]))
     elif name == "move_office":

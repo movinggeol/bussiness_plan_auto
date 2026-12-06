@@ -303,7 +303,7 @@ $("colAdd").addEventListener("click", () => {
 function drawColPics() {
   const ul = $("colPics"), col = S.collection;
   ul.innerHTML = "";
-  const cats = [["상위 시스템", (n) => (col.upper || []).includes(n)], ["연결 기기", (n) => (col.office || []).includes(n)],
+  const cats = [["상위 시스템", (n) => (col.upper || []).includes(n)], ["연결 기기", (n) => (col.office || []).some((k) => officeBase(k) === n)],
     ["대상 설비", (n) => col.groups.some((g) => !manualBox(g) && g.targets.includes(n))],
     ["입력 장치", (n) => col.groups.some((g) => (g.inputs || []).some((x) => x.ref === n) || (manualBox(g) && (g.collector === n || g.targets.includes(n))))],
     ["PLC", (n) => n === "PLC"], ["그 밖", () => true]];
@@ -381,19 +381,40 @@ const CHIPS = { colUpper: ["AI Server", "MES", "Edge PC", "ERP", "클라우드"]
 const OFFICE_FREE = ["PC - 생산량", "Mobile", "태블릿 PC", "키오스크"];   // 연결 기기 "추가…"의 기준정보 밖 기기 예시
 // 연결 기기(2026-11-27 사용자 요청: 기준정보 설비를 체크 상자로 모두 늘어놓으면 설비가 많은 곳에서 알아보기 어렵다): 고른 기기만 항목 단추로
 // 보이고, "추가…"에서 기준정보 설비(같은 명칭이 여럿이면 모델명을 붙인다)와 기준정보 밖 기기를 나눠 고르거나 직접 적는다.
-// 값은 지금처럼 #colOffice(체크)와 #colOfficeFree(쉼표 목록)에 둔다(readColForm 그대로)
+// 값은 colOfficeOrder 에 둔다(2026-12-04: 같은 기기를 여러 번 놓게 되어 체크 상자로는 담을 수 없다). 보관 칸 #colOffice(체크)와
+// #colOfficeFree(쉼표 목록)는 목록을 따라 맞추고(officeSet), 보관 칸에만 넣은 기기는 목록 끝에 붙는다(officeList)
 function eqLabel(e) {
   const dup = S.equipment.filter((x) => x.name.replace(/\s+/g, "") === e.name.replace(/\s+/g, "")).length > 1;
   return e.name + (dup && e.model ? " (" + e.model + ")" : "");
 }
-// 연결 기기의 순서(그림 오른쪽 열의 위에서 아래). 체크·쉼표 목록은 고른 것만 알고 순서를 모르므로 순서는 여기에 둔다.
-// 보관 칸에만 있는 것(점검이 칸 값을 직접 넣은 경우 등)은 끝에 붙인다
+// 같은 연결 기기를 여러 번 놓기(2026-12-04 사용자 요청: "한 종류의 기기를 여러 개 놓을 수도 있어야 한다". 전에는 둘째 것이 하나로 합쳐졌다).
+// 목록의 항목은 놓은 것 하나의 열쇠다: 첫째는 기기 그대로, 둘째부터 끝에 "~2", "~3"(빈 번호 중 가장 작은 것). 서버의
+// collection.office_base·office_new_key 와 같은 규칙이다. 기기별 값(office_at 등)은 열쇠마다 따로이고, 화면에는 번호를 보이지 않는다
+function officeBase(key) { const m = /^(.+)~([2-9]|[1-9]\d{1,2})$/.exec(key || ""); return m ? m[1] : key; }
+function officeNewKey(list, base) {
+  if (!list.includes(base)) return base;
+  let n = 2;
+  while (list.includes(base + "~" + n)) n++;
+  return base + "~" + n;
+}
+// 연결 기기 목록(놓은 것의 열쇠, 그림 오른쪽 열의 위에서 아래 순서). 보관 칸에만 있는 것(점검이 칸 값을 직접 넣은 경우 등)은 끝에 붙인다
 let colOfficeOrder = [];
 function officeList() {
-  const ticked = tickedIds($("colOffice")), free = splitList($("colOfficeFree").value), have = new Set([...ticked, ...free]);
-  const out = colOfficeOrder.filter((r, i, a) => have.has(r) && a.indexOf(r) === i);
-  for (const r of [...ticked, ...free]) if (!out.includes(r)) out.push(r);
+  const out = colOfficeOrder.slice(), has = (r) => out.some((k) => officeBase(k) === r || masterRef(officeBase(k)) === r);
+  for (const r of [...tickedIds($("colOffice")), ...splitList($("colOfficeFree").value)]) if (!has(r)) out.push(r);
   return out;
+}
+function officeSet(list) {                           // 목록을 정하고 보관 칸을 그에 맞춘다
+  colOfficeOrder = list.slice();
+  const bases = list.map(officeBase), ids = bases.map(masterRef).filter(Boolean);
+  for (const cb of $("colOffice").querySelectorAll("input")) cb.checked = ids.includes(cb.value);
+  $("colOfficeFree").value = bases.filter((b, i, a) => !masterRef(b) && a.indexOf(b) === i).join(", ");
+}
+function officeDrop(key) {                           // 뺀 것의 기기별 값을 창의 구성에서 지운다(같은 열쇠로 다시 놓을 때 옛 값이 붙지 않게)
+  for (const k of ["office_at", "office_side", "office_counts", "office_style"]) {
+    if (colEdit[k]) { delete colEdit[k][key]; if (!Object.keys(colEdit[k]).length) delete colEdit[k]; }
+  }
+  if (colEdit.office_notes) { colEdit.office_notes = colEdit.office_notes.filter((n) => n.office !== key); if (!colEdit.office_notes.length) delete colEdit.office_notes; }
 }
 // 연결 기기를 붙일 곳(2026-11-30 사용자 요청): 수집 그룹(틀에), 그 그룹의 대상 설비(바로 아래), 공정(공정별 그림의 공간).
 // 그룹별 그림은 붙인 그룹의 틀에, 공정별 그림은 정한 공정(없으면 붙인 그룹의 공정) 공간에 놓이고, 붙이지 않으면 오른쪽 열이다
@@ -424,7 +445,7 @@ async function officePlacePick(i, ref, rect, more) {   // more: 왼쪽 행에서
     const on = !!(at.host || at.space), so = (value, label, cur) => "<option value=\"" + hwEsc(value) + "\"" + (value === cur ? " selected" : "") + ">" + hwEsc(label) + "</option>";
     // '수정2'는 놓은 자리가 붙일 곳·자리를 정하므로 두 칸을 두지 않는다(2026-12-03 사용자 결정: 틀 안에 놓으면 그 틀에 붙고, 모든 틀 밖이면 뗀다)
     const cv = hwCanvasOn();
-    let h = "<h4>" + hwEsc(hwEqName(ref)) + " 연결</h4><div class=\"pair " + (cv ? "q2" : "q4") + "\">" + (cv ? "" : "<label><span class=\"sec\">붙일 곳</span><select class=\"place\" data-k=\"at\">" + o("||", "붙이지 않음(오른쪽 열)")
+    let h = "<h4>" + hwEsc(hwEqName(officeBase(ref))) + " 연결</h4><div class=\"pair " + (cv ? "q2" : "q4") + "\">" + (cv ? "" : "<label><span class=\"sec\">붙일 곳</span><select class=\"place\" data-k=\"at\">" + o("||", "붙이지 않음(오른쪽 열)")
       + gs.filter((x) => !manualBox(x)).map((g) => o(g.id + "||", "그룹 " + (gs.indexOf(g) + 1) + " · " + groupName(g))).join("")
       + colSpaces().map((p) => o("||" + p, "공정 공간 · " + p)).join("") + "</select></label>"
       + "<label><span class=\"sec\">배치할 자리</span><select class=\"place\" data-k=\"place\"" + (on ? "" : " disabled title=\"붙일 곳을 정하면 선택할 수 있습니다\"") + ">"
@@ -487,20 +508,20 @@ async function manualPlacePick(m, rect) {
 // 창의 고치기 하나: 구성 탭(미리 보기)이나 위치 탭이 아닌 때는 저장 전 구성에, 위치 탭이면 바로 저장(hwRun, 2026-11-30)
 const colOp = (op, msg) => (board === "hw" && hwInDialog() ? hwRun(op, msg) : colApplyOp(op, msg));
 function drawOfficeChips() {
-  const wrap = $("colOfficeChips"), ticks = [...$("colOffice").querySelectorAll("input")], free = splitList($("colOfficeFree").value);
+  const wrap = $("colOfficeChips");
   const list = officeList();
-  colOfficeOrder = list.slice();
+  officeSet(list);
   const done = () => { drawOfficeChips(); previewSoon(); };
   wrap.innerHTML = "";
   list.forEach((ref, i) => {                       // 항목 단추: × 로 빼고, 끌어 놓아 순서를 바꾼다(상위 시스템과 같다)
-    const cb = ticks.find((x) => x.value === ref), e = cb && S.equipment.find((x) => x.id === ref);
+    const base = officeBase(ref), eid = masterRef(base), e = eid && S.equipment.find((x) => x.id === eid);
     const c = document.createElement("span"), x = document.createElement("button");
-    c.className = "tag pick"; c.textContent = e ? eqLabel(e) : ref;
-    c.title = (cb ? "기준정보 설비" : "기준정보 밖 기기") + " · 눌러 붙일 곳, 끌어 순서 바꾸기";
+    c.className = "tag pick"; c.textContent = e ? eqLabel(e) : base;   // 같은 기기를 여러 번 놓아도 이름은 그대로(놓은 번호는 보이지 않는다)
+    c.title = (e ? "기준정보 설비" : "기준정보 밖 기기") + " · 눌러 붙일 곳, 끌어 순서 바꾸기";
     // 상위 시스템 행과 같이 사진을 작게. 사진이 없으면 이름만(2026-12-02 사용자 지시: '없음' 칸을 두지 않는다)
     if (!e || e.has_image) {
       const th = document.createElement("img");
-      th.className = "uth"; th.alt = ""; th.src = viewUrl(e ? "/img/eq/" + encodeURIComponent(e.id) : upPicUrl(ref));
+      th.className = "uth"; th.alt = ""; th.src = viewUrl(e ? "/img/eq/" + encodeURIComponent(e.id) : upPicUrl(base));
       th.addEventListener("error", () => th.remove());
       c.append(th);
     }
@@ -508,41 +529,53 @@ function drawOfficeChips() {
     // 붙일 곳(2026-11-30 사용자 요청: 연결 기기를 각 그룹 또는 공정 아래에 넣는다)
     c.addEventListener("click", (ev) => { if (ev.target !== x) officePlacePick(i, ref, c.getBoundingClientRect(), true); });
     x.textContent = "×"; x.title = "제외합니다"; x.type = "button";
-    x.addEventListener("click", () => {
-      if (cb) cb.checked = false; else $("colOfficeFree").value = free.filter((t) => t !== ref).join(", ");
-      colOfficeOrder = colOfficeOrder.filter((r) => r !== ref);
+    x.addEventListener("click", () => {             // 그것 하나만 뺀다(같은 기기의 다른 것은 남는다)
+      officeSet(list.filter((_, j) => j !== i));
+      officeDrop(ref);
       done();
     });
     c.dataset.i = i;                                 // 끌어서 순서 바꾸기(포인터 이벤트, dragReorder, 2026-12-02)
     dragReorder(c, c, { whole: true, items: () => [...wrap.children].filter((t) => t.classList.contains("tag")),
-      drop: (to, before) => { colOfficeOrder = moveInList(list, i, +to.dataset.i, before); done(); } });
+      drop: (to, before) => { officeSet(moveInList(list, i, +to.dataset.i, before)); done(); } });
     c.append(x); wrap.append(c);
   });
   const sel = document.createElement("select"), own = document.createElement("input");
   sel.add(new Option("추가…", ""));
   const g1 = document.createElement("optgroup"), g2 = document.createElement("optgroup");
   g1.label = "기준정보 설비"; g2.label = "기준정보 밖 기기";
-  for (const cb of ticks.filter((x) => !x.checked)) {
-    const e = S.equipment.find((x) => x.id === cb.value);
-    if (e) g1.append(new Option(eqLabel(e), "eq:" + e.id));
+  // 이미 놓은 기기도 다시 고를 수 있다(2026-12-04). 기준정보 설비는 남은 대수를 함께 보이고, 남은 대수가 없으면 고를 수 없다
+  const cur = list.length ? readColForm() : null;
+  const left = (id) => (list.some((k) => masterRef(officeBase(k)) === id) ? hwQtyLeft(id, cur) : null);
+  for (const eq of S.equipment) {
+    const q = left(eq.id), o = new Option(eqLabel(eq) + (q ? (q.left ? " (" + q.left + "대 남음)" : " (남은 수량 없음)") : ""), "eq:" + eq.id);
+    if (q && !q.left) { o.disabled = true; o.title = "기준정보 수량을 모두 놓았습니다"; }
+    g1.append(o);
   }
-  for (const f of OFFICE_FREE) if (!free.includes(f)) g2.append(new Option(f, "free:" + f));
+  for (const f of OFFICE_FREE) if (!masterRef(f)) g2.append(new Option(f, "free:" + f));   // 기준정보에 있는 기기는 위 묶음에서 고른다
+  // 하나 더 놓는다. 띄어쓰기만 다른 기준정보 밖 기기는 이미 놓은 것과 같은 기기로 본다
+  const add = (v) => {
+    const same = list.map(officeBase).find((b) => !masterRef(b) && b.replace(/\s+/g, "") === v.replace(/\s+/g, ""));
+    officeSet(list.concat(officeNewKey(list, same || v)));
+  };
   if (g1.children.length) sel.append(g1);
   if (g2.children.length) sel.append(g2);
   sel.add(new Option("직접 입력…", OWN));
   own.type = "text"; own.hidden = true; own.maxLength = 60; own.placeholder = "적고 Enter";
   sel.addEventListener("change", () => {
     if (sel.value === OWN) { own.hidden = false; own.focus(); return; }
-    if (sel.value.startsWith("eq:")) { const cb = ticks.find((x) => x.value === sel.value.slice(3)); if (cb) { cb.checked = true; colOfficeOrder.push(cb.value); } }
-    else if (sel.value.startsWith("free:")) { $("colOfficeFree").value = free.concat(sel.value.slice(5)).join(", "); colOfficeOrder.push(sel.value.slice(5)); }
+    if (sel.value.startsWith("eq:")) add(sel.value.slice(3));
+    else if (sel.value.startsWith("free:")) add(sel.value.slice(5));
     done();
   });
   own.addEventListener("keydown", (ev) => {
     if (ev.key !== "Enter") return;
     ev.preventDefault();
-    const v = own.value.trim().replace(/,/g, " "), m = v && masterRef(v);
-    if (m) { const cb = ticks.find((x) => x.value === m); if (cb) { cb.checked = true; colOfficeOrder.push(m); } }   // 기준정보 설비 명칭을 적으면 그 설비로
-    else if (v && !free.includes(v)) { $("colOfficeFree").value = free.concat(v).join(", "); colOfficeOrder.push(v); }
+    const v = own.value.trim().replace(/,/g, " "), m = v && masterRef(v), q = m && left(m);
+    // 기준정보 설비 명칭을 적으면 그 설비로. 남은 대수가 없거나 끝이 놓은 번호 모양("~2")이면 넣지 않고 까닭을 알린다
+    if (q && !q.left) $("colMsg").textContent = eqName(m) + ": 기준정보 수량 " + q.total + "대를 이 그림에 모두 놓았습니다.";
+    else if (m) add(m);
+    else if (v && officeBase(v) !== v) $("colMsg").textContent = "기기 이름 끝에는 '~숫자'를 쓸 수 없습니다.";
+    else if (v) add(v);
     done();
   });
   wrap.append(sel, own);

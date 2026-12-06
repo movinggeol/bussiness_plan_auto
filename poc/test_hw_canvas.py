@@ -755,5 +755,49 @@ class TestServerApi(unittest.TestCase):
             self.assertTrue(list_versions(tmp, "hw"))
 
 
+class TestOfficeInstances(unittest.TestCase):
+    """같은 연결 기기를 여러 번 놓으면 좌표도 놓은 것마다 따로다(2026-12-04 사용자 요청). 열쇠는 "office:pop", "office:pop~2"."""
+
+    def _col(self):
+        return normalize({**_col(), "office": ["pop", "pop~2", "PC - 생산량"]})
+
+    def test_each_instance_has_its_own_pin(self):
+        prj, col = _project(), self._col()
+        fig = freeze(prj, col, "group", {})
+        self.assertIn("office:pop", fig["boxes"])
+        self.assertIn("office:pop~2", fig["boxes"])
+        self.assertFalse(any(k.startswith("office:1") for k in fig["boxes"]))       # 열쇠가 겹쳐 상자 id 로 물러나지 않는다
+        before = _spots(layout(prj, col, "group", fig))
+        fig2 = move(prj, col, "group", fig, {"move": {"office:1": {"dx": -700, "dy": 400}}})
+        after = _spots(layout(prj, col, "group", fig2))
+        self.assertEqual({k for k in before if before[k] != after[k]}, {"office:1"})   # 둘째 것만 옮겨진다
+        self.assertEqual(fig2["boxes"]["office:pop"], fig["boxes"]["office:pop"])
+        # 첫째 것을 빼면 둘째 것이 office:0 이 되지만 좌표는 제 열쇠의 것 그대로다(첫째 것의 자리로 가지 않는다)
+        gone = apply_edit(col, prj, {"op": "remove_office", "index": 0})
+        self.assertEqual(gone["office"], ["pop~2", "PC - 생산량"])
+        fig3 = after_edit(prj, col, gone, "group", fig2)
+        self.assertNotIn("office:pop", fig3["boxes"])
+        self.assertEqual(fig3["boxes"]["office:pop~2"], fig2["boxes"]["office:pop~2"])
+        self.assertEqual(_spots(layout(prj, gone, "group", fig3))["office:0"][:2], after["office:1"][:2])
+        # 다시 하나 더 놓으면 새 열쇠(pop)의 좌표를 새로 받는다
+        again = apply_edit(gone, prj, {"op": "add_office", "ref": "pop"})
+        self.assertEqual(again["office"], ["pop~2", "PC - 생산량", "pop"])
+        fig4 = after_edit(prj, gone, again, "group", fig3)
+        self.assertIn("office:pop", fig4["boxes"])
+        self.assertEqual(fig4["boxes"]["office:pop~2"], fig2["boxes"]["office:pop~2"])
+
+    def test_drop_into_a_frame_attaches_only_that_instance(self):
+        prj, col = _project(), self._col()
+        fig = freeze(prj, col, "group", {})
+        geo = layout(prj, col, "group", fig)
+        b, f = _box(geo, "office:1"), _box(geo, "frame:g1")
+        dx, dy = f["x"] + f["w"] / 2 - (b["x"] + b["w"] / 2), f["y"] + f["h"] - 40 - (b["y"] + b["h"] / 2)
+        ops, _, _ = hw_canvas.drop_ops("group", geo["boxes"], "office:1", dx, dy)
+        new = col
+        for op in ops:
+            new = apply_edit(new, prj, op)
+        self.assertEqual(new["office_at"], {"pop~2": {"host": "g1"}})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -331,7 +331,8 @@ async function hwSlotClick(sid, rect, s0) {           // s0: 빈 자리 상자 �
   if (hwArm) { hwPutOn(sid, hwArm.eq, hwArm.kind, s0); return; }
   const k = sid.split(":")[1];
   const hwOnly = k === "newcol" || k === "input";            // 집계 장치·입력 장치는 기준정보 H/W 설비만
-  const skip = k === "target" ? hwGroup(s.group).targets.concat(hwGroup(s.group).collector) : k === "office" ? S.collection.office : [];
+  // 연결 기기는 같은 기기를 여러 번 놓을 수 있어 이미 놓은 것도 목록에 둔다(2026-12-04. 남은 대수가 없으면 서버가 까닭을 알린다)
+  const skip = k === "target" ? hwGroup(s.group).targets.concat(hwGroup(s.group).collector) : [];
   const items = S.equipment.filter((e) => !(hwOnly && e.nw) && !skip.includes(e.id))
     .map((e) => ({ value: e.id, label: e.name, img: e.has_image ? imgUrl["eq/" + e.id] : null, note: (e.qty_new ? "신규 " + e.qty_new : "기존 " + e.qty_existing) + "대" }));
   if (k === "office") for (const f of OFFICE_FREE) if (!skip.includes(f) && !items.some((x) => x.label === f)) items.push({ value: f, label: f, note: "기준정보 밖" });

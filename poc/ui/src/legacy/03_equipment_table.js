@@ -142,7 +142,7 @@ function hwUse(id) {                               // HW 구성도에서 그 설
   n("집계 장치", c.groups.filter((g) => !g.manual && is(g.collector)).length);
   n("입력 장치", c.groups.filter((g) => g.manual && is(g.collector)).length + c.groups.reduce((s, g) => s + (g.inputs || []).filter((x) => is(x.ref)).length, 0));
   n("대상 설비", c.groups.filter((g) => g.targets.some(is)).length);
-  n("연결 기기", (c.office || []).some(is) ? 1 : 0);   // 이전 "사무실 기기"(2026-11-27: 사무실이라는 보장이 없다)
+  n("연결 기기", (c.office || []).filter((k) => is(officeBase(k))).length);   // 이전 "사무실 기기"(2026-11-27). 여러 번 놓았으면 그 수(2026-12-04)
   return parts.join(" · ");
 }
 function drawCompactList() {

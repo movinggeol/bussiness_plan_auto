@@ -116,9 +116,9 @@ function setColForm(col) {
   $("colUpper").value = colEdit.upper.join(", ");
   $("colUpperLink").value = colEdit.upper_link;
   $("colOfficeLink").value = colEdit.office_link;
-  tickList($("colOffice"), colEdit.office.map(masterRef).filter(Boolean));
-  colOfficeOrder = colEdit.office.map((t) => masterRef(t) || t);   // 저장된 순서(그림 오른쪽 열의 위에서 아래)
-  $("colOfficeFree").value = colEdit.office.filter((t) => !masterRef(t)).join(", ");
+  tickList($("colOffice"), []);
+  // 저장된 열쇠와 순서 그대로(그림 오른쪽 열의 위에서 아래). 2026-12-04: 전에는 기준정보 설비 식별자로 바꿔 담아 같은 기기 둘이 하나로 합쳐졌다
+  officeSet(colEdit.office);
   colEdit.lines = colEdit.lines || [];
   syncFields();
   $("colColumns").value = hwFig || (colEdit.columns === "process" ? "process" : "group");   // 고치는 그림(창을 열면 문서에 넣는 그림)

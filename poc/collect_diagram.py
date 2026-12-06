@@ -29,7 +29,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from collection import display_name, resolve
+from collection import display_name, office_base, resolve
 from equipment import Project, atomic_write, project_colors
 from hw_diagram import NET, SUB, W, _tint, office_source, paint, upper_boxes
 
@@ -245,7 +245,7 @@ def assign(prj: Project, col: dict, layout: dict) -> tuple[dict, list, dict]:
         members[g["id"]] = got
     office: dict[str, list[int]] = {}
     for ref in col.get("office", []):
-        e = resolve(prj, ref)
+        e = resolve(prj, office_base(ref))             # 같은 기기를 여러 번 놓아도 설비는 하나다(2026-12-04)
         if e is None or e.id not in visible:
             continue
         idx = [i for i, it in enumerate(items) if it.get("eq") == e.id and i not in used]

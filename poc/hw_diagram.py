@@ -22,7 +22,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from collection import OFFICE_SIDES, display_name, kind_of, manual_box, resolve
+from collection import OFFICE_SIDES, display_name, kind_of, manual_box, office_base, resolve
 from equipment import Project, project_colors
 
 W = 2400                      # 좌표 단위의 그림 너비
@@ -262,8 +262,8 @@ def link_key(b: dict) -> str | None:
     m = re.fullmatch(r"(group:[^/]+)/(target|input):\d+", i)
     if m and b.get("ref"):
         return f"{m.group(1)}/{m.group(2)}:{b['ref']}"
-    if re.fullmatch(r"office:\d+", i) and b.get("ref"):
-        return f"office:{b['ref']}"
+    if re.fullmatch(r"office:\d+", i) and b.get("ref"):   # 같은 기기를 여러 번 놓으면 놓은 것마다 열쇠가 따로다(okey, 2026-12-04)
+        return f"office:{b.get('okey') or b['ref']}"
     m = re.fullmatch(r"(zone:[^/]+)/item:\d+", i)
     if m and k == "zdev" and b.get("ref"):
         return f"{m.group(1)}/eq:{b['ref']}"
@@ -741,7 +741,8 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     # 집계 장치가 없는 사람 입력 그룹은 빈 그룹과 같이 틀만 그린다(2026-12-04 사용자 요청, collection.manual_box)
     auto = [g for g in groups if not manual_box(g)]
     manual = [g for g in groups if manual_box(g)]
-    office = col.get("office") or []
+    office = col.get("office") or []                   # 놓은 것마다의 열쇠(같은 기기를 여러 번 놓으면 "tablet_pc~2", 2026-12-04)
+    obase = [office_base(k) for k in office]           # 그 기기(설비·이름·이미지·신규/기존 색은 이것으로 찾는다)
     office_at = col.get("office_at") or {}             # 연결 기기를 붙일 곳(2026-11-30)
     oside = col.get("office_side") or {}               # 연결 기기 선이 붙는 쪽 {기기: top|bottom|left|right}(2026-11-30)
     W = width or globals()["W"]                       # 그림 너비(문서 칸에 맞춰 좁게 그릴 때 render_hw_fit 이 준다, 2026-11-30). 기본 2400
@@ -797,12 +798,14 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     fig_now = "process" if by_process else "group"
     zoned = {it.get("ref") for z in col.get("zones") or [] if z.get("fig", fig_now) == fig_now
              for it in z.get("items") or [] if it.get("t") == "eq"}
-    homes = ["zone" if ref in zoned else office_home(ref) for ref in office]
+    # 같은 기기를 여러 번 놓았으면 구역이 맡는 것은 그 가운데 첫째 하나다(나머지는 놓은 대로 그린다, 2026-12-04)
+    zfirst = {obase.index(r) for r in zoned if r in obase}
+    homes = ["zone" if i in zfirst else office_home(ref) for i, ref in enumerate(office)]
     free_office = [i for i, hm in enumerate(homes) if hm is None]
 
     def office_item(i: int) -> dict:
         """틀에 붙인 연결 기기를 입력 장치 상자로(식별자는 office:i 그대로라 위치 조정·빼기가 이어진다)."""
-        ref, at = office[i], office_at.get(office[i]) or {}
+        ref, at = obase[i], office_at.get(office[i]) or {}
         return {"id": f"office:{i}", "group": at.get("host"), "ref": ref, "data": [], "color": _kind(prj, ref),
                 "host": at.get("host"), "under": at.get("under"), "below": at.get("place") == "below"}
 
@@ -1337,7 +1340,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     link_box = office_source(uppers)
     oy = (link_box["y"] + link_box["h"] / 2 + 90) if link_box else M
     for i in free_office:                               # 붙일 곳을 정하지 않은 연결 기기만(붙인 기기는 그 틀 안)
-        ref = office[i]
+        ref = obase[i]
         pic = _pic(prj, col, ref)
         h = 170 if pic is not None else 70
         e = _any(prj, ref)
@@ -1405,11 +1408,12 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         om_ = re.fullmatch(r"office:(\d+)", b["id"])
         if om_ and int(om_.group(1)) < len(office):
             b["count"] = ocnt.get(office[int(om_.group(1))], 1)
+            b["okey"] = office[int(om_.group(1))]      # 놓은 것의 열쇠(기기별 값·좌표 배치·지시선이 이것으로 가리킨다, 2026-12-04)
     # 외곽선을 둔 연결 기기(2026-12-04 사용자 지시: 크기를 바꾸면 외곽선만 커지고 줄고, 안의 이미지·명칭은 크기를 바꾸지 않는다).
     # 자동 크기(nat)를 남겨 두고 part_boxes 가 이미지·명칭을 그 크기로 상자 왼쪽 위에 둔다. 상자는 그보다 작게 줄지 않는다
     osty = col.get("office_style") or {}
     for b in boxes:
-        if b["kind"] == "office" and osty.get(b.get("ref")):
+        if b["kind"] == "office" and osty.get(b.get("okey")):
             b["outline"], b["nat"] = True, (b["w"], b["h"])
     known = {b["id"] for b in boxes}
     parent_of = {b["id"]: b["frame"] for b in boxes if b.get("frame")}   # 상자 → 든 틀(안쪽 그룹 틀 → 라인 틀, 구역 요소 → 구역 → 틀)
@@ -1920,7 +1924,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             if col.get("office_link"):
                 labels.append({"id": "link:office", "x": (src["x"] + src["w"] + bus_x) / 2, "y": ly, "text": col["office_link"],
                                "color": NET, "boxed": True})
-        wires = [office_wire(b, oside.get(b["ref"])) for b in offs]
+        wires = [office_wire(b, oside.get(b.get("okey"))) for b in offs]
         ends = [ly] + [jy for _, jy in wires] + tcp_ys
         lines_out.append({"pts": [(bus_x, min(ends)), (bus_x, max(ends))], "color": NET, "dash": True})
         vhandle("wire:net", bus_x, min(ends), max(ends), "TCP-IP 세로선: 좌우로 끌어 옮깁니다")
@@ -2143,7 +2147,7 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                 if pic is not None:
                     _paste_fit(im, pic, pt["pic"])
             elif k == "office":
-                st = (col.get("office_style") or {}).get(b["ref"])   # 상자 외곽선(2026-12-04 사용자 요청: 관제 모니터처럼 이미지 바깥에)
+                st = (col.get("office_style") or {}).get(b.get("okey"))   # 상자 외곽선(2026-12-04 사용자 요청: 관제 모니터처럼 이미지 바깥에)
                 if st:
                     ec = st.get("edge") or kc(b["color"])
                     if st["border"] == "solid":
