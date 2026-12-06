@@ -104,19 +104,70 @@ async function hwCanvasRevert(ids) {                 // ids 가 비면 모든 �
   for (const k of keys) { if (saved.boxes[k]) next.boxes[k] = clone(saved.boxes[k]); }
   return Boolean(await hwCanvasDo({ do: "set", canvas: next }));
 }
-function hwCanvasBackActs(id) {                       // 상자의 '원복 ▾'(위치·크기): 창을 열 때의 자리·크기와 다르면
+// 상자의 '원복 ▾'(위치·크기). '원래 위치로'는 모든 요소에 둔다(2026-12-04 사용자 요청: 옮겨 저장해 둔 통신 표기 띠·범례를 되돌릴 단추가
+// 없었다): 상자·틀·구역·메모·범례와 통신 표기 띠·선 손잡이. 지시선은 자리 값이 없어(두 끝 상자를 따라 긋는다) 두지 않는다.
+// - 기본 자리(자동 배치 자리. 틀 안의 상자는 틀 안의 자동 자리, 띠·손잡이는 옮긴 거리 0)에 있으면 단추를 두지 않는다(서버가 주는 b.home 이 없다)
+// - 창을 연 뒤 옮긴 것: 창을 열 때의 자리로(2026-12-02 사용자 결정, 최근 저장본)
+// - 창을 연 뒤 옮기지 않았지만 기본 자리가 아닌 것(예전에 옮겨 저장한 것): 기본 자리로(서버 home). 도면에서 추가한 메모는 자동 배치가
+//   없으므로 처음 둔 자리가 기본 자리다(풍선 도움말도 그렇게 적는다)
+// 위치만 돌린다. 크기는 '크기 원래대로'(창을 열 때의 크기)가 맡는다. 틀과 함께 옮겨졌을 뿐인 안의 상자는 옮긴 것으로 보지 않고, 틀을 돌리면
+// 안의 상자도 함께 돌린다(틀 안에서의 자리는 그대로)
+const HW_BACK_TIP = { saved: "최근 저장한 자리로 돌립니다", home: "자동 배치 자리로 돌립니다", placed: "처음 둔 자리로 돌립니다" };
+// 틀이 창을 연 뒤 옮겨진 거리 [dx, dy](안의 상자가 함께 옮겨진 거리). 크기만 바꿔 한 변이 그대로인 쪽은 0 이다. 옮기고 크기도 바꿨으면
+// 왼쪽·위 변과 오른쪽·아래 변이 옮겨진 거리 가운데 안의 상자가 더 많이 따라간 쪽으로 본다
+function hwCanvasCarried(f, saved) {
+  const fa = f.ckey && saved.boxes[f.ckey], fc = fa && HW.canvas.boxes[f.ckey];
+  if (!fc) return null;
+  const kids = HW.boxes.filter((k) => k.frame === f.id && k.ckey && saved.boxes[k.ckey] && HW.canvas.boxes[k.ckey]);
+  const pick = (lead, tail, n) => {
+    if (Math.abs(lead - tail) < 0.01) return lead;
+    if (Math.abs(lead) < 0.01 || Math.abs(tail) < 0.01) return 0;
+    const vote = (v) => kids.filter((k) => Math.abs(HW.canvas.boxes[k.ckey][n] - saved.boxes[k.ckey][n] - v) < 0.01).length;
+    return vote(tail) > vote(lead) ? tail : lead;
+  };
+  return [pick(fc.x - fa.x, fc.x + (fc.w || 0) - fa.x - (fa.w || 0), "x"), pick(fc.y - fa.y, fc.y + (fc.h || 0) - fa.y - (fa.h || 0), "y")];
+}
+function hwCanvasBackActs(id) {
   const b = HW && HW.boxes.find((x) => x.id === id), saved = hwCanvasSnapFig();
-  if (!b || !b.ckey || !saved || !HW.canvas) return [];
-  const a = saved.boxes[b.ckey], c = HW.canvas.boxes[b.ckey];
-  if (!a || !c) return [];
+  if (!b || !HW.canvas) return [];
+  const home = ["원래 위치로", /^note:/.test(id) ? HW_BACK_TIP.placed : HW_BACK_TIP.home, () => hwCanvasDo({ do: "home", ids: [id] })];
+  if (b.wkey) {                                      // 통신 표기 띠·선 손잡이: 옮긴 거리(canvas.wires)
+    const zero = { dx: 0, dy: 0 }, c = (HW.canvas.wires || {})[b.wkey] || zero, a = saved ? (saved.wires || {})[b.wkey] || zero : c;
+    if (!c.dx && !c.dy) return [];
+    if (a.dx === c.dx && a.dy === c.dy) return [home];
+    return [["원래 위치로", HW_BACK_TIP.saved, () => {
+      const next = clone(HW.canvas);
+      next.wires = next.wires || {};
+      if (a.dx || a.dy) next.wires[b.wkey] = clone(a); else delete next.wires[b.wkey];
+      hwCanvasDo({ do: "set", canvas: next });
+    }]];
+  }
+  const c = b.ckey && HW.canvas.boxes[b.ckey], a = c && saved && saved.boxes[b.ckey];
+  if (!c) return [];
+  let lead = [0, 0];                                 // 든 틀이 창을 연 뒤 옮겨진 거리(가장 가까운 틀)
+  if (a) for (const fid of hwAncestors(id)) {
+    const f = HW.boxes.find((x) => x.id === fid), m = f && hwCanvasCarried(f, saved);
+    if (m) { lead = m; break; }
+  }
+  const far = (v) => Math.abs(v) > 0.01;
+  const moved = a && (far(c.x - a.x - lead[0]) || far(c.y - a.y - lead[1]) || JSON.stringify(a.parts || null) !== JSON.stringify(c.parts || null));
   const put = (fields) => () => {
     const next = clone(HW.canvas), p = next.boxes[b.ckey];
     for (const f of fields) { if (f in a) p[f] = clone(a[f]); else delete p[f]; }
+    if (fields.includes("x")) {
+      p.x = a.x + lead[0]; p.y = a.y + lead[1];
+      // 틀: 안의 상자는 틀이 옮겨졌던 만큼 함께 돌린다(틀만 돌아가 안의 상자가 밖에 남았다). 크기만 바꾼 틀의 안의 상자는 그대로 둔다
+      const own = b.kind === "frame" || b.kind === "zone" ? hwCanvasCarried(b, saved) : null;
+      if (own) for (const k of HW.boxes) {
+        const kc = k.ckey && hwAncestors(k.id).has(id) && next.boxes[k.ckey];
+        if (kc) { kc.x += lead[0] - own[0]; kc.y += lead[1] - own[1]; }
+      }
+    }
     hwCanvasDo({ do: "set", canvas: next });
   };
   const out = [];
-  if (a.x !== c.x || a.y !== c.y || JSON.stringify(a.parts || null) !== JSON.stringify(c.parts || null)) out.push(["원래 위치로", "최근 저장한 자리로 돌립니다", put(["x", "y", "parts"])]);
-  if (a.w !== c.w || a.h !== c.h) out.push(["크기 원래대로", "최근 저장한 크기로 돌립니다", put(["w", "h"])]);
+  if (b.home) out.push(moved ? ["원래 위치로", HW_BACK_TIP.saved, put(["x", "y", "parts"])] : home);
+  if (a && (a.w !== c.w || a.h !== c.h)) out.push(["크기 원래대로", "최근 저장한 크기로 돌립니다", put(["w", "h"])]);
   return out;
 }
 // ---- 끄는 동안: 선의 예상 경로와 맞춤 ----

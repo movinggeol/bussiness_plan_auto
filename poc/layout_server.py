@@ -543,6 +543,7 @@ class App:
         - drop: 상자 하나를 끌어 놓는다. {"id", "dx", "dy"}. 가운데가 다른 틀 안에 놓였으면 소속(공정, 붙일 곳)도 바꾼다(hw_canvas.drop_ops).
         - auto: 자동 정렬. {"ids": [상자]}(없으면 그림 전체를 초안 배치로). fit: 내용에 맞춤. {"id": 틀}
         - order: 앞뒤 순서. {"ids": [상자], "how": front | back | forward | backward}
+        - home: 원래 위치로. {"ids": [상자·통신 표기·선 손잡이]}를 기본 자리(자동 배치 자리)로 돌린다. 크기는 그대로다(hw_canvas.home).
         돌려주는 값: {"ok", "canvas": 배치, "on", 상자 자리(hw_geometry 와 같은 모양)} 또는 {"ok": False, "errors"}."""
         import hw_canvas as hc
         from hw_diagram import figure_mode
@@ -573,6 +574,8 @@ class App:
                     fig, changed = hc.fit_frame(prj, col, mode, fig, str(data.get("id") or "")), True
                 elif do == "order":                      # 앞뒤 순서 {ids, how: front|back|forward|backward}(2026-12-03)
                     fig, changed = hc.order(prj, col, mode, fig, data.get("ids") or [], str(data.get("how") or "")), True
+                elif do == "home":                       # 원래 위치로 {ids}(2026-12-04 사용자 요청: 모든 요소에)
+                    fig, changed = hc.home(prj, col, mode, fig, data.get("ids") or []), True
                 elif do == "drop":
                     return self._canvas_drop(prj, col, mode, fig, data)
                 elif do != "open":

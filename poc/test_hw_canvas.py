@@ -11,7 +11,8 @@ from PIL import ImageChops
 
 import hw_canvas
 from collection import apply_edit, normalize
-from hw_canvas import CanvasError, after_edit, clean_fig, ensure, fill, freeze, layout, load_fig, move, save_fig, screen, sync_after_edit
+from hw_canvas import (CanvasError, after_edit, clean_fig, ensure, fill, freeze, home, home_moves, layout, load_fig, move, save_fig, screen,
+                       sync_after_edit)
 from hw_diagram import canvas_keys, draw_hw, layout_hw, render, save_offsets, saved_layout
 from test_hw_diagram import _box, _collection, _project
 
@@ -236,6 +237,109 @@ class TestNothingElseMoves(unittest.TestCase):
             move(prj, col, "group", fig, {"move": {"office:0": {"dx": float("nan"), "dy": 0}}})
         with self.assertRaises(CanvasError):
             move(prj, col, "group", fig, {"move": {"office:0": {"dx": 1e9, "dy": 0}}})
+
+
+class TestHome(unittest.TestCase):
+    """원래 위치로(2026-12-04 사용자 요청: 모든 요소에). 기본 자리(자동 배치 자리)가 아닌 요소를 알려 주고(home_moves, screen 의 home),
+    고른 요소만 기본 자리로 돌린다(home). 위치만 돌리고 크기는 그대로 둔다."""
+
+    def test_only_moved_boxes_are_marked_and_only_the_picked_box_returns(self):
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        self.assertEqual(home_moves(prj, col, "group", fig), {})             # 자동 배치 그대로면 돌릴 것이 없다(단추를 두지 않는다)
+        self.assertFalse([b["id"] for b in screen(prj, col, "group", fig)["boxes"] if "home" in b])
+        before = _spots(layout(prj, col, "group", fig))
+        fig2 = move(prj, col, "group", fig, {"move": {"office:0": {"dx": 400, "dy": 900}, "legend": {"dx": -300, "dy": 50}},
+                                             "size": {"office:0": {"dx": 60, "dy": 20}}})
+        self.assertEqual(home_moves(prj, col, "group", fig2), {"office:0": (-400.0, -900.0), "legend": (300.0, -50.0)})
+        marks = {b["id"]: b["home"] for b in screen(prj, col, "group", fig2)["boxes"] if "home" in b}
+        self.assertEqual(marks, {"office:0": [-400.0, -900.0], "legend": [300.0, -50.0]})   # 화면에 주는 표시(기본 자리까지의 거리)
+        fig3 = home(prj, col, "group", fig2, ["office:0"])
+        after = _spots(layout(prj, col, "group", fig3))
+        self.assertEqual(after["office:0"][:2], before["office:0"][:2])       # 기본 자리로
+        self.assertEqual(after["office:0"][2:], (before["office:0"][2] + 60, before["office:0"][3] + 20))   # 크기는 그대로(크기 원래대로가 맡는다)
+        self.assertEqual(after["legend"][:2], (before["legend"][0] - 300, before["legend"][1] + 50))        # 고르지 않은 상자는 그대로
+        self.assertEqual({k for k in before if before[k][:2] != after[k][:2]}, {"legend"})
+        self.assertEqual(home_moves(prj, col, "group", fig3), {"legend": (300.0, -50.0)})
+        self.assertEqual(home(prj, col, "group", fig3, ["없는 상자", 3, "office:0"]), fig3)   # 모르는 것·이미 기본 자리인 것은 그대로
+
+    def test_frame_returns_with_its_boxes_keeping_inner_spots(self):
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        before = _spots(layout(prj, col, "group", fig))
+        kids = [k for k in before if k.startswith("group:g1/")]
+        fig2 = move(prj, col, "group", fig, {"move": {"frame:g1": {"dx": 50, "dy": 70}}})
+        # 틀을 옮겨 두기만 했으면 안의 상자는 기본 자리(틀 안의 자동 자리)에 있는 것으로 본다
+        self.assertEqual(home_moves(prj, col, "group", fig2), {"frame:g1": (-50.0, -70.0)})
+        fig2 = move(prj, col, "group", fig2, {"move": {"group:g1/target:0": {"dx": 10, "dy": 20}}, "size": {"frame:g1": {"dx": 30, "dy": 40}}})
+        self.assertEqual(home_moves(prj, col, "group", fig2), {"frame:g1": (-50.0, -70.0), "group:g1/target:0": (-10.0, -20.0)})
+        fig3 = home(prj, col, "group", fig2, ["frame:g1"])                    # 틀만 돌린다: 안의 상자는 틀과 함께
+        after = _spots(layout(prj, col, "group", fig3))
+        x, y, w, h = before["frame:g1"]
+        self.assertEqual(after["frame:g1"], (x, y, w + 30, h + 40))           # 크기는 그대로
+        for k in kids:
+            want = (before[k][0] + 10, before[k][1] + 20) if k == "group:g1/target:0" else before[k][:2]   # 틀 안에서 옮겨 둔 자리는 그대로
+            self.assertEqual(after[k][:2], want, k)
+        self.assertEqual(after["frame:g2"], before["frame:g2"])
+        self.assertEqual(home_moves(prj, col, "group", fig3), {"group:g1/target:0": (-10.0, -20.0)})
+        # 틀과 안의 상자를 함께 돌리면 안의 상자는 한 번만 옮겨져 틀 안의 기본 자리에 놓인다
+        both = _spots(layout(prj, col, "group", home(prj, col, "group", fig2, ["group:g1/target:0", "frame:g1"])))
+        self.assertEqual({k: both[k][:2] for k in kids + ["frame:g1"]}, {k: before[k][:2] for k in kids + ["frame:g1"]})
+        # 안의 상자만 돌리면 옮겨 둔 틀 안의 기본 자리로 간다(틀은 그대로)
+        one = _spots(layout(prj, col, "group", home(prj, col, "group", fig2, ["group:g1/target:0"])))
+        self.assertEqual(one["group:g1/target:0"][:2], (before["group:g1/target:0"][0] + 50, before["group:g1/target:0"][1] + 70))
+        self.assertEqual(one["frame:g1"][:2], (x + 50, y + 70))
+
+    def test_frame_grown_to_the_left_does_not_mark_its_boxes(self):
+        """틀의 왼쪽·위 점으로 크기를 바꾸면 틀의 자리만 달라지고 안의 상자는 제자리다. 그 상자에 '원래 위치로'가 생기지 않는다."""
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        kids = {b["id"]: {"dx": 0, "dy": 0} for b in layout(prj, col, "group", fig)["boxes"] if b["id"].startswith("group:g1/")}
+        fig2 = move(prj, col, "group", fig, {"move": {"frame:g1": {"dx": -80, "dy": -40}, **kids}, "size": {"frame:g1": {"dx": 80, "dy": 40}}})
+        self.assertEqual(set(home_moves(prj, col, "group", fig2)), {"frame:g1"})
+
+    def test_link_label_and_wire_handles_return_to_the_line(self):
+        prj = _project()
+        col = normalize({**_col(mon={"host": "g1", "place": "below"}), "office_side": {"mon": "bottom"}})   # 기기 쪽 꺾인 마디에도 손잡이가 있다
+        fig = freeze(prj, col, "group", {})
+        self.assertEqual(fig["wires"], {})
+        spot = lambda g: ({lb["id"]: (round(lb["x"], 2), round(lb["y"], 2)) for lb in g["labels"] if lb.get("id")},   # noqa: E731
+                          {h["id"]: (round(h["x"], 2), round(h["y"], 2)) for h in g["handles"]})
+        base = spot(layout(prj, col, "group", fig))
+        fig2 = move(prj, col, "group", fig, {"wire": {"link:upper": {"dx": -600, "dy": 40}, "wire:obus:0": {"dx": 0, "dy": 22},
+                                                       "wire:office:0:h": {"dx": 0, "dy": -14}}})
+        self.assertEqual(set(fig2["wires"]), {"link:upper", "wire:obus:0", "wire:@office:mon:h"})
+        boxes = {b["id"]: b for b in screen(prj, col, "group", fig2)["boxes"]}
+        self.assertEqual(boxes["link:upper"]["wkey"], "link:upper")           # 화면이 저장본과 견줄 열쇠, 옮긴 거리는 offset
+        self.assertEqual(boxes["wire:office:0:h"]["wkey"], "wire:@office:mon:h")
+        self.assertEqual(boxes["link:upper"]["offset"], {"dx": -600.0, "dy": 40.0})
+        self.assertIsNone(boxes["link:office"]["offset"])
+        self.assertNotIn("wkey", boxes["office:0"])
+        fig3 = home(prj, col, "group", fig2, ["link:upper"])                  # 통신 표기만 선 위 기본 자리로
+        self.assertEqual(set(fig3["wires"]), {"wire:obus:0", "wire:@office:mon:h"})
+        x, y = base[0]["link:upper"]
+        self.assertEqual(spot(layout(prj, col, "group", fig3))[0]["link:upper"], (x, y + 22))   # 옮겨 둔 집계 선 위(선은 그대로다)
+        fig4 = home(prj, col, "group", fig3, ["wire:office:0:h", "wire:obus:0"])   # 선 손잡이(상자에 딸린 것은 상자 열쇠로 저장한다)
+        self.assertEqual(fig4["wires"], {})
+        self.assertEqual(spot(layout(prj, col, "group", fig4)), base)
+        self.assertEqual(fig4["boxes"], fig["boxes"])                        # 상자는 움직이지 않는다
+
+    def test_moved_picture_piece_returns_with_its_box(self):
+        prj, col = _project(), _collection()
+        fig = freeze(prj, col, "group", {})
+        fig2 = move(prj, col, "group", fig, {"part": {"office:0#pic": {"dx": 7, "dy": -3}}})
+        self.assertEqual(home_moves(prj, col, "group", fig2), {"office:0": (0.0, 0.0)})   # 상자는 제자리여도 조각을 옮겼으면 돌릴 것이 있다
+        self.assertEqual(home(prj, col, "group", fig2, ["office:0#pic"]), fig)             # 조각을 골라 보내도 그 상자를 돌린다
+
+    def test_process_space_returns_with_its_groups(self):
+        prj, col = _project(), _col(mon={"space": "포장", "place": "below"})
+        fig = freeze(prj, col, "process", {})
+        before = _spots(layout(prj, col, "process", fig))
+        fig2 = move(prj, col, "process", fig, {"move": {"pframe:포장": {"dx": -120, "dy": 300}}})
+        moved = {k for k, v in _spots(layout(prj, col, "process", fig2)).items() if v != before[k]}
+        self.assertTrue({"pframe:포장", "pframe:포장/head", "office:0"} <= moved)   # 공정명 띠와 안의 기기가 틀과 함께 옮겨졌다
+        self.assertEqual(set(home_moves(prj, col, "process", fig2)), {"pframe:포장"})
+        self.assertEqual(_spots(layout(prj, col, "process", home(prj, col, "process", fig2, ["pframe:포장"]))), before)
 
 
 class TestStructureChanges(unittest.TestCase):
@@ -705,6 +809,28 @@ class TestServerApi(unittest.TestCase):
             self.assertEqual(box(whole, "frame:g2")["y"], g2["y"])                                       # 옮겼던 틀이 초안 자리로
             self.assertEqual(box(whole, "group:g1/target:0")["y"], t0["y"])
             self.assertEqual(whole["on"], auto["on"])
+
+    def test_home_returns_saved_elements_to_auto_spots(self):
+        """원래 위치로(2026-12-04 사용자 요청): 예전에 옮겨 저장한 상자·통신 표기도 기본 자리로 돌릴 수 있다(do: home). 화면은 상자의 home 으로
+        단추를 둘지 정한다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._app(tmp)                                              # 연결 기기 하나를 옮겨 둔 그림(위치 조정 → 좌표로 굳힌다)
+            box = lambda r, i: next(b for b in r["boxes"] if b["id"] == i)   # noqa: E731
+            r = app.hw_canvas({"figure": "group", "do": "open"})
+            self.assertEqual({b["id"]: b["home"] for b in r["boxes"] if "home" in b}, {"office:0": [200.0, -120.0]})
+            m = app.hw_canvas({"figure": "group", "do": "move", "wire": {"link:office": {"dx": -500, "dy": 60}}, "size": {"office:0": {"dx": 40, "dy": 0}}})
+            self.assertEqual(box(m, "link:office")["offset"], {"dx": -500.0, "dy": 60.0})
+            h = app.hw_canvas({"figure": "group", "do": "home", "ids": ["office:0", "link:office"]})
+            self.assertTrue(h["ok"], h.get("errors"))
+            self.assertEqual((box(h, "office:0")["x"], box(h, "office:0")["y"]), (box(r, "office:0")["x"] + 200, box(r, "office:0")["y"] - 120))
+            self.assertEqual(box(h, "office:0")["w"], box(r, "office:0")["w"] + 40)                     # 크기는 그대로
+            self.assertIsNone(box(h, "link:office")["offset"])
+            self.assertEqual((box(h, "link:office")["x"], box(h, "link:office")["y"]), (box(r, "link:office")["x"], box(r, "link:office")["y"]))
+            self.assertFalse([b["id"] for b in h["boxes"] if "home" in b])
+            self.assertEqual(load_fig(tmp, "group"), h["canvas"])                                       # 저장되었다
+            for b in r["boxes"]:                                              # 다른 상자는 그대로
+                if b["id"].split("#")[0] not in ("office:0", "link:office") and b["kind"] not in ("wire", "ilink"):
+                    self.assertEqual((box(h, b["id"])["x"], box(h, b["id"])["y"]), (b["x"], b["y"]), b["id"])
 
     def test_z_order_front_back(self):
         """앞뒤 순서(2026-12-03 사용자 요청): 맨 앞으로·뒤로·앞으로·뒤로. 그림·화면·PPT 가 z 가 작은 것부터 그린다(틀은 늘 아래)."""

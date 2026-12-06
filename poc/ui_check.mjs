@@ -3306,15 +3306,123 @@ async function main() {
         const ids = HW.boxes.filter((x) => x.kind !== 'part' && x.kind !== 'link' && x.kind !== 'wire' && x.kind !== 'ilink').map((x) => x.id); return z > 0 && ids[ids.length - 1] === ${JSON.stringify(oid)}; })()`, "맨 앞으로", 20000);
       await evaluate("hwUndo(); hwSel = []; 0");
       await until(`!(HW.canvas.boxes[HW.boxes.find((x) => x.id === ${JSON.stringify(oid)}).ckey] || {}).z`, "순서 실행 취소", 20000);
+      // 원래 위치로(2026-12-04 사용자 요청: 모든 요소에. 옮겨 저장해 둔 통신 표기 띠·범례를 되돌릴 단추가 없었다).
+      // 자리는 그림 맞춤이 민 거리를 뺀 값으로 견준다. 단추는 도구줄이 쓰는 목록(hwBackActs)의 '원래 위치로'와 그 풍선 도움말로 본다
+      const at = (id) => `(() => { const b = HW.boxes.find((x) => x.id === ${JSON.stringify(id)}); return JSON.stringify([Math.round((b.x - HW.shift[0]) * 10) / 10, Math.round((b.y - HW.shift[1]) * 10) / 10]); })()`;
+      const tips = (id) => `hwBackActs(${JSON.stringify(id)}).filter((a) => a[0] === "원래 위치로").map((a) => a[1]).join()`;
+      const goBack = (id) => evaluate(`(() => { hwBackActs(${JSON.stringify(id)}).find((a) => a[0] === "원래 위치로")[2](); return 0; })()`);
+      const nudge = (id, dx, dy) => evaluate(`(() => { const o = hwOffsets(), c = o[${JSON.stringify(id)}] || { dx: 0, dy: 0 }; o[${JSON.stringify(id)}] = { dx: c.dx + ${dx}, dy: c.dy + ${dy} }; saveHw(o); return 0; })()`);
+      const TIP_SAVED = "최근 저장한 자리로 돌립니다", TIP_HOME = "자동 배치 자리로 돌립니다";
+      // ① 창을 연 뒤 옮긴 상자는 전처럼 창을 열 때 자리로(2026-12-02 사용자 결정), Ctrl+Z 로 되돌린다
+      const a0 = await evaluate(at(oid)), tip0 = await evaluate(tips(oid));
+      await nudge(oid, 60, 300);
+      await until(`${tips(oid)} === "${TIP_SAVED}"`, "연 뒤 옮긴 상자의 원래 위치로", 20000);
+      await goBack(oid);
+      await until(`${at(oid)} === ${JSON.stringify(a0)} && ${tips(oid)} === ${JSON.stringify(tip0)}`, "창을 열 때 자리로", 20000);
+      await key("KeyZ", "z", 90, CTRL);
+      await until(`${at(oid)} !== ${JSON.stringify(a0)} && ${tips(oid)} === "${TIP_SAVED}"`, "원래 위치로의 실행 취소(Ctrl+Z)", 20000);
+      await evaluate("hwUndo(); 0");
+      await until(`${at(oid)} === ${JSON.stringify(a0)}`, "옮기기 실행 취소", 20000);
+      // ② 틀을 옮기면 안의 상자가 함께 옮겨진다. 함께 옮겨졌을 뿐인 안의 상자는 옮긴 것으로 보지 않고(단추가 달라지지 않는다),
+      //    틀의 '원래 위치로'는 안의 상자도 함께 돌린다(틀만 돌아가 안의 상자가 밖에 남았다)
+      const fr = await evaluate(`(() => { const kid = (b) => HW.boxes.find((k) => k.frame === b.id && k.ckey && k.id !== ${JSON.stringify(oid)});
+        const f = HW.boxes.find((b) => (b.kind === 'frame' || b.kind === 'zone') && kid(b)); return f ? [f.id, kid(f).id] : null; })()`);
+      if (fr) {
+        const f0 = await evaluate(at(fr[0])), k0 = await evaluate(at(fr[1])), kt0 = await evaluate(tips(fr[1]));
+        await nudge(fr[0], 70, 50);
+        await until(`${at(fr[1])} !== ${JSON.stringify(k0)} && ${tips(fr[0])} === "${TIP_SAVED}"`, "틀과 함께 옮겨진 안의 상자", 20000);
+        if ((await evaluate(tips(fr[1]))) !== kt0) throw new Error("틀과 함께 옮겨졌을 뿐인 상자의 단추가 달라졌습니다: " + await evaluate(tips(fr[1])));
+        await goBack(fr[0]);
+        await until(`${at(fr[0])} === ${JSON.stringify(f0)} && ${at(fr[1])} === ${JSON.stringify(k0)}`, "틀의 원래 위치로(안의 상자도 함께)", 20000);
+        await evaluate("hwUndo(); 0");
+        await until(`${at(fr[0])} !== ${JSON.stringify(f0)}`, "틀 원래 위치로의 실행 취소", 20000);
+        await evaluate("hwUndo(); 0");
+        await until(`${at(fr[0])} === ${JSON.stringify(f0)} && ${at(fr[1])} === ${JSON.stringify(k0)}`, "틀 옮기기 실행 취소", 20000);
+      }
       // 저장: 작업판도 좌표 배치. 다시 '수정'을 열어도 좌표 배치다
       await evaluate(`(() => { const o = hwOffsets(); o[${JSON.stringify(oid)}] = { dx: 0, dy: 120 }; saveHw(o); return 0; })()`);
       await until(`HW.boxes.find((b) => b.id === ${JSON.stringify(oid)}).y === ${s0[oid][1] + 120}`, "저장 전 옮기기", 20000);
+      // ③ 통신 표기 띠와 범례, 틀 안의 상자도 옮겨 함께 저장한다(다시 연 창에서 기본 자리로 돌린다)
+      const lid = await evaluate(`(HW.boxes.find((b) => b.kind === 'link') || {}).id || ''`);
+      const gid2 = oid !== "legend" && (await evaluate("HW.boxes.some((b) => b.id === 'legend')")) ? "legend" : "";
+      for (const [id, dx, dy] of [[lid, -60, 30], [gid2, -40, 0], [fr ? fr[1] : "", 15, 10]]) {
+        if (!id) continue;
+        await nudge(id, dx, dy);
+        await until(`${tips(id)} === "${TIP_SAVED}"`, "연 뒤 옮긴 " + id + "의 원래 위치로", 20000);
+      }
       await evaluate("document.getElementById('colSave').click(); 0");
       await until("!document.getElementById('colDlg').open && !hwCanvas && !document.getElementById('colSave').hasAttribute('aria-busy')", "수정 저장", 20000);
       await until(`!!HW && HW.fixed === true && HW.mode === ${JSON.stringify(fig)} && HW.boxes.find((b) => b.id === ${JSON.stringify(oid)}).y === ${s0[oid][1] + 120}`, "작업판의 좌표 배치", 20000);
       // 여러 상자 한 번에 삭제: 대상 설비 둘을 골라 Delete, 실행 취소 한 번으로 모두 되돌린다
       await evaluate("document.getElementById('colBtn').click(); 0");
       await until("document.getElementById('colDlg').open && hwCanvasOn() && hwInDialog() && !!HW && HW.fixed", "다시 연 수정 창(좌표 배치)", 20000);
+      // ④ 원래 위치로: 예전에 옮겨 저장한 요소(창을 연 뒤에는 옮기지 않았다)는 기본 자리(자동 배치 자리)로 돌린다. 기본 자리에 있으면 단추가 없다
+      // 창을 막 연 때의 HW 는 아직 작업판의 그림일 수 있다(HW.canvas 가 없어 단추도 없다). 창의 그림을 받은 뒤에 본다
+      await until("!!hwCanvasSnapFig() && !!HW.canvas", "창을 열 때의 배치", 20000);
+      const marks = await evaluate(`(() => { const one = (b) => hwBackActs(b.id).filter((a) => a[0] === "원래 위치로");
+        const away = HW.boxes.filter((b) => b.home || (b.wkey && b.offset && (b.offset.dx || b.offset.dy))), rest = HW.boxes.filter((b) => (b.ckey || b.wkey) && !away.includes(b));
+        const tip = (b) => (/^note:/.test(b.id) ? "처음 둔 자리로 돌립니다" : "${TIP_HOME}");   // 도면에서 추가한 메모는 자동 배치가 없다
+        return [away.filter((b) => one(b).length !== 1 || one(b)[0][1] !== tip(b)).map((b) => b.id), rest.filter((b) => one(b).length).map((b) => b.id), away.map((b) => b.id)]; })()`);
+      if (marks[0].length || marks[1].length || !marks[2].includes(oid)) throw new Error("저장해 둔 요소의 원래 위치로 단추: " + JSON.stringify(marks));
+      const others = `JSON.stringify(HW.boxes.filter((b) => b.ckey).map((b) => [b.id, Math.round((b.x - HW.shift[0]) * 10) / 10, Math.round((b.y - HW.shift[1]) * 10) / 10, b.w, b.h]))`;
+      for (const id of [lid, gid2]) {                      // 통신 표기 띠, 범례: 실제로 눌러 고르면 도구줄에 '원래 위치로'
+        if (!id) continue;
+        await imgSettled();
+        await evaluate("hwSel = []; hwCloseMini(); drawHw(); 0");
+        const c = await center(`#hwSvg .hb[data-hw="${id}"]`);
+        await mouse("mouseMoved", c[0], c[1], { button: "none", buttons: 0 });
+        await mouse("mousePressed", c[0], c[1]); await mouse("mouseReleased", c[0], c[1], { buttons: 0 });
+        await until(`JSON.stringify(hwSel) === '["${id}"]' && [...document.querySelectorAll('#hwMini button')].some((b) => b.textContent === '원래 위치로' && b.title === "${TIP_HOME}")`, "저장해 둔 " + id + "의 원래 위치로 단추", 20000);
+        const was = JSON.parse(await evaluate(at(id))), keep = JSON.parse(await evaluate(others)).filter((x) => x[0] !== id);
+        const need = JSON.parse(await evaluate(`(() => { const b = HW.boxes.find((x) => x.id === "${id}"); return JSON.stringify(b.home || [-b.offset.dx, -b.offset.dy]); })()`));
+        await shot("_back_" + id.replace(/\W/g, "_"));
+        await evaluate(`[...document.querySelectorAll('#hwMini button')].find((b) => b.textContent === '원래 위치로').click(); 0`);
+        await until(`(() => { const b = HW.boxes.find((x) => x.id === "${id}"); return !b.home && !(b.offset && (b.offset.dx || b.offset.dy)) && !hwBackActs("${id}").length && !document.getElementById('hwMini'); })()`, id + "을(를) 기본 자리로", 20000);
+        const now = JSON.parse(await evaluate(at(id))), kept = JSON.parse(await evaluate(others)).filter((x) => x[0] !== id);
+        if (Math.abs(now[0] - was[0] - need[0]) > 0.3 || Math.abs(now[1] - was[1] - need[1]) > 0.3) throw new Error(id + "의 기본 자리: " + JSON.stringify({ was, need, now }));
+        if (JSON.stringify(kept) !== JSON.stringify(keep)) throw new Error(id + "을(를) 돌릴 때 다른 상자가 움직였습니다");
+      }
+      {                                                    // 옮겨 저장한 상자(연결 기기 등): 기본 자리로, Ctrl+Z 로 되돌리고 다시 돌린다
+        const was = await evaluate(at(oid)), w0 = await evaluate(`HW.boxes.find((b) => b.id === ${JSON.stringify(oid)}).w`);
+        await goBack(oid);
+        await until(`!HW.boxes.find((b) => b.id === ${JSON.stringify(oid)}).home && ${tips(oid)} === "" && ${at(oid)} !== ${JSON.stringify(was)}`, "저장해 둔 상자를 기본 자리로", 20000);
+        if ((await evaluate(`HW.boxes.find((b) => b.id === ${JSON.stringify(oid)}).w`)) !== w0) throw new Error("원래 위치로가 크기를 바꿨습니다");
+        const homeAt = await evaluate(at(oid));
+        await key("KeyZ", "z", 90, CTRL);
+        await until(`${at(oid)} === ${JSON.stringify(was)} && ${tips(oid)} === "${TIP_HOME}"`, "기본 자리로의 실행 취소(Ctrl+Z)", 20000);
+        await goBack(oid);
+        await until(`${at(oid)} === ${JSON.stringify(homeAt)} && ${tips(oid)} === ""`, "다시 기본 자리로", 20000);
+      }
+      if (fr) {                                            // 틀 안의 상자: 틀을 옮긴 뒤에도 (옮겨진) 틀 안의 기본 자리로 돌리고, 틀을 돌리면 함께 돌아온다
+        const f1 = await evaluate(at(fr[0])), k1 = JSON.parse(await evaluate(at(fr[1])));
+        const need = JSON.parse(await evaluate(`JSON.stringify(HW.boxes.find((b) => b.id === ${JSON.stringify(fr[1])}).home || null)`));
+        if (!need) throw new Error("옮겨 저장한 틀 안의 상자에 기본 자리 표시가 없습니다");
+        await nudge(fr[0], 70, 50);
+        await until(`${at(fr[0])} !== ${JSON.stringify(f1)} && ${tips(fr[0])} === "${TIP_SAVED}" && ${tips(fr[1])} === "${TIP_HOME}"`, "틀을 옮겨도 안의 상자는 틀 안의 기본 자리 기준", 20000);
+        await goBack(fr[1]);
+        await until(`${tips(fr[1])} === ""`, "옮겨진 틀 안의 기본 자리로", 20000);
+        const k2 = JSON.parse(await evaluate(at(fr[1])));
+        if (Math.abs(k2[0] - (k1[0] + 70 + need[0])) > 0.3 || Math.abs(k2[1] - (k1[1] + 50 + need[1])) > 0.3) throw new Error("틀 안의 기본 자리: " + JSON.stringify({ k1, need, k2 }));
+        await goBack(fr[0]);
+        await until(`${at(fr[0])} === ${JSON.stringify(f1)} && ${tips(fr[0])} !== "${TIP_SAVED}"`, "틀을 창을 열 때 자리로", 20000);
+        const k3 = JSON.parse(await evaluate(at(fr[1])));
+        if (Math.abs(k3[0] - (k1[0] + need[0])) > 0.3 || Math.abs(k3[1] - (k1[1] + need[1])) > 0.3 || (await evaluate(tips(fr[1]))) !== "")
+          throw new Error("틀과 함께 돌아온 안의 상자: " + JSON.stringify({ k1, need, k3, tip: await evaluate(tips(fr[1])) }));
+      }
+      {                                                    // 도면에서 추가한 메모: 자동 배치가 없으므로 처음 둔 자리로 돌린다. 처음 둔 자리에 있으면 단추가 없다
+        const n0 = await evaluate("(S.collection.notes || []).length");
+        await evaluate(`hwRun({ op: "add_note", fig: HW.mode, x: 40, y: 40, lines: ["원래 위치로 시험"] }, ""); 0`);
+        await until(`(S.collection.notes || []).length === ${n0 + 1} && !!HW.canvas && HW.boxes.some((b) => b.id === 'note:' + S.collection.notes[${n0}].id)`, "시험 메모 추가", 20000);
+        const nid = await evaluate(`'note:' + S.collection.notes[${n0}].id`), m0 = await evaluate(at(nid));
+        if ((await evaluate(tips(nid))) !== "") throw new Error("처음 둔 자리의 메모에 원래 위치로가 있습니다: " + await evaluate(tips(nid)));
+        await nudge(nid, 90, 40);
+        await until(`${tips(nid)} === "처음 둔 자리로 돌립니다"`, "옮긴 메모의 원래 위치로", 20000);
+        await goBack(nid);
+        await until(`${at(nid)} === ${JSON.stringify(m0)} && ${tips(nid)} === ""`, "메모를 처음 둔 자리로", 20000);
+        await evaluate(`hwRun({ op: "remove_note", id: ${JSON.stringify(nid.slice(5))} }, ""); 0`);
+        await until(`(S.collection.notes || []).length === ${n0} && !!HW.canvas && !HW.boxes.some((b) => b.id === ${JSON.stringify(nid)})`, "시험 메모 삭제", 20000);
+      }
+      await evaluate("hwSel = []; hwCloseMini(); drawHw(); 0");
       const tg = await evaluate("JSON.stringify(HW.boxes.filter((b) => b.kind === 'target').slice(0, 2).map((b) => b.id))");
       if (JSON.parse(tg).length === 2) {
         const n0 = await evaluate("S.collection.groups.reduce((n, g) => n + g.targets.length, 0)");
@@ -3396,13 +3504,18 @@ async function main() {
       // 상자의 '원복 ▾'(위치·크기)은 최근 저장본(창을 연 때)으로 돌린다(2026-12-02 사용자 결정). 그때와 같으면 단추가 없다
       const bid = `office:${oi}`, keyOf = `JSON.stringify(HW.canvas.boxes[HW.boxes.find((b) => b.id === "${bid}").ckey])`;
       const saved0 = await evaluate(`JSON.stringify(hwCanvasSnapFig().boxes[HW.boxes.find((b) => b.id === "${bid}").ckey])`);
-      if (await evaluate(`hwBackActs("${bid}").length`) && (await evaluate(keyOf)) === saved0) throw new Error("저장본과 같은데 원복 단추가 있습니다");
+      // 저장본과 같아도 기본 자리(자동 배치 자리)가 아니면 그 자리로 돌리는 '원래 위치로'가 있다(2026-12-04 사용자 요청: 모든 요소에).
+      // 여기서는 최근 저장본으로 돌리는 단추만 본다(saved: 기본 자리로 돌리는 단추를 뺀 목록)
+      const savedActs = `hwBackActs("${bid}").filter((a) => a[1] !== HW_BACK_TIP.home)`;
+      if (await evaluate(`${savedActs}.length`) && (await evaluate(keyOf)) === saved0) throw new Error("저장본과 같은데 원복 단추가 있습니다");
+      const homeBtn = await evaluate(`[!!HW.boxes.find((b) => b.id === "${bid}").home, hwBackActs("${bid}").filter((a) => a[1] === HW_BACK_TIP.home).map((a) => a[0]).join()]`);
+      if (homeBtn[1] !== (homeBtn[0] ? "원래 위치로" : "")) throw new Error("기본 자리로 돌리는 단추: " + JSON.stringify(homeBtn));
       await evaluate(`(() => { const o = hwOffsets(); o["${bid}"] = { dx: 40, dy: 0 }; o["size:${bid}"] = { dx: 30, dy: 0 }; saveHw(o); return 0; })()`);
-      await until(`hwBackActs("${bid}").map((a) => a[0]).join() === "원래 위치로,크기 원래대로"`, "옮기고 늘인 뒤 원복 단추", 20000);
-      await evaluate(`(() => { for (const a of hwBackActs("${bid}").filter((x) => x[0] === "원래 위치로")) a[2](); return 0; })()`);
-      await until(`hwBackActs("${bid}").map((a) => a[0]).join() === "크기 원래대로"`, "위치만 원복", 20000);
-      await evaluate(`(() => { for (const a of hwBackActs("${bid}")) a[2](); return 0; })()`);
-      await until(`${keyOf} === ${JSON.stringify(saved0)} && !hwBackActs("${bid}").length`, "최근 저장본으로 원복", 20000);
+      await until(`hwBackActs("${bid}").map((a) => a[0]).join() === "원래 위치로,크기 원래대로" && ${savedActs}.length === 2`, "옮기고 늘인 뒤 원복 단추", 20000);
+      await evaluate(`(() => { for (const a of ${savedActs}.filter((x) => x[0] === "원래 위치로")) a[2](); return 0; })()`);
+      await until(`${savedActs}.map((a) => a[0]).join() === "크기 원래대로"`, "위치만 원복", 20000);
+      await evaluate(`(() => { for (const a of ${savedActs}) a[2](); return 0; })()`);
+      await until(`${keyOf} === ${JSON.stringify(saved0)} && !${savedActs}.length`, "최근 저장본으로 원복", 20000);
       // 공정 안 요소 잇기(2026-12-02 사용자 결정, docs/hw_inner_links.md): 같은 틀의 상자 두 개를 고르면 "선으로 잇기", 선 손잡이를 누르면
       // 화살표·방향 바꾸기·제외. 선은 요소의 뜻(열쇠)으로 저장한다
       const cid = await evaluate(`"group:" + ${JSON.stringify(gid)} + "/collector"`);

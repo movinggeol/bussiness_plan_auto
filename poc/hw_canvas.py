@@ -116,15 +116,21 @@ def layout(prj: Project, col: dict, mode: str, fig: dict) -> dict:
 
 def screen(prj: Project, col: dict, mode: str, fig: dict, geo: dict | None = None) -> dict:
     """화면에 줄 상자 자리(hw_diagram.geometry_for_screen 과 같은 모양). 상자의 offset 은 없고 선 손잡이·표기만 옮긴 거리를 가진다.
-    geo: 이미 계산한 layout(같은 배치를 두 번 계산하지 않게)."""
+    geo: 이미 계산한 layout(같은 배치를 두 번 계산하지 않게).
+    상자에는 ckey(좌표 열쇠)와, 기본 자리가 아니면 home(기본 자리까지의 거리, home_moves)을 붙인다. 통신 표기·선 손잡이에는 wkey(저장 열쇠)를 붙인다."""
     from hw_diagram import geometry_for_screen
     geo = geo or layout(prj, col, mode, fig)
     out = geometry_for_screen(prj, col, False, mode, geo.get("wires") or {}, geo=geo)
     out["fixed"] = True                              # 좌표 방식 배치의 상자 자리라는 표시(화면이 옮긴 거리 대신 더 옮긴 양을 보낸다)
     keys = canvas_keys(geo["boxes"])
+    away = home_moves(prj, col, mode, fig, geo)
     for b in out["boxes"]:                            # ckey: 그 상자의 좌표 열쇠(화면이 고른 상자만 최근 저장본으로 돌릴 때 쓴다)
         if b["id"] in keys:
             b["ckey"] = keys[b["id"]]
+            if b["id"] in away:                       # home: 기본 자리까지의 거리. 기본 자리에 있으면 없다('원래 위치로', 2026-12-04 사용자 요청)
+                b["home"] = [round(away[b["id"]][0], 1), round(away[b["id"]][1], 1)]
+        elif b["kind"] in ("link", "wire"):           # wkey: 통신 표기·선 손잡이의 저장 열쇠(fig["wires"]). 옮긴 거리는 offset 에 있다
+            b["wkey"] = _wire_key(b["id"], keys)
     return out
 
 
@@ -380,6 +386,77 @@ def move(prj: Project, col: dict, mode: str, fig: dict, data: dict) -> dict:
         k = _wire_key(wid, keys)
         cur = wires.get(k) or {"dx": 0.0, "dy": 0.0}
         wires[k] = {"dx": round(cur["dx"] + dx, 3), "dy": round(cur["dy"] + dy, 3)}
+    return clean_fig(fig)
+
+
+HOME_TOL = 0.5                   # 기본 자리와 같다고 보는 차이(저장하는 좌표는 소수 셋째 자리까지, 화면에는 첫째 자리까지 준다)
+
+
+def home_moves(prj: Project, col: dict, mode: str, fig: dict, geo: dict | None = None) -> dict[str, tuple[float, float]]:
+    """상자 id → 기본 자리까지의 거리 (dx, dy). 기본 자리에 있는 상자는 넣지 않는다('원래 위치로', 2026-12-04 사용자 요청: 모든 요소에).
+    기본 자리는 자동 배치(위치 조정이 없는 초안 배치, auto_place 의 그림 전체와 같다)의 자리다. 틀·구역 안의 상자는 든 틀이 자동 자리에서 옮겨진
+    만큼 함께 옮긴 자리(틀 안의 자동 자리)다. 틀을 옮겨 둔 것만으로 안의 상자가 기본 자리를 벗어난 것이 되지 않는다. 틀의 크기를 왼쪽·위로 바꾼
+    때에도 그렇게 보도록 틀의 오른쪽·아래 변이 옮겨진 만큼 옮긴 자리도 기본 자리로 친다(돌릴 때는 틀의 왼쪽 위를 기준으로 한다).
+    이미지·명칭 조각을 옮겨 둔 상자는 거리가 0 이어도 넣는다. geo: 이미 계산한 layout(같은 배치를 두 번 계산하지 않게)."""
+    mode = figure_mode(col, mode)
+    geo = geo or layout(prj, col, mode, fig)
+    base = layout_hw(prj, col, 1.0, {}, False, mode)
+    (sx, sy), (ax, ay) = geo.get("shift", [0.0, 0.0]), base.get("shift", [0.0, 0.0])
+    auto = {b["id"]: b for b in base["boxes"]}
+    by_id = {b["id"]: b for b in geo["boxes"]}
+    keys = canvas_keys(geo["boxes"])
+    out = {}
+    for b in geo["boxes"]:
+        a = auto.get(b["id"])
+        if b["kind"] in PIN_SKIP or a is None:
+            continue
+        need = [(a["x"] - ax) - (b["x"] - sx), (a["y"] - ay) - (b["y"] - sy)]   # 그림 맞춤이 민 거리를 뺀 좌표로 잰다
+        fid, depth = b.get("frame"), 0
+        while fid in by_id and fid not in auto and depth < 6:
+            fid, depth = by_id[fid].get("frame"), depth + 1
+        if fid in by_id and fid in auto:
+            f, fa = by_id[fid], auto[fid]
+            lead = ((f["x"] - sx) - (fa["x"] - ax), (f["y"] - sy) - (fa["y"] - ay))   # 틀의 왼쪽 위가 옮겨진 거리
+            tail = (lead[0] + f["w"] - fa["w"], lead[1] + f["h"] - fa["h"])           # 틀의 오른쪽 아래가 옮겨진 거리
+            for n in (0, 1):
+                need[n] = 0.0 if abs(need[n] + tail[n]) <= HOME_TOL else need[n] + lead[n]
+        need = [0.0 if abs(v) <= HOME_TOL else v for v in need]
+        parts = ((fig.get("boxes") or {}).get(keys[b["id"]]) or {}).get("parts") or {}
+        if need[0] or need[1] or any(d[0] or d[1] for d in parts.values()):
+            out[b["id"]] = (need[0], need[1])
+    return out
+
+
+def home(prj: Project, col: dict, mode: str, fig: dict, ids) -> dict:
+    """원래 위치로(2026-12-04 사용자 요청: 모든 요소에): ids 의 상자를 기본 자리(home_moves)로 옮기고 이미지·명칭 조각의 옮긴 거리를 지운다.
+    위치만 돌린다(크기는 그대로다). 틀·구역을 돌리면 안의 상자는 틀과 함께 옮긴다(틀 안에서의 자리와 크기는 그대로). 통신 표기와 선 손잡이
+    ("link:…", "wire:…")는 옮긴 거리를 지워 선 위 기본 자리로 돌린다. 고르지 않은 상자는 움직이지 않는다."""
+    mode = figure_mode(col, mode)
+    fig = fill(prj, col, mode, fig)
+    geo = layout(prj, col, mode, fig)
+    keys = canvas_keys(geo["boxes"])
+    by_id = {b["id"]: b for b in geo["boxes"]}
+    ids = list(dict.fromkeys(i.split("#")[0] for i in ids or [] if isinstance(i, str)))
+    lines = {h["id"] for h in geo.get("handles", [])} | {lb["id"] for lb in geo["labels"] if lb.get("id")}
+    for wid in ids:
+        if wid in lines:
+            fig["wires"].pop(_wire_key(wid, keys), None)
+    pick = [i for i in ids if i in by_id and by_id[i]["kind"] not in PIN_SKIP]
+
+    def above(bid: str) -> list[str]:                 # 든 틀(가까운 것부터)
+        out, fid = [], by_id[bid].get("frame")
+        while fid in by_id and len(out) < 6:
+            out.append(fid)
+            fid = by_id[fid].get("frame")
+        return out
+    away, total = home_moves(prj, col, mode, fig, geo), {}
+    for bid in sorted(pick, key=lambda i: len(above(i))):   # 바깥 틀부터: 함께 고른 안쪽 상자는 틀이 옮겨진 뒤의 틀 안 기본 자리로 간다
+        own = away.get(bid, (0.0, 0.0))
+        up = next((total[f] for f in above(bid) if f in total), (0.0, 0.0))
+        total[bid] = (own[0] + up[0], own[1] + up[1])
+    fig = move(prj, col, mode, fig, {"move": {i: {"dx": round(d[0], 3), "dy": round(d[1], 3)} for i, d in total.items()}})
+    for bid in pick:
+        (fig["boxes"].get(keys[bid]) or {}).pop("parts", None)
     return clean_fig(fig)
 
 
