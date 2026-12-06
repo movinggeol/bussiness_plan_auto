@@ -13,7 +13,7 @@ from PIL import Image
 from collection import normalize, validate
 from equipment import Equipment, Project, is_red
 from equipment import project_colors
-from hw_diagram import (WRAP_PAD, draw_hw, geometry_for_screen, layout_hw, load_offsets, office_source, render,
+from hw_diagram import (EMPTY_SPACE_H, WRAP_PAD, draw_hw, geometry_for_screen, layout_hw, load_offsets, office_source, render,
                         save_offsets, upper_boxes)
 
 
@@ -280,14 +280,71 @@ class TestEmptyGroup(unittest.TestCase):
 
     def test_rules_for_groups_without_collector(self):
         prj = _project()
-        errs = validate(self._col(collector="", manual=True), prj)
-        self.assertTrue(any("집계 장치" in e for e in errs))                      # 사람 입력 그룹은 장치가 있어야 한다
+        self.assertEqual(validate(self._col(collector="", manual=True), prj), [])   # 사람 입력 그룹도 비울 수 있다(2026-12-04 사용자 요청)
         errs = validate(self._col(collector="", standard="OPC-UA"), prj)
         self.assertTrue(any("표준 연계" in e for e in errs))
         from collection import group_label, inner_key_ok
         col = self._col(collector="")
         self.assertIn("집계 장치 없음", group_label(prj, col["groups"][1]))
         self.assertFalse(inner_key_ok("group:g2/collector", col))
+
+
+class TestManualGroupWithoutCollector(unittest.TestCase):
+    """집계 장치가 없는 사람 입력 그룹은 틀만 그린다(2026-12-04 사용자 요청: 집계 장치 칸에서 입력 장치를 고르라고 하지 않는다.
+    태블릿 등은 연결 기기를 틀 안에 끌어 놓는다). 집계 장치를 고른 사람 입력 그룹은 지금처럼 상자(manual:<그룹>)로 그린다."""
+
+    def _col(self, collector="", **more) -> dict:
+        return normalize({"upper": ["MES"], "columns": "process", "office": ["mon", "pop"], **more, "groups": [
+            {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "targets": ["feeder"], "data": ["가동"]},
+            {"id": "g2", "collector": collector, "kind": "new", "process": "포장", "manual": True, "data": ["작업자"]}]})
+
+    def test_frame_only_in_both_figures(self):
+        prj, col = _project(), self._col()
+        self.assertEqual(validate(col, prj), [])
+        self.assertIs(col["groups"][1]["manual"], True)
+        geo = layout_hw(prj, col, mode="process")
+        ids = {b["id"] for b in geo["boxes"]}
+        self.assertIn("pframe:포장", ids)                                          # 그 공정의 공정 공간이 생긴다
+        self.assertNotIn("manual:g2", ids)                                         # 상자는 없다(전에는 기기 없는 빈 상자가 그려졌다)
+        self.assertEqual([b["id"] for b in geo["boxes"] if b.get("frame") == "pframe:포장"], ["pframe:포장/head"])   # 안은 빈다
+        f, o = _box(geo, "pframe:포장"), _box(geo, "office:0")
+        self.assertGreater(f["h"], o["h"] + 120)                                   # 연결 기기 상자와 그 위 선이 들어갈 높이(전에는 160 으로 낮췄다)
+        self.assertGreater(f["w"], 2 * 260)                                        # 기기 둘을 나란히 놓을 너비(이 구성에서)
+        self.assertEqual(f["h"], EMPTY_SPACE_H)
+        self.assertGreater(f["y"], _box(geo, "group:g1/target:0")["y"])            # 사슬이 없어 기기 줄 높이로 내려와 있다(사슬이 있는 공간의 아래쪽)
+        # 사슬이 있는 공정에 빈 그룹을 더해도 칸과 높이를 더 차지하지 않는다
+        both = normalize({**col, "groups": col["groups"] + [{"id": "g3", "collector": "", "manual": True, "process": "침지"}]})
+        self.assertEqual(_box(layout_hw(prj, both, mode="process"), "pframe:침지")["w"], _box(geo, "pframe:침지")["w"])
+        render(prj, col, mode="process")
+        geo = layout_hw(prj, col, mode="group")
+        ids = {b["id"] for b in geo["boxes"]}
+        self.assertIn("frame:g2", ids)                                             # 그룹별 그림은 빈 그룹 틀
+        self.assertFalse({"manual:g2", "group:g2/collector"} & ids)
+        render(prj, col, mode="group")
+
+    def test_office_devices_attach_to_the_empty_frame(self):
+        prj = _project()
+        col = self._col(office_at={"mon": {"space": "포장"}, "pop": {"host": "g2"}})
+        self.assertEqual(col["office_at"], {"mon": {"space": "포장"}, "pop": {"host": "g2"}})   # 틀이 있는 그룹이라 붙일 수 있다
+        geo = layout_hw(prj, col, mode="process")
+        self.assertEqual((_box(geo, "office:0")["frame"], _box(geo, "office:1")["frame"]), ("pframe:포장", "pframe:포장"))
+        f = _box(geo, "pframe:포장")
+        for i in (0, 1):                                                            # 둘 다 틀 안에 있고 TCP-IP 선이 닿는다
+            b = _box(geo, f"office:{i}")
+            self.assertTrue(f["x"] <= b["x"] + b["w"] / 2 <= f["x"] + f["w"] and f["y"] <= b["y"] and b["y"] + b["h"] <= f["y"] + f["h"], i)
+            self.assertTrue(any(ln.get("dot") and abs(ln["pts"][-1][0] - (b["x"] + b["w"] / 2)) < 1 and abs(ln["pts"][-1][1] - b["y"]) < b["h"]
+                                for ln in geo["lines"]), i)
+        geo = layout_hw(prj, col, mode="group")
+        self.assertEqual(_box(geo, "office:1")["frame"], "frame:g2")
+
+    def test_manual_group_with_collector_is_drawn_as_before(self):
+        prj, col = _project(), self._col(collector="pop")
+        for mode in ("process", "group"):
+            geo = layout_hw(prj, col, mode=mode)
+            b = _box(geo, "manual:g2")
+            self.assertEqual((b["ref"], b["kind"]), ("pop", "input"), mode)
+        self.assertEqual(_box(layout_hw(prj, col, mode="process"), "manual:g2")["frame"], "pframe:포장")
+        self.assertNotIn("frame:g2", {b["id"] for b in layout_hw(prj, col, mode="group")["boxes"]})   # 그룹별 그림에서는 틀이 아니라 맨 아래 줄 상자
 
 
 class TestAttachUnderTarget(unittest.TestCase):

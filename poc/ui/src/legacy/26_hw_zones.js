@@ -91,7 +91,7 @@ function hwZoneButtons(boxId) {
 }
 let hwZoneMiniFor = null;                          // 구성 탭 도구줄을 띄운 고른 틀(다시 그릴 때 다시 띄운다)
 function hwColumnOrder() {                         // 수집 그룹별 열의 순서(collection._column_order 와 같다): 라인 묶음의 순서, 그다음 나머지
-  const col = S.collection, auto = col.groups.filter((g) => !g.manual).map((g) => g.id), out = [];
+  const col = S.collection, auto = col.groups.filter((g) => !manualBox(g)).map((g) => g.id), out = [];
   for (const ln of col.lines || []) for (const id of ln.groups) if (auto.includes(id) && !out.includes(id)) out.push(id);
   return out.concat(auto.filter((id) => !out.includes(id)));
 }

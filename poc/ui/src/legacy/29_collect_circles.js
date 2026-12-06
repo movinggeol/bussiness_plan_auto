@@ -541,7 +541,7 @@ function hwMultiMini() {                             // 둘 이상 고른 상자
   else if (keys.length >= 2) btn.push(["그룹", "함께 선택하고 함께 옮깁니다", () => hwRun({ op: "add_obj_group", fig: HW.mode, keys }, "그룹으로 묶었습니다")]);
   // 끌어 고른 것에 수집 그룹이 둘 이상이면 "틀로 묶기"(2026-12-04 사용자 지시: '모든 그룹 한 틀로' 대신). 그룹별 그림의 라인 묶음(merge_groups)
   const many = [...new Set(base.map((id) => hwBoxGid(HW.boxes.find((b) => b.id === id) || { id: "" })))]
-    .filter((g) => g && hwGroup(g) && !hwGroup(g).manual);
+    .filter((g) => g && hwGroup(g) && !manualBox(hwGroup(g)));
   if (HW.mode !== "process" && many.length >= 2 && !hwSameBox(many))
     btn.push(["틀로 묶기", "고른 그룹들을 틀 하나로 묶습니다", () => hwRun({ op: "merge_groups", ids: many }, "틀로 묶었습니다")]);
   const node = $("hwSvg").querySelector('.hb[data-hw="' + hwSel[hwSel.length - 1] + '"]');

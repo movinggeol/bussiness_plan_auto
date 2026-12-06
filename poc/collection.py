@@ -33,7 +33,9 @@ collection.json (프로젝트 폴더에 둔다)
   "groups": [{                                    수집 그룹: 집계 장치 1대와 그 장치가 모으는 설비·데이터
      "id": "g1",                                  배치 자료(layout.json)의 items[].group 이 가리키는 식별자
      "collector": "data_collector",               집계 장치(마스터 H/W 설비 식별자). 비우면 빈 그룹(2026-12-03 사용자 결정): 틀(공정별 그림은 공정명 띠와 틀)만
-                                                  그리고 PLC 는 없다. 2.7.1 집계 포인트·2.8 표준연계·집계 장치 수량 점검에서 빠진다
+                                                  그리고 PLC 는 없다. 2.7.1 집계 포인트·2.8 표준연계·집계 장치 수량 점검에서 빠진다.
+                                                  사람 입력 그룹(manual)도 비울 수 있다(2026-12-04 사용자 요청): 빈 그룹과 같이 틀만 그리고, 태블릿 등은
+                                                  연결 기기를 그 틀 안에 끌어 놓아 둔다(office_at). 상자가 있는 사람 입력 그룹인지는 manual_box 로 본다
      "upper_line": false,                         상위 시스템(집계) 선을 이 그룹에 잇는가(선택, 2026-12-03). 없으면 집계 장치가 있을 때만 잇는다
      "kind": "new",                               집계 장치의 신규(new)·기존(existing)
      "link": "유선",                              유선 | 무선
@@ -46,7 +48,8 @@ collection.json (프로젝트 폴더에 둔다)
                                                   "place": "below" 면 틀 아래에 둔다(없으면 틀 안)
      "host": "g1", "under": "eq_1", "place": "below",   사람 입력 그룹(manual)을 붙일 수집 그룹·그 대상 설비, 틀 아래 두기(2026-11-30)
      "standard": "",                              "OPC-UA" 이면 2.8 표준연계 대상
-     "manual": false,                             사람이 입력하는 그룹(태블릿 등). HW 구성도 아래 칸에 그린다
+     "manual": false,                             사람이 입력하는 그룹(태블릿 등). 집계 장치 칸에 기기를 골랐으면 그 기기를 HW 구성도 아래 칸에 그린다.
+                                                  집계 장치가 없으면 틀만 그리고, 1.4 표 대조에서 자동 수집 그룹으로 세지 않는 뜻만 남는다
      "data": ["가동 시간"], "data_type": "수치 계측값", "cycle": "1분"
                                                   설치 위치("location", 실 이름)는 2026-12-04 사용자 요청으로 없앴다(그림의 메모로 적는다).
                                                   옛 파일의 값은 정리(normalize)에서 버려 다음 저장 때 파일에서 없어진다
@@ -338,7 +341,7 @@ def inner_key_ok(key: str, col: dict) -> bool:
     m = re.fullmatch(r"group:([^/]+)/(collector|plc|target:(.+)|input:(.+))", key)
     if m:
         g = gs.get(m.group(1))
-        if g is None or g.get("manual"):
+        if g is None or manual_box(g):
             return False
         if m.group(2) in ("collector", "plc"):
             return bool(g.get("collector")) if m.group(2) == "collector" else bool(g.get("plc"))   # 빈 그룹에는 집계 장치가 없다
@@ -350,7 +353,7 @@ def inner_key_ok(key: str, col: dict) -> bool:
         return m.group(1) in (col.get("office") or [])
     m = re.fullmatch(r"manual:([^/]+)", key)
     if m:
-        return bool((gs.get(m.group(1)) or {}).get("manual"))
+        return manual_box(gs.get(m.group(1)) or {})
     m = re.fullmatch(r"zone:([^/]+)/eq:(.+)", key)
     if m:
         return any(z["id"] == m.group(1) and any(it.get("t") == "eq" and it.get("ref") == m.group(2) for it in z.get("items") or [])
@@ -577,7 +580,7 @@ def _office_at(raw, office: list[str], groups: list[dict]) -> dict:
     그 그룹에 없는 대상 설비는 버린다. host·space 가 모두 없으면 붙이지 않은 것(오른쪽 열)."""
     if not isinstance(raw, dict):
         return {}
-    autos = {g["id"]: g for g in groups if not g.get("manual")}
+    autos = {g["id"]: g for g in groups if not manual_box(g)}   # 집계 장치가 없는 사람 입력 그룹은 틀이 있다(2026-12-04)
     out = {}
     for ref, v in raw.items():
         ref = _text(ref)
@@ -662,9 +665,10 @@ def validate(col: dict, prj: Project) -> list[str]:
         elif g["id"] in seen:
             errs.append(f"{tag}: 식별자가 겹칩니다({g['id']})")
         seen.add(g["id"])
-        # 집계 장치는 비워도 된다(빈 그룹, 2026-12-03 사용자 결정). 사람 입력 그룹은 그 장치(태블릿 등)가 상자라 있어야 한다
-        if (g["collector"] or g["manual"]) and g["collector"] not in hw:
-            errs.append(f"{tag}: 집계 장치는 설비 기준정보의 H/W 설비여야 합니다({g['collector'] or '비어 있음'})")
+        # 집계 장치는 비워도 된다(빈 그룹, 2026-12-03 사용자 결정). 사람 입력 그룹도 비울 수 있다(2026-12-04 사용자 요청: 틀만 두고
+        # 태블릿 등은 연결 기기를 끌어 놓는다. 전에는 집계 장치 칸에서 입력 장치를 고르게 했다)
+        if g["collector"] and g["collector"] not in hw:
+            errs.append(f"{tag}: 집계 장치는 설비 기준정보의 H/W 설비여야 합니다({g['collector']})")
         if g["standard"] and not g["collector"]:
             errs.append(f"{tag}: 표준 연계는 집계 장치가 있는 그룹만 고를 수 있습니다")
         if g["kind"] not in KINDS:
@@ -781,7 +785,7 @@ def free_names(prj: Project, col: dict) -> list[str]:
     """수집 구성에 나오는 자유 글자 설비(마스터에 없는 대상·사무실 기기) 명칭. 그림을 붙일 수 있다."""
     refs = list(col["office"]) + list(col.get("upper") or [])
     for g in col["groups"]:
-        if not g["manual"]:
+        if not manual_box(g):
             refs += g["targets"]
         refs += [x["ref"] for x in g.get("inputs", [])]
     if any(g["plc"] for g in col["groups"]):
@@ -809,6 +813,13 @@ def kind_of(prj: Project, ref: str) -> str:
     """대상 설비의 신규·기존 표시: 마스터 설비는 신규 수량이 있으면 신규, 자유 글자는 기존 설비로 본다."""
     e = resolve(prj, ref)
     return "new" if e is not None and e.new_total else "existing"
+
+
+def manual_box(g: dict) -> bool:
+    """사람 입력 그룹의 상자(manual:<그룹>)를 그리는 그룹인가: 사람이 입력하고 집계 장치 칸에 기기(태블릿 등)를 고른 그룹.
+    집계 장치가 없는 사람 입력 그룹은 빈 그룹과 같이 틀만 그린다(2026-12-04 사용자 요청: 집계 장치를 고르라고 하지 않는다. 태블릿 등은
+    연결 기기를 틀 안에 끌어 놓는다). 그림·붙일 곳·열 순서는 이 값으로, 1.4 표 대조(자동 수집 그룹인가)는 manual 로 가른다."""
+    return bool(g.get("manual")) and bool(g.get("collector"))
 
 
 def upper_on(g: dict) -> bool:
@@ -1400,7 +1411,7 @@ def hidden_in_process_figure(col: dict, prj: Project) -> list[dict]:
 
 def _column_order(col: dict) -> list[str]:
     """수집 그룹별 열의 순서(hw_diagram.layout_hw 와 같다): 라인 묶음의 그룹 순서, 그다음 나머지."""
-    auto = [g["id"] for g in col["groups"] if not g.get("manual")]
+    auto = [g["id"] for g in col["groups"] if not manual_box(g)]
     order: list[str] = []
     for ln in col.get("lines") or []:
         order += [gid for gid in ln["groups"] if gid in auto and gid not in order]
@@ -1600,10 +1611,10 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             x.pop("under", None)
     elif name == "set_host":                         # 사람 입력 그룹(태블릿 등)을 붙일 수집 그룹·대상 설비(2026-11-30). 빈 값이면 떼기
         m = group()
-        if not m.get("manual"):
+        if not manual_box(m):                        # 집계 장치가 없는 사람 입력 그룹은 틀이라 붙일 곳이 없다(2026-12-04)
             raise CollectionError("사람 입력 그룹만 붙일 곳을 정합니다")
         host, under = _text(op.get("host")), _text(op.get("under"))
-        hg = next((x for x in col["groups"] if x["id"] == host and not x.get("manual")), None) if host else None
+        hg = next((x for x in col["groups"] if x["id"] == host and not manual_box(x)), None) if host else None
         if host and hg is None:
             raise CollectionError("붙일 수집 그룹을 찾지 못했습니다")
         if under and (hg is None or under not in hg["targets"]):
@@ -1623,7 +1634,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
     elif name == "set_office_at":                    # 연결 기기를 붙일 곳(2026-11-30 사용자 요청): 수집 그룹(과 대상 설비) 또는 공정. 모두 비면 떼기
         ref = col["office"][idx("index", col["office"])]
         host, under, space = _text(op.get("host")), _text(op.get("under")), _text(op.get("space"))
-        hg = next((x for x in col["groups"] if x["id"] == host and not x.get("manual")), None) if host else None
+        hg = next((x for x in col["groups"] if x["id"] == host and not manual_box(x)), None) if host else None
         if host and hg is None:
             raise CollectionError("붙일 수집 그룹을 찾지 못했습니다")
         if under and (hg is None or under not in hg["targets"]):
@@ -1715,7 +1726,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             col.pop("zones")
     elif name == "merge_groups":                     # 여러 수집 그룹을 한 틀에 묶는다(2026-11-30 사용자 결정, 구성 탭의 병합 = 라인 묶음 box)
         want = set(_texts(op.get("ids")))
-        ids = [g["id"] for g in col["groups"] if not g.get("manual") and g["id"] in want]   # 구성 순서
+        ids = [g["id"] for g in col["groups"] if not manual_box(g) and g["id"] in want]   # 구성 순서
         if len(ids) < 2:
             raise CollectionError("묶을 수집 그룹을 둘 이상 선택하십시오")
         lines = col.get("lines") or []
@@ -1972,7 +1983,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
 def missing_parts(prj: Project, col: dict) -> list[str]:
     """빠진 것 확인(2026-11-25): 2.1 HW 구성도를 마치기 전에 채울 것. 수집 그룹이 없으면 그것 하나만 알린다.
     문구는 사실만 적고 고칠 방법은 붙이지 않는다(2026-12-04 사용자 지시: 알림이 길다. 항목을 누르면 고칠 곳으로 간다)."""
-    auto = [g for g in col["groups"] if not g.get("manual")]
+    auto = [g for g in col["groups"] if not manual_box(g)]   # 열 순서(_column_order)와 같은 기준
     if not auto:
         return ["집계 장치가 없습니다"]
     out = []

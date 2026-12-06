@@ -19,6 +19,9 @@ function tickList(box, checked) {   // 기준정보 H/W 설비 고르기(체크 
   }
 }
 function tickedIds(box) { return [...box.querySelectorAll("input:checked")].map((x) => x.value); }
+// 사람 입력 그룹의 상자(manual:<그룹>)를 그리는 그룹인가(collection.manual_box 와 같다): 집계 장치가 없는 사람 입력 그룹은 빈 그룹과 같이
+// 틀만 그린다(2026-12-04 사용자 요청: 집계 장치를 고르라고 하지 않는다. 태블릿 등은 연결 기기를 틀 안에 끌어 놓는다)
+const manualBox = (g) => !!(g && g.manual && g.collector);
 const groupName = (g) => (g.collector ? eqName(g.collector) : "빈 그룹");   // 그룹을 가리키는 이름(집계 장치가 없으면 빈 그룹, 2026-12-03)
 function groupText(g) {             // collection.group_label 과 같은 모양
   const t = g.targets.map(eqName).join(", ") || "대상 없음";
@@ -247,7 +250,6 @@ function readGroupForm() {
     standard: $("cgCollector").value ? $("cgStandard").value : "", manual: $("cgManual").checked, upper_line: $("cgUpper").checked,
     data: $("cgData").value.split("\n").map((s) => s.trim()).filter(Boolean), data_type: $("cgType").value.trim(), cycle: $("cgCycle").value.trim() };
   if (!g.collector || g.manual) g.plc = false;       // 빈 그룹과 사람 입력 그룹에는 PLC 가 없다(2026-12-03)
-  if (!g.collector && g.manual) return { err: "사람이 입력하는 그룹은 입력 장치(태블릿 등)를 집계 장치 칸에서 선택하십시오." };
   if (g.upper_line === !!g.collector) delete g.upper_line;   // 기본과 같으면 적지 않는다(collection.normalize 와 같다)
   if (targets.includes(g.collector)) return { err: "집계 장치를 대상 설비로 선택할 수 없습니다." };
   if (cgIndex == null) {
@@ -302,8 +304,8 @@ function drawColPics() {
   const ul = $("colPics"), col = S.collection;
   ul.innerHTML = "";
   const cats = [["상위 시스템", (n) => (col.upper || []).includes(n)], ["연결 기기", (n) => (col.office || []).includes(n)],
-    ["대상 설비", (n) => col.groups.some((g) => !g.manual && g.targets.includes(n))],
-    ["입력 장치", (n) => col.groups.some((g) => (g.inputs || []).some((x) => x.ref === n) || (g.manual && (g.collector === n || g.targets.includes(n))))],
+    ["대상 설비", (n) => col.groups.some((g) => !manualBox(g) && g.targets.includes(n))],
+    ["입력 장치", (n) => col.groups.some((g) => (g.inputs || []).some((x) => x.ref === n) || (manualBox(g) && (g.collector === n || g.targets.includes(n))))],
     ["PLC", (n) => n === "PLC"], ["그 밖", () => true]];
   const left = [...S.free_names];
   for (const [title, test] of cats) {
@@ -423,7 +425,7 @@ async function officePlacePick(i, ref, rect, more) {   // more: 왼쪽 행에서
     // '수정2'는 놓은 자리가 붙일 곳·자리를 정하므로 두 칸을 두지 않는다(2026-12-03 사용자 결정: 틀 안에 놓으면 그 틀에 붙고, 모든 틀 밖이면 뗀다)
     const cv = hwCanvasOn();
     let h = "<h4>" + hwEsc(hwEqName(ref)) + " 연결</h4><div class=\"pair " + (cv ? "q2" : "q4") + "\">" + (cv ? "" : "<label><span class=\"sec\">붙일 곳</span><select class=\"place\" data-k=\"at\">" + o("||", "붙이지 않음(오른쪽 열)")
-      + gs.filter((x) => !x.manual).map((g) => o(g.id + "||", "그룹 " + (gs.indexOf(g) + 1) + " · " + groupName(g))).join("")
+      + gs.filter((x) => !manualBox(x)).map((g) => o(g.id + "||", "그룹 " + (gs.indexOf(g) + 1) + " · " + groupName(g))).join("")
       + colSpaces().map((p) => o("||" + p, "공정 공간 · " + p)).join("") + "</select></label>"
       + "<label><span class=\"sec\">배치할 자리</span><select class=\"place\" data-k=\"place\"" + (on ? "" : " disabled title=\"붙일 곳을 정하면 선택할 수 있습니다\"") + ">"
       + so("place:in", "틀 안", at.place === "below" ? "" : "place:in") + so("place:below", "틀 아래(틀은 감싸지 않음)", at.place === "below" ? "place:below" : "") + "</select></label>")
@@ -463,7 +465,7 @@ async function manualPlacePick(m, rect) {
   const v = await hwPop(rect, (box, close) => {
     const o = (value, label, cur) => "<option value=\"" + hwEsc(value) + "\"" + (value === cur ? " selected" : "") + ">" + hwEsc(label) + "</option>";
     let at = o("|", "붙이지 않음(맨 아래 줄)", now);
-    for (const g of groups.filter((x) => !x.manual)) {
+    for (const g of groups.filter((x) => !manualBox(x))) {
       at += o(g.id + "|", no(g) + " · " + groupName(g) + " 틀", now);
       for (const t of g.targets) at += o(g.id + "|" + t, no(g) + " · " + hwEqName(t) + " 아래", now);
     }

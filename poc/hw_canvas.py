@@ -197,6 +197,9 @@ def fill(prj: Project, col: dict, mode: str, fig: dict) -> dict:
         if not roots:
             break
         auto = None
+        # 공정명 띠는 틀 위에 붙어 있다(좌표를 따로 두지 않는다). 새 틀을 형제 아래로 내릴 때 띠 높이만큼 더 띄운다(2026-12-04 사용자 요청으로
+        # 빈 공정 틀을 자주 만든다: 새 틀의 띠가 위 틀의 아래쪽을 덮었다)
+        band = {h["frame"]: h["h"] for h in geo["boxes"] if h["kind"] == "phead" and h.get("frame")}
         for b in roots:
             x, y = b["x"] - sx, b["y"] - sy
             kids = [s for s in geo["boxes"] if s.get("frame") == b["id"] and pinned(s) and s["kind"] not in PIN_SKIP]
@@ -216,19 +219,20 @@ def fill(prj: Project, col: dict, mode: str, fig: dict) -> dict:
             # 형제의 자리는 저장한 좌표로 잰다. 이번에 먼저 둔 새 요소·늘린 틀은 그림(geo)에 아직 옛 자리로 있다(2026-12-03 사용자 지적:
             # 그룹을 여럿 더해 저장하면 새 틀끼리 겹쳤다)
             def rect_of(s: dict) -> tuple:
-                p = spots.get(keys[s["id"]]) or {}
+                p, up = spots.get(keys[s["id"]]) or {}, band.get(s["id"], 0.0)
                 if all(k in p for k in ("x", "y", "w", "h")):
-                    return (p["x"], p["y"], p["x"] + p["w"], p["y"] + p["h"])
-                return (s["x"] - sx, s["y"] - sy, s["x"] - sx + s["w"], s["y"] - sy + s["h"])
+                    return (p["x"], p["y"] - up, p["x"] + p["w"], p["y"] + p["h"])
+                return (s["x"] - sx, s["y"] - sy - up, s["x"] - sx + s["w"], s["y"] - sy + s["h"])
             sibs = [rect_of(s) for s in geo["boxes"]
                     if s is not b and s.get("frame") == b.get("frame") and s["kind"] not in PIN_SKIP + ("unote", "legend") and pinned(s)
                     and not s.get("inner")]
             if b["kind"] != "unote":                  # 메모는 누른 자리에 둔다(겹쳐도 된다)
+                up = band.get(b["id"], 0.0)
                 for _n in range(40):
-                    hit = [s for s in sibs if _hit((x, y, x + b["w"], y + b["h"]), s)]
+                    hit = [s for s in sibs if _hit((x, y - up, x + b["w"], y + b["h"]), s)]
                     if not hit:
                         break
-                    y = max(s[3] for s in hit) + GAP
+                    y = max(s[3] for s in hit) + GAP + up
             spots[keys[b["id"]]] = {"x": round(x, 3), "y": round(y, 3), "w": round(b["w"], 3), "h": round(b["h"], 3)}
             if b.get("outside") or b["kind"] == "unote":
                 continue

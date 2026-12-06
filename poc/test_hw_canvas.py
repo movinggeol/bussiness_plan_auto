@@ -615,6 +615,75 @@ class TestServerApi(unittest.TestCase):
             self.assertAlmostEqual(got["y"] + got["h"] / 2, g2["y"] + g2["h"] / 2, places=0)
             self.assertEqual((box(into, "frame:g2")["x"], box(into, "frame:g2")["w"], box(into, "frame:g2")["h"]), (g2["x"], g2["w"], g2["h"]))   # 틀은 그대로
 
+    def test_two_office_devices_dropped_into_an_empty_process_frame(self):
+        """집계 장치가 없는 사람 입력 그룹의 빈 공정 틀에 서로 다른 연결 기기 둘을 끌어 놓는다(2026-12-04 사용자 요청: 태블릿 PC 와 바코드 스캐너를
+        한 틀에 나란히). 둘 다 그 공정에 붙고 놓은 자리에 머문다. 둘째를 놓아도 첫째와 틀은 움직이지 않는다. 다시 열어도 같다."""
+        import json
+        from layout_server import App
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            _project().save(pdir / "project.json")
+            col = normalize({"upper": ["MES"], "columns": "process", "office": ["mon", "pop", "PC - 생산량"], "groups": [
+                {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "targets": ["feeder"], "data": ["가동"]},
+                {"id": "g2", "collector": "", "manual": True, "process": "포장"}]})
+            (pdir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+            app = App(pdir)
+            box = lambda r, i: next(b for b in r["boxes"] if b["id"] == i)   # noqa: E731
+            spot = lambda r, i: (box(r, i)["x"], box(r, i)["y"], box(r, i)["w"], box(r, i)["h"])   # noqa: E731
+            r = app.hw_canvas({"figure": "process", "do": "open"})
+            self.assertTrue(r["ok"], r.get("errors"))
+            f0 = spot(r, "pframe:포장")
+            self.assertNotIn("manual:g2", {b["id"] for b in r["boxes"]})          # 틀만 있다
+            want = {}
+            for oid, fx in (("office:0", 0.27), ("office:1", 0.73)):
+                r = app.hw_canvas({"figure": "process", "do": "open"})
+                b, f = box(r, oid), box(r, "pframe:포장")
+                cx, cy = f["x"] + f["w"] * fx, f["y"] + f["h"] * 0.6
+                d = app.hw_canvas({"figure": "process", "do": "drop", "id": oid, "dx": cx - (b["x"] + b["w"] / 2), "dy": cy - (b["y"] + b["h"] / 2)})
+                self.assertTrue(d["ok"] and d["changed"], d)
+                want[oid] = (cx - b["w"] / 2, cy - b["h"] / 2)
+                for k, (x, y) in want.items():                                   # 놓은 자리 그대로(먼저 놓은 것도 움직이지 않는다)
+                    self.assertAlmostEqual(box(d, k)["x"], x, places=1)
+                    self.assertAlmostEqual(box(d, k)["y"], y, places=1)
+                    self.assertEqual(box(d, k)["frame"], "pframe:포장")
+                self.assertEqual(spot(d, "pframe:포장"), f0)                      # 틀은 그대로
+            self.assertEqual(app.collection()["office_at"], {"mon": {"space": "포장"}, "pop": {"space": "포장"}})
+            # 선: 두 상자 모두 TCP-IP 가로선 하나에서 내려온 가지(점)가 닿는다
+            geo = layout(app.project(), app.collection(), "process", load_fig(tmp, "process"))
+            tops = []
+            for oid in want:
+                b = _box(geo, oid)
+                hit = [ln for ln in geo["lines"] if ln.get("dot") and abs(ln["pts"][-1][0] - (b["x"] + b["w"] / 2)) < 1
+                       and b["y"] - 1 <= ln["pts"][-1][1] <= b["y"] + b["h"]]
+                self.assertEqual(len(hit), 1, oid)
+                tops.append(hit[0]["dot"][1])
+            self.assertEqual(tops[0], tops[1])                                    # 같은 높이의 가로선에서 갈라진다
+            again = app.hw_canvas({"figure": "process", "do": "open"})            # 다시 열어도 같다
+            for k, (x, y) in want.items():
+                self.assertAlmostEqual(box(again, k)["x"], x, places=1)
+                self.assertEqual(box(again, k)["frame"], "pframe:포장")
+            # 그룹별 그림: 빈 그룹 틀에도 놓을 수 있다(그 그룹에 붙는다)
+            r = app.hw_canvas({"figure": "group", "do": "open"})
+            b, f = box(r, "office:2"), box(r, "frame:g2")
+            d = app.hw_canvas({"figure": "group", "do": "drop", "id": "office:2", "dx": f["x"] + f["w"] / 2 - (b["x"] + b["w"] / 2),
+                               "dy": f["y"] + f["h"] / 2 - (b["y"] + b["h"] / 2)})
+            self.assertTrue(d["ok"] and d["changed"], d)
+            self.assertEqual(app.collection()["office_at"]["PC - 생산량"], {"host": "g2"})
+            self.assertEqual(box(d, "office:2")["frame"], "frame:g2")
+
+    def test_new_process_frame_keeps_its_band_clear_of_the_frame_above(self):
+        """새 공정 틀을 좌표 있는 틀 아래로 내릴 때 공정명 띠 높이만큼 더 띄운다(2026-12-04: 빈 공정 틀을 더하면 띠가 위 틀의 아래쪽을 덮었다)."""
+        prj = _project()
+        old = normalize({"upper": ["MES"], "columns": "process", "groups": [
+            {"id": "g1", "collector": "col", "kind": "new", "process": "포장", "targets": ["feeder"], "data": ["가동"]}]})
+        fig = freeze(prj, old, "process", {})
+        new = normalize({**old, "groups": old["groups"] + [{"id": "g2", "collector": "", "manual": True, "process": "침지"}]})
+        geo = layout(prj, new, "process", after_edit(prj, old, new, "process", fig))
+        up, head = _box(geo, "pframe:포장"), _box(geo, "pframe:침지/head")
+        self.assertEqual(_spots(geo)["pframe:포장"], _spots(layout(prj, old, "process", fig))["pframe:포장"])   # 있던 틀은 그대로
+        overlap = head["x"] < up["x"] + up["w"] and up["x"] < head["x"] + head["w"] and head["y"] < up["y"] + up["h"] and up["y"] < head["y"] + head["h"]
+        self.assertFalse(overlap, (head, up))
+
     def test_auto_place_and_fit_frame(self):
         with tempfile.TemporaryDirectory() as tmp:
             app = self._app(tmp)

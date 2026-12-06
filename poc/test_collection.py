@@ -123,6 +123,37 @@ class TestModel(unittest.TestCase):
             check_input(col, prj)
         self.assertEqual(validate(_collection(), prj), [])
 
+    def test_manual_group_without_collector_is_allowed(self):
+        """사람이 입력하는 그룹도 집계 장치를 비울 수 있다(2026-12-04 사용자 요청: 집계 장치 칸에서 입력 장치를 고르라고 하지 않는다.
+        틀만 두고 태블릿 등은 연결 기기를 끌어 놓는다). 전에는 '집계 장치는 … H/W 설비여야 합니다(비어 있음)'로 저장하지 못했다."""
+        from collection import apply_edit, inner_key_ok, manual_box, _column_order
+        prj = _project()
+        raw = _collection()
+        raw["groups"].append({"id": "g5", "collector": "", "manual": True, "process": "포장", "plc": True, "targets": ["침지조"]})
+        raw["office_at"] = {"mon": {"host": "g5"}, "Mobile": {"host": "g4"}}
+        col = check_input(raw, prj)                              # 알림 없이 통과한다
+        g5 = col["groups"][-1]
+        self.assertEqual((g5["manual"], g5["collector"], g5["plc"]), (True, "", False))   # 정리한 뒤에도 사람 입력 표시가 남는다. PLC 는 없다
+        self.assertEqual((manual_box(g5), manual_box(col["groups"][3])), (False, True))  # 상자를 그리는 것은 집계 장치를 고른 그룹만
+        # 틀이 있는 그룹이므로 연결 기기를 붙일 수 있다(상자인 사람 입력 그룹 g4 에는 붙이지 못한다)
+        self.assertEqual(col["office_at"], {"mon": {"host": "g5"}})
+        self.assertIn("g5", _column_order(col))
+        self.assertNotIn("g4", _column_order(col))
+        self.assertEqual((inner_key_ok("manual:g5", col), inner_key_ok("manual:g4", col)), (False, True))
+        self.assertTrue(inner_key_ok("group:g5/target:침지조", col))
+        self.assertIn("침지조", free_names(prj, col))
+        with self.assertRaises(CollectionError):                 # 틀이라 붙일 곳이 없다
+            apply_edit(col, prj, {"op": "set_host", "id": "g5", "host": "g1"})
+        col2 = apply_edit(col, prj, {"op": "set_office_at", "index": 1, "host": "g5"})
+        self.assertEqual(col2["office_at"]["Mobile"], {"host": "g5"})
+        missing_parts(prj, col)                                  # 열 순서와 같은 기준으로 본다(멈추지 않는다)
+        only = check_input({"groups": [{"id": "g1", "collector": "", "manual": True, "process": "포장"}]}, prj)
+        self.assertEqual(missing_parts(prj, only), [m for m in missing_parts(prj, only) if "집계 장치가 없습니다" not in m])   # 빈 그룹과 같다
+        # 집계 장치를 고른 사람 입력 그룹은 지금처럼 기준정보의 H/W 설비여야 한다
+        bad = _collection()
+        bad["groups"][3]["collector"] = "없는설비"
+        self.assertTrue(any("집계 장치는 설비 기준정보의 H/W 설비여야" in e for e in validate(bad, prj)))
+
     def test_group_label_and_free_names(self):
         prj, col = _project(), _collection()
         self.assertEqual(group_label(prj, col["groups"][1]), "침지 · 콩 자동 투입기 ← 데이터 수집장치(신규)")

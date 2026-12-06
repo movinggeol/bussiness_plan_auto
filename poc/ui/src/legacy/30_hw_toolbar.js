@@ -132,7 +132,7 @@ function hwMiniButtons(id) {
       btn.push(["입력 장치 추가", "이 공정에 입력 장치를 추가합니다", (r) => hwSlotClick("slot:input:" + cur, r, { accept: "eq", process: cur })]);
     }
   }
-  else if (g && !g.manual && !panel) {
+  else if (g && !manualBox(g) && !panel) {
     btn.push(["데이터 항목", "수집하는 데이터 항목을 수정합니다", (r) => hwEditData(id, r)]);
     btn.push([g.plc ? "PLC 제외" : "PLC 추가", "PLC를 거쳐 수집하는지 정합니다", () => hwRun({ op: "set_plc", id: gid, on: !g.plc }, g.plc ? "PLC를 제외했습니다" : "PLC를 추가했습니다")]);
     // 빈 자리("+ 대상 설비") 대신(2026-11-30 구성 탭을 위치 탭으로 합침)

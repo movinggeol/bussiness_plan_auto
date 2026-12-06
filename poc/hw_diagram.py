@@ -22,7 +22,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from collection import OFFICE_SIDES, display_name, kind_of, resolve
+from collection import OFFICE_SIDES, display_name, kind_of, manual_box, resolve
 from equipment import Project, project_colors
 
 W = 2400                      # 좌표 단위의 그림 너비
@@ -47,6 +47,7 @@ LINK_ROOM = 64                # 공정명 띠 위의 빈 높이: 집계 선 표�
 
 BELOW_GAP = 90                # 틀 아래에 둔 기기의 위 여백. TCP-IP 선이 기기 위 50 에 지나므로 틀 테두리와 겹치지 않게 그보다 넉넉히
 EMPTY_FRAME_H = 160           # 안에 든 것이 없는 공정 공간 틀의 높이
+EMPTY_SPACE_H = 360           # 처음부터 든 것이 없는 공정 공간(틀만 그리는 빈 그룹의 공정)의 높이: 연결 기기 하나와 그 위 선이 들어간다(2026-12-04)
 FRAME_IN = 20                 # 공정 공간 틀에 끌어 넣은 상자를 틀 위쪽에서 띄우는 거리
 WIDE_SIDE, WIDE_MID, WIDE_TEXT = 0.28, 0.34, 0.34   # 넓은 입력 장치의 왼쪽 제목·가운데 사진과 이름·오른쪽 데이터 목록 너비 비율
 
@@ -737,8 +738,9 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     groups = col.get("groups") or []
     by_process = figure_mode(col, mode) == "process"    # 그룹별 그림 | 공정별 그림(2026-11-30 서로 독립된 그림)
     gmap_all = {g["id"]: g for g in groups}
-    auto = [g for g in groups if not g.get("manual")]
-    manual = [g for g in groups if g.get("manual")]
+    # 집계 장치가 없는 사람 입력 그룹은 빈 그룹과 같이 틀만 그린다(2026-12-04 사용자 요청, collection.manual_box)
+    auto = [g for g in groups if not manual_box(g)]
+    manual = [g for g in groups if manual_box(g)]
     office = col.get("office") or []
     office_at = col.get("office_at") or {}             # 연결 기기를 붙일 곳(2026-11-30)
     oside = col.get("office_side") or {}               # 연결 기기 선이 붙는 쪽 {기기: top|bottom|left|right}(2026-11-30)
@@ -817,9 +819,14 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     if pr:
         per_row = max(1, min(12, int(pr)))
 
+    def chains(c: dict) -> list[dict]:
+        """공정 열의 집계 장치 사슬(칸을 하나씩 차지한다). 집계 장치도 대상 설비도 없는 그룹(틀만 그리는 빈 그룹)은 그릴 것이 없어 뺀다
+        (2026-12-04 사용자 요청: 빈 틀에 연결 기기를 끌어 놓는다. 전에는 빈 사슬 자리만큼 칸과 높이를 차지했다)."""
+        return [g for g in c["auto"] if slots or g["collector"] or g["targets"]]
+
     def units(c: dict) -> int:
         """열이 차지하는 칸 수: 공정 열은 집계 장치 사슬마다 한 칸(가로로 나란히, Figma HW구성도_양식), 나머지는 한 칸."""
-        return max(1, len(c["auto"])) if by_process else 1
+        return max(1, len(chains(c))) if by_process else 1
 
     rows: list[list[dict]] = []                        # 한 줄의 칸 수가 per_row 를 넘지 않게 나눈다(한 열이 더 넓으면 그 열만 한 줄)
     for c in cols:
@@ -1199,7 +1206,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                     add(id=f"{fr}/head", kind="phead", x=x0 + (fw - bw) / 2, y=frame_top - BAND_H, w=bw, h=BAND_H,
                         name=c["title"], frame=fr)
                 low = chain_y0
-                for j, g in enumerate(c["auto"]):       # 사슬마다 한 칸
+                for j, g in enumerate(chains(c)):       # 사슬마다 한 칸
                     gid, ux, y = g["id"], x0 + j * (cw + gap), chain_y0
                     lines = wrap(g["data"], inner * 0.58 - 16)
                     ch = max(len(lines) * lh + 70, 210)
@@ -1247,7 +1254,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                     ins += group_inputs(g)
                 ins += placed_office(fr)                # 이 공간에 붙인 연결 기기(2026-11-30)
                 bottoms.append(y)
-                pending.append((ins, x0, fr, fi, {g["id"] for g in c["auto"]}))
+                pending.append((ins, x0, fr, fi, {g["id"] for g in chains(c)}))
             # 기기 줄은 사슬 아래 70(전에는 40): 줄의 TCP-IP 선(기기 위 50)이 아래칸 기기가 없는 틀의 아래 테두리와 겹치지 않게(2026-11-30)
             inputs_y = max(bottoms + [chain_y0]) + 70 * s
             # 집계 장치 사슬이 없는 공간(사람 입력 그룹·입력 장치·연결 기기만): 틀을 내려 위쪽 내용(사진)이 줄의 TCP-IP 선 바로 위에
@@ -1296,6 +1303,9 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             frame_bottom = max(own + [chain_y0]) + 24
             for b, bot in zip(frames, own):
                 b["h"] = max(max(bot, chain_y0) + 24 - b["y"], EMPTY_FRAME_H)   # 사슬이 없는 공간은 틀이 내려와 있다
+                if not any(x.get("frame") == b["id"] and x["kind"] != "phead" for x in boxes):
+                    b["h"] = EMPTY_SPACE_H              # 틀만 있는 공간: 기기 줄 높이에서 시작해 연결 기기 하나가 들어간다(2026-12-04)
+                    frame_bottom = max(frame_bottom, b["y"] + b["h"])   # 다음 줄이 이 틀과 겹치지 않게
             row_bottom = in_bottom = frame_bottom
             for (its, tb, x0, fr, fi), fb in zip(below_pend, frames):   # 틀 아래에 둔 기기(그 틀 바로 밑, 틀은 감싸지 않는다)
                 if its:
@@ -1480,8 +1490,10 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                     b["parts"][key] = [r[0], r[1] + d, r[2], r[3] + d]
         if inside:
             fb["h"] = max(b["y"] + b["h"] for b in inside) + 24 - fb["y"]
-        else:                                          # 안에 든 것을 모두 밖으로 옮긴 공간: 빈 틀만 낮게(2026-11-30: 처음 높이 그대로 길게 남았다)
-            fb["h"] = EMPTY_FRAME_H
+        elif any(b.get("frame") == fb["id"] and b["kind"] != "phead" for b in boxes):
+            fb["h"] = EMPTY_FRAME_H                    # 안에 든 것을 모두 밖으로 옮긴 공간: 빈 틀만 낮게(2026-11-30: 처음 높이 그대로 길게 남았다)
+        # 처음부터 든 것이 없는 공간(틀만 그리는 빈 그룹의 공정)은 처음 높이(EMPTY_SPACE_H)를 둔다. 낮추면 연결 기기 상자보다 낮아
+        # 끌어 놓을 자리가 없었다(2026-12-04 사용자 요청: 빈 틀에 연결 기기를 끌어 놓는다)
     # 그룹별 그림의 그룹 틀은 안에 든 상자를 틀 아래 너머로 옮기면 그만큼 아래로 늘어난다(2026-11-30 사용자 요청: 기기를 틀 안에 넣으면
     # 틀 아래가 넓어지고, 다시 빼면 좁아진다). 줄 안에서 맞춘 처음 높이보다 줄지는 않는다. 틀 아래에 둔 기기(outside)는 감싸지 않는다
     for fb in rules:

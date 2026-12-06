@@ -2322,10 +2322,11 @@ async function main() {
     if (JSON.stringify(empty) !== JSON.stringify([[false, false, false], false, "", "", false, false])) throw new Error("빈 그룹 칸: " + JSON.stringify(empty));
     await evaluate("document.getElementById('cgUpper').click(); 0");
     if (!(await evaluate("readGroupForm().g.upper_line === true"))) throw new Error("빈 그룹의 상위 시스템 선 켜기");
-    // 사람이 입력하면 PLC 를 끄고 칸을 숨긴다. 집계 장치가 없으면 바로 알린다(2026-12-03 사용자 지적)
+    // 사람이 입력하면 PLC 를 끄고 칸을 숨긴다. 집계 장치가 없어도 알리지 않고 받는다(2026-12-04 사용자 요청: 사람이 입력하는 그룹은
+    // 집계 장치를 고르게 하지 않고 틀만 남겨, 연결 기기를 끌어다 놓게 한다. 2026-12-03 에는 바로 알렸다)
     await evaluate("document.getElementById('cgManual').click(); document.getElementById('cgDlg').dispatchEvent(new Event('change')); 0");
-    const man = await evaluate(`[document.getElementById("cgMsg").textContent, readGroupForm().err || ""]`);
-    if (!man[0] || man[0] !== man[1]) throw new Error("사람 입력·집계 장치 없음 알림: " + JSON.stringify(man));
+    const man = await evaluate(`(() => { const r = readGroupForm(); return [document.getElementById("cgMsg").textContent, r.err || "", !!r.g && r.g.manual, r.g && r.g.collector, r.g && r.g.plc]; })()`);
+    if (JSON.stringify(man) !== JSON.stringify(["", "", true, "", false])) throw new Error("사람 입력·집계 장치 없음(틀만 그리는 그룹): " + JSON.stringify(man));
     await val("cgCollector", "data_collector");
     await evaluate("document.getElementById('cgPlc').checked = true; document.getElementById('cgManual').click(); document.getElementById('cgManual').click(); 0");
     const manPlc = await evaluate(`[document.getElementById("cgPlc").checked, !document.getElementById("cgPlc").closest(".cgrid .sub, .cgrid > *").hidden, readGroupForm().g.plc]`);
@@ -3503,6 +3504,110 @@ async function main() {
       if (JSON.stringify(sent) !== "[true,false]") throw new Error("창이 보내는 묶음 값: " + JSON.stringify(sent));
       await evaluate("document.getElementById('colSave').click(); 0");
       await until("!document.getElementById('colDlg').open && !S.collection.office_at", "뗀 것 저장");
+      // 틀만 그리는 사람 입력 그룹과 연결 기기(2026-12-04 사용자 요청: 사람이 입력하는 그룹은 집계 장치를 고르게 하지 않고 틀만 남겨,
+      // 연결 기기를 끌어다 놓는다. 입고처럼 한 틀에 서로 다른 기기 둘도 나란히 둔다). 실제 마우스로 그룹 추가 → 공정·(없음)·사람이 입력 →
+      // 적용 → 미리 보기를 눌러 저장 → 연결 기기 추가 → 끌어 빈 틀에 놓기 → 저장 → 다시 열기. 끝에 시험 전 구성으로 되돌린다
+      const col0 = await evaluate("JSON.stringify(S.collection)");
+      const press = async (sel) => { const p = await center(sel); await mouse("mouseMoved", p[0], p[1], { button: "none", buttons: 0 }); await mouse("mousePressed", p[0], p[1]); await mouse("mouseReleased", p[0], p[1], { buttons: 0 }); };
+      const pick = (id, v) => evaluate(`(() => { const e = document.getElementById("${id}"); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event("change", { bubbles: true })); return e.value; })()`);
+      const spot = (id) => evaluate(`(() => { const b = HW.boxes.find((x) => x.id === ${JSON.stringify(id)}); return b ? [Math.round(b.x - HW.shift[0]), Math.round(b.y - HW.shift[1]), Math.round(b.w), Math.round(b.h), b.frame || ""] : null; })()`);
+      const onScreen = (id, fx, fy) => evaluate(`(() => { const n = document.querySelector('#hwSvg .hb[data-hw=${JSON.stringify(id)}]'); if (!n) return null;
+        const r = n.getBoundingClientRect(), s = document.getElementById('hwStage').getBoundingClientRect(), x = r.x + r.width * ${fx}, y = r.y + r.height * ${fy};
+        return [x, y, x > s.left + 4 && x < s.right - 4 && y > s.top + 4 && y < s.bottom - 4]; })()`);
+      await evaluate("openCollection(); 0");
+      await until("document.getElementById('colDlg').open && hwCanvasOn() && hwInDialog() && HW.fixed && !!HW.canvas", "수정 창(틀만 그리는 그룹)", 20000);
+      const fig0 = await evaluate("document.getElementById('colColumns').value");   // 공정별 그림에서 본다(공정 틀). 끝에 되돌린다
+      if (fig0 !== "process") {
+        await pick("colColumns", "process");
+        await until("HW.mode === 'process' && S.collection.columns === 'process' && hwInDialog() && HW.fixed && !!HW.canvas", "공정별 그림으로", 20000);
+      }
+      await press("#colAdd");
+      await until("document.getElementById('cgDlg').open", "그룹 창(틀만 그리는 그룹)");
+      const proc = await evaluate(`(() => { const used = new Set(colEdit.groups.map((g) => g.process));
+        return ([...document.getElementById("cgProcess").options].find((o) => o.value && !used.has(o.value)) || { value: "" }).value; })()`);
+      if (!proc) throw new Error("수집 그룹이 없는 공정이 없습니다(빈 틀을 만들 공정)");
+      if ((await pick("cgProcess", proc)) !== proc || (await pick("cgCollector", "")) !== "") throw new Error("그룹 창의 공정·집계 장치 (없음) 고르기");
+      await press("#cgManual");
+      const form = await evaluate(`[document.getElementById("cgManual").checked, document.getElementById("cgMsg").textContent, document.getElementById("cgManual").closest("label").title]`);
+      if (form[0] !== true || form[1] || !form[2] || form[2].length > 30) throw new Error("사람이 입력·집계 장치 (없음): 알림 없이 받아야 합니다 " + JSON.stringify(form));
+      await shot("_frame_only_form");
+      await press("#cgApply");
+      await until("!document.getElementById('cgDlg').open", "틀만 그리는 그룹 적용");
+      const fg = await evaluate(`(colEdit.groups.find((g) => g.process === ${JSON.stringify(proc)} && g.manual && !g.collector) || { id: "" }).id`);
+      if (!fg) throw new Error("적용한 그룹이 창에 없습니다: " + (await evaluate("JSON.stringify(colEdit.groups.map((g) => [g.id, g.process, g.collector, g.manual]))")));
+      const FR = (await evaluate("byProcess()")) ? "pframe:" + proc : "frame:" + fg;
+      await until("!colMoveShown", "그룹을 적용한 뒤 저장 전 미리 보기");
+      await press("#colPrevBox");                        // 저장 전 미리 보기를 누르면 저장하고 작업판 그림에서 고친다
+      await until(`colMoveShown && hwInDialog() && S.collection.groups.some((g) => g.id === ${JSON.stringify(fg)}) && HW.boxes.some((b) => b.id === ${JSON.stringify(FR)})`, "틀만 그리는 그룹 저장", 20000);
+      const inFrame = await evaluate(`HW.boxes.filter((b) => (b.frame === ${JSON.stringify(FR)} && b.kind !== "phead") || b.id === "manual:" + ${JSON.stringify(fg)} || b.id.startsWith("group:" + ${JSON.stringify(fg)} + "/")).map((b) => b.id)`);
+      if (inFrame.length) throw new Error("틀만 그려야 하는데 안에 든 것이 있습니다: " + JSON.stringify(inFrame));
+      const f0 = await spot(FR);
+      if (f0[2] < 300 || f0[3] < 200) throw new Error("빈 틀이 연결 기기를 놓기에 작습니다: " + JSON.stringify(f0));
+      await shot("_frame_only_saved");
+      const dropped = [];
+      for (const fx of [0.27, 0.73]) {                   // 서로 다른 연결 기기 둘을 차례로 더하고 끌어 같은 틀에 놓는다
+        const ref2 = await evaluate(`(() => { const s = document.querySelector("#colOfficeChips select"), o = [...s.options].find((x) => x.value.startsWith("eq:"));
+          if (!o) return ""; s.value = o.value; s.dispatchEvent(new Event("change", { bubbles: true })); return o.value.slice(3); })()`);
+        if (!ref2) throw new Error("연결 기기로 더할 설비가 없습니다");
+        await until(`readColForm().office.includes(${JSON.stringify(ref2)})`, "연결 기기 추가 " + ref2);
+        await until("!colMoveShown", "연결 기기를 더한 뒤 저장 전 미리 보기");
+        await press("#colPrevBox");
+        await until(`colMoveShown && hwInDialog() && S.collection.office.includes(${JSON.stringify(ref2)}) && HW.boxes.some((b) => b.id === "office:" + S.collection.office.indexOf(${JSON.stringify(ref2)}))`, "연결 기기 저장 " + ref2, 20000);
+        const oid = "office:" + (await evaluate(`S.collection.office.indexOf(${JSON.stringify(ref2)})`));
+        await evaluate("hwSel = []; drawHw(); hwCloseMini(); 0");
+        // 끌 상자와 놓을 틀이 함께 보이게 화면을 옮기고, 그래도 다 보이지 않으면 축소한다(사용자가 휠로 축소하는 것과 같다)
+        let from = null, to = null;
+        for (let n = 0; n < 5 && !(from && to && from[2] && to[2]); n++) {
+          if (n) await evaluate("setHwZoom(hwZoom / 1.3); 0");
+          await evaluate(`(() => { const st = document.getElementById('hwStage'), s = st.getBoundingClientRect(), q = (id) => document.querySelector('#hwSvg .hb[data-hw=' + JSON.stringify(id) + ']').getBoundingClientRect();
+            const a = q(${JSON.stringify(oid)}), b = q(${JSON.stringify(FR)});
+            st.scrollLeft += (a.x + a.width / 2 + b.x + b.width * ${fx}) / 2 - (s.left + s.width / 2); st.scrollTop += (a.y + a.height / 2 + b.y + b.height * 0.6) / 2 - (s.top + s.height / 2); return 0; })()`);
+          await sleep(200);
+          from = await onScreen(oid, 0.5, 0.5); to = await onScreen(FR, fx, 0.6);
+        }
+        if (!from || !to || !from[2] || !to[2]) throw new Error("끌 상자나 놓을 틀이 화면 밖입니다: " + JSON.stringify([oid, from, to]));
+        const before = await evaluate(`JSON.stringify(HW.boxes.filter((b) => !["wire", "ilink", "link", "part"].includes(b.kind) && b.id !== ${JSON.stringify(oid)}).map((b) => [b.id, Math.round(b.x - HW.shift[0]), Math.round(b.y - HW.shift[1]), Math.round(b.w), Math.round(b.h)]))`);
+        await dragMouse(from, to, 12);
+        await until(`((S.collection.office_at || {})[${JSON.stringify(ref2)}] || {}).${FR.startsWith("pframe:") ? "space" : "host"} === ${JSON.stringify(FR.startsWith("pframe:") ? proc : fg)}
+          && (HW.boxes.find((b) => b.id === ${JSON.stringify(oid)}) || {}).frame === ${JSON.stringify(FR)}`, "빈 틀에 놓은 연결 기기가 그 틀에 붙음 " + ref2, 20000);
+        const at = await spot(oid);
+        const cx = at[0] + at[2] / 2, cy = at[1] + at[3] / 2;
+        if (cx < f0[0] || cx > f0[0] + f0[2] || cy < f0[1] || cy > f0[1] + f0[3]) throw new Error("놓은 자리가 틀 안이 아닙니다: " + JSON.stringify([at, f0]));
+        // 놓아도 틀과 다른 상자(먼저 놓은 기기 포함)는 움직이지 않는다
+        const after = await evaluate(`JSON.stringify(HW.boxes.filter((b) => !["wire", "ilink", "link", "part"].includes(b.kind) && b.id !== ${JSON.stringify(oid)}).map((b) => [b.id, Math.round(b.x - HW.shift[0]), Math.round(b.y - HW.shift[1]), Math.round(b.w), Math.round(b.h)]))`);
+        if (after !== before) throw new Error("연결 기기를 놓자 다른 상자가 움직였습니다: " + before + " → " + after);
+        // 왼쪽 연결 기기 행에 붙인 곳이 보인다
+        const where = await evaluate(`[...document.querySelectorAll('#colOfficeChips .tag .where')][readColForm().office.indexOf(${JSON.stringify(ref2)})].textContent`);
+        if (FR.startsWith("pframe:") && !where.includes(proc)) throw new Error("왼쪽 행의 붙인 곳 표시: " + where);
+        dropped.push([ref2, oid, at]);
+      }
+      const [a1, a2] = dropped.map((d) => d[2]);
+      if (!(a1[0] + a1[2] <= a2[0] || a2[0] + a2[2] <= a1[0])) throw new Error("한 틀의 두 연결 기기가 겹칩니다: " + JSON.stringify([a1, a2]));
+      await shot("_frame_only_two_devices");
+      // 저장하고 다시 열어도 같은 자리, 문서에 넣는 그림(/img/hw)도 그린다
+      await evaluate("document.getElementById('colSave').click(); 0");
+      await until("!document.getElementById('colDlg').open && !document.getElementById('colSave').hasAttribute('aria-busy')", "틀만 그리는 그룹 저장하고 닫기", 20000);
+      const png = await evaluate(`(async () => { const r = await fetch("/img/hw?t=" + Date.now()); return [r.status, (await r.arrayBuffer()).byteLength]; })()`);
+      if (png[0] !== 200 || png[1] < 1000) throw new Error("저장한 뒤 그림: " + JSON.stringify(png));
+      await evaluate("openCollection(); 0");
+      await until("document.getElementById('colDlg').open && hwCanvasOn() && hwInDialog() && HW.fixed && !!HW.canvas", "다시 연 창(틀만 그리는 그룹)", 20000);
+      for (const [ref2, oid, at] of dropped) {
+        const again = await spot(oid);
+        if (JSON.stringify(again) !== JSON.stringify(at)) throw new Error("다시 열자 자리가 달라졌습니다 " + ref2 + ": " + JSON.stringify([at, again]));
+      }
+      if (JSON.stringify(await spot(FR)) !== JSON.stringify(f0)) throw new Error("다시 열자 틀이 달라졌습니다: " + JSON.stringify([f0, await spot(FR)]));
+      await shot("_frame_only_reopen");
+      // 시험 전 구성으로(뒤 점검이 처음 구성을 쓴다): 떼고, 연결 기기와 그룹을 지운 뒤 저장한다
+      for (const [ref2] of dropped.slice().reverse()) {
+        if (!(await evaluate(`hwRun({ op: "set_office_at", index: S.collection.office.indexOf(${JSON.stringify(ref2)}) }, "")`))) throw new Error("떼기 " + ref2);
+        if (!(await evaluate(`hwRun({ op: "remove_office", index: S.collection.office.indexOf(${JSON.stringify(ref2)}) }, "")`))) throw new Error("연결 기기 지우기 " + ref2);
+      }
+      if (!(await evaluate(`hwRun({ op: "remove_group", id: ${JSON.stringify(fg)} }, "")`))) throw new Error("틀만 그리는 그룹 지우기");
+      if (fig0 !== "process") await pick("colColumns", fig0);
+      await until(`JSON.stringify(S.collection) === ${JSON.stringify(col0)}`, "시험 전 구성으로", 20000).catch(async (e) => { throw new Error(e.message + ": "
+        + (await evaluate(`(() => { const a = S.collection, b = ${col0}; return JSON.stringify(Object.keys({ ...a, ...b }).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])).map((k) => [k, a[k], b[k]])); })()`))); });
+      await evaluate("document.getElementById('colSave').click(); 0");
+      await until("!document.getElementById('colDlg').open && !document.getElementById('colSave').hasAttribute('aria-busy')", "시험 전 구성 저장", 20000);
     } finally {
       await evaluate("if (typeof hwClosePop === 'function') hwClosePop(); if (document.getElementById('colDlg').open) document.getElementById('colDlg').close(); 0");
       await evaluate(`document.querySelector('#drList li').click(); 0`);         // 다음 점검은 설치 위치도에서 시작한다

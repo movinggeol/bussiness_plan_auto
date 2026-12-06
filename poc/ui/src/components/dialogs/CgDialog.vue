@@ -17,7 +17,7 @@
         <label>PLC</label><div class="plcRow"><div class="ticks"><label><input type="checkbox" id="cgPlc"> PLC를 거쳐 수집</label></div><div class="sub" title="집계 장치와 PLC 사이"><span>통신 방식</span><input id="cgPort" maxlength="60" placeholder="예: RS485"></div><div class="sub" title="PLC와 대상 설비 사이"><span>PLC 아래</span><input id="cgPortDown" maxlength="60" placeholder="예: RS232C"></div></div>
         <label>대상 설비</label><div class="chips" id="cgTargetChips"></div>
         <div hidden><div class="ticks" id="cgTargets"></div><input id="cgFree" maxlength="300"></div>   <!-- 값 보관(화면에는 cgTargetChips 만): 기준정보 설비는 체크, 그 밖은 쉼표 목록 -->
-        <label>입력 방식</label><div class="ticks"><label><input type="checkbox" id="cgManual"> 사람이 입력(태블릿 등)</label></div>
+        <label>입력 방식</label><div class="ticks"><label title="집계 장치 없이 켜면 틀만 그립니다"><input type="checkbox" id="cgManual"> 사람이 입력(태블릿 등)</label></div>
         <label for="cgStandard">표준 연계</label><select id="cgStandard"><option value="">없음</option><option value="OPC-UA">OPC-UA(표준연계 대상)</option></select>
         <label for="cgLink">연결</label><select id="cgLink"><option value="유선">유선</option><option value="무선">무선</option></select>
         <label for="cgInputs">입력 장치</label><textarea id="cgInputs" placeholder="한 줄에 하나: 장치: 데이터, 데이터 (예: POP: 출하실적, 불량 수량)"></textarea>
