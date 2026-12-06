@@ -17,7 +17,7 @@ collection.json (프로젝트 폴더에 둔다)
                                                   두 그림은 따로 있다(2026-11-30 시연 회의 조치): 수집 그룹 자료는 같이 쓰고, 한 줄 칸 수·공간·
                                                   위치 조정(hw_layout.json 의 group·process)은 그림마다 따로 둔다
   "process_per_row": 2,                           공정별 그림 한 줄의 칸 수(per_row 는 그룹별 그림의 것)
-  "inner_links": [{"fig": "process", "from": "group:g1/plc", "to": "loc:침지|원재료 냉장실", "arrow": true}],
+  "inner_links": [{"fig": "process", "from": "group:g1/plc", "to": "group:g1/target:침지조", "arrow": true}],
                                                   공정 안 요소 잇기(선택, 2026-12-02, docs/hw_inner_links.md). 끝은 요소의 뜻으로 가리키는 열쇠.
                                                   메모의 지시선도 이것이다(note:<메모 id> → 상자, docs/hw_notes.md)
   "notes": [{"id": "n1", "pos": {"group": [x, y]}, "lines": [글 줄], "spans": [{"l", "s", "e", "c", "b"}], "style": "memo", "round": true, ...}],
@@ -38,7 +38,6 @@ collection.json (프로젝트 폴더에 둔다)
      "kind": "new",                               집계 장치의 신규(new)·기존(existing)
      "link": "유선",                              유선 | 무선
      "process": "침지",                           공정(마스터 공정 목록 중 하나. 비워도 된다)
-     "location": "침지실",                        설치 위치(선택, 실 이름. 쉼표로 여럿). 공정별 열의 HW 구성도에 적는다
      "targets": ["bean_feeder", "침지조"],        데이터를 내는 설비. 마스터 설비 식별자·명칭 또는 자유 글자
      "plc": true, "port": "RS485",                PLC 를 거치는지, 집계 장치와 PLC 사이 통신 방식
      "port_down": "RS232C",                       PLC 와 대상 설비 사이 통신 방식
@@ -49,6 +48,8 @@ collection.json (프로젝트 폴더에 둔다)
      "standard": "",                              "OPC-UA" 이면 2.8 표준연계 대상
      "manual": false,                             사람이 입력하는 그룹(태블릿 등). HW 구성도 아래 칸에 그린다
      "data": ["가동 시간"], "data_type": "수치 계측값", "cycle": "1분"
+                                                  설치 위치("location", 실 이름)는 2026-12-04 사용자 요청으로 없앴다(그림의 메모로 적는다).
+                                                  옛 파일의 값은 정리(normalize)에서 버려 다음 저장 때 파일에서 없어진다
   }],
   "pictures": {"침지조": "images/침지조.png"},      자유 글자 설비의 그림(선택). 마스터 설비는 마스터의 그림을 쓴다
   "headings": {"plan_table": "AI 제조데이터 수집"}, 문서에서 장을 찾는 글자(선택). 양식 설정(form.json, form_config) 위에 덮어쓴다
@@ -219,7 +220,7 @@ def normalize(col: dict) -> dict:
         cid = _text(g.get("collector"))
         groups.append({
             "id": _text(g.get("id")), "collector": cid, "kind": _text(g.get("kind"), "new"),
-            "link": _text(g.get("link"), "유선"), "process": _text(g.get("process")), "location": _text(g.get("location")),
+            "link": _text(g.get("link"), "유선"), "process": _text(g.get("process")),   # 설치 위치(location)는 버린다(2026-12-04 사용자 요청)
             "targets": _texts(g.get("targets")),
             "plc": bool(g.get("plc")) and bool(cid), "port": _text(g.get("port")), "port_down": _text(g.get("port_down")),   # PLC 는 집계 장치 아래
             "inputs": [{"ref": _text(x), "data": []} if isinstance(x, str) else
@@ -331,7 +332,8 @@ def _note_lines(lines: list[str]) -> list[str]:
 
 def inner_key_ok(key: str, col: dict) -> bool:
     """공정 안 요소 잇기의 끝(요소의 뜻으로 가리키는 열쇠, docs/hw_inner_links.md 3장)이 정리한 구성(col)에 있는가.
-    group:<그룹>/collector|plc|target:<설비>|input:<설비>, office:<기기>, manual:<그룹>, loc:<공정 또는 그룹>|<장소>, zone:<구역>/eq:<설비>"""
+    group:<그룹>/collector|plc|target:<설비>|input:<설비>, office:<기기>, manual:<그룹>, zone:<구역>/eq:<설비>.
+    설치 장소 상자(loc:<공정>|<장소>)는 2026-12-04 사용자 요청으로 없앴다. 옛 파일의 그 열쇠는 없는 요소로 보아 지시선·그룹 정리에서 빠진다"""
     gs = {g["id"]: g for g in col.get("groups") or []}
     m = re.fullmatch(r"group:([^/]+)/(collector|plc|target:(.+)|input:(.+))", key)
     if m:
@@ -349,10 +351,6 @@ def inner_key_ok(key: str, col: dict) -> bool:
     m = re.fullmatch(r"manual:([^/]+)", key)
     if m:
         return bool((gs.get(m.group(1)) or {}).get("manual"))
-    m = re.fullmatch(r"loc:([^|]+)\|(.+)", key)
-    if m:
-        return any(m.group(2) in [t.strip() for t in (g.get("location") or "").split(",")] and m.group(1) in (g.get("process"), g["id"])
-                   for g in gs.values())
     m = re.fullmatch(r"zone:([^/]+)/eq:(.+)", key)
     if m:
         return any(z["id"] == m.group(1) and any(it.get("t") == "eq" and it.get("ref") == m.group(2) for it in z.get("items") or [])
@@ -681,7 +679,7 @@ def validate(col: dict, prj: Project) -> list[str]:
             errs.append(f"{tag}: 대상 설비와 데이터 항목은 각각 {LIST_MAX}개까지 둘 수 있습니다")
         if len(g["inputs"]) > INPUTS_MAX or any(len(x["data"]) > LIST_MAX for x in g["inputs"]):
             errs.append(f"{tag}: 입력 장치는 {INPUTS_MAX}개, 데이터 항목은 {LIST_MAX}개까지 둘 수 있습니다")
-        if any(len(t) > TEXT_MAX for t in g["targets"] + g["data"] + [g["port"], g["port_down"], g["data_type"], g["cycle"], g["location"]]
+        if any(len(t) > TEXT_MAX for t in g["targets"] + g["data"] + [g["port"], g["port_down"], g["data_type"], g["cycle"]]
                + [x["ref"] for x in g["inputs"]] + [d for x in g["inputs"] for d in x["data"]]):
             errs.append(f"{tag}: 글자는 항목마다 {TEXT_MAX}자 이내여야 합니다")
     return errs
@@ -1284,6 +1282,7 @@ def import_from_doc(doc: HwpxDoc, prj: Project, col: dict) -> tuple[list[dict], 
     - 신규·기존은 집계 장치의 기준정보 수량에서, 사람이 입력하는 장치(태블릿 등) 여부는 이름으로 짐작한다. 연결은 그에 따라 무선·유선.
     - 데이터 항목은 데이터 칸의 글에서 뽑는다(data_items: 첫 '등'·'데이터를' 앞까지, 쉼표로 나누고 설명 문장은 버린다).
       칸 안의 줄바꿈은 띄어쓰기로 읽는다.
+    - 표의 "위치" 열(양식 설정 plan_columns.location)은 읽지 않는다(2026-12-04 사용자 요청: 수집 그룹의 설치 위치를 없앴다).
     """
     pc = form_of(doc)["plan_columns"]
     key = headings(col, doc)["plan_table"]
@@ -1291,7 +1290,7 @@ def import_from_doc(doc: HwpxDoc, prj: Project, col: dict) -> tuple[list[dict], 
     if t is None:
         return [], [f"'{key}' 다음의 표를 찾지 못해 가져오지 못했습니다"]
     grid = _filled_grid(t)
-    names = {k: norm(pc.get(k, "")) for k in ("equipment", "device", "process", "data", "data_type", "cycle", "location")}
+    names = {k: norm(pc.get(k, "")) for k in ("equipment", "device", "process", "data", "data_type", "cycle")}
     head = next((i for i, row in enumerate(grid) if names["device"] and names["device"] in {norm(c) for c in row}), None)
     if head is None:
         return [], [f"표에서 '{pc['device']}' 머리글을 찾지 못해 가져오지 못했습니다"]
@@ -1325,15 +1324,10 @@ def import_from_doc(doc: HwpxDoc, prj: Project, col: dict) -> tuple[list[dict], 
         if g is None:
             manual = any(norm(h) in norm(dev.name) for h in MANUAL_HINTS) or "keyin" in norm(cell(row, "cycle")).lower()
             g = groups[k] = {"id": f"g{len(groups) + 1}", "collector": dev.id, "kind": kind_of(prj, dev.id),
-                             "link": "무선" if manual else "유선", "process": proc, "location": "", "targets": [target] if target else [],
+                             "link": "무선" if manual else "유선", "process": proc, "targets": [target] if target else [],
                              "plc": False, "port": "", "port_down": "", "inputs": [], "standard": "", "manual": manual,
                              "data": [], "data_type": cell(row, "data_type"), "cycle": cell(row, "cycle")}
         g["data"] += [x for x in data if x not in g["data"]]
-        for part in cell(row, "location").split(","):   # 설치 위치(양식에 열이 있을 때): 여러 행이면 겹치지 않게 쉼표로 잇는다
-            have = [x.strip() for x in g["location"].split(",") if x.strip()]
-            joined = ", ".join(have + [part.strip()])
-            if part.strip() and part.strip() not in have and len(joined) <= TEXT_MAX:
-                g["location"] = joined
     for proc, target, dev_text, data in pending:    # 기준정보에 없는 장치(센서 등): 같은 공정·대상 설비 그룹에 데이터만 합친다
         g = next((g for (p, tg, _), g in groups.items() if p == proc and tg == target and not g["manual"]), None)
         if g is None:
@@ -1462,7 +1456,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             raise CollectionError("기준정보의 H/W 설비만 " + ("집계 장치" if name == "add_group" else "입력 장치") + "로 둘 수 있습니다")
         process = _text(op.get("process"))
         g = {"id": _new_group_id(col), "collector": e.id, "kind": _kind_for(prj, col, e.id, _text(op.get("kind"))), "link": "유선",
-             "process": process, "location": "", "targets": [], "plc": False, "port": "", "port_down": "", "inputs": [],
+             "process": process, "targets": [], "plc": False, "port": "", "port_down": "", "inputs": [],
              "standard": "", "manual": name == "add_input", "data": [], "data_type": "", "cycle": ""}
         col["groups"].append(g)
     elif name == "remove_group":

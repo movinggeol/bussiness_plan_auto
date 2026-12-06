@@ -263,8 +263,6 @@ def link_key(b: dict) -> str | None:
         return f"{m.group(1)}/{m.group(2)}:{b['ref']}"
     if re.fullmatch(r"office:\d+", i) and b.get("ref"):
         return f"office:{b['ref']}"
-    if k == "loc" and b.get("frame") and b.get("name"):
-        return f"loc:{b['frame'].split(':', 1)[1]}|{b['name']}"
     m = re.fullmatch(r"(zone:[^/]+)/item:\d+", i)
     if m and k == "zdev" and b.get("ref"):
         return f"{m.group(1)}/eq:{b['ref']}"
@@ -498,22 +496,11 @@ def _column_process(prj: Project, g: dict) -> str:
     return g["process"] if g["process"] in prj.processes else ""
 
 
-def _locations(groups: list[dict]) -> list[str]:
-    """열에 든 그룹들의 설치 위치(쉼표로 나눈 것, 겹치지 않게 처음 나온 순서)."""
-    out: list[str] = []
-    for g in groups:
-        for loc in (g.get("location") or "").split(","):
-            if loc.strip() and loc.strip() not in out:
-                out.append(loc.strip())
-    return out
-
-
 # 사진·명칭·설명을 개별 요소로 두는 상자. 상위 시스템(upper, 망 장비 device)은 두 번 누르면 이름·사진 창을 열므로 넣지 않는다
 PART_KINDS = ("collector", "target", "input", "office", "plc", "zdev")
 # 크기를 바꿀 수 있는 상자(위치 조정 "size:<상자>"): 틀·구역과 설비·기기·구역 요소(2026-12-01 사용자 요청: 태블릿 PC 같은 설비도 틀 크기 조정)
 SIZE_KINDS = ("frame", "zone", "target", "input", "office", "zdev", "ztext", "zlist", "unote",   # unote: 메모(2026-12-01)
-              "upper", "device", "collector", "plc",   # 상위 시스템·망 장비·집계 장치·PLC(2026-12-03 사용자 점검: VPN 라우터 이름이 가렸다)
-              "loc")                                   # 공정 열의 설치 위치(2026-12-04 사용자 지시: 끌어서 늘이고 줄인다)
+              "upper", "device", "collector", "plc")   # 상위 시스템·망 장비·집계 장치·PLC(2026-12-03 사용자 점검: VPN 라우터 이름이 가렸다)
 NOTE_EDGE = "#404040"           # 모양을 정한 메모의 외곽선 색(점선·실선, 2026-12-01)
 NOTE_KEYS = ("fill", "border", "edge", "ink", "size")
 NOTE_RADIUS = 18                                       # 둥근 메모(옆 상자)의 모서리 반지름
@@ -544,12 +531,11 @@ def _dashed_round_rect(d, box, fill: str, width: int, dash: int, r: float = 18) 
     for (cx, cy, a0) in ((x0 + r, y0 + r, 180), (x1 - r, y0 + r, 270), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90)):
         d.arc([cx - r, cy - r, cx + r, cy + r], a0, a0 + 90, fill=fill, width=width)   # 메모 모양 값(배경·외곽선·외곽선 색·글자 색·글자 크기, collection._note_shape)
 BOX_SIZE_MIN = (100.0, 80.0)  # 설비·기기 상자를 줄일 때의 가장 작은 너비·높이
-LOC_SIZE_MIN = (60.0, 30.0)   # 설치 위치(실 이름) 상자를 줄일 때의 가장 작은 너비·높이(자동 높이 44, 2026-12-04)
 
 
 def size_min(kind: str) -> tuple[float, float]:
     """크기를 줄일 때의 가장 작은 너비·높이(두 방식이 같이 쓴다)."""
-    return (FRAME_MIN, FRAME_MIN) if kind in ("frame", "zone") else LOC_SIZE_MIN if kind == "loc" else BOX_SIZE_MIN
+    return (FRAME_MIN, FRAME_MIN) if kind in ("frame", "zone") else BOX_SIZE_MIN
 # 배치할 자리(틀 안·틀 아래)를 정하는 기기: 연결 기기, 사람 입력 그룹, 입력 장치
 PLACED_RE = re.compile(r"office:\d+|manual:[^/#]+|group:[^/#]+/input:\d+")
 PART_LABELS = {"pic": "이미지", "name": "명칭", "text": "설명"}
@@ -738,7 +724,8 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     상자: {"id", "kind", "x", "y", "w", "h", "move": 옮길 수 있는지, "frame": 함께 옮겨지는 틀, …그릴 값}.
     선: {"pts", "color", "dash": bool, "dot": 끝점 원, "arrow": "start"|"end"(그 끝에 화살촉, 데이터 집계 포인트가 쓴다)}.
     열 기준(collection.json 의 columns): group(기본, 수집 그룹마다 한 열, 사람 입력 그룹은 맨 아래 줄) |
-    process(공정마다 한 열: 공정명 띠, 설치 위치, 그 공정의 집계 장치 사슬과 입력 장치를 한 틀에 넣는다, 담꽃 v3.1 2.1).
+    process(공정마다 한 열: 공정명 띠, 그 공정의 집계 장치 사슬과 입력 장치를 한 틀에 넣는다, 담꽃 v3.1 2.1).
+    공정명 아래의 설치 장소 상자(loc)는 그리지 않는다(2026-12-04 사용자 요청: 설치 위치를 없애고 메모로 적는다).
     열이 많아 MIN_COL_W 보다 좁아지면 여러 줄로 나눈다. 줄마다 위쪽에 집계 선이 지나고 왼쪽 여백의 세로선으로 잇는다.
     """
     from diagrams import _font, _wrap, FONT_B, FONT_R
@@ -1191,12 +1178,11 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                     base = low_of.get(fr, frame_bottom)
                     row_bottom = in_bottom = max(row_bottom, place_set(its, tb, x0, base + BELOW_GAP * s, fr, (r, "b"), None, True))
         else:
-            # 공정 열: 공정명 띠, 설치 위치, 집계 장치 사슬(여럿이면 칸을 늘려 가로로 나란히)과 사람 입력 그룹 설비 사진,
-            # 입력 장치(줄 안에서 높이를 맞춘다)
-            max_loc = max((len(_locations(c["auto"] + c["manual"])) for c in row), default=0)
+            # 공정 열: 공정명 띠, 집계 장치 사슬(여럿이면 칸을 늘려 가로로 나란히)과 사람 입력 그룹 설비 사진,
+            # 입력 장치(줄 안에서 높이를 맞춘다). 설치 장소 상자(loc)는 2026-12-04 사용자 요청으로 그리지 않는다
             frame_top = y_bus - FRAME_OVER                # 집계 선이 공간 틀 안 위쪽을 지난다(양식)
             body_y = y_bus + 56
-            chain_y0 = body_y + max_loc * 54 + (16 if max_loc else 0)
+            chain_y0 = body_y
             frames, bottoms, pending = [], [], []
             for k, c in enumerate(row):
                 fr = c["key"]
@@ -1212,8 +1198,6 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                     bw = fw * 0.86
                     add(id=f"{fr}/head", kind="phead", x=x0 + (fw - bw) / 2, y=frame_top - BAND_H, w=bw, h=BAND_H,
                         name=c["title"], frame=fr)
-                for i, loc in enumerate(_locations(c["auto"] + c["manual"])):
-                    add(id=f"{fr}/loc:{i}", kind="loc", x=x0 + 14, y=body_y + i * 54, w=fi, h=44, name=loc, frame=fr)
                 low = chain_y0
                 for j, g in enumerate(c["auto"]):       # 사슬마다 한 칸
                     gid, ux, y = g["id"], x0 + j * (cw + gap), chain_y0
@@ -1266,7 +1250,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 pending.append((ins, x0, fr, fi, {g["id"] for g in c["auto"]}))
             # 기기 줄은 사슬 아래 70(전에는 40): 줄의 TCP-IP 선(기기 위 50)이 아래칸 기기가 없는 틀의 아래 테두리와 겹치지 않게(2026-11-30)
             inputs_y = max(bottoms + [chain_y0]) + 70 * s
-            # 집계 장치 사슬이 없는 공간(사람 입력 그룹·입력 장치·연결 기기만): 틀을 내려 위쪽 내용(설치 위치·사진)이 줄의 TCP-IP 선 바로 위에
+            # 집계 장치 사슬이 없는 공간(사람 입력 그룹·입력 장치·연결 기기만): 틀을 내려 위쪽 내용(사진)이 줄의 TCP-IP 선 바로 위에
             # 오고, 기기는 그 아래칸에 둔다(2026-11-30 사용자 요청, Figma 주식회사담꽃_V3.1 2.1 HW 구성도 29쪽: 입고·가열·금속검출·출하 공간은
             # 사슬이 있는 충진·내포장 공간보다 낮게 시작한다). 전에는 모든 틀이 줄 위쪽에서 시작해 사슬이 없는 공간은 기기 위가 크게 비었다
             line_y = inputs_y - 50 * s                     # 이 줄의 TCP-IP 선 높이(아래 선 그리기와 같다)
@@ -2222,10 +2206,6 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
         elif k == "phead":                                      # 공정명 띠: 틀 바로 위의 분홍 띠(양식, 선이 지나가도 글자가 보이게 상자 차례에 그린다)
             d.rectangle([x0, y0, x1, y1], fill=PROCESS_FILL)
             _center_text(d, (x0, y0, x1, y1), b["name"], _font(FONT_B, 46), INK)
-        elif k == "loc":                                        # 공정 열의 설치 위치(실 이름)
-            d.rectangle([x0, y0, x1, y1], fill="#FFFFFF")
-            _dashed_rect(d, [x0, y0, x1, y1], "#8C8C8C", 3, 8)
-            _center_text(d, (x0, y0, x1, y1), b["name"], f_name, INK)
         elif k == "note":                                       # 데이터 집계 포인트: 도면에 놓지 않은 수집 그룹
             d.rectangle([x0, y0, x1, y1], fill="#FFFFFF")
             _dashed_rect(d, [x0, y0, x1, y1], kc(b["color"]), lw, dash)
@@ -2359,7 +2339,7 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str 
         offsets = load_offsets(prj.base_dir, mode)
     if geo is None:
         geo = layout_hw(prj, col, 1.0, offsets, slots, mode)
-    names = {"legend": "범례", "frame": "그룹 영역", "line": "라인명", "plc": "PLC", "phead": "공정명", "loc": "설치 위치",
+    names = {"legend": "범례", "frame": "그룹 영역", "line": "라인명", "plc": "PLC", "phead": "공정명",
              "zone": "구역", "ztext": "글 상자", "zlist": "데이터 목록"}
     out = []
     for b in z_order(geo["boxes"]):                    # 앞뒤 순서대로(나중 것이 화면에서도 위에 있어 먼저 눌린다)

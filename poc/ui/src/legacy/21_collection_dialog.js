@@ -111,8 +111,8 @@ function openGroupForm(i) {
   // 새 그룹은 마지막 그룹의 설정(집계 장치·구분·공정·PLC·사람이 입력 등)을 따른다. 대상 설비·데이터는 비운다(2026-12-03 사용자 지적:
   // 태블릿 그룹 7개를 만들 때마다 기본값 '첫 설비, PLC 체크'를 같은 값으로 고쳤다). 그룹이 없으면 처음 기본값
   const last = colEdit.groups[colEdit.groups.length - 1];
-  const g = i != null ? colEdit.groups[i] : last ? { ...last, id: "", location: "", targets: [], inputs: [], standard: "", data: [] }
-    : { id: "", collector: S.equipment[0] ? S.equipment[0].id : "", kind: "new", link: "유선", process: "", location: "", targets: [],
+  const g = i != null ? colEdit.groups[i] : last ? { ...last, id: "", targets: [], inputs: [], standard: "", data: [] }
+    : { id: "", collector: S.equipment[0] ? S.equipment[0].id : "", kind: "new", link: "유선", process: "", targets: [],
       plc: true, port: "", port_down: "", inputs: [], standard: "", manual: false, data: [], data_type: "", cycle: "" };
   const sel = $("cgCollector");
   sel.innerHTML = "";
@@ -126,7 +126,6 @@ function openGroupForm(i) {
   pr.add(new Option("(정하지 않음)", ""));
   for (const p of S.processes) pr.add(new Option(p, p));
   pr.value = g.process;
-  $("cgLocation").value = g.location || "";
   tickList($("cgTargets"), g.targets.map(masterRef).filter(Boolean));
   $("cgFree").value = g.targets.filter((t) => !masterRef(t)).join(", ");
   cgTargetOrder = g.targets.map((t) => masterRef(t) || t);   // 그룹의 대상 설비 순서(그림의 대상 설비 상자 순서)
@@ -242,7 +241,7 @@ function keepUnder(list) {
 function readGroupForm() {
   const targets = targetList();                      // 고른 순서 그대로(2026-11-27: 항목 단추로 바꾸며 순서를 지킨다)
   const g = { collector: $("cgCollector").value, kind: $("cgKind").value, link: $("cgLink").value, process: $("cgProcess").value,
-    location: $("cgLocation").value.trim(), targets, plc: $("cgPlc").checked, port: $("cgPort").value.trim(), port_down: $("cgPortDown").value.trim(),
+    targets, plc: $("cgPlc").checked, port: $("cgPort").value.trim(), port_down: $("cgPortDown").value.trim(),
     inputs: keepUnder($("cgInputs").value.split("\n").map((ln) => ln.trim()).filter(Boolean).map((ln) => {
       const [ref, rest] = ln.split(/:(.*)/s); return { ref: ref.trim(), data: splitList(rest || "") }; })),
     standard: $("cgCollector").value ? $("cgStandard").value : "", manual: $("cgManual").checked, upper_line: $("cgUpper").checked,
@@ -262,7 +261,7 @@ function readGroupForm() {
 }
 // 그룹 창에 칸이 없는 값(캔버스에서 넣은 수량 counts 등)은 원래 그룹의 것을 남긴다(2026-12-04 기능 점검: 그룹 '수정' → '그룹 적용'이
 // 캔버스에서 넣은 수량을 지웠다). 창의 칸이 정하는 값(upper_line 처럼 기본값이면 빠지는 것 포함)은 창의 값으로 바꾼다
-const CG_FORM_KEYS = ["id", "collector", "kind", "link", "process", "location", "targets", "plc", "port", "port_down", "inputs", "standard", "manual",
+const CG_FORM_KEYS = ["id", "collector", "kind", "link", "process", "targets", "plc", "port", "port_down", "inputs", "standard", "manual",
   "upper_line", "data", "data_type", "cycle"];
 function cgMerged(g) {
   const old = cgIndex == null ? null : colEdit.groups[cgIndex];

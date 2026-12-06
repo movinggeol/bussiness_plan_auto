@@ -318,10 +318,6 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
         elif k == "phead":                            # 공정명 띠(공간 틀 바로 위의 분홍 띠)
             s.rect(x0, y0, w, h, fill=PROCESS_FILL, text=b["name"], size=46, bold=True, color=INK, name="공정명")
             name = b["name"]
-        elif k == "loc":                              # 공정 열의 설치 위치
-            s.rect(x0, y0, w, h, fill="#FFFFFF", line="#8C8C8C", line_w=3, dash=True, text=b["name"], size=28, bold=True,
-                   color=INK, name="설치 위치")
-            name = b["name"]
         elif k == "zone":                             # 구역(2026-11-30): 장비 색 점선 테두리
             s.rect(x0, y0, w, h, line=kc(b["color"]), line_w=lw, dash=True, name="구역")
             name = "구역"

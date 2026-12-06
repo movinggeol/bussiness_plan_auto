@@ -8,7 +8,7 @@
       <div class="cgrid">
         <!-- 칸 순서는 그림에서 놓이는 차례(위에서 아래, 2026-12-04 사용자 요청: 데이터 항목은 집계 장치 옆에 그려지는데 입력은 맨 아래라 불편했다) -->
         <label for="cgProcess">공정</label><select id="cgProcess"></select>
-        <label for="cgLocation">설치 위치</label><input id="cgLocation" maxlength="60" placeholder="실 이름, 쉼표로 구분(예: 입고실). 공정별 그림의 공정명 아래에 적습니다">
+        <!-- 설치 위치 칸은 없다(2026-12-04 사용자 요청: 없애고 그림의 메모로 적는다. 옛 값은 서버가 읽을 때 버린다) -->
         <!-- 빈 그룹(2026-12-03 사용자 결정): 집계 장치 '(없음)'이면 틀만 그린다. 상위 시스템 선은 그룹마다 켜고 끈다(기본: 집계 장치가 있으면 켬) -->
         <label>상위 시스템</label><div class="ticks"><label><input type="checkbox" id="cgUpper"> 상위 시스템 선 잇기</label></div>
         <label for="cgCollector">집계 장치</label><div class="pair"><select id="cgCollector"></select><select id="cgKind" title="집계 장치의 신규·기존"><option value="new">신규</option><option value="existing">기존</option></select></div>   <!-- 구분은 집계 장치의 신규·기존이므로 같은 줄 옆에(2026-11-27 사용자 요청) -->

@@ -7,8 +7,7 @@ const hwIsFrame = (id) => { const b = HW && HW.boxes.find((x) => x.id === id); r
 const hwFramePick = () => hwEditing() && hwSel.length > 0 && hwSel.every(hwIsFrame);
 // 크기 점을 보이는 상자: 틀·구역과 설비·기기·구역 요소(2026-12-01 사용자 요청: 태블릿 PC 같은 설비도 틀 크기 조정. hw_diagram.SIZE_KINDS 와 같다)
 // 상위 시스템·망 장비·집계 장치·PLC 도 크기를 바꾼다(2026-12-03 사용자 점검: VPN 라우터 이름이 이미지에 가렸는데 상자를 늘릴 수 없었다)
-// 공정 열의 설치 위치(loc)도 끌어서 늘이고 줄인다(2026-12-04 사용자 지시: 숫자로 정하는 '위치·크기' 대신)
-const HW_SIZE_KINDS = ["frame", "zone", "target", "input", "office", "zdev", "ztext", "zlist", "unote", "upper", "device", "collector", "plc", "loc"];
+const HW_SIZE_KINDS = ["frame", "zone", "target", "input", "office", "zdev", "ztext", "zlist", "unote", "upper", "device", "collector", "plc"];
 // 그리지 않는 안쪽 그룹 틀(inner)은 크기 점을 두지 않는다(보이는 테두리가 없다, 2026-12-04)
 const hwSizable = (id) => { const b = HW && HW.boxes.find((x) => x.id === id); return !!b && HW_SIZE_KINDS.includes(b.kind) && !b.inner; };
 // 상자의 보이는 범위(2026-12-04 사용자 지시: 그리지 않는 안쪽 그룹 틀의 여백까지 고르기·맞춤에 잡혀 다른 것과 맞추지 못했다).

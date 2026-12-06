@@ -151,7 +151,7 @@ function hwNearBoxes(r, ids, n = 3) {
     .sort((a, b) => gap(a) - gap(b)).slice(0, n);
 }
 // 선이 이어지는 상자: 통신 선·집계 사슬이 닿는 설비·기기와 그것을 품은 틀, 요소 잇는 선·지시선(inner_links)이 걸린 상자.
-// 글 상자·데이터 목록·구역·범례·설치 장소·선 없는 메모는 아니다(그 안을 지나가는 선에 맞추지 않는다)
+// 글 상자·데이터 목록·구역·범례·선 없는 메모는 아니다(그 안을 지나가는 선에 맞추지 않는다)
 const HW_LINE_KINDS = new Set(["upper", "device", "collector", "plc", "target", "input", "office", "zdev", "frame"]);
 function hwHasLine(b) {
   if (b.kind === "frame" && b.id.startsWith("pframe:")) return HW.boxes.some((x) => x.frame === b.id && HW_LINE_KINDS.has(x.kind));

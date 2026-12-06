@@ -134,7 +134,8 @@ class TestCompanies(_Root):
         got = load_collection(pdir)
         self.assertEqual([g["process"] for g in got["groups"]], ["입고R", "포장"])
         boxes = json.loads((pdir / "hw_canvas.json").read_text(encoding="utf-8"))["process"]["boxes"]
-        self.assertEqual(sorted(boxes), ["loc:입고R|창고", "pframe:입고 2", "pframe:입고R"])   # 이름이 다른 공정('입고 2')은 그대로
+        # 이름이 다른 공정('입고 2')은 그대로. 설치 장소 상자의 옛 키(loc:)는 2026-12-04 부터 쓰지 않으므로 고치지 않는다(다음 저장 때 버려진다)
+        self.assertEqual(sorted(boxes), ["loc:입고|창고", "pframe:입고 2", "pframe:입고R"])
         with self.assertRaises(WorkspaceError) as cm:                           # 그룹 g2 가 쓰는 포장은 지울 수 없다
             update_company(pdir, {"processes": "침지, 입고R"})
         self.assertIn("포장", str(cm.exception))

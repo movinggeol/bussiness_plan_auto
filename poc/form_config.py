@@ -47,9 +47,10 @@ DEFAULT_FORM = {
     },
     "discount_label": "할인",                     # 4.2 표에서 S/W 개발비를 조정하는 행의 첫 칸
     # 수집 표(plan_table)의 열 머리글: 대상 설비, 수집 장치, 공정, 데이터 항목, 데이터 유형, 수집 주기. 양식에 없는 열은 ""로 둔다.
-    # 대조(check_collection_doc)는 equipment·device 만 쓰고, 가져오기(import_from_doc)는 모두 쓴다.
+    # 대조(check_collection_doc)는 equipment·device 만 쓰고, 가져오기(import_from_doc)는 location 을 뺀 나머지를 쓴다.
     # 제조AI특화 2.7.3 의 "수집기간"은 주기가 아니라 기간("사업기간 내 상시 수집")이므로 주기 열은 비운다.
-    # location(설치 위치, 실 이름)은 전북지역특화형 2.5 표의 "위치" 열처럼 있는 양식에서만 쓴다(공정별 열 HW 구성도, 2026-11-23).
+    # location(설치 위치, 실 이름)은 전북지역특화형 2.5 표의 "위치" 열처럼 있는 양식에서만 적는다(2026-11-23). 2026-12-04 사용자 요청으로
+    # 수집 그룹의 설치 위치를 없애 가져오기는 이 열을 읽지 않는다. 양식 판별(form_probe)과 설정 초안(form_setup)이 열을 알아보는 데만 쓴다.
     "plan_columns": {"equipment": "설비", "device": "디바이스", "process": "공정", "data": "데이터 개요",
                      "data_type": "데이터 유형", "cycle": "", "location": ""},
     # 1.6 보유현황에 기존 장비(기존 수량만 있는 설비) 행을 기대하는지. 기본은 기대하지 않는다(2026-11-24 사용자 결정):

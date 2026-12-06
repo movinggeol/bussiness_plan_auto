@@ -219,7 +219,8 @@ class TestLayout(unittest.TestCase):
 
 
 def _process_collection(n_extra: int = 0) -> dict:
-    """공정별 열(담꽃 v3.1 2.1): 침지 열에 집계 장치 사슬 둘과 태블릿, 포장 열에 태블릿만. n_extra 만큼 사람 입력 그룹을 '기타'에 더한다."""
+    """공정별 열(담꽃 v3.1 2.1): 침지 열에 집계 장치 사슬 둘과 태블릿, 포장 열에 태블릿만. n_extra 만큼 사람 입력 그룹을 '기타'에 더한다.
+    g1·g2 의 "location"(설치 위치)은 옛 자료의 값이다. 2026-12-04 사용자 요청으로 없앴으므로 정리(normalize)에서 버려진다."""
     groups = [
         {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "location": "침지실", "targets": ["feeder"], "plc": True,
          "port": "RS485", "port_down": "RS232C", "data": ["가동 시간"]},
@@ -706,11 +707,10 @@ class TestQuantityText(unittest.TestCase):
 class TestProcessColumns(unittest.TestCase):
     """공정별 열(collection.json 의 columns = process, 2026-11-23 담꽃 v3.1 2.1)과 여러 줄 나눔."""
 
-    def test_process_columns_hold_chains_locations_and_inputs(self):
+    def test_process_columns_hold_chains_and_inputs(self):
         geo = layout_hw(_project(), _process_collection())
         ids = [b["id"] for b in geo["boxes"]]
         self.assertEqual([i for i in ids if i.startswith("pframe:") and "/" not in i], ["pframe:침지", "pframe:포장"])   # 공정 목록 순서
-        self.assertEqual([_box(geo, i)["name"] for i in ids if "/loc:" in i and i.startswith("pframe:침지")], ["침지실", "세척실"])
         frame, c1, c2 = _box(geo, "pframe:침지"), _box(geo, "group:g1/collector"), _box(geo, "group:g2/collector")
         # 같은 공정의 집계 장치 사슬은 틀 안에 가로로 나란히(Figma HW구성도_양식: 공정마다 사슬이 아래로 길어지지 않게)
         self.assertGreater(c2["x"], c1["x"] + c1["w"])
@@ -732,7 +732,7 @@ class TestProcessColumns(unittest.TestCase):
             cx = c["x"] + c["w"] / 2
             self.assertTrue(any(ln.get("dot") and ln["pts"][-1][0] == cx for ln in geo["lines"]), c["id"])
         moved = layout_hw(_project(), _process_collection(), offsets={"pframe:침지": {"dx": 40, "dy": 0}})
-        for bid in ("pframe:침지/head", "pframe:침지/loc:0", "group:g2/collector", "manual:g3", "group:g3/input:0"):
+        for bid in ("pframe:침지/head", "group:g2/collector", "manual:g3", "group:g3/input:0"):
             self.assertAlmostEqual(_box(moved, bid)["x"] - _box(geo, bid)["x"], 40, msg=bid)   # 공정 틀을 옮기면 열 전체가 옮겨진다
 
     def test_group_without_process_is_not_drawn_in_process_figure(self):
@@ -880,12 +880,57 @@ class TestProcessColumns(unittest.TestCase):
         hx = second["x"] + second["w"] / 2
         self.assertTrue(any(ln["pts"][-1] == (hx, second["y"]) and ln.get("dot") for ln in geo["lines"]))   # 둘째 줄 집계 장치에도 선이 닿는다
 
-    def test_columns_and_location_are_kept_and_checked(self):
+    def test_columns_are_kept(self):
         col = _process_collection()
         self.assertEqual(col["columns"], "process")
         self.assertNotIn("columns", normalize({"groups": []}))                   # 기본(수집 그룹별)은 적지 않는다
-        col["groups"][0]["location"] = "가" * 61
-        self.assertIn("60자 이내", " / ".join(validate(col, _project())))
+
+    def test_old_location_is_dropped_and_not_drawn(self):
+        """설치 위치를 없앴다(2026-12-04 사용자 요청: 그룹 창의 설치 위치 칸 대신 그림의 메모로 적는다). 옛 자료의 값(groups[].location)은
+        정리에서 버리고, 공정명 아래의 설치 장소 상자(loc)는 작업판·문서용 그림·PPT 어디에도 그리지 않는다. 긴 값이 남아 있어도 저장을 막지 않는다."""
+        from hw_diagram import SIZE_KINDS, link_key
+        raw = {"upper": ["MES"], "columns": "process", "groups": [
+            {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "location": "침지실, 세척실", "targets": ["feeder"], "data": ["가동 시간"]},
+            {"id": "g2", "collector": "pop", "kind": "new", "link": "무선", "process": "포장", "location": "가" * 61, "manual": True,
+             "targets": ["작업자"], "data": ["포장 수량"]}]}
+        col = normalize(raw)
+        self.assertTrue(all("location" not in g for g in col["groups"]))
+        self.assertEqual(validate(col, _project()), [])                         # 60자를 넘는 옛 값이 있어도 오류가 아니다
+        for mode in ("process", "group"):
+            geo = layout_hw(_project(), col, mode=mode)
+            self.assertEqual([b["id"] for b in geo["boxes"] if b["kind"] == "loc" or "/loc:" in b["id"]], [], mode)
+            self.assertFalse(any(b["kind"] == "loc" for b in geometry_for_screen(_project(), col, mode=mode, offsets={})["boxes"]), mode)
+        geo = layout_hw(_project(), col, mode="process")
+        # 장소 상자의 자리(한 줄에 54)를 비워 두지 않는다: 사슬은 값이 없던 자료와 같은 자리에서 시작한다
+        plain = layout_hw(_project(), normalize({**raw, "groups": [{k: v for k, v in g.items() if k != "location"} for g in raw["groups"]]}),
+                          mode="process")
+        self.assertEqual([(b["id"], b["x"], b["y"], b["w"], b["h"]) for b in geo["boxes"]],
+                         [(b["id"], b["x"], b["y"], b["w"], b["h"]) for b in plain["boxes"]])
+        draw_hw(_project(), col, geo)                                           # 문서용 그림을 오류 없이 그린다
+        # 위치 조정 방식의 옛 파일(hw_layout.json)에 장소 상자를 옮기거나 늘인 값이 남아 있어도 다른 상자는 그대로다
+        stale = layout_hw(_project(), col, mode="process", offsets={"pframe:침지/loc:0": {"dx": 30, "dy": 5}, "size:pframe:침지/loc:0": {"dx": 10, "dy": 4}})
+        self.assertEqual([(b["id"], b["x"], b["y"], b["w"], b["h"]) for b in stale["boxes"]],
+                         [(b["id"], b["x"], b["y"], b["w"], b["h"]) for b in geo["boxes"]])
+        self.assertNotIn("loc", SIZE_KINDS)
+        self.assertIsNone(link_key({"id": "pframe:침지/loc:0", "kind": "loc", "frame": "pframe:침지", "name": "침지실"}))   # 열쇠도 없다
+
+    def test_old_location_box_is_not_exported_to_ppt(self):
+        """PPT 로 내보낸 HW 구성도에도 설치 위치 도형이 없다(2026-12-04 사용자 요청)."""
+        import zipfile
+        from diagram_ppt import add_hw_slide
+        from pptx_writer import Deck
+        col = normalize({"upper": ["MES"], "columns": "process", "groups": [
+            {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "location": "침지실", "targets": ["feeder"], "data": ["가동 시간"]}]})
+        with tempfile.TemporaryDirectory() as tmp:
+            deck = Deck()
+            add_hw_slide(deck, _project(), col)
+            out = Path(tmp) / "hw.pptx"
+            deck.save(out)
+            with zipfile.ZipFile(out) as z:
+                xml = "".join(z.read(n).decode("utf-8") for n in z.namelist() if n.startswith("ppt/slides/slide") and n.endswith(".xml"))
+        self.assertIn("공정명", xml)                                             # 공정명 띠는 그대로 있다
+        self.assertNotIn("설치 위치", xml)
+        self.assertNotIn("침지실", xml)
 
 
 class TestFigmaTemplate(unittest.TestCase):
@@ -1380,40 +1425,53 @@ class TestInnerLinks(unittest.TestCase):
     def _col(self, **kw):
         return normalize({"upper": ["MES"], "office": ["mon"], "office_at": {"mon": {"space": "침지"}}, "columns": "process", **kw, "groups": [
             {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "location": "원재료 냉장실", "targets": ["침지기"],
-             "data": ["가동"], "plc": True}]})
+             "data": ["가동"], "plc": True}]})                                   # location: 옛 자료의 값(2026-12-04 부터 버린다)
 
     def test_keys_ops_and_cleanup(self):
         from collection import CollectionError, apply_edit, inner_key_ok
         prj = _project()
         col = self._col()
         for k, ok in (("group:g1/plc", True), ("group:g1/target:침지기", True), ("group:g1/target:없음", False), ("office:mon", True),
-                      ("loc:침지|원재료 냉장실", True), ("loc:포장|원재료 냉장실", False), ("group:g9/collector", False), ("아무거나", False)):
+                      ("loc:침지|원재료 냉장실", False),                       # 설치 장소 상자는 없앴다(2026-12-04 사용자 요청)
+                      ("group:g9/collector", False), ("아무거나", False)):
             self.assertEqual(inner_key_ok(k, col), ok, k)
-        col = apply_edit(col, prj, {"op": "add_inner_link", "fig": "process", "from": "group:g1/plc", "to": "loc:침지|원재료 냉장실"})
-        self.assertEqual(col["inner_links"], [{"fig": "process", "from": "group:g1/plc", "to": "loc:침지|원재료 냉장실"}])
-        for bad in ({"from": "group:g1/plc", "to": "group:g1/plc"}, {"from": "loc:침지|원재료 냉장실", "to": "group:g1/plc"}, {"from": "group:g1/plc", "to": "x"}):
+        col = apply_edit(col, prj, {"op": "add_inner_link", "fig": "process", "from": "group:g1/plc", "to": "office:mon"})
+        self.assertEqual(col["inner_links"], [{"fig": "process", "from": "group:g1/plc", "to": "office:mon"}])
+        for bad in ({"from": "group:g1/plc", "to": "group:g1/plc"}, {"from": "office:mon", "to": "group:g1/plc"}, {"from": "group:g1/plc", "to": "x"},
+                    {"from": "group:g1/plc", "to": "loc:침지|원재료 냉장실"}):
             with self.assertRaises(CollectionError):
-                apply_edit(col, prj, {"op": "add_inner_link", "fig": "process", **bad})   # 자기 자신, 이미 이음(방향 무관), 모르는 요소
+                apply_edit(col, prj, {"op": "add_inner_link", "fig": "process", **bad})   # 자기 자신, 이미 이음(방향 무관), 모르는 요소, 없앤 장소 상자
         col = apply_edit(col, prj, {"op": "set_inner_link", "index": 0, "arrow": True, "flip": True})
-        self.assertEqual(col["inner_links"][0], {"fig": "process", "from": "loc:침지|원재료 냉장실", "to": "group:g1/plc", "arrow": True})
+        self.assertEqual(col["inner_links"][0], {"fig": "process", "from": "office:mon", "to": "group:g1/plc", "arrow": True})
         self.assertNotIn("inner_links", apply_edit(col, prj, {"op": "remove_inner_link", "index": 0}))
         gone = normalize({**col, "groups": [{**col["groups"][0], "plc": False}]})           # PLC 를 빼면 그 선도 없어진다
         self.assertNotIn("inner_links", gone)
 
+    def test_old_links_and_groups_to_location_box_are_dropped(self):
+        """옛 자료의 지시선·그룹이 설치 장소 상자(loc:<공정>|<장소>)를 가리키면 조용히 버린다(2026-12-04 사용자 요청: 설치 위치를 없앴다).
+        다른 지시선과, 장소 상자를 뺀 뒤에도 둘 이상 남는 그룹은 그대로 둔다."""
+        col = self._col(inner_links=[{"fig": "process", "from": "group:g1/plc", "to": "loc:침지|원재료 냉장실", "arrow": True},
+                                     {"fig": "process", "from": "group:g1/target:침지기", "to": "office:mon"}],
+                        obj_groups=[{"fig": "process", "keys": ["loc:침지|원재료 냉장실", "group:g1/plc"]},
+                                    {"fig": "process", "keys": ["loc:침지|원재료 냉장실", "group:g1/collector", "office:mon"]}])
+        self.assertEqual(col["inner_links"], [{"fig": "process", "from": "group:g1/target:침지기", "to": "office:mon"}])
+        self.assertEqual(col["obj_groups"], [{"fig": "process", "keys": ["group:g1/collector", "office:mon"]}])
+        geo = layout_hw(_project(), col, mode="process")
+        self.assertEqual([ln["ilink"] for ln in geo["lines"] if ln.get("ilink") is not None], [0])
+
     def test_drawn_with_keys_and_figure_scope(self):
         from hw_diagram import INK, LINK_W
         prj = _project()
-        col = self._col(inner_links=[{"fig": "process", "from": "group:g1/plc", "to": "loc:침지|원재료 냉장실", "arrow": True},
+        col = self._col(inner_links=[{"fig": "process", "from": "group:g1/plc", "to": "group:g1/collector", "arrow": True},
                                      {"fig": "process", "from": "group:g1/target:침지기", "to": "office:mon"}])
         geo = layout_hw(prj, col, mode="process")
         ls = [ln for ln in geo["lines"] if ln.get("ilink") is not None]
         self.assertEqual([ln["ilink"] for ln in ls], [0, 1])
-        plc, loc = _box(geo, "group:g1/plc"), next(b for b in geo["boxes"] if b["kind"] == "loc")
-        self.assertEqual((loc["key"], plc["key"]), ("loc:침지|원재료 냉장실", "group:g1/plc"))
+        plc, top = _box(geo, "group:g1/plc"), _box(geo, "group:g1/collector")
+        self.assertEqual((top["key"], plc["key"]), ("group:g1/collector", "group:g1/plc"))
         self.assertEqual((ls[0]["color"], ls[0]["w"], ls[0]["dash"], ls[0]["arrow"]), (INK, LINK_W, True, "end"))
         pp = plc["parts"]["pic"]
-        self.assertEqual(ls[0]["pts"][0], ((pp[0] + pp[2]) / 2, pp[1]))                     # PLC 이미지 위에서 위의 장소 상자 아래로
-        self.assertEqual(ls[0]["pts"][-1][1], loc["y"] + loc["h"])
+        self.assertEqual(ls[0]["pts"][0], ((pp[0] + pp[2]) / 2, pp[1]))                     # PLC 이미지 위에서 위의 집계 장치로
         self.assertIsNone(ls[1]["arrow"])                                                   # 화살촉은 고른 선만
         mon = _box(geo, "office:0")
         pic = mon["parts"]["pic"]

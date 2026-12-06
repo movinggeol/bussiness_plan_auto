@@ -6,7 +6,7 @@ const byProcess = () => $("colColumns").value === "process";   // 고치는 그�
 const COL_FIELDS = {                                 // 칸 식별자: (hw 모양인가) => 보이는가. 여기 없는 칸은 두 모양 모두 보인다
   colColumns: (hw) => hw,
   cgLink: (hw) => !hw,                              // HW 구성도는 연결(유선·무선)을 그리지 않는다
-  cgProcess: (hw) => hw && byProcess(), cgLocation: (hw) => hw && byProcess(),   // 공정별 열의 제목과 설치 위치
+  cgProcess: (hw) => hw && byProcess(),             // 공정별 열의 제목(설치 위치 칸은 2026-12-04 사용자 요청으로 없앴다)
   cgUpper: (hw) => hw,                              // 상위 시스템 선(2026-12-03)
   cgPlc: (hw) => hw && !!$("cgCollector").value && !$("cgManual").checked,   // PLC 는 집계 장치 아래에만(빈 그룹·사람 입력 그룹에는 없다, 2026-12-03)
   cgPort: (hw) => COL_FIELDS.cgPlc(hw) && $("cgPlc").checked, cgPortDown: (hw) => COL_FIELDS.cgPlc(hw) && $("cgPlc").checked,   // PLC 위·아래 선의 글자

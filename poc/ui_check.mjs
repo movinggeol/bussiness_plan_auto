@@ -2292,10 +2292,14 @@ async function main() {
     if (!(await evaluate("document.getElementById('cgKind').parentElement === document.getElementById('cgCollector').parentElement && document.getElementById('cgDlg').open")))
       throw new Error("구분 자리 또는 그룹 창");
     // HW 구성도 모양에는 2.1 그림에 쓰는 칸만 보인다(2026-11-25 사용자 요청): 연결·데이터 유형·수집 주기는 없고,
-    // 공정·설치 위치는 공정별 열에서만, 라인 묶음은 수집 그룹별 열에서만, 통신 방식은 PLC 를 고를 때만 보인다.
+    // 공정은 공정별 열에서만, 라인 묶음은 수집 그룹별 열에서만, 통신 방식은 PLC 를 고를 때만 보인다.
     // 표준 연계(2.8)는 2026-11-26 부터 이 모양에서 고른다(데이터 집계 포인트 모양에는 수집 그룹 칸이 없다)
     // 라인 묶음 칸은 2026-11-30 부터 보이지 않는다(사용자 지시: 그룹 합치기는 구성 탭의 그림에서)
-    const shown = () => evaluate(`["cgLink", "cgStandard", "cgType", "cgCycle", "cgProcess", "cgLocation", "cgPort", "cgPortDown", "colLines"]
+    // 설치 위치 칸은 없다(2026-12-04 사용자 요청: 없애고 그림의 메모로 적는다). 칸·이름표가 없고 그룹 값에도 넣지 않는다
+    const noLoc = await evaluate(`[document.getElementById("cgLocation") === null,
+      [...document.querySelectorAll("#cgDlg .cgrid > label")].some((l) => l.textContent.trim() === "설치 위치"), "location" in (readGroupForm().g || {})]`);
+    if (JSON.stringify(noLoc) !== "[true,false,false]") throw new Error("그룹 창의 설치 위치 칸: " + JSON.stringify(noLoc));
+    const shown = () => evaluate(`["cgLink", "cgStandard", "cgType", "cgCycle", "cgProcess", "cgPort", "cgPortDown", "colLines"]
       .map((id) => id === "colLines" ? !!document.getElementById("colLineBox") : !document.getElementById(id).closest(".cgrid .sub, .cgrid > *").hidden)`);
     // PLC·통신 방식·PLC 아래 통신은 한 줄 세 칸(2026-12-03 사용자 요청): 같은 줄에 있고 위 끝이 같다
     const plcRow = await evaluate(`(() => { const r = document.getElementById("cgPlc").closest(".cgrid > *");
@@ -2304,11 +2308,11 @@ async function main() {
     const cols0 = await evaluate("document.getElementById('colColumns').value");   // 새 고객사는 공정별로 시작한다
     await val("colColumns", "group");
     let vis = await shown();
-    if (JSON.stringify(vis) !== "[false,true,false,false,false,false,true,true,false]") throw new Error("HW 구성도 모양의 칸: " + JSON.stringify(vis));
+    if (JSON.stringify(vis) !== "[false,true,false,false,false,true,true,false]") throw new Error("HW 구성도 모양의 칸: " + JSON.stringify(vis));
     await val("colColumns", "process");
     await evaluate("document.getElementById('cgPlc').click(); 0");
     vis = await shown();
-    if (JSON.stringify(vis) !== "[false,true,false,false,true,true,false,false,false]") throw new Error("공정별 열·PLC 없음의 칸: " + JSON.stringify(vis));
+    if (JSON.stringify(vis) !== "[false,true,false,false,true,false,false,false]") throw new Error("공정별 열·PLC 없음의 칸: " + JSON.stringify(vis));
     await evaluate("document.getElementById('cgPlc').click(); 0");
     await val("colColumns", cols0);
     // 빈 그룹(2026-12-03 사용자 결정): 집계 장치 '(없음)'이면 PLC·통신·표준 연계 칸이 숨고 상위 시스템 선은 기본 꺼짐, 그룹 값은 PLC 없음
@@ -3120,6 +3124,32 @@ async function main() {
       // 삭제
       await evaluate(`hwSel = [${JSON.stringify(NK)}]; drawHw(); hwBoxActions(${JSON.stringify(NK)}).find((a) => a[0] === "삭제")[2](); 0`);
       await until(`!(S.collection.notes || []).some((n) => n.id === ${JSON.stringify(id)}) && !HW.boxes.some((b) => b.id === ${JSON.stringify(NK)})`, "메모 삭제", 20000);
+      // 틀(그룹 영역·공정 공간) 안을 눌러도 그 자리에 메모가 놓인다(2026-12-04 사용자 요청: 수집 그룹의 설치 위치를 없애고 실 이름은 메모로 적는다).
+      // 저장한 구성을 서버에서 다시 읽어도 글과 자리가 그대로이고, 그림의 메모 상자가 그 틀 안에 있다. 끝에 지운다
+      const inFr = await evaluate(`(() => { const st = document.getElementById("hwStage").getBoundingClientRect();
+        for (const b of HW.boxes.filter((x) => x.kind === "frame" && !x.inner)) {
+          const n = document.querySelector('#hwSvg .hb[data-hw=' + JSON.stringify(b.id) + ']'); if (!n) continue;
+          const r = n.getBoundingClientRect(), x = Math.max(r.left, st.left) + 16, y = Math.max(r.top, st.top) + 16;
+          if (x < Math.min(r.right, st.right) - 16 && y < Math.min(r.bottom, st.bottom) - 16) return [b.id, x, y];
+        } return null; })()`);
+      if (!inFr) throw new Error("화면에 보이는 틀이 없습니다");
+      await evaluate("hwSel = []; hwCloseMini(); drawHw(); document.getElementById('colNoteBtn').click(); 0");
+      await until("!document.querySelector('#colNoteMnu .mpop').hidden", "메모 ▾(틀 안)");
+      await evaluate("document.getElementById('colNoteAdd').click(); 0");
+      await until("document.getElementById('hwStage').classList.contains('notePlace')", "메모 둘 자리 고르기(틀 안)");
+      await mouse("mouseMoved", inFr[1], inFr[2], { button: "none", buttons: 0 });
+      await mouse("mousePressed", inFr[1], inFr[2]); await mouse("mouseReleased", inFr[1], inFr[2], { buttons: 0 });
+      await until(`(S.collection.notes || []).length === ${n0 + 1} && !!document.querySelector('.noteRich')`, "틀 안 메모 추가와 글 칸", 20000);
+      const id2 = await evaluate("S.collection.notes.slice(-1)[0].id"), NK2 = "note:" + id2;
+      await evaluate(`(() => { const ed = document.querySelector('.noteRich'); ed.innerHTML = '<div>입고실</div>';
+        ed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })); return 0; })()`);
+      await until(`JSON.stringify(S.collection.notes.find((n) => n.id === ${JSON.stringify(id2)}).lines) === '["입고실"]' && !document.querySelector('.noteRich')`, "틀 안 메모 글 저장", 20000);
+      const kept = await evaluate(`(async () => { const d = await api("/api/state", undefined, true), nt = (d.collection.notes || []).find((n) => n.id === ${JSON.stringify(id2)});
+        const f = HW.boxes.find((b) => b.id === ${JSON.stringify(inFr[0])}), m = HW.boxes.find((b) => b.id === ${JSON.stringify(NK2)});
+        return [!!nt && JSON.stringify(nt.lines), !!nt && !!nt.pos[HW.mode], !!m && m.x >= f.x && m.y >= f.y && m.x < f.x + f.w && m.y < f.y + f.h]; })()`);
+      if (JSON.stringify(kept) !== JSON.stringify(['["입고실"]', true, true])) throw new Error("틀 안 메모(다시 읽은 글, 자리, 틀 안): " + JSON.stringify(kept));
+      await evaluate(`hwSel = [${JSON.stringify(NK2)}]; drawHw(); hwBoxActions(${JSON.stringify(NK2)}).find((a) => a[0] === "삭제")[2](); 0`);
+      await until(`!(S.collection.notes || []).some((n) => n.id === ${JSON.stringify(id2)}) && !HW.boxes.some((b) => b.id === ${JSON.stringify(NK2)})`, "틀 안 메모 삭제", 20000);
     } finally {
       await evaluate("if (document.querySelector('.noteRich')) hwNoteRich.finish(false); if (document.getElementById('noteMgrDlg').open) document.getElementById('noteMgrDlg').close(); if (document.getElementById('colDlg').open) document.getElementById('colDlg').close(); 0");
       if (board0 === "layout") { await evaluate(`document.querySelector('#drList li').click(); 0`); await until("board === 'layout'", "설치 위치도로 돌아가기"); }

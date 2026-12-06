@@ -272,8 +272,9 @@ def update_company(pdir: Path, data: dict) -> None:
 
 
 def _swap_process(s: str, renamed: dict[str, str]) -> str:
-    """HW 구성도 상자 키의 공정 이름을 바꾼다: pframe:<공정>(뒤에 / # 이 붙을 수 있다), loc:<공정>|<위치>."""
-    for pre, ends in (("pframe:", "/#"), ("loc:", "|")):
+    """HW 구성도 상자 키의 공정 이름을 바꾼다: pframe:<공정>(뒤에 / # 이 붙을 수 있다).
+    설치 장소 상자의 키(loc:<공정>|<위치>)는 2026-12-04 사용자 요청으로 없앴다(옛 파일에 남은 것은 그대로 두며 다음 저장 때 버려진다)."""
+    for pre, ends in (("pframe:", "/#"),):
         if s.startswith(pre):
             for old, new in renamed.items():
                 tag = pre + old
@@ -292,7 +293,7 @@ def _swap_tree(v, renamed: dict[str, str]):
 
 def rename_processes(pdir: Path, renamed: dict[str, str]) -> None:
     """공정 이름을 바꿀 때 그 이름을 쓰는 곳을 함께 바꾼다(2026-12-04 기능 점검): 수집 그룹의 공정(collection.json 의 groups[].process),
-    상자 키(collection.json·hw_canvas.json·hw_layout.json 의 pframe:<공정>, loc:<공정>|<위치>)."""
+    상자 키(collection.json·hw_canvas.json·hw_layout.json 의 pframe:<공정>)."""
     from collection import COLLECTION_FILE, load_collection, save_collection
     from hw_diagram import HW_CANVAS_FILE, HW_LAYOUT_FILE
     if (pdir / COLLECTION_FILE).exists():

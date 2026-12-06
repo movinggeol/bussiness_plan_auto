@@ -83,6 +83,22 @@ class TestModel(unittest.TestCase):
         self.assertEqual(col["groups"][0]["data"], ["수온", "침지 시간"])
         self.assertEqual((col["groups"][0]["kind"], col["groups"][0]["link"]), ("new", "유선"))
 
+    def test_old_location_is_dropped_on_load_and_save(self):
+        """수집 그룹의 설치 위치(location)를 없앴다(2026-12-04 사용자 요청: 그림의 메모로 적는다). 옛 파일의 값은 읽을 때 버리고,
+        화면이 값을 보내도 저장하지 않으며, 다음 저장 때 파일에서 없어진다."""
+        with tempfile.TemporaryDirectory() as tmp:
+            prj = _project()
+            prj.save(Path(tmp) / "project.json")
+            old = {"columns": "process", "groups": [{"id": "g1", "collector": "col", "kind": "new", "process": "침지",
+                                                     "location": "침지실, 세척실", "targets": ["침지조"], "data": ["수온"]}]}
+            (Path(tmp) / "collection.json").write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+            col = load_collection(tmp)
+            self.assertNotIn("location", col["groups"][0])
+            self.assertEqual(validate(col, prj), [])
+            saved = save_input(tmp, {**col, "groups": [{**col["groups"][0], "location": "입고실"}]}, prj)
+            self.assertNotIn("location", saved["groups"][0])
+            self.assertNotIn("location", (Path(tmp) / "collection.json").read_text(encoding="utf-8"))
+
     def test_renamed_is_normalized_and_kept_on_save(self):
         col = normalize({"renamed": {" 침지기 ": "침지조", "PC": "P C", "": "x"}})
         self.assertEqual(col["renamed"], {"침지기": "침지조"})      # 띄어쓰기만 다른 것과 빈 값은 뺀다
@@ -582,21 +598,18 @@ class TestImportFromDoc(unittest.TestCase):
         self.assertEqual(validate({**fx, "groups": groups, "lines": []}, prj), [])   # 그대로 저장할 수 있다
 
     @unittest.skipUnless((SAMPLES / "담꽃" / "plans" / "p2.hwpx").exists(), "samples/담꽃 문서가 있어야 합니다")
-    def test_location_column_of_jeonbuk_table(self):
-        """전북지역특화형 2.5 표의 '위치' 열을 그룹의 설치 위치로 가져온다(공정별 열 HW 구성도, 2026-11-23).
-        칸 안에 쉼표가 있어도("원재료 냉장실, 냉동실") 같은 위치를 두 번 붙이지 않는다(회귀)."""
+    def test_location_column_of_jeonbuk_table_is_not_read(self):
+        """전북지역특화형 2.5 표에는 '위치' 열이 있지만 읽지 않는다(2026-12-04 사용자 요청: 수집 그룹의 설치 위치를 없앴다.
+        2026-11-23 부터는 그 열을 그룹의 설치 위치로 가져왔다). 그룹과 그 밖의 값은 지금처럼 가져온다."""
         from collection import import_from_doc, validate
         from form_config import attach, open_doc, preset_form
         prj = Project.load(SAMPLES / "담꽃" / "project.json")
         prj.processes = ["입고", "가열", "배합(믹싱)", "충진", "내포장", "금속 검출", "출하", "보관"]
         doc = attach(open_doc(SAMPLES / "담꽃" / "plans" / "p2.hwpx", None), preset_form("전북지역특화형_2026"))
         groups, _ = import_from_doc(doc, prj, normalize({}))
-        by = {(g["process"], g["collector"]): g["location"] for g in groups}
-        self.assertEqual(by[("가열", "eq_4")], "가열팥죽 제조실")
-        for g in groups:
-            parts = [x.strip() for x in g["location"].split(",") if x.strip()]
-            self.assertEqual(len(parts), len(set(parts)), g["location"])
-        self.assertEqual(validate({**normalize({}), "groups": groups}, prj), [])   # 그대로 저장할 수 있다(위치 60자 이내)
+        self.assertIn(("가열", "eq_4"), {(g["process"], g["collector"]) for g in groups})
+        self.assertTrue(all("location" not in g for g in groups))
+        self.assertEqual(validate({**normalize({}), "groups": groups}, prj), [])   # 그대로 저장할 수 있다
 
     @unittest.skipUnless((PULIP / "plan_v5.hwpx").exists(), "samples/pulip 문서가 있어야 합니다")
     def test_server_import_does_not_save(self):

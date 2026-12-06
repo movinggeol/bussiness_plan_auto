@@ -491,15 +491,14 @@ $("colNoteAdd").addEventListener("click", () => {
 });
 // 그룹(2026-12-02 사용자 지시, 이름 '그룹 / 그룹 해제'): 그림별 obj_groups. 그룹에 든 상자를 누르면 그룹 전체를 고르고 함께 옮긴다
 // 수집 그룹은 기본으로 그룹이다(2026-12-04 사용자 지시: 그룹으로 생성한 것은 기본으로 그룹 기능을 적용). 그 수집 그룹의 상자(틀, 집계 장치,
-// 데이터 항목, PLC, 대상 설비, 입력 장치, 장소 등)를 함께 고르고 옮긴다. '그룹 해제'하면 obj_ungrouped 에 남는다. 사람이 묶은 그룹에 든 상자는 그쪽을 따른다.
+// 데이터 항목, PLC, 대상 설비, 입력 장치 등)를 함께 고르고 옮긴다. '그룹 해제'하면 obj_ungrouped 에 남는다. 사람이 묶은 그룹에 든 상자는 그쪽을 따른다.
 // 그룹 안 상자 하나는 두 번 눌러 고른다(hwDown)
 function hwGroupKeys(ids) {                         // 고른 상자 → 그룹 열쇠(그림·명칭 조각은 그 상자로, 열쇠 없는 선 표기·범례 등은 뺀다)
   return [...new Set(ids.map((id) => (HW.boxes.find((b) => b.id === id.split("#")[0]) || {}).key).filter(Boolean))];
 }
 function hwBoxGid(b) {                              // 상자가 속한 수집 그룹 id(없으면 "")
   const m = /^(?:group:([^/#]+)\/|frame:([^/#:]+)$|manual:([^/#]+)$)/.exec(b.id);
-  if (m) return m[1] || m[2] || m[3];
-  return b.kind === "loc" && /^frame:/.test(b.frame || "") ? b.frame.slice(6) : "";
+  return m ? m[1] || m[2] || m[3] : "";
 }
 function hwObjGroups() {                            // 지금 그림의 그룹 [{ids, keys, gid?}]: 사람이 묶은 그룹, 그다음 수집 그룹의 기본 그룹
   const col = S.collection, fig = HW.mode;

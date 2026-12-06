@@ -141,18 +141,48 @@ class TestNothingElseMoves(unittest.TestCase):
             for g in (sized, pinned):
                 self.assertEqual((_box(g, i)["w"], _box(g, i)["h"]), (_box(geo, i)["w"] + 40, _box(geo, i)["h"] + 30), i)
 
-    def test_location_box_can_be_resized(self):
-        """공정 열의 설치 위치 상자(loc)도 끌어서 늘이고 줄인다(2026-12-04 사용자 지시: 숫자 입력 '위치·크기' 대신 끌기로)."""
+    def test_old_location_keys_are_dropped_and_nothing_else_moves(self):
+        """설치 위치를 없앤 뒤(2026-12-04 사용자 요청: 그림의 메모로 적는다) 옛 좌표 파일을 읽는다. 설치 장소 상자의 좌표(loc:<공정>|<장소>),
+        그 상자에 딸린 선 손잡이, 그 상자를 가리키던 지시선의 앞뒤 순서는 조용히 버리고, 다른 상자는 저장한 자리·크기 그대로다.
+        OLD 는 없애기 전의 코드로 굳힌 공정별 그림이다(test_hw_diagram._process_collection: 침지 공정에 '침지실'·'세척실' 상자,
+        사슬은 그 아래 124 에서 시작)."""
+        old = {"on": True, "boxes": {
+            "legend": {"x": 1880.0, "y": 40.0, "w": 470.0, "h": 64.0}, "upper:MES": {"x": 845.0, "y": 90.0, "w": 320.0, "h": 90.0},
+            "pframe:침지": {"x": 50.0, "y": 316.0, "w": 1265.333, "h": 1320.0},
+            "loc:침지|침지실": {"x": 64.0, "y": 406.0, "w": 1267.333, "h": 50.0}, "loc:침지|세척실": {"x": 64.0, "y": 460.0, "w": 1237.333, "h": 44.0},
+            "group:g1/collector": {"x": 76.0, "y": 542.0, "w": 568.667, "h": 210.0}, "group:g1/plc": {"x": 210.333, "y": 822.0, "w": 300.0, "h": 110.0},
+            "group:g1/target:feeder": {"x": 64.0, "y": 1002.0, "w": 592.667, "h": 230.0},
+            "group:g2/collector": {"x": 715.667, "y": 541.0, "w": 592.667, "h": 210.0},
+            "group:g2/target:침지기": {"x": 708.667, "y": 810.0, "w": 592.667, "h": 230.0},
+            "pframe:포장": {"x": 1339.333, "y": 1222.0, "w": 620.667, "h": 384.0}, "manual:g3": {"x": 64.0, "y": 1342.0, "w": 592.667, "h": 270.0},
+            "group:g3/input:바코드 스캐너": {"x": 668.667, "y": 1342.0, "w": 592.667, "h": 170.0},
+            "manual:g4": {"x": 1353.333, "y": 1342.0, "w": 592.667, "h": 240.0}, "office:mon": {"x": 2090.0, "y": 225.0, "w": 260.0, "h": 70.0}},
+            "wires": {"wire:@loc:침지|침지실": {"dx": 0, "dy": 5}, "wire:@group:g1/plc:h": {"dx": 0, "dy": 9}},
+            "line_z": {"group:g1/plc>loc:침지|세척실": 2}}
         from test_hw_diagram import _process_collection
-        prj, col = _project(), _process_collection()
-        geo = layout_hw(prj, col, 1.0, {}, False, "process")
-        i = next(b["id"] for b in geo["boxes"] if b["kind"] == "loc")
-        fig = move(prj, col, "process", freeze(prj, col, "process", {}), {"size": {i: {"dx": 60, "dy": 20}}})
-        b = _box(layout(prj, col, "process", fig), i)
-        self.assertAlmostEqual(b["w"], _box(geo, i)["w"] + 60, places=2)
-        self.assertAlmostEqual(b["h"], _box(geo, i)["h"] + 20, places=2)
-        small = move(prj, col, "process", fig, {"size": {i: {"dx": 0, "dy": -1000}}})   # 줄여도 글이 들어갈 만큼은 남긴다
-        self.assertEqual(_box(layout(prj, col, "process", small), i)["h"], 30.0)
+        prj = _project()
+        col = normalize({**_process_collection(),                                    # 옛 파일: 설치 위치 값, 장소 상자를 가리키는 지시선·그룹
+                         "groups": [{**g, "location": loc} for g, loc in zip(_process_collection()["groups"], ("침지실", "침지실, 세척실", "", ""))],
+                         "inner_links": [{"fig": "process", "from": "group:g1/plc", "to": "loc:침지|세척실", "arrow": True}],
+                         "obj_groups": [{"fig": "process", "keys": ["loc:침지|침지실", "group:g2/collector", "manual:g3"]}]})
+        self.assertTrue(all("location" not in g for g in col["groups"]))
+        self.assertNotIn("inner_links", col)
+        self.assertEqual(col["obj_groups"], [{"fig": "process", "keys": ["group:g2/collector", "manual:g3"]}])
+        kept = {k: (p["x"], p["y"], p["w"], p["h"]) for k, p in old["boxes"].items() if not k.startswith("loc:")}
+        with tempfile.TemporaryDirectory() as tmp:
+            prj.base_dir = Path(tmp)
+            (Path(tmp) / "hw_canvas.json").write_text(json.dumps({"process": old}, ensure_ascii=False), encoding="utf-8")
+            geo = saved_layout(prj, col, "process")                                  # 작업판·문서·PPT 가 쓰는 배치(파일을 읽는다)
+            self.assertEqual([b["id"] for b in geo["boxes"] if b["kind"] == "loc"], [])
+            keys, spots = canvas_keys(geo["boxes"]), _spots(geo)
+            got = {keys[i]: spots[i] for i in spots if _box(geo, i)["kind"] not in ("phead",)}
+            self.assertEqual(got, {k: tuple(round(v, 2) for v in p) for k, p in kept.items()})   # 남은 상자는 모두 제자리, 새로 생긴 상자도 없다
+            draw_hw(prj, col, geo)                                                   # 문서용 그림을 오류 없이 그린다
+            fig = fill(prj, col, "process", load_fig(tmp, "process"))                # 다음 저장: 없어진 요소의 좌표를 버린다
+            self.assertEqual({k: (p["x"], p["y"], p["w"], p["h"]) for k, p in fig["boxes"].items()}, kept)
+            self.assertEqual(fig["wires"], {"wire:@group:g1/plc:h": {"dx": 0.0, "dy": 9.0}})
+            self.assertNotIn("line_z", fig)
+            self.assertEqual(_spots(layout(prj, col, "process", fig)), spots)
 
     def test_new_group_frames_do_not_overlap(self):
         """그룹을 여럿 더하면 새 틀은 먼저 둔 새 틀과도 겹치지 않게 둔다(2026-12-03 사용자 지적: 저장하면 그림이 겹쳐 깨졌다)."""
