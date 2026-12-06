@@ -289,11 +289,15 @@ def unreadable_16(doc) -> str:
 
 def precheck(doc, prj: Project, pdir: Path) -> dict:
     """반영 전 점검(명령줄 check 와 같은 점검): {"findings": [문장], "findings_note": 안내}.
-    작성 전 공고 양식은 설비 행이 아직 없어 모두 '문서에 없음'으로 나오므로 점검하지 않는다."""
-    from checker import doc_findings
+    작성 전 공고 양식은 설비 행이 아직 없어 모두 '문서에 없음'으로 나오므로 문서와는 대조하지 않는다. 기준정보만으로 알 수 있는 것
+    (checker.master_findings: 단가 0원, 설치 위치를 정하지 않은 수량, 4.3 규격에 쓸 값이 빈 설비)은 알린다(2026-12-04 풀잎라인 테스트1·
+    초안생성 테스트 반영 점검: 양식 초안은 점검을 통째로 건너뛰어 반영 전에 알 수 없었다). 알릴 것이 없으면 전처럼 안내만 보인다."""
+    from checker import doc_findings, master_findings
     from draft import is_blank_form
     if is_blank_form(doc):
-        return {"findings": [], "findings_note": "작성 전 양식이므로 점검하지 않습니다. 반영하면 양식 초안으로 채웁니다."}
+        found = master_findings(prj)
+        return {"findings": found,
+                "findings_note": "" if found else "작성 전 양식이므로 점검하지 않습니다. 반영하면 양식 초안으로 채웁니다."}
     try:
         return {"findings": doc_findings(doc, prj, pdir), "findings_note": ""}
     except Exception as e:      # 점검을 못 해도 반영 창은 연다

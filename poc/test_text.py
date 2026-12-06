@@ -329,6 +329,41 @@ class TestMisc(unittest.TestCase):
         self.assertEqual(notes[0], "'청소기' 단가가 0원입니다(신규 2대)")     # 뒤의 설명은 붙이지 않는다(2026-12-04 사용자 지시)
         self.assertIn("LAN 배선 공사", notes[1])
 
+    def test_unassigned_quantity_is_reported(self):
+        """회귀(2026-12-04 풀잎라인 테스트1 반영 점검): 설치 위치를 정하지 않은 수량('미정', 키 "-")은 2.2 의 위치 칸에 들어가지 않고
+        합계에만 든다(정해진 동작). 관제 모니터 신규 1대가 미정이라 위치별 신규 합 5 와 합계 6 이 달랐는데 알림이 없었다.
+        수량은 바꾸지 않고 한 줄로 알린다. 문구는 사실만 적는다(2026-12-04 사용자 지시)."""
+        from equipment import unassigned_notes
+        eq = [Equipment("a", "관제 모니터", unit_price=890_000, qty_new={"-": 1}),
+              Equipment("b", "모바일", qty_new={"사무실": 1}, qty_existing={"-": 2, "없앤 위치": 1}),   # 열에 없는 키도 칸에 들어가지 않는다
+              Equipment("c", "태블릿 PC", unit_price=600_000, qty_new={"사무실": 2}),
+              Equipment("n", "LAN 배선 공사", unit_price=1_500_000, qty_new={"-": 1}, cost_type="NW")]   # N/W 항목은 2.2 에 넣지 않는다
+        prj = Project("c", "b", ["입고"], eq, locations=["사무실", "세척실"])
+        self.assertEqual(unassigned_notes(prj), ["설치 위치를 정하지 않은 수량이 있어 2.2 설치 수량의 위치별 칸 합과 합계가 다릅니다: "
+                                                 "관제 모니터 신규 1대, 모바일 기존 3대"])
+        prj.locations, prj.processes = None, ["사무실"]                      # 설치 위치를 정하지 않은 고객사는 공정이 열이다
+        self.assertEqual(unassigned_notes(prj), ["공정을 정하지 않은 수량이 있어 2.2 설치 수량의 공정별 칸 합과 합계가 다릅니다: "
+                                                 "관제 모니터 신규 1대, 모바일 기존 3대"])
+        for e in eq[:2]:
+            e.qty_new, e.qty_existing = {"사무실": 1}, {}
+        self.assertEqual(unassigned_notes(prj), [])
+
+    def test_blank_spec_values_are_reported(self):
+        """회귀(2026-12-04 풀잎라인 테스트1 반영 점검): 양식 초안의 4.3 규격 칸(머리글 '모델명·제조사 포함 必')에 침지기는 빈칸으로,
+        관제 모니터·태블릿 PC 는 제조사 없이 들어갔는데 알림이 없었다. 4.3 에 들어가는 설비(신규 수량이 있는 H/W)만 한 줄로 알린다."""
+        from equipment import spec_gap_notes
+        prj = Project("c", "b", ["침지"], [
+            Equipment("a", "침지기", unit_price=10_000, qty_new={"침지": 1}),
+            Equipment("b", "관제 모니터", spec="65“ UHD TV", unit_price=890_000, qty_new={"침지": 1}),
+            Equipment("c", "데이터 수집장치", spec="- 게이트웨이", maker="주식회사 큐이노텍", unit_price=1, qty_new={"침지": 1}),
+            Equipment("d", "식품 물성 측정기", model="Q-EC-OP-0025", spec="-규격", unit_price=1, qty_new={"침지": 1}),   # Q- 모델은 제조사를 채운다
+            Equipment("e", "콩 자동 투입기", qty_existing={"침지": 1}),                 # 기존 설비는 4.3 에 넣지 않는다
+            Equipment("n", "LAN 배선 공사", unit_price=1, qty_new={"-": 1}, cost_type="NW")])
+        self.assertEqual(spec_gap_notes(prj), ["4.3 규격(모델명·제조사 포함 必)에 쓸 값이 비어 있습니다: 침지기(규격·모델명·제조사), "
+                                               "관제 모니터(모델명·제조사), 데이터 수집장치(모델명)"])
+        prj.equipment = prj.equipment[3:]
+        self.assertEqual(spec_gap_notes(prj), [])
+
 
 @unittest.skipUnless((SAMPLES / "plan_v5.hwpx").exists() and (SAMPLES / "project_fixture.json").exists(),
                      "풀잎라인 샘플이 없어 통합 테스트를 건너뜁니다")

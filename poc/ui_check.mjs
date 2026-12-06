@@ -4014,13 +4014,22 @@ async function main() {
     if (!(k >= 1)) throw new Error("H/W 구입비가 없습니다: " + k);
     const typeIn = (f, v) => evaluate(`(() => { const i = document.querySelector('#fundTbl tr[data-row="hw"] input[data-k="${f}"]'); i.value = ${JSON.stringify(String(v))};
       i.dispatchEvent(new Event("input", { bubbles: true })); i.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+    // 재원을 정하지 않았고 문서의 현금·현물 칸도 빈칸이면 전액이 정부지원금으로 들어간다고 반영 전에 알린다(2026-12-04 풀잎라인 테스트1 반영 점검).
+    // 시험 문서(풀잎라인 v5.0)는 H/W 행의 현금 칸에 0 이 적혀 있어 알리지 않는다. 빈 양식은 4.1 칸이 모두 빈칸이다
+    const fundMsg = () => evaluate("document.getElementById('fundMsg').textContent");
+    if ((await fundMsg()).includes("모두 정부지원금")) throw new Error("현금 칸에 값이 있는 문서인데 알림: " + (await fundMsg()));
+    await evaluate(`showFunding({ ...fundInfo, saved: {}, before: { hw: { gov: null, cash: null, kind: null, sum: null } } }); 0`);
+    const allGov = await fundMsg();
+    if (!allGov.includes("H/W 구입비 " + k.toLocaleString("ko-KR") + "천원이 모두 정부지원금으로 들어갑니다")) throw new Error("전액 정부지원금 알림: " + allGov);
     await typeIn("cash", 1);
     await until(`S.funding && S.funding.hw && S.funding.hw.cash === 1000 && S.funding.hw.gov === ${(k - 1) * 1000}`, "현금을 적으면 정부지원금에 나머지");
+    await until("document.getElementById('fundMsg').textContent === '저장했습니다.'", "재원을 정하면 알림이 사라짐");
     await typeIn("gov", k + 5);
     await until("document.getElementById('fundMsg').textContent.includes('다릅니다')", "합이 틀린 금액");
     if ((await evaluate("S.funding.hw.gov")) !== (k - 1) * 1000) throw new Error("합이 틀린 금액이 저장되었습니다");
     for (const f of ["gov", "cash", "kind"]) await typeIn(f, "");
     await until("S.funding && !S.funding.hw", "모두 비우면 지움");
+    await until("document.getElementById('fundMsg').textContent.includes('모두 정부지원금')", "비우면 다시 알림");
     await evaluate("document.getElementById('syncClose').click(); 0");
   });
   // 설비 표(자세히) 창의 도면: 놓인 설비를 점으로 보이고 '자동 배치'를 한다. 도면을 눌러 위치를 더하거나 자리를 옮기는 기능은

@@ -150,6 +150,35 @@ class TestSyncPlan(unittest.TestCase):
         self.assertEqual(got, {"보유여부": "O", "신규 도입": "", "미도입": "√", "추정금액(백만원)": ""})
         self.assertFalse(any(c.field == "행 삭제" for c in changes))
 
+    def test_written_document_reports_unassigned_quantity_and_blank_spec_cell(self):
+        """회귀(2026-12-04 풀잎라인 테스트1 반영 점검): 설치 위치(공정)를 정하지 않은 수량은 2.2 의 칸에 들어가지 않고 합계에만 드는데
+        반영 전 점검에도 반영 결과에도 알림이 없었다. 값은 바꾸지 않고 알린다. 4.3 규격 칸이 빈 행도 규칙으로 알린다
+        (기준정보에 모델명·제조사가 없는 설비는 모델명·제조사 규칙에 걸리지 않아 빈칸이 그대로 지나갔다)."""
+        from checker import check_43
+        from form_config import find_table
+        from hwpx_doc import set_tc_lines
+        from sync_plan import plan
+        prj = Project.load(self.dir / "project.json")
+        prj.find("관제모니터").qty_new = {"-": 1}                           # 설비 표의 '미정'
+        prj.save(self.dir / "project.json")
+        want = "공정을 정하지 않은 수량이 있어 2.2 설치 수량의 공정별 칸 합과 합계가 다릅니다: 관제모니터 신규 1대"
+        self.assertIn(f"[기준정보] {want}", plan(self.dir, self.src, "p1")["findings"])
+        r = self.sync(["tables"])
+        self.assertIn(f"[확인 필요] 기준정보: {want}", r["notes"])
+        self.assertFalse(any("4.3 규격(모델명·제조사 포함 必)에 쓸 값" in n for n in r["notes"]))   # 작성된 문서는 문서의 규격 칸으로 본다
+        doc = HwpxDoc(str(r["files"]["hwpx"]))
+        t = doc.table_after("도입예정 장비 세부내역")
+        row = next(c.row for c in t.cells() if c.col == 0 and "".join(c.text.split()) == "관제모니터")
+        tot = next(c.col for c in t.cells() if c.row == 1 and c.text.strip() == "합계")
+        self.assertEqual([t.cell(row, k).text.strip() for k in range(2, tot)], [""] * (tot - 2))     # 어느 공정 칸에도 없다
+        self.assertEqual(t.cell(row, tot).text.strip(), "1")                                          # 합계에만 든다(수량은 바꾸지 않는다)
+        rule = "규격(모델명·제조사 포함 必)"
+        self.assertEqual([f for f in check_43(doc, prj) if f.field == rule], [])
+        t43 = find_table(doc, "t43")
+        cell = next(c for c in t43.cells() if c.text.strip() == "태블릿 PC")
+        set_tc_lines(t43.cell(cell.row, cell.col + 1).tc, [""])                                       # 규격 칸을 비운 문서
+        self.assertEqual([(f.item, f.doc, f.kind) for f in check_43(doc, prj) if f.field == rule], [("태블릿 PC", "빈칸", "규칙")])
+
 
 if __name__ == "__main__":
     unittest.main()

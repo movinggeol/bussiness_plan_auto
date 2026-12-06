@@ -217,6 +217,23 @@ def plan_notes(prj: "Project") -> list[str]:
             for e in prj.hw_items for k, n in plan_excess(e).items()]
 
 
+def unassigned_notes(prj: "Project") -> list[str]:
+    """설치 위치(정하지 않은 고객사는 공정)에 나누지 않은 수량이 있는 설비를 한 줄로 알린다. 없으면 [].
+    2.2 설치 수량은 열(Project.columns)마다의 수량만 칸에 쓰고 합계 칸에는 설비 전체 수량을 쓴다(sync.sync_22). 그래서 '미정'(키 "-",
+    master_edit.NO_PROCESS)이나 열에 없는 키의 수량은 어느 칸에도 들어가지 않고 합계에만 든다(docs/location_table.md 8.2, 정해진 동작).
+    회귀(2026-12-04 풀잎라인 테스트1 반영 점검): 관제 모니터 신규 1대가 미정이라 2.2 의 위치별 신규 합은 5인데 합계 칸은 6이었고,
+    반영 전에도 결과에도 알림이 없었다. 수량과 합계는 바꾸지 않고 알리기만 한다(기준정보가 기준이다).
+    문구는 사실만 적는다(2026-12-04 사용자 지시)."""
+    cols = set(prj.columns)
+    parts = [f"{e.name} {label} {n}대" for e in prj.hw_items
+             for label, qty in (("신규", e.qty_new), ("기존", e.qty_existing))
+             if (n := sum(v for k, v in qty.items() if k not in cols))]
+    if not parts:
+        return []
+    kind, each = ("공정을", "공정별") if prj.locations is None else ("설치 위치를", "위치별")
+    return [f"{kind} 정하지 않은 수량이 있어 2.2 설치 수량의 {each} 칸 합과 합계가 다릅니다: {', '.join(parts)}"]
+
+
 SUPPLIER = "주식회사 큐이노텍"
 _SUPPLIER_VARIANTS = re.compile(r"(\(주\)|㈜)\s*큐이노텍|큐이노텍\s*(\(주\)|㈜)")
 
@@ -248,6 +265,25 @@ def spec_for_doc(e: "Equipment", base: str | None = None) -> list[str]:
     if maker and maker.replace(" ", "") not in body:
         lines.append(f"- 제조사: {maker}")
     return lines
+
+
+def spec_gap_notes(prj: "Project") -> list[str]:
+    """4.3 H/W 구입비에 들어가는 설비(신규 수량이 있는 H/W) 가운데 규격 칸(머리글 '모델명·제조사 포함 必')에 쓸 값이 기준정보에
+    비어 있는 것을 한 줄로 알린다. 없으면 []. 양식 초안은 규격 칸을 기준정보로만 채우므로(spec_for_doc) 빈 값은 그대로 문서의 빈 곳이 된다.
+    회귀(2026-12-04 풀잎라인 테스트1 반영 점검): 침지기는 규격 칸이 빈칸으로, 관제 모니터·태블릿 PC 는 제조사 줄 없이 들어갔는데 알림이
+    없었다(작성 전 양식은 반영 전 점검을 건너뛰었고, checker.check_43 의 규칙은 기준정보에 모델명·제조사가 있을 때만 문서와 견준다).
+    제조사는 spec_for_doc 과 같이 본다(Q- 모델 코드는 주식회사 큐이노텍). 모델명·제조사를 규격 본문에 적었는지는 가려내지 못한다.
+    기존 수량만 있는 설비는 4.3 에 넣지 않으므로 알리지 않는다. 문구는 사실만 적는다(2026-12-04 사용자 지시)."""
+    parts = []
+    for e in prj.hw_items:
+        if not e.new_total:
+            continue
+        maker = e.maker or (SUPPLIER if e.model.upper().startswith("Q-") else "")
+        gaps = [label for label, value in (("규격", "".join(ln.strip(" -") for ln in e.spec.splitlines())), ("모델명", e.model.strip()),
+                                           ("제조사", maker.strip())) if not value]
+        if gaps:
+            parts.append(f"{e.name}({'·'.join(gaps)})")
+    return [f"4.3 규격(모델명·제조사 포함 必)에 쓸 값이 비어 있습니다: {', '.join(parts)}"] if parts else []
 
 
 # ---------- 단위 ----------

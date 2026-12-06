@@ -194,6 +194,16 @@ function showFunding(info) {
     td.append(now, sm);
   }
   if (!info.cols && Object.keys(before).length) $("fundMsg").textContent = "이 문서의 사업비 표에는 현금·현물 열이 없어 적은 값을 쓰지 못합니다.";
+  else $("fundMsg").textContent = fundAllGov();
+}
+// 재원을 정하지 않았고 문서의 현금·현물 칸도 빈칸이면 그 행의 금액이 모두 정부지원금으로 들어간다(sync.sync_41). 금액을 넣는 방식은 그대로 두고
+// 반영 전에 알린다(2026-12-04 풀잎라인 테스트1 반영 점검: H/W 구입비 61,500천원 전액이 정부지원금에 들어갔다). 현금 칸에 0 을 적어 둔
+// 작성 문서는 정한 것으로 보고 알리지 않는다. 알릴 것이 없으면 ""
+function fundAllGov() {
+  const i = fundInfo, saved = (i && i.saved) || {}, was = (i && i.before) || {};
+  if (!i || !i.cols) return "";
+  const rows = FUND_ROWS.filter(([k]) => i[k + "_total"] && !saved[k] && was[k] && was[k].cash == null && was[k].kind == null);
+  return rows.length ? "재원을 비워 두어 " + rows.map(([k, label]) => label + " " + kwon(i[k + "_total"] / 1000) + "천원").join(", ") + "이 모두 정부지원금으로 들어갑니다." : "";
 }
 $("fundTbl").addEventListener("input", (ev) => {        // 현금·현물을 적으면 정부지원금에 나머지를 채운다
   const tr = ev.target.closest("tr");
@@ -221,6 +231,7 @@ async function saveFunding() {
   if (!r.ok) { $("fundMsg").textContent = errorText(r); return; }
   S.funding = fundInfo.saved = r.funding;
   $("fundMsg").textContent = Object.keys(out).length ? "저장했습니다." : "삭제했습니다. 문서의 현금·현물을 둡니다.";
+  if (fundAllGov()) $("fundMsg").textContent += " " + fundAllGov();
 }
 $("fundTbl").addEventListener("change", saveFunding);
 $("syncRun").addEventListener("click", async () => {

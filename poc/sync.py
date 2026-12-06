@@ -21,7 +21,8 @@ from dataclasses import dataclass
 from lxml import etree
 
 from checker import _heading_of, _spec_diff, process_cols, same_spec, unmanaged_nw_rows  # noqa: F401
-from equipment import SUPPLIER, _SUPPLIER_VARIANTS, Project, RowKeys, money, spec_core, spec_for_doc, zero_price_notes
+from equipment import (SUPPLIER, _SUPPLIER_VARIANTS, Project, RowKeys, money, spec_core, spec_for_doc, spec_gap_notes,
+                       unassigned_notes, zero_price_notes)
 from form_config import find_table, form_of, heading
 from hwpx_doc import (HP, NS, HwpxDoc, Table, cell_number, delete_row, norm, para_text, recalc_table,
                       set_formula_expr, set_tc_lines)
@@ -1227,6 +1228,10 @@ def sync_all(doc: HwpxDoc, prj: Project, color: str | None = None, parts=PARTS, 
     before = {k: _unsplit_height(doc, k) for k, _ in OVERFLOW_TABLES}
     if "t16" in parts or "tables" in parts:
         notes += [f"[확인 필요] 기준정보: {m}" for m in zero_price_notes(prj)]
+    if "tables" in parts:
+        # 2.2·4.3 에 그대로 드러나는 기준정보의 빈 곳(2026-12-04 풀잎라인 테스트1 반영 점검: 결과에도 알림이 없었다). 값은 바꾸지 않고 알린다.
+        # 4.3 규격은 양식 초안일 때만 본다(작성된 문서는 문서의 규격을 두므로 checker.check_43 이 문서 칸으로 본다)
+        notes += [f"[확인 필요] 기준정보: {m}" for m in unassigned_notes(prj) + (spec_gap_notes(prj) if draft else [])]
     if "t16" in parts:
         why = _t16_blocked(doc, draft)
         if why:

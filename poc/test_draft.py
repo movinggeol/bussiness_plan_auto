@@ -229,8 +229,8 @@ class TestDraft(unittest.TestCase):
         from sync_plan import plan
         r = plan(self.dir, FORM, "p1")
         items = r["items"]
-        self.assertEqual(r["findings"], [])                   # 작성 전 양식은 점검하지 않고 이유를 보인다
-        self.assertIn("작성 전 양식", r["findings_note"])
+        # 작성 전 양식은 문서와 대조하지 않는다. 기준정보만으로 알 수 있는 것만 알린다(2026-12-04, test_blank_form_precheck_reports_master_gaps)
+        self.assertEqual([f for f in r["findings"] if not f.startswith("[기준정보] ")], [])
         self.assertEqual((items[0]["key"], items[0]["check"]), ("draft", True))
         # 회귀(2026-11-25): 양식 2.3 에는 범례 자리가 없어 범례를 고를 수 없었고, 양식의 예시 그림도 "처음 바꾸는 그림"이라
         # 미리 고르지 않아 그림이 반영되지 않았다. 반영 계획이 표준 초안 양식처럼 그림 자리를 먼저 정한다(draft.prepare_form)
@@ -239,6 +239,45 @@ class TestDraft(unittest.TestCase):
         self.assertTrue(by["layout:d1"]["check"])
         self.assertFalse(HwpxDoc(str(FORM)).find_picture("bpa:legend"))        # 계획은 양식 파일을 바꾸지 않는다
         self.assertNotIn("draft", [it["key"] for it in plan(self.dir, PULIP / "plan_v5.hwpx", "p1")["items"]])
+
+    def test_blank_form_precheck_reports_master_gaps(self):
+        """회귀(2026-12-04 풀잎라인 테스트1·초안생성 테스트 반영 점검): 작성 전 양식은 반영 전 점검을 통째로 건너뛰어, 설치 위치를 정하지
+        않은 수량(2.2 의 위치 칸 합 5 와 합계 6 이 다름)과 4.3 규격에 쓸 값이 빈 설비(침지기 빈칸, 관제 모니터·태블릿 PC 제조사 없음)가
+        반영 전에도 결과에도 알려지지 않았다. 값은 바꾸지 않고 알린다. 알릴 것이 없으면 전처럼 '작성 전 양식' 안내만 보인다."""
+        from equipment import Equipment
+        from form_config import find_table, open_doc
+        from sync_plan import plan
+        from sync_run import run_sync
+        prj = self.prj()
+        prj.find("관제모니터").qty_new = {"-": 1}                           # 설비 표의 '미정'
+        prj.equipment.append(Equipment("dip", "침지기", unit_price=10000, qty_new={"침지": 1}))        # 규격·모델명·제조사 없음
+        prj.equipment.append(Equipment("old", "기존 저울", qty_existing={"포장": 1}))                  # 기존 설비는 4.3 에 넣지 않는다
+        prj.save(self.dir / "project.json")
+        gap = "공정을 정하지 않은 수량이 있어 2.2 설치 수량의 공정별 칸 합과 합계가 다릅니다: 관제모니터 신규 1대"
+        spec = ("4.3 규격(모델명·제조사 포함 必)에 쓸 값이 비어 있습니다: 관제모니터(모델명·제조사), 태블릿 PC(모델명·제조사), "
+                "데이터 수집장치(모델명), 침지기(규격·모델명·제조사)")
+        r = plan(self.dir, FORM, "p1")
+        self.assertEqual((r["findings"], r["findings_note"]), ([f"[기준정보] {gap}", f"[기준정보] {spec}"], ""))
+        out = run_sync(self.dir, FORM, self.dir / "out" / "gap.hwpx", state_key="p1")
+        self.assertIn(f"[확인 필요] 기준정보: {gap}", out["notes"])
+        self.assertIn(f"[확인 필요] 기준정보: {spec}", out["notes"])
+        doc = open_doc(out["files"]["hwpx"], self.dir)
+        t = find_table(doc, "t22")                                  # 알리는 내용이 문서와 같은지: 위치 칸 합과 합계 칸이 1 다르다
+        total = next(c.row for c in t.cells() if c.col == 0 and norm(c.text) == "계")
+        tot = next(c.col for c in t.cells() if c.row == 1 and c.text.strip() == "합계")
+        num = lambda k: int(t.cell(total, k).text.strip() or 0)     # noqa: E731
+        self.assertEqual(num(tot) - sum(num(k) for k in range(2, tot, 2)), 1)
+        t43 = find_table(doc, "t43")
+        row = next(c.row for c in t43.cells() if c.text.strip() == "침지기")
+        self.assertEqual(t43.cell(row, 3).text.strip(), "")          # 규격 칸은 채우지 않는다(기준정보가 기준이다)
+        # 알릴 것이 없는 기준정보: 전과 같은 안내
+        for e in prj.equipment:
+            if e.new_total:
+                e.qty_new, e.model, e.maker, e.spec = {"침지": e.new_total}, e.model or "M-1", e.maker or "제조사", e.spec or "규격"
+        prj.save(self.dir / "project.json")
+        r = plan(self.dir, FORM, "p1")
+        self.assertEqual(r["findings"], [])
+        self.assertIn("작성 전 양식", r["findings_note"])
 
     def test_draft_keeps_table_settings(self):
         """회귀(2026-12-04 사용자 지적, 2027 양식 초안): 초안에서 도구가 다시 만든 표(1.6, 2.2, 4.3)를 셀 단위로 나뉘는 표로 바꾸고

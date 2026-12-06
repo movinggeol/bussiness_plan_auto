@@ -340,6 +340,10 @@ def check_43(doc: HwpxDoc, prj: Project) -> list[Finding]:
         maker = e.maker or (SUPPLIER if e.model.upper().startswith("Q-") else "")
         if maker and norm(maker) not in norm(spec):
             out.append(Finding(sec, e.name, "규격(제조사 포함 必)", "제조사 없음", maker, "규칙"))
+        if not norm(spec).strip("-") and not e.model and not maker:
+            # 규격 칸 자체가 빈 행: 기준정보에 모델명·제조사가 없으면 위의 두 규칙에 걸리지 않아 알림 없이 지나갔다
+            # (2026-12-04 풀잎라인 테스트1 반영 점검의 침지기)
+            out.append(Finding(sec, e.name, "규격(모델명·제조사 포함 必)", "빈칸", "규격 있어야 함", "규칙"))
     for k, r in rows.items():
         if k.startswith("합계"):
             continue
@@ -558,18 +562,27 @@ def doc_check(doc: HwpxDoc, prj: Project, project_dir) -> tuple[list[Finding], l
     알림: 수집 구성이 있으면 구성 자체와 2.7.3·1.4·2.8 대조, 단가 0원 설비, H/W 견적서(엑셀)와 다른 곳,
     도구가 그리지 않은 2.1·범례 그림에 보이지 않는 설비(picture_text, 글자 인식), 문서에만 있는 공정(exchange.process_findings)."""
     from collection import check_collection, check_collection_doc, load_collection
-    from equipment import quote_fixes, zero_price_notes
+    from equipment import quote_fixes, unassigned_notes, zero_price_notes
     from exchange import process_findings
     from picture_text import picture_findings
     col = load_collection(project_dir)
     return (check_all(doc, prj),
             [f"[수집 구성] {m}" for m in check_collection(prj, col)]
             + [f"[수집 구성] {m}" for m in check_collection_doc(doc, prj, col)]
-            + [f"[기준정보] {m}" for m in zero_price_notes(prj)]
+            + [f"[기준정보] {m}" for m in zero_price_notes(prj) + unassigned_notes(prj)]
             + [f"[견적서] {m}" for m in quote_fixes(project_dir, prj)]
             + picture_findings(doc, prj, project_dir)
             + process_findings(doc, prj)
             + table_name_notes(doc, prj))
+
+
+def master_findings(prj: Project) -> list[str]:
+    """작성 전 양식(양식 초안)의 반영 전 점검: 문서에는 아직 설비 행이 없어 대조할 것이 없으므로, 기준정보만으로 알 수 있는 것을 알린다.
+    단가 0원(doc_check 와 같은 알림), 설치 위치를 정하지 않은 수량, 4.3 규격에 쓸 값이 빈 설비(equipment.unassigned_notes·spec_gap_notes).
+    회귀(2026-12-04 풀잎라인 테스트1·초안생성 테스트 반영 점검): 작성 전 양식은 점검을 통째로 건너뛰어, 2.2 의 위치 칸 합과 합계가
+    어긋나는 설비와 4.3 규격이 빈 설비가 반영 전에 알려지지 않았다."""
+    from equipment import spec_gap_notes, unassigned_notes, zero_price_notes
+    return [f"[기준정보] {m}" for m in zero_price_notes(prj) + unassigned_notes(prj) + spec_gap_notes(prj)]
 
 
 def doc_findings(doc: HwpxDoc, prj: Project, project_dir) -> list[str]:
