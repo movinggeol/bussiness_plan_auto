@@ -4663,6 +4663,10 @@ async function main() {
     if (!(await evaluate("document.getElementById('hwImg').src.includes('items=0')"))) throw new Error("서버 그림에서 설비를 빼지 않았습니다");
     await ctrlKey("KeyZ", "z", 90);
     await until("S.layout.items[0].x === 584 && S.layout.items[0].y === 300", "실행 취소");
+    // 실행 취소는 배치를 저장하고 집계 그림을 다시 받은 뒤에야 손잡이를 다시 그린다(28_hw_view_edit.js hwStep). 그 전에 손잡이 자리를 읽으면
+    // 옮겼던 자리(40,20 어긋난 곳)를 누르게 되고, 저장 응답이 누르기보다 먼저 오면 설비 대신 그 아래 집계 영역이 끌렸다
+    // (2026-12-07: 앞에 HW 구성도 점검을 붙이면 늘 실패했다). 손잡이가 되돌린 자리에 다시 그려질 때까지 기다린다
+    await until(`(() => { const r = document.querySelector('#hwSvg .hi[data-item="0"]'); return !!r && +r.getAttribute("cx") === 584 && +r.getAttribute("cy") === 300; })()`, "실행 취소 뒤 손잡이 다시 그리기");
     // 경계선: 처음에는 그림 영역과 같고, 설비를 그림 밖으로 끌면 끄는 동안 그만큼 넓어진다(2026-11-24 사용자 요청)
     await until("!!document.getElementById('cFrame')", "경계선");
     const frame = () => evaluate(`["x", "y", "width", "height"].map((k) => +document.getElementById("cFrame").getAttribute(k))`);
