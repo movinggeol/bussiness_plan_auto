@@ -378,7 +378,9 @@ async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 
     // 기본은 외곽선 없음, 색을 정하지 않으면 신규·기존 색이다
     if (which === "obox") {
       box.innerHTML = "<h4>외곽선</h4><div class=\"shapeGrid\"><span></span><span class=\"hd\">종류</span><span class=\"hd\">색</span>"
-        + "<span class=\"lb\">외곽선</span>" + seg("border", [["", "없음"], ["dashed", "점선"], ["solid", "실선"]], border === "none" ? "" : border)
+        // 틀에 붙인 기기(nt.at)는 기본이 신규·기존 색 점선 상자다. '없음'으로 그 상자를 끈다(2026-12-07 사용자 결정: "점선 상자 없음 가능")
+        + "<span class=\"lb\">외곽선</span>" + (nt.at ? seg("border", [["", "기본"], ["none", "없음"], ["dashed", "점선"], ["solid", "실선"]], border)
+          : seg("border", [["", "없음"], ["dashed", "점선"], ["solid", "실선"]], border === "none" ? "" : border))
         + clr("noteEdgePick", edge || "#404040", !!edge, edge ? "edge" : "", "외곽선 색") + "</div>";
       box.classList.add("wide", "shape");
       for (const b of box.querySelectorAll("button.opt")) b.addEventListener("click", () => close(b.dataset.v));
@@ -440,7 +442,7 @@ async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 
   const again = () => {
     if (hwNoteShapeSeq !== mark || hwPopEl || document.querySelector(".noteRich, .noteEdit") || !$("colDlg").open) return;
     const n2 = which === "note" ? (S.collection.notes || []).find((n) => n.id === k)
-      : which === "obox" ? (S.collection.office_style || {})[S.collection.office[k]] || {} : null;
+      : which === "obox" ? { ...((S.collection.office_style || {})[S.collection.office[k]] || {}), at: nt.at } : null;
     if (n2) hwNoteShape(which, k, n2, rect);
   };
   if ({ fill, border, edge, ink, size, round }[key] === val) { again(); return; }

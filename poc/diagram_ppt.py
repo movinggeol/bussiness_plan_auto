@@ -377,7 +377,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
                 s.rect(x0, y0, w, h, fill="#FFFFFF", line=kc(b["color"]), line_w=lw, dash=True, name="상자")
             else:
                 st = (col.get("office_style") or {}).get(b.get("okey"))
-                if st:
+                if st and st["border"] != "none":
                     s.rect(x0, y0, w, h, line=st.get("edge") or kc(b["color"]), line_w=lw, dash=st["border"] != "solid", name="외곽선")
             e = _any(prj, b["ref"])
             name = (e.name if e else b["ref"]) + qty_mark(prj, b, geo["boxes"])

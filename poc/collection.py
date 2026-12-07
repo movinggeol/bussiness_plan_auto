@@ -19,7 +19,7 @@ collection.json (프로젝트 폴더에 둔다)
                                                   공정별 그림에서는 붙이지 않는다(host 만 남긴 것, 2026-12-07 한 그림에서 끌어 놓을 때)
   "office_side": {"tablet_pc": "top"},            선이 붙는 쪽(top|bottom|left|right, 없으면 자동)
   "office_counts": {"tablet_pc": 2},              놓은 대수(2 이상만). 기준정보 수량 중 이 그림에 놓은 대수는 같은 기기의 합이다
-  "office_style": {"tablet_pc": {"border": "dashed", "edge": "#7030a0"}},   상자 외곽선
+  "office_style": {"tablet_pc": {"border": "dashed", "edge": "#7030a0"}},   상자 외곽선(틀에 붙인 기기는 "none" 으로 기본 점선 상자를 끈다)
   "lines": [{"name": "두부라인_제조실", "groups": ["g1", "g2"]}],   라인 묶음(HW 구성도의 머리 띠). 그룹 순서가 열 순서다.
                                                   "box": true 면 그 그룹들을 한 틀에 묶고, "band": false 면 이름 띠를 그리지 않는다
   "per_row": 3,                                   HW 구성도 한 줄의 칸 수(선택, 1~12). 없으면 그림 너비에 맞춰 자동으로 나눈다
@@ -665,16 +665,18 @@ def _office_counts(raw, office: list[str]) -> dict:
 
 def _office_style(raw, office: list[str]) -> dict:
     """연결 기기 상자의 외곽선 {기기: {"border": dashed|solid, "edge": "#rrggbb"}}(2026-12-04 사용자 요청: 관제 모니터처럼 이미지 바깥에
-    외곽선. 메모 형태의 외곽선 설정과 같은 값). 외곽선이 없으면(none·빈 값) 버린다. 색이 없으면 신규·기존 색으로 그린다."""
+    외곽선. 메모 형태의 외곽선 설정과 같은 값). 빈 값은 버린다(기본: 붙이지 않은 기기는 외곽선 없음, 틀에 붙인 기기는 신규·기존 색 점선 상자).
+    "none" 은 틀에 붙인 기기의 그 점선 상자도 그리지 않는다는 뜻으로 남긴다(2026-12-07 사용자 결정: "점선 상자 없음 가능").
+    색이 없으면 신규·기존 색으로 그린다."""
     if not isinstance(raw, dict):
         return {}
     out = {}
     for k, v in raw.items():
-        if _text(k) not in office or not isinstance(v, dict) or _text(v.get("border")) not in ("dashed", "solid"):
+        if _text(k) not in office or not isinstance(v, dict) or _text(v.get("border")) not in NOTE_BORDERS:
             continue
         st = {"border": _text(v.get("border"))}
         edge = _text(v.get("edge")).lower()
-        if re.fullmatch(r"#[0-9a-f]{6}", edge):
+        if st["border"] != "none" and re.fullmatch(r"#[0-9a-f]{6}", edge):
             st["edge"] = edge
         out[_text(k)] = st
     return out
@@ -1957,8 +1959,10 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             if e and not re.fullmatch(r"#[0-9a-f]{6}", e):
                 raise CollectionError("외곽선 색이 올바르지 않습니다")
             st["edge"] = e
-        if "border" in op and st["border"] in ("", "none"):
-            st = {}                                  # 없음: 외곽선(과 그 색)을 지운다
+        if "border" in op and st["border"] == "none" and ref in (col.get("office_at") or {}):
+            st = {"border": "none"}                  # 틀에 붙인 기기의 '없음': 기본 점선 상자도 그리지 않는다(2026-12-07 사용자 결정)
+        elif "border" in op and st["border"] in ("", "none"):
+            st = {}                                  # 기본으로(붙이지 않은 기기의 '없음' 포함): 외곽선(과 그 색)을 지운다
         elif st.get("edge") and st.get("border") not in ("dashed", "solid"):
             st["border"] = "dashed"                  # 색만 고르면 점선으로 그린다
         sty = {**(col.get("office_style") or {}), ref: st}

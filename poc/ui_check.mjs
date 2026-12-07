@@ -4120,6 +4120,20 @@ async function main() {
       const K1 = await addInto(FA, eq.name, procs[0]);
       const inFrame = async (key, fr) => { const b = await box(await idOf(key)), f = await box(fr); return b[0] >= f[0] - 1 && b[1] >= f[1] - 1 && b[0] + b[2] <= f[0] + f[2] + 1 && b[1] + b[3] <= f[1] + f[3] + 1; };
       if (!(await inFrame("office:" + K1, FA))) throw new Error("더한 기기가 틀 안에 있지 않습니다: " + J([await box(await idOf("office:" + K1)), await box(FA)]));
+      // 틀에 붙인 기기의 기본 점선 상자는 외곽선 '없음'으로 끈다(2026-12-07 사용자 결정: "점선 상자 없음 가능"). 누른 횟수에는 넣지 않는다
+      {
+        const keep = acts, key = "office:" + K1, id = await idOf(key);
+        await clear(); await view([id], 3);
+        await clickBox(id + "#pic");
+        await miniBtn("외곽선");
+        await until("!!document.querySelector('.hwPop .opt[data-v=\"border:none\"]')", "붙인 기기의 외곽선 창");
+        const opts = await evaluate(`[...document.querySelectorAll('.hwPop .opt')].filter((b) => /^border:/.test(b.dataset.v)).map((b) => b.textContent)`);
+        if (J(opts) !== J(["기본", "없음", "점선", "실선"])) throw new Error("붙인 기기의 외곽선 선택지: " + J(opts));
+        await popOpt("border:none");
+        await until(`((S.collection.office_style || {})[${J(K1)}] || {}).border === "none" && (HW.boxes.find((b) => b.key === ${J(key)}) || {}).outline === true`, "붙인 기기의 점선 상자 없음", 20000);
+        await outside();
+        acts = keep;
+      }
       // 꾸미기: 외곽선(점선) → 아래로 늘이기 → 안에 메모(처음부터 배경 없음) → 기기와 메모를 그룹
       const dress = async (K, lines) => {
         const key = "office:" + K;
@@ -4458,6 +4472,7 @@ async function main() {
       if (on1 !== "line:dashed,w:thin,color:,arrow:") throw new Error("이은 선의 기본 형태(가는 검은 점선, 화살표 없음): " + on1);
       await popOpt("line:solid", `${IL}.line === "solid"`, "이은 선 실선");
       await popOpt("w:thick", `${IL}.w === "thick"`, "이은 선 굵게");
+      await until("!document.querySelector('.sideNote')", "앞에서 띄운 빨간색 알림이 사라짐(4초)", 8000);   // 빠른 PC 에서는 앞 알림이 남아 아래 확인이 틀렸다(2026-12-07)
       await hexColor("1b6b8a", `${IL}.color === "#1b6b8a"`, "이은 선 색");
       if (await evaluate("!!document.querySelector('.sideNote')")) throw new Error("빨간색이 아닌데 알림이 떴습니다");
       await popOpt("arrow:end", `${IL}.arrow === true`, "이은 선 화살표");

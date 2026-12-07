@@ -54,7 +54,7 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, bac
 
 # 화면(poc/ui, Vue)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 화면의 API_VERSION(ui/src/legacy/01_state.js)을 함께 올린다.
-API_VERSION = 51
+API_VERSION = 52
 # '틀 아래' 기기를 끌어 놓을 때 붙일 곳을 그대로 두는 거리(그림 좌표): 놓은 상자 위쪽이 틀 아래에서 이만큼 안. 더 멀거나 틀 옆이면 붙일 곳을 뗀다.
 # 2026-12-01 사용자 지적: '그룹 2(틀 아래)' 기기를 멀리 옮겨도 그대로 '틀 아래'로 남아 실제 그림과 달랐다. 기본 틀 아래 여백(hw_diagram.BELOW_GAP 90)의 두 배.
 # ui/src/legacy/26_hw_zones.js 의 hwDropMay 와 같다

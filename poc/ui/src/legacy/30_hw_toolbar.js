@@ -89,7 +89,7 @@ function hwMiniButtons(id) {
     // 단추 하나로 연결 팝업을 연다(2026-12-01 사용자 요청: '붙일 곳: 그룹 2' 대신 설정 이름으로, 팝업의 '배치할 자리'와 겹치는 '틀 아래로' 단추는 뺐다)
     if (ref != null) btn.push(["연결 설정", hwCanvasOn() ? "선 붙는 쪽·수량을 정합니다" : "붙일 곳·자리·선·수량을 정합니다", (r) => officePlacePick(i, ref, r)]);
     // 상자 외곽선(2026-12-04 사용자 요청: 관제 모니터처럼 이미지 바깥에 외곽선. 메모 형태의 외곽선 설정을 그대로 쓴다)
-    if (ref != null) btn.push(["외곽선", "외곽선 종류·색을 정합니다", (r) => hwNoteShape("obox", i, (S.collection.office_style || {})[ref] || {}, r)]);
+    if (ref != null) btn.push(["외곽선", "외곽선 종류·색을 정합니다", (r) => hwNoteShape("obox", i, { ...((S.collection.office_style || {})[ref] || {}), at: (hwBox(id) || {}).kind === "input" }, r)]);   // at: 틀에 붙인 기기(기본이 점선 상자라 '없음'을 따로 둔다)
     // 복제(2026-12-07): 같은 기기를 하나 더 놓는다(외곽선·크기 그대로). 메모와 묶은 그룹은 그룹을 고른 도구줄의 '복제'가 메모까지 함께 만든다
     if (ref != null && hwCanvasOn()) btn.push(["복제", "같은 기기를 하나 더 놓습니다", () => hwCanvasCopy([id])]);
     // 메모는 설비에 붙이지 않고 미리 보기 머리의 '메모 ▾ › 메모 추가'로 도면에 둔다(2026-12-02 사용자 지시, docs/hw_notes.md)

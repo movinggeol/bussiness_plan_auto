@@ -1511,7 +1511,10 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             # onat: 연결 기기로서의 자동 크기(오른쪽 열에 둘 때의 크기). 좌표 배치는 틀에 바로 더한 기기의 첫 크기를 이것으로 둔다
             # (hw_canvas.fill: 오른쪽 열에서 끌어 넣은 기기와 같은 크기가 되게)
             b["onat"] = (float(OFFICE_BOX_W), 170.0 if _pic(prj, col, b["ref"]) is not None else 70.0)
-        if b["kind"] not in ("office", "input") or not osty.get(b.get("okey")):
+        st_ = osty.get(b.get("okey"))
+        # "none"(2026-12-07 사용자 결정): 틀에 붙인 기기의 기본 점선 상자를 그리지 않고 붙이지 않은 기기처럼 이미지와 명칭만 둔다.
+        # 붙이지 않은 기기는 원래 외곽선이 없으므로 정하지 않은 것과 같다
+        if b["kind"] not in ("office", "input") or not st_ or (st_["border"] == "none" and b["kind"] != "input"):
             continue
         if b["kind"] == "input":
             nw, nh = b["onat"]
@@ -2296,7 +2299,7 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                     _paste_fit(im, pic, pt["pic"])
             elif office_like:
                 st = (col.get("office_style") or {}).get(b.get("okey"))   # 상자 외곽선(2026-12-04 사용자 요청: 관제 모니터처럼 이미지 바깥에)
-                if st:
+                if st and st["border"] != "none":
                     ec = st.get("edge") or kc(b["color"])
                     if st["border"] == "solid":
                         d.rectangle([x0, y0, x1, y1], outline=ec, width=lw)

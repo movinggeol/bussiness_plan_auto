@@ -2497,6 +2497,35 @@ class TestFramedOfficeDevice(unittest.TestCase):
         low = _box(geo, "office:0")
         self.assertTrue(low["y"] <= low["parts"]["name"][1] and low["parts"]["name"][3] <= low["y"] + low["h"], (low["y"], low["h"], low["parts"]))
 
+    def test_attached_device_can_drop_its_dashed_box(self):
+        """2026-12-07 사용자 결정("점선 상자 없음 가능"): 틀에 붙인 기기의 기본 점선 상자를 외곽선 '없음'으로 끈다. 붙이지 않은 기기의
+        '없음'은 전처럼 값을 지운다(원래 외곽선이 없다)."""
+        from collection import apply_edit
+        prj, col = _project(), self._col()
+        self.assertNotIn("office_style", apply_edit(col, prj, {"op": "set_office_style", "index": 0, "border": "none"}))   # 붙이지 않은 기기
+        at = apply_edit(col, prj, {"op": "set_office_at", "index": 0, "space": "포장", "fig": "process"})
+        off = apply_edit(at, prj, {"op": "set_office_style", "index": 0, "border": "none"})
+        self.assertEqual(off["office_style"], {"mon": {"border": "none"}})
+        self.assertEqual(normalize(off)["office_style"], {"mon": {"border": "none"}})
+        plain, bare = _box(layout_hw(prj, at, mode="process"), "office:0"), _box(layout_hw(prj, off, mode="process"), "office:0")
+        self.assertFalse(plain.get("outline"))
+        self.assertEqual((bare["kind"], bare["frame"], bare["outline"], (bare["w"], bare["h"])), ("input", "pframe:포장", True, plain["onat"]))
+        kind = tuple(int(project_colors(prj)[0][i:i + 2], 16) for i in (1, 3, 5))
+        edge = lambda c, b: draw_hw(prj, c, layout_hw(prj, c, mode="process")).getpixel((int(b["x"] + 30), int(b["y"] + 1)))   # noqa: E731
+        self.assertEqual(edge(at, plain), kind)                                                   # 기본: 신규 색 점선 상자
+        self.assertEqual(edge(off, bare), (255, 255, 255))                                        # 없음: 상자를 그리지 않는다
+        # 그룹별 그림에서는 붙지 않은 기기라 정하지 않은 것과 같다(외곽선 없음)
+        self.assertFalse(_box(layout_hw(prj, off, mode="group"), "office:0").get("outline"))
+        # 색은 두지 않고, 다시 기본을 고르면 값이 없어진다. 색을 고르면 점선이 된다
+        self.assertEqual(apply_edit(off, prj, {"op": "set_office_style", "index": 0, "border": "none", "edge": "#2e75b6"})["office_style"], {"mon": {"border": "none"}})
+        self.assertNotIn("office_style", apply_edit(off, prj, {"op": "set_office_style", "index": 0, "border": ""}))
+        self.assertEqual(apply_edit(off, prj, {"op": "set_office_style", "index": 0, "edge": "#2e75b6"})["office_style"], {"mon": {"border": "dashed", "edge": "#2e75b6"}})
+        from diagram_ppt import add_hw_slide
+        from pptx_writer import Deck
+        deck = Deck()
+        add_hw_slide(deck, prj, off)
+        self.assertNotIn("외곽선", repr(deck.slides[-1].shapes))
+
     def test_attached_outline_is_drawn_and_resize_keeps_picture(self):
         from collection import apply_edit
         prj, col = _project(), self._col()
