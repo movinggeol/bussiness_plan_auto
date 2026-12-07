@@ -442,6 +442,29 @@ class TestStudio(_Root):
         finally:
             srv.server_close()
 
+    def test_many_requests_at_once_are_not_refused(self):
+        """회귀(2026-12-07): 받기를 기다리는 연결 칸이 5개(표준 라이브러리 기본값)라, 서버가 바쁜 사이 브라우저가 한꺼번에 보낸 요청 가운데
+        칸을 넘은 것을 윈도가 거절해 화면에 "서버에 연결하지 못했습니다"가 떴다. 서버가 받지 못하는 동안(여기서는 serve_forever 를 돌리지
+        않는다)에도 30개 연결이 모두 맺어져야 한다."""
+        import socket
+        from layout_server import serve
+        self.legacy_company("가업체")
+        srv = serve(str(self.root), 0)
+        held = []
+        try:
+            for i in range(30):
+                c = socket.socket()
+                c.settimeout(5)
+                held.append(c)
+                try:
+                    c.connect(("127.0.0.1", srv.server_address[1]))
+                except OSError as e:
+                    self.fail(f"{i + 1}번째 연결이 거절됨: {type(e).__name__}")
+        finally:
+            for c in held:
+                c.close()
+            srv.server_close()
+
     def test_request_closed_by_screen_is_not_answered_again(self):
         """회귀(2026-11-30): 화면이 HW 구성도 그림(/img/hw)을 새로 부르면 브라우저는 아직 받는 중인 앞 요청을 끊는다. 서버는 끊긴 연결에
         쓰다 난 오류(WinError 10053)를 화면에 알릴 오류로 보고 같은 연결에 500 응답을 다시 쓰다 또 실패해, 콘솔에 오류 기록을 남겼다.

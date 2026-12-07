@@ -3730,10 +3730,10 @@ async function main() {
       await shot("_frame_only_reopen");
       // 시험 전 구성으로(뒤 점검이 처음 구성을 쓴다): 떼고, 연결 기기와 그룹을 지운 뒤 저장한다
       for (const [ref2] of dropped.slice().reverse()) {
-        if (!(await evaluate(`hwRun({ op: "set_office_at", index: S.collection.office.indexOf(${JSON.stringify(ref2)}) }, "")`))) throw new Error("떼기 " + ref2);
-        if (!(await evaluate(`hwRun({ op: "remove_office", index: S.collection.office.indexOf(${JSON.stringify(ref2)}) }, "")`))) throw new Error("연결 기기 지우기 " + ref2);
+        if (!(await evaluate(`hwRun({ op: "set_office_at", index: S.collection.office.indexOf(${JSON.stringify(ref2)}) }, "")`))) throw new Error("떼기 " + ref2 + ": " + await evaluate("JSON.stringify([document.getElementById('status').textContent, document.getElementById('colMsg').textContent, colDirty(), document.getElementById('colDlg').open])"));
+        if (!(await evaluate(`hwRun({ op: "remove_office", index: S.collection.office.indexOf(${JSON.stringify(ref2)}) }, "")`))) throw new Error("연결 기기 지우기 " + ref2 + ": " + await evaluate("JSON.stringify([document.getElementById('status').textContent, document.getElementById('colMsg').textContent, colDirty(), document.getElementById('colDlg').open])"));
       }
-      if (!(await evaluate(`hwRun({ op: "remove_group", id: ${JSON.stringify(fg)} }, "")`))) throw new Error("틀만 그리는 그룹 지우기");
+      if (!(await evaluate(`hwRun({ op: "remove_group", id: ${JSON.stringify(fg)} }, "")`))) throw new Error("틀만 그리는 그룹 지우기" + ": " + await evaluate("JSON.stringify([document.getElementById('status').textContent, document.getElementById('colMsg').textContent, colDirty(), document.getElementById('colDlg').open])"));
       if (fig0 !== "process") await pick("colColumns", fig0);
       await until(`JSON.stringify(S.collection) === ${JSON.stringify(col0)}`, "시험 전 구성으로", 20000).catch(async (e) => { throw new Error(e.message + ": "
         + (await evaluate(`(() => { const a = S.collection, b = ${col0}; return JSON.stringify(Object.keys({ ...a, ...b }).filter((k) => JSON.stringify(a[k]) !== JSON.stringify(b[k])).map((k) => [k, a[k], b[k]])); })()`))); });
