@@ -443,6 +443,7 @@ def store_plan_legend(pdir, pid: str) -> dict:
     found = find_legend_picture(doc)
     info = {"file": src.name, "size": st.st_size, "mtime": st.st_mtime_ns}
     meta = _plan_legend_meta(pdir, pid)
+    meta.parent.mkdir(exist_ok=True)        # plans.json 없이 폴더 바로 아래 .hwpx 를 쓰는 고객사는 plans 폴더가 없다
     if found is None:
         info.update(ok=False, errors=["이 문서에서 범례 그림을 찾지 못했습니다."])
     else:

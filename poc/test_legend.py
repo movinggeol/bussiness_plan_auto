@@ -307,6 +307,15 @@ class TestPlanLegendStored(unittest.TestCase):
         delete_plan(self.dir, self.pid)                                    # 버전을 지우면 저장한 범례도 휴지통으로
         self.assertEqual(list((self.dir / "plans").glob(f"{self.pid}.legend.*")), [])
 
+    def test_plan_in_company_folder_without_plans_folder(self):
+        """plans.json 이 없으면 고객사 폴더 바로 아래의 .hwpx 를 버전으로 본다(plans 폴더가 없다). 그때도 저장한다(브라우저 점검에서 찾음)."""
+        from legend import cached_plan_legend, read_plan_legend
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            _plan_hwpx(pdir / "plan_v5.hwpx", self.png)
+            self.assertTrue(read_plan_legend(pdir, "p1")["ok"])
+            self.assertIsNotNone(cached_plan_legend(pdir, "p1"))
+
 
 PULIP = SAMPLES / "pulip"
 
