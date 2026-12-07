@@ -92,8 +92,8 @@ function drawColGroups() {          // 수집 그룹을 카드로 보인다(2026
     del.textContent = "삭제"; del.title = "이 그룹을 삭제합니다"; del.className = "danger";
     del.addEventListener("click", async () => {
       // 지우기 전에 묻는다(2026-11-27 사용자 요청)
-      if (!await ask("그룹 " + (i + 1) + "(" + groupText(g) + ")을 삭제하시겠습니까? 창의 \"저장\"을 눌러야 파일에 반영됩니다.")) return;
-      colEdit.groups.splice(i, 1); cgShow(false); drawColGroups(); $("colMsg").textContent = "\"저장\"을 눌러야 반영됩니다."; });
+      if (!await ask("그룹 " + (i + 1) + "(" + groupText(g) + ")을 삭제하시겠습니까?")) return;
+      colEdit.groups.splice(i, 1); cgShow(false); colGroupsCommit("그룹 " + (i + 1) + "을 삭제했습니다."); });
     acts.append(edit, del);
     ul.append(li);
   });
@@ -285,11 +285,27 @@ function draftGroups() {
 $("cgApply").addEventListener("click", () => {
   const { g, err } = readGroupForm();
   if (err) { $("cgMsg").textContent = err; return; }
-  if (cgIndex == null) colEdit.groups.push(g); else colEdit.groups[cgIndex] = cgMerged(g);
+  const added = cgIndex == null;
+  if (added) colEdit.groups.push(g); else colEdit.groups[cgIndex] = cgMerged(g);
   cgShow(false);
-  drawColGroups();                                   // 미리 보기를 반영한 구성으로 다시 그리고 강조를 푼다
-  $("colMsg").textContent = "\"저장\"을 눌러야 반영됩니다.";
+  colGroupsCommit(added ? "그룹을 추가했습니다." : "그룹 " + (cgIndex + 1) + "을 수정했습니다.");
 });
+// 그룹을 적용·삭제하면 바로 저장하고 작업판 그림에 반영한다(2026-12-07 사용자 요청: 그룹 하나 추가할 때마다 '저장 전 미리 보기'로 바뀌었다가
+// 미리 보기를 눌러야 저장되며 창을 다시 그렸다). 왼쪽 칸의 스크롤은 그대로 둔다. 저장하지 못하면 고친 내용은 창에 두고 까닭을 알린다(colSaveNow)
+let colCommitting = false;                          // 저장하는 동안은 저장 전 미리 보기로 바꾸지 않는다(previewSoon)
+async function colGroupsCommit(msg) {
+  const keep = [$("colDlg").querySelector(".qbody"), $("colGroups")].map((el) => [el, el.scrollTop]);
+  colCommitting = true;
+  let ok = false;
+  try {
+    drawColGroups();                                 // 카드는 바로 바꾼다
+    ok = await colSyncSaved();
+  } finally { colCommitting = false; }
+  if (!ok) drawColGroups();                          // 저장하지 못하면 저장 전 미리 보기로 고친 구성을 보인다
+  else if (!colMoveShown) setColTab(colTab);
+  for (const [el, top] of keep) el.scrollTop = top;
+  if (ok) $("colMsg").textContent = msg;
+}
 $("colAdd").addEventListener("click", () => {
   openGroupForm(null);
   // 공정별 그림에서는 첫 공정 공간(없으면 고객사 공정 목록의 첫 공정)으로 시작한다(공정이 없으면 이 그림에 나오지 않는다, 2026-12-01).

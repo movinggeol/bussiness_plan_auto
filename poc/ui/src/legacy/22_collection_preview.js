@@ -639,7 +639,7 @@ function drawPrevMark(geo, boxes) {
   }
 }
 function previewSoon() {
-  if (!$("colDlg").open || !colEdit) return;
+  if (!$("colDlg").open || !colEdit || colCommitting) return;   // 그룹을 바로 저장하는 중(colGroupsCommit)
   // 위치 탭에서 구성을 고치면 저장 전 미리 보기로 바꾼다(되돌려 같아지면 작업판 그림). 저장은 미리 보기를 누르거나 위치 탭을 누를 때(setColTab)
   // 구성 탭도 같다. 그룹 칸을 여는 동안도 미리 보기(그룹 반영 시 바뀌는 곳 강조, 2026-11-30: 두 탭 모두 작업판 그림이 되며 강조가 보이지 않았다)
   if ((colTab === "move" || colTab === "build") && colMode !== "collect" && colPreviewWanted() === colMoveShown) { setColTab(colTab); return; }
@@ -695,6 +695,7 @@ const dr0 = () => !$("colForm").hidden;              // 그룹을 고치는 중�
 for (const ev of ["input", "change"]) $("colDlg").addEventListener(ev, () => previewSoon());
 $("colForm").addEventListener("click", (e) => { if (e.target.closest(".chip, button:not(#cgApply):not(#cgCancel)")) previewSoon(); });   // 항목 단추(×, 추가)
 $("colSave").addEventListener("click", async () => {
+  while (colSyncing) await colSyncing.catch(() => {});   // 그룹 적용·삭제의 저장(colGroupsCommit)이 끝난 뒤 저장한다(같은 판으로 두 번 보내면 서버가 거절)
   if (!(await colSaveNow(true))) return;
   // 저장한 창의 방식으로 그린다: '수정2'면 좌표 배치를 켜고, 기존 '수정'이면 끈다(고친 그림과 지금 그림, 33_hw_canvas.js)
   if (colOpenSnap && colOpenSnap.b === "hw") await (hwCanvas ? hwCanvasSaved(colOpenSnap) : hwLegacySaved(colOpenSnap));

@@ -2375,6 +2375,8 @@ async function main() {
     await evaluate(`document.querySelector('#cgTargets input[value="data_collector"]').click(); document.getElementById('cgApply').click(); 0`);
     if (!(await evaluate("document.getElementById('cgMsg').textContent.includes('대상 설비로 선택할 수 없습니다')"))) throw new Error("집계 장치를 대상으로 받았습니다");
     await evaluate(`document.querySelector('#cgTargets input[value="data_collector"]').click(); document.getElementById('cgApply').click(); 0`);
+    // '그룹 적용'은 바로 저장하고 작업판 그림에 반영한다(2026-12-07 사용자 요청: 저장 전 미리 보기를 눌러야 저장되며 창을 다시 그렸다)
+    await until("S.collection.groups.length === 1 && colMoveShown && document.getElementById('colMsg').textContent === '그룹을 추가했습니다.'", "그룹 적용 바로 저장", 20000);
     // HW 구성도의 그룹 카드: 첫 줄 "그룹 N"·신규/기존, 아래에 든 설비를 한 줄에 하나씩 "- 명칭"(2026-12-02 사용자 지시). 그룹 이름은 툴팁
     const row = await evaluate(`(() => { const li = document.querySelector('#colGroups li .geqs')?.closest('li'); if (!li) return [document.getElementById('colGroups').textContent];
       return [[...li.querySelectorAll('.geqs > div')].map((d) => d.textContent), li.querySelector('.gt > span:nth-child(3)').title, li.querySelector('.gt .gn').textContent, li.querySelector('.gt .gk').textContent]; })()`);
@@ -2406,11 +2408,14 @@ async function main() {
       g.process = keep; document.getElementById('cgCancel').click(); return r; })()`);
     if (lastP !== true && lastP !== "공간 하나") throw new Error("새 그룹의 공정: " + JSON.stringify(lastP));
     // 그룹 '수정' → '그룹 적용'은 창에 칸이 없는 값(캔버스에서 넣은 수량 counts)을 지우지 않는다(2026-12-04 기능 점검, cgMerged)
-    const kept = await evaluate(`(() => { const g = colEdit.groups[0], had = g.counts; g.counts = { ...(had || {}), "t:점검": 3 };
+    // 적용하면 바로 저장하므로(2026-12-07) 저장된 값까지 보고, 점검용 수량을 빼고 다시 저장한다
+    const kept = await evaluate(`(async () => { const g = colEdit.groups[0], had = g.counts ? { ...g.counts } : null; g.counts = { ...(had || {}), "t:점검": 3 };
       openGroupForm(0); document.getElementById('cgApply').click();
       const r = [document.getElementById('colForm').hidden, (colEdit.groups[0].counts || {})["t:점검"]];
-      if (had) colEdit.groups[0].counts = had; else delete colEdit.groups[0].counts; return JSON.stringify(r); })()`);
-    if (kept !== "[true,3]") throw new Error("그룹 적용 뒤 수량: " + kept);
+      while (colSyncing) await colSyncing; r.push((S.collection.groups[0].counts || {})["t:점검"]);
+      if (had) colEdit.groups[0].counts = had; else delete colEdit.groups[0].counts;
+      await colSyncSaved(); return JSON.stringify(r); })()`);
+    if (kept !== "[true,3,3]") throw new Error("그룹 적용 뒤 수량: " + kept);
     await val("colColumns", "group");
     const gv = await evaluate(`[document.querySelectorAll('#colGroups li.phd').length, document.getElementById('colProcEdit').hidden, !document.getElementById('colLineBox')]`);
     if (JSON.stringify(gv) !== "[0,false,true]") throw new Error("수집 그룹별 묶음: " + JSON.stringify(gv));   // 공정 목록 단추는 그룹별 그림에서도(12-01)
@@ -3676,8 +3681,7 @@ async function main() {
       const fg = await evaluate(`(colEdit.groups.find((g) => g.process === ${JSON.stringify(proc)} && g.manual && !g.collector) || { id: "" }).id`);
       if (!fg) throw new Error("적용한 그룹이 창에 없습니다: " + (await evaluate("JSON.stringify(colEdit.groups.map((g) => [g.id, g.process, g.collector, g.manual]))")));
       const FR = (await evaluate("byProcess()")) ? "pframe:" + proc : "frame:" + fg;
-      await until("!colMoveShown", "그룹을 적용한 뒤 저장 전 미리 보기");
-      await press("#colPrevBox");                        // 저장 전 미리 보기를 누르면 저장하고 작업판 그림에서 고친다
+      // 적용하면 바로 저장하고 작업판 그림에서 고친다(2026-12-07 사용자 요청: 전에는 저장 전 미리 보기를 눌러야 저장했다)
       await until(`colMoveShown && hwInDialog() && S.collection.groups.some((g) => g.id === ${JSON.stringify(fg)}) && HW.boxes.some((b) => b.id === ${JSON.stringify(FR)})`, "틀만 그리는 그룹 저장", 20000);
       const inFrame = await evaluate(`HW.boxes.filter((b) => (b.frame === ${JSON.stringify(FR)} && b.kind !== "phead") || b.id === "manual:" + ${JSON.stringify(fg)} || b.id.startsWith("group:" + ${JSON.stringify(fg)} + "/")).map((b) => b.id)`);
       if (inFrame.length) throw new Error("틀만 그려야 하는데 안에 든 것이 있습니다: " + JSON.stringify(inFrame));
@@ -4092,10 +4096,11 @@ async function main() {
         if (!(await evaluate("document.getElementById('cgManual').checked"))) { c = await mid("document.getElementById('cgManual')", "사람이 입력"); await click(c[0], c[1]); }
         c = await mid("document.getElementById('cgApply')", "적용"); await click(c[0], c[1]);
         await until("!document.getElementById('cgDlg').open", "그룹 적용");
+        // '그룹 적용'은 바로 저장하고 작업판 그림에 반영한다(2026-12-07 사용자 요청. 전에는 저장 전 미리 보기를 눌러야 저장했다)
+        await until("!colSyncing && !colDirty() && colMoveShown && document.getElementById('colMsg').textContent === '그룹을 추가했습니다.'", "그룹 적용 바로 저장", 30000);
         procs.push(proc);
       }
-      await until("!colMoveShown", "저장 전 미리 보기");
-      let c = await mid("document.getElementById('colPrevBox')", "미리 보기"); await click(c[0], c[1]);
+      let c;
       const [FA, FB] = procs.map((p) => "pframe:" + p);
       await until(`colMoveShown && !colDirty() && hwInDialog() && [${J(FA)}, ${J(FB)}].every((f) => HW.boxes.some((b) => b.id === f))`, "빈 공정 틀 둘 저장", 30000);
       const made = acts;
@@ -4920,13 +4925,16 @@ async function main() {
     await evaluate(`document.getElementById('colDlg').close(); S.collection.office = ${office0}; 0`);
     if (!order[0].startsWith('["PC - 생산량"') || !order[0].endsWith('"Mobile"]') || !order[1].startsWith("PC - 생산량|") || !order[1].endsWith("|Mobile"))
       throw new Error("연결 기기 순서: " + JSON.stringify(order));
-    // 그룹 삭제는 먼저 묻는다(2026-11-27 사용자 요청): 취소하면 그대로, 확인하면 지운다(저장 전이므로 창을 닫으면 원래대로)
-    const del = await evaluate(`(async () => { openCollection(); const n0 = colEdit.groups.length, idle = () => new Promise((r) => setTimeout(r, 100));
+    // 그룹 삭제는 먼저 묻는다(2026-11-27 사용자 요청): 취소하면 그대로, 확인하면 지우고 바로 저장한다(2026-12-07 사용자 요청: 그룹을 고치면 바로 적용).
+    // 점검 뒤 원래 구성으로 다시 저장한다
+    const del = await evaluate(`(async () => { openCollection(); const snap = JSON.stringify(S.collection);
+      const n0 = colEdit.groups.length, idle = () => new Promise((r) => setTimeout(r, 100));
       window.__askReply = false; window.__asked = ""; document.querySelector('#colGroups .ga button.danger').click(); await idle();
       const n1 = colEdit.groups.length, asked = window.__asked; window.__askReply = undefined;
       document.querySelector('#colGroups .ga button.danger').click(); await idle();
-      const n2 = colEdit.groups.length; document.getElementById('colDlg').close(); return [n0, n1, n2, asked]; })()`);
-    if (!(del[0] > 0 && del[1] === del[0] && del[2] === del[0] - 1 && del[3].startsWith("그룹 1(")))
+      const n2 = colEdit.groups.length; while (colSyncing) await colSyncing; const saved = S.collection.groups.length;
+      setColForm(JSON.parse(snap)); await colSyncSaved(); document.getElementById('colDlg').close(); return [n0, n1, n2, asked, saved, S.collection.groups.length]; })()`);
+    if (!(del[0] > 0 && del[1] === del[0] && del[2] === del[0] - 1 && del[3].startsWith("그룹 1(") && del[4] === del[0] - 1 && del[5] === del[0]))
       throw new Error("그룹 삭제 확인: " + JSON.stringify(del));
     await evaluate("document.getElementById('colBtn').click(); 0");
     await until("document.getElementById('colDlg').open && document.querySelectorAll('#colGroups .ga button').length > 0", "수집 구성 창");
@@ -4939,9 +4947,12 @@ async function main() {
       c.click(); return 0; })()`);
     await until("document.querySelectorAll('#colPrevMark > rect:not(.ph), #colPrevMark > ellipse').length > 0 && document.getElementById('colPrevNote').textContent.includes('바뀌는 곳')", "바뀌는 곳 강조", 20000);
     await shot("_colmark");
+    const snap = await evaluate("JSON.stringify(S.collection)");
     await evaluate("document.getElementById('cgApply').click(); 0");
-    await until("document.querySelectorAll('#colPrevMark > rect:not(.ph), #colPrevMark > ellipse').length === 0 && document.getElementById('colPrevNote').textContent.startsWith('저장 전')", "그룹 반영 뒤 강조 없음", 20000);
-    await evaluate("document.getElementById('colDlg').close(); 0");                   // 저장하지 않고 닫는다
+    // 적용하면 바로 저장하고 작업판 그림으로(2026-12-07 사용자 요청). 저장 전 미리 보기와 강조가 남지 않는다
+    await until("colMoveShown && document.getElementById('colPrevBox').hidden && document.getElementById('colMsg').textContent === '그룹 1을 수정했습니다.' && !colDirty()", "그룹 적용 바로 저장", 20000);
+    await evaluate(`(async () => { setColForm(JSON.parse(${JSON.stringify(snap)})); await colSyncSaved(); return 0; })()`);   // 점검 전 구성으로 되돌린다
+    await evaluate("document.getElementById('colDlg').close(); 0");
     await evaluate(`document.querySelector('#drList li').click(); 0`);
     await until("board === 'layout'", "도면으로 돌아가기");
   });
@@ -5814,11 +5825,13 @@ async function main() {
     if (!(await evaluate("document.getElementById('qtApply').disabled && document.getElementById('qtPreview').textContent.includes('바뀌는 것이 없습니다')")))
       throw new Error("바뀐 것이 없을 때");
     await click("#qtClose");
-    // 다른 고객사 줄은 물은 뒤 연다(2026-12-02 사용자 점검: 줄이 밀려 다른 고객사가 바로 열렸다). '취소'면 그대로다
-    const asked = await evaluate(`(async () => { window.__askReply = false; window.__asked = "";
-      document.querySelector('#coList li[data-co="${first}"]').click(); await new Promise((r) => setTimeout(r, 300));
-      window.__askReply = undefined; return window.__asked; })()`);
-    if (!asked.includes("고객사를 엽니다") || await evaluate("view.company") !== other) throw new Error("고객사 바꾸기 확인(앱 안의 창): " + asked);
+    // 다른 고객사 줄을 누르면 묻지 않고 바로 연다(2026-12-07 사용자 요청: 묻는 창을 없앰. 2026-12-02 부터 물은 뒤 열었다)
+    const asked = await evaluate(`(async () => { window.__asked = "";
+      document.querySelector('#coList li[data-co="${first}"]').click(); await new Promise((r) => setTimeout(r, 300)); return window.__asked; })()`);
+    if (asked) throw new Error("고객사를 열 때 물었습니다: " + asked);
+    await until(`WS.current === "${first}" && view.company === "${first}"`, "누르면 바로 열기");
+    await evaluate(`switchCompany("${other}"); 0`);
+    await until(`WS.current === "${other}" && view.company === "${other}" && S.company === "시험 고객사"`, "원래 고객사로 돌아가기");
     // 찾기 칸의 Enter: 맞는 고객사가 하나면 묻지 않고 연다
     const firstName = await evaluate(`WS.companies.find((c) => c.id === "${first}").name`);
     await evaluate(`(() => { const f = document.getElementById('coFind'); f.value = ${JSON.stringify(firstName)}; f.dispatchEvent(new Event('input'));
