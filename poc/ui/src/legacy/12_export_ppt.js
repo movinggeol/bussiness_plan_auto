@@ -21,33 +21,43 @@ for (const m of document.querySelectorAll(".mnu")) {
 document.addEventListener("pointerdown", (ev) => { if (!ev.target.closest(".mnu")) closeMenus(); }, true);
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && document.querySelector(".mpop:not([hidden])")) closeMenus(); });
 // ---- 그림을 이미지 파일로 주고받기(2026-12-04 사용자 지시: PPT 는 빼고 이미지 파일로만, docs/figure_image.md). 모든 작업판의 "그림 ▾"
-// 다운로드: 사업계획서에 넣는 그림(올린 그림이 있으면 그 그림)을 PNG 로 받는다. 업로드: 올린 그림을 사업계획서 반영 때 이 그림 자리에
-// 자동 그림 대신 넣는다(사용자 결정). 올린 동안 작업판에서 고친 것은 사업계획서 그림에 들어가지 않으므로 메뉴에 알린다
+// 다운로드: 사업계획서에 넣는 그림(올린 그림을 넣기로 했으면 그 그림)을 PNG 로 받는다. 업로드: 올린 그림을 사업계획서 반영 때 이 그림 자리에
+// 자동 그림 대신 넣는다(사용자 결정). 올린 그림을 넣는 동안 작업판에서 고친 것은 사업계획서 그림에 들어가지 않으므로 메뉴에 알린다.
+// 넣을 그림 고르기(2026-12-07 사용자 요청: 자동 그림과 올린 그림을 함께 관리): 올린 그림이 있으면 메뉴에서 "자동 그림"과 "올린 그림" 가운데
+// 사업계획서에 넣을 그림을 고른다. 골라도 올린 그림은 지우지 않는다. 지우기는 "올린 그림 지우기"로 따로 한다
 const figInput = document.createElement("input");
 figInput.type = "file"; figInput.accept = ".png,.jpg,.jpeg,.bmp"; figInput.hidden = true;
 document.body.append(figInput);
 let figKey = "";                                     // 업로드를 누른 때의 그림(파일을 고르는 동안 작업판이 바뀌어도 그 그림에 넣는다)
+function figUpload(key) { return ((S && S.figure_uploads) || {})[key]; }
+function figUsed(up) { return !!up && up.use !== false; }   // 사업계획서에 올린 그림을 넣는가(use 가 없던 전 자료는 넣는다)
 function figMenuSync() {
-  const up = ((S && S.figure_uploads) || {})[figureKey()];
+  const key = figureKey(), up = figUpload(key), use = figUsed(up);
   for (const m of document.querySelectorAll(".mnu.files")) {
     const now = m.querySelector(".figNow");
     now.hidden = !up;
-    now.textContent = up ? "사업계획서에 올린 그림 '" + up.name + "'을 넣습니다. 작업판에서 고친 것은 들어가지 않습니다." : "";
+    now.textContent = !up ? "" : use ? "사업계획서에 올린 그림 '" + up.name + "'을 넣습니다. 작업판에서 고친 것은 들어가지 않습니다."
+      : "사업계획서에 자동 그림을 넣습니다. 올린 그림 '" + up.name + "'은 남겨 둡니다.";
+    const box = m.querySelector(".figUse");
+    box.hidden = !up;
+    for (const r of box.querySelectorAll("input")) r.checked = r.value === (use ? "up" : "auto");
     m.querySelector(".figRevert").hidden = !up;
-    m.querySelector(".figShow").hidden = !up || !figAuto.has(figureKey());
+    m.querySelector(".figShow").hidden = !up || figViewing(key) === "up";
   }
 }
 // ---- 올린 그림 보기(2026-12-04 사용자 요청: 업로드한 그림을 흰 도화지에 띄워 보고, 버전으로도 불러온다)
-// 올린 그림이 있는 그림은 작업판 위에 그 그림을 덮어 보인다. "자동 그림 보기"를 누르면 이 화면을 쓰는 동안 그 그림은 작업판을 보이고,
-// 메뉴의 "올린 그림 보기"로 다시 띄운다. 휠로 확대·축소, 끌어서 이동(작업판과 같은 조작, 2026-11-27 규칙). 작업판 크기에 맞춰 처음 띄운다
-const figAuto = new Set();                           // 작업판(자동 그림)을 보기로 한 그림 키
+// 사업계획서에 올린 그림을 넣는 그림은 작업판 위에 그 그림을 덮어 보인다(자동 그림을 고른 그림은 작업판). "자동 그림 보기"를 누르면 이 화면을
+// 쓰는 동안 그 그림은 작업판을 보이고, 메뉴의 "올린 그림 보기"로 다시 띄운다. 휠로 확대·축소, 끌어서 이동(작업판과 같은 조작, 2026-11-27 규칙).
+// 작업판 크기에 맞춰 처음 띄운다
+const figSeen = new Map();                           // 그림 키 -> 보기로 한 쪽("auto" 작업판, "up" 올린 그림). 없으면 넣을 그림을 본다
 let figVz = null;                                    // {k, x, y}: 올린 그림의 배율과 왼쪽 위 자리(화면 픽셀)
+function figViewing(key) { return figSeen.get(key) || (figUsed(figUpload(key)) ? "up" : "auto"); }
 function figViewSync() {
-  const key = figureKey(), up = ((S && S.figure_uploads) || {})[key];
-  const on = !!up && !figAuto.has(key);
+  const key = figureKey(), up = figUpload(key);
+  const on = !!up && figViewing(key) === "up";
   $("figView").hidden = !on;
   if (!on) return;
-  $("figViewName").textContent = "올린 그림 '" + up.name + "'(사업계획서 반영 때 넣습니다)";
+  $("figViewName").textContent = "올린 그림 '" + up.name + "'" + (figUsed(up) ? "(사업계획서 반영 때 넣습니다)" : "(사업계획서에는 자동 그림을 넣습니다)");
   const img = $("figViewImg"), tag = key + "|" + up.time + "|" + up.name + "|" + up.w + "x" + up.h;
   if (img.dataset.tag !== tag) {
     img.dataset.tag = tag; figVz = null; img.style.visibility = "hidden";
@@ -68,8 +78,8 @@ function figViewFit() {
   figViewPut(); im.style.visibility = "";
 }
 $("figViewImg").addEventListener("load", figViewFit);
-$("figViewAuto").addEventListener("click", () => { figAuto.add(figureKey()); figViewSync(); figMenuSync(); });
-for (const b of document.querySelectorAll(".figShow")) b.addEventListener("click", () => { figAuto.delete(figureKey()); figViewSync(); figMenuSync(); });
+$("figViewAuto").addEventListener("click", () => { figSeen.set(figureKey(), "auto"); figViewSync(); figMenuSync(); });
+for (const b of document.querySelectorAll(".figShow")) b.addEventListener("click", () => { figSeen.set(figureKey(), "up"); figViewSync(); figMenuSync(); });
 $("figViewPane").addEventListener("wheel", (ev) => {
   if (!figVz) return;
   ev.preventDefault();
@@ -104,18 +114,29 @@ figInput.addEventListener("change", async () => {
   const r = await api("/api/figure/upload", { method: "POST", headers: { "X-Filename": encodeURIComponent(f.name), "X-Figure": encodeURIComponent(figKey) }, body: f }, true);
   if (!r.ok) { setStatus(errorText(r), true); return; }
   S.figure_uploads = r.uploads;
-  if (figKey === figureKey()) { figAuto.delete(figKey); figViewSync(); }   // 올린 그림을 작업판에 띄운다
+  figSeen.delete(figKey);                            // 올리면 그 그림을 넣는다: 작업판에 띄운다
+  if (figKey === figureKey()) figViewSync();
   figMenuSync();
   setStatus("올린 그림을 사업계획서 반영 때 넣습니다: " + r.item.name + (r.version ? "(버전 v" + r.version.v + ")" : ""));
 });
+for (const r of document.querySelectorAll(".figUse input")) r.addEventListener("change", async () => {
+  const key = figureKey(), use = r.value === "up";
+  const res = await postJson("/api/figure/use", { key, use });
+  if (!res.ok) { setStatus(res.offline ? OFFLINE : errorText(res), true); figMenuSync(); return; }
+  S.figure_uploads = res.uploads;
+  figSeen.delete(key);                               // 고른 그림을 본다(올린 그림이면 흰 도화지, 자동 그림이면 작업판)
+  figViewSync();
+  figMenuSync();
+  setStatus(use ? "사업계획서 반영 때 올린 그림을 넣습니다" : "사업계획서 반영 때 자동 그림을 넣습니다. 올린 그림은 남겨 둡니다");
+});
 for (const b of document.querySelectorAll(".figRevert")) b.addEventListener("click", async () => {
-  if (!await ask("올린 그림을 지우고 도구가 그린 그림으로 되돌리시겠습니까?")) return;
+  if (!await ask("올린 그림을 지우시겠습니까? 사업계획서 반영 때 자동 그림을 넣습니다.")) return;
   const r = await postJson("/api/figure/revert", { key: figureKey() });
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
   S.figure_uploads = r.uploads;
   figViewSync();
   figMenuSync();
-  setStatus("자동 그림으로 되돌렸습니다. 사업계획서 반영 때 도구가 그립니다");
+  setStatus("올린 그림을 지웠습니다. 사업계획서 반영 때 자동 그림을 넣습니다");
 });
 // ---- PPT 올리기(고친 PPT 를 도구 자료로 되돌림)와 그림 버전(2026-11-26 사용자 결정, docs/ppt_roundtrip.md)
 // PPT 다운로드·업로드 단추는 화면에서 뺐다(2026-12-04). 아래 PPT 올리기 창의 동작은 단추 없이 남아 있다(서버 API 와 함께, docs/figure_image.md)

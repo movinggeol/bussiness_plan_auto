@@ -42,6 +42,10 @@ TOC_RUN = 4                   # 차례 줄이 이만큼 이어지면 차례(목�
 BULLETS = "□■○●◦❍▢◇◆▶▷"      # 제목 앞의 글머리표(양식의 소제목)
 BULLET_RANK = {**dict.fromkeys("□■▢◇◆", 1), **dict.fromkeys("○●◦❍", 2), **dict.fromkeys("▶▷", 3)}   # 작을수록 큰 제목
 PRINT_DPI = 300               # 문서에 넣는 그림 파일에 적는 해상도 정보(print_ready)
+# 그림 메뉴에서 올린 그림에 적는 해상도 정보(2026-12-07 사용자 요청: 올린 그림의 화질 유지). 한글 PDF 는 놓인 크기 × 이 값까지만
+# 화소를 남기므로, 300dpi 로 적으면 17cm 틀에 놓인 3200화소 그림이 PDF 에서 2000화소로 줄었다. 1200dpi 는 긴 변 4000화소
+# (layout.UPLOAD_MAX)가 8.5cm 틀에 놓여도 줄지 않는 값이다. 한글은 원래 화소보다 늘리지 않으므로 PDF 가 커지지 않는다
+UPLOAD_DPI = 1200
 # 그림 파일을 바꿀 때 그림 틀 맞추기(HwpxDoc.fit_frames). 틀 안에 비율대로 넣은 너비가 원래 틀 너비의 FIT_MIN 배보다 작으면
 # 너무 작다고 보고 너비를 둔 채 높이를 늘린다(자리가 모자라면 한글이 다음 쪽으로 넘긴다). FIT_TOL: 같다고 보는 차이(비율·잘라 보이기)
 FIT_MIN = 0.8
@@ -1065,8 +1069,8 @@ class HwpxDoc:
         return n
 
     # ---------- 쓰기 ----------
-    def _add_png(self, payload: bytes) -> str:
-        """PNG 를 BinData 에 넣고 목록(content.hpf)에 항목을 더한다. 새 binaryItemIDRef 를 돌려준다."""
+    def _add_png(self, payload: bytes, dpi: int = PRINT_DPI) -> str:
+        """PNG 를 BinData 에 넣고 목록(content.hpf)에 항목을 더한다. 새 binaryItemIDRef 를 돌려준다. dpi: 적을 해상도 정보(print_ready)."""
         opf = "{%s}" % NS["opf"]
         ids = {it.get("id") for it in self.manifest.iter(opf + "item")}
         n = 1
@@ -1075,7 +1079,7 @@ class HwpxDoc:
         ref, href = f"image{n}", f"BinData/image{n}.png"
         etree.SubElement(self.manifest.find(f".//{opf}manifest"), opf + "item",
                          {"id": ref, "href": href, "media-type": "image/png", "isEmbeded": "1"})
-        self.data[href] = print_ready(payload)
+        self.data[href] = print_ready(payload, dpi)
         info = zipfile.ZipInfo(href, date_time=time.localtime()[:6])
         info.compress_type = zipfile.ZIP_DEFLATED
         self.infos.append(info)
@@ -1105,14 +1109,16 @@ class HwpxDoc:
         new_pic.find(".//hc:img", NS).set("binaryItemIDRef", ref)
         set_picture_tag(new_pic, tag, note)
 
-    def add_picture_after(self, pic, payload: bytes, size: tuple[int, int], tag: str, note: str = "", after=None):
+    def add_picture_after(self, pic, payload: bytes, size: tuple[int, int], tag: str, note: str = "", after=None,
+                          dpi: int = PRINT_DPI):
         """pic 이 든 문단 바로 뒤에 새 문단을 만들어 그림(PNG payload)을 하나 더 넣는다. 새 hp:pic 을 돌려준다.
 
         표준 초안 양식에 그림 자리(예: 범례)를 미리 만들 때 쓴다. 그림 틀 모양(글자처럼 취급, 여백 등)은 pic 을 따르고,
         크기 size(HWPUNIT 가로, 세로)와 그림 파일만 바꾼다. 그림 설명문 첫 줄에 tag 를 남긴다.
         after: 새 문단을 넣을 자리(그 문단 바로 뒤). 주면 pic 은 틀 모양을 본뜨는 데만 쓴다(그림이 없는 절에 그림 자리를 만들 때).
+        dpi: 그림 파일에 적을 해상도 정보(올린 그림은 UPLOAD_DPI).
         """
-        ref = self._add_png(payload)
+        ref = self._add_png(payload, dpi)
         p = next(pic.iterancestors(HP + "p"))
         new_p = copy.deepcopy(p)
         new_pic = new_p.find(".//hp:pic", NS)
@@ -1318,12 +1324,12 @@ class HwpxDoc:
             props.set("itemCnt", str(len(props.findall("hh:paraPr", NS))))
         return hit
 
-    def replace_bin(self, href: str, payload: bytes) -> list:
-        """그림 파일을 바꾼다. 인쇄·PDF 에서 화소가 줄지 않게 해상도 정보를 적는다(print_ready).
+    def replace_bin(self, href: str, payload: bytes, dpi: int = PRINT_DPI) -> list:
+        """그림 파일을 바꾼다. 인쇄·PDF 에서 화소가 줄지 않게 해상도 정보(dpi, 올린 그림은 UPLOAD_DPI)를 적는다(print_ready).
         그 파일을 쓰는 그림 틀(다른 절에서 같은 그림을 쓰는 틀 포함)은 새 그림에 맞추고(fit_frames), 맞춘 그림 목록을 돌려준다."""
         if href not in self.data:
             raise KeyError(href)
-        self.data[href] = print_ready(payload)
+        self.data[href] = print_ready(payload, dpi)
         return self.fit_frames(href)
 
     @property

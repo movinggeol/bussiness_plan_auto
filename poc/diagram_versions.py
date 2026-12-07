@@ -177,7 +177,7 @@ def restore_version(pdir, key: str, v: int) -> dict:
         raise VersionError(f"버전 {v} 의 올린 그림 파일을 찾지 못했습니다")
     _write_state(pdir, key, target)
     if up:                                            # 그 버전의 올린 그림을 다시 둔다
-        figure_upload.put(pdir, key, up["name"], png.read_bytes())
+        figure_upload.put(pdir, key, up["name"], png.read_bytes(), up.get("use", True))
     else:                                             # 올린 그림이 없던 버전: 자동 그림으로
         figure_upload.remove(pdir, key)
     return next(it for it in list_versions(pdir, key) if it["v"] == int(v))

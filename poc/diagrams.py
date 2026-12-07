@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from collection import _inside_rel, display_name, kind_of, resolve
 from equipment import Project, project_colors
-from hwpx_doc import norm
+from hwpx_doc import PRINT_DPI, UPLOAD_DPI, norm
 
 FONT_B = "C:/Windows/Fonts/malgunbd.ttf"
 FONT_R = "C:/Windows/Fonts/malgun.ttf"
@@ -256,10 +256,11 @@ def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0
     make(size): 기존 그림의 (너비, 높이)를 받아 새 그림을 돌려준다(틀 비율에 맞춰 그릴 수 있게).
     slot: 도면이 여러 개일 때 몇 번째 도면의 그림인지(0부터, HwpxDoc.slot_picture).
     keep_px: 올린 그림(2026-12-04 사용자 요청: 화질). 기존 그림의 화소 크기로 줄이지 않고 틀 비율만 맞추며(layout.fit_keep),
-      JPEG 자리는 높은 품질로 저장한다(layout.encode_picture).
+      JPEG 자리는 높은 품질로 저장한다(layout.encode_picture). 양식 초안(grow)에서도 줄이지 않고(layout.keep_size), 해상도 정보를
+      UPLOAD_DPI 로 적어 한글 PDF 에서도 화소가 줄지 않게 한다(2026-12-07 사용자 요청: 올린 그림의 화질 유지).
     """
     from hwpx_doc import set_picture_tag
-    from layout import encode_picture, fit_into, fit_keep, shrink_for_page
+    from layout import encode_picture, fit_into, fit_keep, keep_size, shrink_for_page
 
     hit = hit or doc.slot_picture(tag, heading, slot)
     if hit is None:
@@ -269,9 +270,12 @@ def _replace_picture(doc, tag: str, heading: str, make, note: str, slot: int = 0
         size, fmt = old.size, (old.format or "PNG")
     buf = io.BytesIO()
     # grow(양식 초안): 틀 비율에 맞추지 않고 그린 그대로 넣은 뒤 틀을 본문 너비로 키운다(HwpxDoc.grow_picture)
-    new = shrink_for_page(make(None)) if grow else (fit_keep if keep_px else fit_into)(make(size), size)
+    if grow:
+        new = (keep_size if keep_px else shrink_for_page)(make(None))
+    else:
+        new = (fit_keep if keep_px else fit_into)(make(size), size)
     if keep_px:
-        doc.replace_bin(href, encode_picture(new, fmt))
+        doc.replace_bin(href, encode_picture(new, fmt), dpi=UPLOAD_DPI)
     else:
         new.save(buf, format=fmt)
         doc.replace_bin(href, buf.getvalue())
@@ -357,14 +361,18 @@ def apply_hw(doc, prj: Project, col: dict, color: str | None = None, heading: st
             return _replace_picture(doc, HW_TAG, heading, lambda size: im, note, hit=hit, keep_px=bool(up)) + tail
         top, bottom = split_picture(im, [1, 1])
         msg = _replace_picture(doc, HW_TAG, heading, lambda size: top, note, hit=hit, keep_px=bool(up))
-        doc.add_picture_after(hit[0], _png(bottom), _frame_for(doc, hit[0], bottom), f"{HW_TAG}#2", note)
+        doc.add_picture_after(hit[0], _png(bottom), _frame_for(doc, hit[0], bottom), f"{HW_TAG}#2", note,
+                              dpi=UPLOAD_DPI if up else PRINT_DPI)
         return msg + ", 그림이 길어 두 장으로 나눠 둘째 장을 바로 뒤에 넣음" + tail
     from hwpx_doc import set_picture_tag
     from layout import encode_picture, fit_into, fit_keep
     parts = split_picture(im, ratios)
     for (pic, ref, href, tag, how), part, (size, fmt) in zip(slots, parts, sizes):
         new = (fit_keep if up else fit_into)(part, size)
-        doc.replace_bin(href, encode_picture(new, fmt) if up else _encode(new, fmt))
+        if up:
+            doc.replace_bin(href, encode_picture(new, fmt), dpi=UPLOAD_DPI)
+        else:
+            doc.replace_bin(href, _encode(new, fmt))
         set_picture_tag(pic, tag, note)
     first = slots[0]
     return f"{first[1]} {first[2]} {sizes[0][0][0]}x{sizes[0][0][1]}, 찾은 방법: {first[4]}, {len(slots)}장으로 나눠 넣음" + tail

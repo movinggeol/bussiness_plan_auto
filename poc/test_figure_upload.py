@@ -15,6 +15,7 @@ from PIL import Image
 
 import figure_upload
 from test_collection import PULIP, _collection, _drawing, _layout, _project
+from test_draft import FORM
 
 PURPLE = (112, 48, 160)          # 올린 그림의 색(문서에서 찾기 쉬운 색)
 
@@ -75,6 +76,39 @@ class TestStore(unittest.TestCase):
         pic.save(low, format="JPEG")
         self.assertLess(err(encode_picture(pic, "JPEG")), err(low.getvalue()) / 2)
         self.assertEqual(encode_picture(pic, "PNG")[1:4], b"PNG")
+
+    def test_choose_auto_keeps_upload(self):
+        """2026-12-07 사용자 요청(자동 그림과 올린 그림을 함께 관리): 넣을 그림을 자동 그림으로 골라도 올린 그림은 남고,
+        반영에 쓰는 그림(image)과 알림(doc_note)만 자동 그림이 된다. 다시 올린 그림을 고르면 그 그림을 넣는다. 다시 올리면 올린 그림을 넣는다."""
+        figure_upload.save(self.dir, "hw", "고친 구성도.png", _png())
+        self.assertTrue(figure_upload.listing(self.dir)["hw"]["use"])
+        figure_upload.set_use(self.dir, "hw", False)
+        item = figure_upload.listing(self.dir)["hw"]
+        self.assertEqual((item["name"], item["use"]), ("고친 구성도.png", False))
+        self.assertIsNone(figure_upload.image(self.dir, "hw"))
+        self.assertEqual(figure_upload.doc_note(self.dir, "hw"), "")
+        self.assertIsNotNone(figure_upload.png_bytes(self.dir, "hw"))            # 작업판에 띄울 올린 그림은 남는다
+        self.assertEqual(figure_upload.state(self.dir, "hw")["use"], False)      # 버전에도 고른 그림을 남긴다
+        figure_upload.set_use(self.dir, "hw", True)
+        self.assertEqual(_center(figure_upload.png_bytes(self.dir, "hw")), PURPLE)
+        self.assertIsNotNone(figure_upload.image(self.dir, "hw"))
+        self.assertNotIn("use", figure_upload.state(self.dir, "hw"))              # 올린 그림을 넣으면 전과 같은 버전 자료
+        figure_upload.set_use(self.dir, "hw", False)
+        figure_upload.save(self.dir, "hw", "다시.png", _png())
+        self.assertTrue(figure_upload.listing(self.dir)["hw"]["use"])
+        with self.assertRaises(figure_upload.UploadError):
+            figure_upload.set_use(self.dir, "layout:없는도면", True)
+        figure_upload.remove(self.dir, "hw")
+        with self.assertRaises(figure_upload.UploadError):
+            figure_upload.set_use(self.dir, "hw", True)                          # 올린 그림이 없으면 고를 수 없다
+        # use 를 적지 않은 전 자료는 올린 그림을 넣는다
+        figure_upload.save(self.dir, "hw", "전.png", _png())
+        idx = self.dir / figure_upload.UPLOAD_DIR / figure_upload.INDEX
+        data = json.loads(idx.read_text(encoding="utf-8"))
+        data["hw"].pop("use")
+        idx.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        self.assertTrue(figure_upload.listing(self.dir)["hw"]["use"])
+        self.assertIsNotNone(figure_upload.image(self.dir, "hw"))
 
     def test_rejects_bad_files_and_keys(self):
         for key, name, body, msg in [("hw", "a.pptx", _png(), "그림 파일(PNG, JPG, BMP)"),
@@ -150,6 +184,32 @@ class TestServer(unittest.TestCase):
         restore_version(self.dir, key, plain["v"])                    # 올린 그림이 없던 버전: 자동 그림으로
         self.assertNotIn(key, figure_upload.listing(self.dir))
 
+    def test_choose_picture_to_insert(self):
+        """2026-12-07 사용자 요청: 넣을 그림 고르기(/api/figure/use). 자동 그림을 고르면 다운로드는 자동 그림이고 올린 그림은 남는다.
+        고른 상태는 버전에 남아, 자동 그림을 고른 버전을 복원하면 올린 그림은 있되 자동 그림을 넣는다."""
+        from diagram_versions import restore_version, save_version
+        from layout_server import App
+        app = App(self.dir)
+        key = f"layout:{app.state()['drawing_id']}"
+        auto = (self.dir / "out" / app.figure_png(key)["file"]).read_bytes()
+        app.upload_figure(key, "고친 도면.png", _png())
+        r = app.figure_use(key, False)
+        self.assertTrue(r["ok"] and r["uploads"][key]["use"] is False, r)
+        self.assertEqual(app.state()["figure_uploads"][key]["use"], False)
+        down = app.figure_png(key)
+        self.assertFalse(down["uploaded"])
+        self.assertEqual((self.dir / "out" / down["file"]).read_bytes(), auto)
+        self.assertEqual(_center(app.figure_image(key)), PURPLE)            # 작업판에 띄울 올린 그림은 남는다
+        v_auto = save_version(self.dir, key, "수동")
+        self.assertTrue(v_auto["created"])                                  # 고른 그림이 바뀌면 다른 버전
+        self.assertTrue(app.figure_use(key, True)["uploads"][key]["use"])
+        self.assertTrue(app.figure_png(key)["uploaded"])
+        restore_version(self.dir, key, v_auto["v"])
+        self.assertEqual(figure_upload.listing(self.dir)[key]["use"], False)
+        self.assertFalse(app.figure_use("layout:없음", True)["ok"])
+        app.figure_revert(key)
+        self.assertFalse(app.figure_use(key, True)["ok"])                   # 지운 뒤에는 고를 수 없다
+
 
 @unittest.skipUnless((PULIP / "plan_v5.hwpx").exists() and (PULIP / "project_fixture.json").exists()
                      and (PULIP / "collection_fixture.json").exists(), "samples/pulip 사본이 없으면 건너뛴다")
@@ -183,13 +243,44 @@ class TestSync(unittest.TestCase):
                 self.assertEqual(_center(out.data[hit[2]]), PURPLE, key)     # 틀 비율에 맞춰 흰 여백을 둘러도 가운데는 올린 그림
                 with Image.open(io.BytesIO(out.data[hit[2]])) as im:          # 화소를 줄이지 않는다(2026-12-04 사용자 요청: 화질)
                     self.assertTrue(im.width >= 3000 and im.height >= 2000, (key, im.size))
-            for key in keys:
-                figure_upload.remove(pdir, key)
+                    # 한글 PDF 도 화소를 줄이지 않게 높은 해상도 정보(2026-12-07: 300dpi 로 적으면 PDF 에서 2000화소로 줄었다)
+                    self.assertGreater(im.info["dpi"][0], 1190, key)
+            for key in keys:                                  # 넣을 그림을 자동 그림으로 고르면 올린 그림이 있어도 도구가 그린다(2026-12-07)
+                figure_upload.set_use(pdir, key, False)
             r2 = run_sync(pdir, PULIP / "plan_v5.hwpx", pdir / "out" / "결과2.hwpx")
             self.assertFalse([x for x in r2["lines"] if "올린 그림" in x])
             out2 = HwpxDoc(str(r2["files"]["hwpx"]))
             for key, tag in keys.items():
                 self.assertNotEqual(_center(out2.data[out2.find_picture(tag)[2]]), PURPLE, key)
+
+    @unittest.skipUnless(FORM.exists(), "공고 양식 사본이 없으면 건너뛴다")
+    def test_draft_keeps_uploaded_pixels(self):
+        """회귀(2026-12-07 사용자 요청: HW 구성도를 이미지로 올렸을 때 화질 유지). 공고 양식에 처음 반영(양식 초안)하면 올린 그림도
+        도구 그림처럼 shrink_for_page(2000화소)로 줄여, 3200화소 그림이 2000화소로 들어갔다. 이제 화소를 그대로 두고(keep_size)
+        해상도 정보를 UPLOAD_DPI 로 적는다(한글 PDF 가 300dpi 로 다시 뽑지 않게)."""
+        from diagrams import HW_TAG
+        from hwpx_doc import HwpxDoc
+        from layout import LAYOUT_TAG
+        from sync_run import run_sync
+        from workspace import list_drawings
+        with tempfile.TemporaryDirectory() as tmp:
+            pdir = Path(tmp)
+            shutil.copy2(PULIP / "project_fixture.json", pdir / "project.json")
+            shutil.copy2(PULIP / "collection_fixture.json", pdir / "collection.json")
+            _drawing(pdir, (825, 535))
+            lay = {"drawing": "drawing.png", "zones": [{"process": "침지", "x": 0, "y": 0, "w": 825, "h": 535}],
+                   "items": [{"eq": "data_collector", "kind": "new", "x": 300, "y": 300, "group": "g2"}]}
+            (pdir / "layout.json").write_text(json.dumps(lay, ensure_ascii=False), encoding="utf-8")
+            did = list_drawings(pdir)[0]["id"]
+            keys = {"hw": HW_TAG, f"layout:{did}": LAYOUT_TAG}
+            for key in keys:
+                figure_upload.save(pdir, key, "큰 그림.png", _png((3200, 2400)))
+            r = run_sync(pdir, FORM, pdir / "out" / "초안.hwpx")
+            out = HwpxDoc(str(r["files"]["hwpx"]))
+            for key, tag in keys.items():
+                with Image.open(io.BytesIO(out.data[out.find_picture(tag)[2]])) as im:
+                    self.assertEqual(im.size, (3200, 2400), key)
+                    self.assertGreater(im.info["dpi"][0], 1190, key)        # hwpx_doc.UPLOAD_DPI
 
 
 if __name__ == "__main__":

@@ -22,7 +22,9 @@
       <span class="mnu files"><button class="mbtn" title="그림 보기·버전, 이미지 주고받기" aria-haspopup="true" aria-expanded="false">그림 ▾</button><div class="mpop" hidden>
         <div class="msec">그림</div><button id="hwRenderLay" title="설치 위치도를 새 창에 엽니다" hidden>새 창으로 띄우기 · 설치 위치도</button><button id="hwRender" title="그림을 만들어 새 창에 엽니다">새 창으로 띄우기</button><button class="verBtn" title="이 그림의 버전을 봅니다">버전</button>
         <div class="msec">이미지 파일</div><button class="figDown" title="이 그림을 PNG로 받습니다">다운로드</button><button class="figUp" title="고친 그림을 사업계획서에 넣습니다">업로드</button>
-        <div class="figNow" hidden></div><button class="figShow" title="올린 그림을 작업판에 띄웁니다" hidden>올린 그림 보기</button><button class="figRevert" title="도구가 그린 그림으로 되돌립니다" hidden>자동 그림으로 되돌리기</button></div></span>
+        <!-- 넣을 그림 고르기(2026-12-07 사용자 요청: 자동 그림과 올린 그림을 함께 관리). 올린 그림이 있을 때만 보이고, 골라도 올린 그림은 지우지 않는다 -->
+        <div class="figUse" hidden><div class="figHead">사업계획서에 넣을 그림</div><label title="작업판에서 그린 그림을 넣습니다"><input type="radio" name="figUseHw" value="auto">자동 그림</label><label title="올린 그림 파일을 넣습니다"><input type="radio" name="figUseHw" value="up">올린 그림</label></div>
+        <div class="figNow" hidden></div><button class="figShow" title="올린 그림을 작업판에 띄웁니다" hidden>올린 그림 보기</button><button class="figRevert" title="올린 그림 파일을 지웁니다" hidden>올린 그림 지우기</button></div></span>
       </span>
       <span id="layTools" class="tgrp">
       <span class="grp edit"><button id="undo" title="실행 취소 (Ctrl+Z)" disabled>↶ 실행 취소</button><button id="redo" title="다시 실행 (Ctrl+Y)" disabled>↷ 다시 실행</button></span>
@@ -46,7 +48,9 @@
       <span class="mnu files"><button class="mbtn" title="그림 보기·버전, 이미지 주고받기" aria-haspopup="true" aria-expanded="false">그림 ▾</button><div class="mpop" hidden>
         <div class="msec">그림</div><button id="render" title="설치 위치도를 새 창에 엽니다">새 창으로 띄우기 · 설치 위치도</button><button id="renderCol" title="데이터 집계 포인트를 새 창에 엽니다">새 창으로 띄우기 · 데이터 집계 포인트</button><button class="verBtn" title="이 그림의 버전을 봅니다">버전</button>
         <div class="msec">이미지 파일</div><button class="figDown" title="이 그림을 PNG로 받습니다">다운로드</button><button class="figUp" title="고친 그림을 사업계획서에 넣습니다">업로드</button>
-        <div class="figNow" hidden></div><button class="figShow" title="올린 그림을 작업판에 띄웁니다" hidden>올린 그림 보기</button><button class="figRevert" title="도구가 그린 그림으로 되돌립니다" hidden>자동 그림으로 되돌리기</button></div></span>
+        <!-- 넣을 그림 고르기(2026-12-07 사용자 요청: 자동 그림과 올린 그림을 함께 관리). 올린 그림이 있을 때만 보이고, 골라도 올린 그림은 지우지 않는다 -->
+        <div class="figUse" hidden><div class="figHead">사업계획서에 넣을 그림</div><label title="작업판에서 그린 그림을 넣습니다"><input type="radio" name="figUseLay" value="auto">자동 그림</label><label title="올린 그림 파일을 넣습니다"><input type="radio" name="figUseLay" value="up">올린 그림</label></div>
+        <div class="figNow" hidden></div><button class="figShow" title="올린 그림을 작업판에 띄웁니다" hidden>올린 그림 보기</button><button class="figRevert" title="올린 그림 파일을 지웁니다" hidden>올린 그림 지우기</button></div></span>
       </span>
     </div>
     <div id="stageWrap">
@@ -101,6 +105,11 @@
   .mpop .msec { padding:var(--sp-2) var(--sp-4) var(--sp-1); color:var(--sub); font-size:var(--fs-sm); }
   .mpop .msec:not(:first-child) { border-top:1px solid var(--line2); margin-top:var(--sp-2); padding-top:var(--sp-3); }
   .mpop .figNow { max-width:240px; padding:var(--sp-1) var(--sp-4); color:var(--sub); font-size:var(--fs-sm); overflow-wrap:anywhere; }   /* 올린 그림 안내 */
+  .mpop .figUse { display:flex; flex-direction:column; }                      /* 넣을 그림 고르기(2026-12-07) */
+  .mpop .figUse[hidden] { display:none; }
+  .mpop .figHead { padding:var(--sp-1) var(--sp-4); color:var(--sub); font-size:var(--fs-sm); }
+  .mpop .figUse label { display:flex; align-items:center; gap:var(--sp-3); height:var(--h); padding:0 var(--sp-4); cursor:pointer; }
+  .mpop .figUse label:hover { background:var(--hover); }
   .mpop.form { min-width:260px; gap:var(--sp-3); }
   .mpop.form label { display:flex; align-items:center; justify-content:space-between; gap:var(--sp-4); color:var(--sub); font-size:var(--fs-md); }
   .mpop.form label:has(> select[hidden]) { display:none; }       /* 지시선은 번호+사진(지시선) 방식에서만 */

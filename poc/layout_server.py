@@ -1707,8 +1707,16 @@ class App:
         return figure_upload.png_bytes(self.dir, key)
 
     def figure_revert(self, key: str) -> dict:
-        """올린 그림을 지워 자동 그림으로 되돌린다."""
+        """올린 그림을 지운다(화면의 "올린 그림 지우기"). 사업계획서에는 자동 그림을 넣는다."""
         return {"ok": True, "removed": figure_upload.remove(self.dir, key), "uploads": figure_upload.listing(self.dir)}
+
+    def figure_use(self, key: str, use: bool) -> dict:
+        """사업계획서에 넣을 그림을 고른다(use: True 올린 그림, False 자동 그림, 2026-12-07 사용자 요청). 올린 그림은 지우지 않는다."""
+        try:
+            item = figure_upload.set_use(self.dir, key, use)
+        except figure_upload.UploadError as e:
+            return {"ok": False, "errors": [str(e)]}
+        return {"ok": True, "item": item, "uploads": figure_upload.listing(self.dir)}
 
     # ---- 고친 PPT 다시 올리기와 그림 버전(ppt_import.py, diagram_versions.py, 2026-11-26 사용자 결정 docs/ppt_roundtrip.md)
     def pptx_read(self, filename: str, body: bytes, key: str = "") -> dict:
@@ -2507,9 +2515,12 @@ def make_handler(studio: Studio):
                     self._json(app.figure_png(str(req.get("key", ""))))
                 elif path == "/api/figure/upload":        # 올린 그림 파일(본문, X-Filename, X-Figure: 그림 키)
                     self._json(app.upload_figure(header("X-Figure"), header("X-Filename"), body))
-                elif path == "/api/figure/revert":        # {"key"} 올린 그림을 지워 자동 그림으로
+                elif path == "/api/figure/revert":        # {"key"} 올린 그림을 지운다(자동 그림을 넣는다)
                     req = json.loads(body.decode("utf-8")) if body else {}
                     self._json(app.figure_revert(str(req.get("key", ""))))
+                elif path == "/api/figure/use":           # {"key", "use"} 넣을 그림 고르기(올린 그림·자동 그림, 2026-12-07)
+                    req = json.loads(body.decode("utf-8")) if body else {}
+                    self._json(app.figure_use(str(req.get("key", "")), bool(req.get("use"))))
                 elif path == "/api/pptx/read":            # 고친 PPT 올리기(본문은 파일, X-Filename): 바뀐 것 목록
                     self._json(app.pptx_read(header("X-Filename"), body, header("X-Figure")))
                 elif path == "/api/pptx/claude":          # {"import_id", "key"} 새 도형을 Claude 로 읽는다(누를 때만, 따로 실행)

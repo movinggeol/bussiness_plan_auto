@@ -609,13 +609,21 @@ def shrink_for_page(im: Image.Image) -> Image.Image:
 UPLOAD_MAX = 4000              # 올린 그림을 문서에 넣을 때 긴 변 화소 상한(그보다 크면 줄인다)
 
 
-def fit_keep(im: Image.Image, size: tuple[int, int]) -> Image.Image:
-    """올린 그림을 기존 그림 틀 비율(size)에 맞추되 화소는 줄이지 않는다(2026-12-04 사용자 요청: 올린 그림의 화질).
-    전에는 기존 그림의 화소 크기(양식 그림은 수백 화소인 것도 있다)로 줄여 넣어 글자가 뭉개졌다. 남는 곳은 흰색으로 채운다.
-    긴 변이 UPLOAD_MAX 를 넘으면 그만큼만 줄인다(문서가 너무 커지지 않게)."""
+def keep_size(im: Image.Image) -> Image.Image:
+    """올린 그림을 화소 그대로(흰 바탕 RGB) 둔다. 긴 변이 UPLOAD_MAX 를 넘을 때만 줄인다(문서가 너무 커지지 않게).
+    양식 초안(틀을 그림에 맞춰 키우는 경우)에도 쓴다: 전에는 도구 그림과 같이 shrink_for_page(GROW_MAX 2000화소)로 줄여
+    3200화소 그림이 2000화소로 들어갔다(2026-12-07 사용자 요청: 올린 그림의 화질 유지)."""
     im = im.convert("RGB")
     if max(im.size) > UPLOAD_MAX:
         im.thumbnail((UPLOAD_MAX, UPLOAD_MAX), Image.LANCZOS)
+    return im
+
+
+def fit_keep(im: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """올린 그림을 기존 그림 틀 비율(size)에 맞추되 화소는 줄이지 않는다(2026-12-04 사용자 요청: 올린 그림의 화질).
+    전에는 기존 그림의 화소 크기(양식 그림은 수백 화소인 것도 있다)로 줄여 넣어 글자가 뭉개졌다. 남는 곳은 흰색으로 채운다.
+    긴 변이 UPLOAD_MAX 를 넘으면 그만큼만 줄인다(keep_size)."""
+    im = keep_size(im)
     k = max(im.width / size[0], im.height / size[1])
     return fit_into(im, (max(1, round(size[0] * k)), max(1, round(size[1] * k))))
 
@@ -660,7 +668,7 @@ def apply_layout(doc, prj: Project, layout: dict, project_dir: str | Path, color
     """
     from diagrams import UPLOAD_NOTE, uploaded
     from form_config import heading as form_heading
-    from hwpx_doc import set_picture_tag
+    from hwpx_doc import UPLOAD_DPI, set_picture_tag
 
     heading = heading or form_heading(doc, "layout")      # 기본: 양식 설정의 2.3 제목
     hit = hit or doc.slot_picture(LAYOUT_TAG, heading, slot)
@@ -672,10 +680,13 @@ def apply_layout(doc, prj: Project, layout: dict, project_dir: str | Path, color
     # grow(양식 초안): 양식의 예시 그림 틀에 맞추지 않고 그린 그대로 넣은 뒤 틀을 본문 너비로 키운다(HwpxDoc.grow_picture)
     up = uploaded(f"layout:{drawing_id}", project_dir) if drawing_id else None
     drawn = up[0] if up else render_layout(prj, layout, project_dir, color=color)
-    # 올린 그림은 화소를 줄이지 않고 틀 비율만 맞춘다(fit_keep, 2026-12-04 사용자 요청: 화질)
-    new = shrink_for_page(drawn) if grow else (fit_keep(drawn, size) if up else fit_into(drawn, size))
+    # 올린 그림은 화소를 줄이지 않고 틀 비율만 맞춘다(fit_keep, 2026-12-04 사용자 요청: 화질). 양식 초안도 줄이지 않는다(keep_size, 2026-12-07)
+    if grow:
+        new = keep_size(drawn) if up else shrink_for_page(drawn)
+    else:
+        new = fit_keep(drawn, size) if up else fit_into(drawn, size)
     if up:
-        doc.replace_bin(href, encode_picture(new, fmt))
+        doc.replace_bin(href, encode_picture(new, fmt), dpi=UPLOAD_DPI)       # PDF 에서도 화소를 줄이지 않게(2026-12-07)
     else:
         buf = io.BytesIO()
         new.save(buf, format=fmt)

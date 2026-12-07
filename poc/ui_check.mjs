@@ -2195,7 +2195,7 @@ async function main() {
   });
 
   // 그림 메뉴의 이미지 파일 주고받기(2026-12-04 사용자 지시: PPT 는 빼고 이미지 파일로만, docs/figure_image.md):
-  // PNG 로 받고, 올린 그림은 메뉴에 알리고 다운로드도 그 그림이며, "자동 그림으로 되돌리기"로 지운다
+  // PNG 로 받고, 올린 그림은 메뉴에 알리고 다운로드도 그 그림이며, 넣을 그림을 고르고(2026-12-07), "올린 그림 지우기"로 지운다
   await check("figure_image_files", async () => {
     const n = await evaluate("[document.querySelectorAll('.pptBtn, .pptInBtn').length, document.querySelectorAll('.figDown').length, document.querySelectorAll('.figUp').length]");
     if (n[0] !== 0 || n[1] !== 2 || n[2] !== 2) throw new Error("단추 수(PPT, 다운로드, 업로드): " + JSON.stringify(n));
@@ -2226,9 +2226,19 @@ async function main() {
     if (!menu[0].includes("고친 그림.png") || menu[1]) throw new Error("올린 그림 알림: " + JSON.stringify(menu));
     const r2 = await evaluate("postJson('/api/figure/png', { key: figureKey() })");
     if (!r2.ok || !r2.uploaded) throw new Error("올린 그림 내려받기: " + JSON.stringify(r2));
+    // 넣을 그림 고르기(2026-12-07 사용자 요청): 자동 그림을 고르면 올린 그림은 남고 작업판을 보이며 다운로드는 자동 그림이다
+    await evaluate("document.querySelector('#layTools .figUse input[value=auto]').click(); 0");
+    await until("(S.figure_uploads || {})[figureKey()] && S.figure_uploads[figureKey()].use === false && document.getElementById('figView').hidden", "자동 그림 고르기");
+    const r3 = await evaluate("postJson('/api/figure/png', { key: figureKey() })");
+    if (!r3.ok || r3.uploaded) throw new Error("자동 그림 내려받기: " + JSON.stringify(r3));
+    const t3 = await evaluate("[document.querySelector('#layTools .figNow').textContent, document.querySelector('#layTools .figUse input[value=auto]').checked]");
+    if (!t3[0].includes("자동 그림을 넣습니다") || !t3[1]) throw new Error("자동 그림 알림: " + JSON.stringify(t3));
+    await shot("_figure_use");
+    await evaluate("document.querySelector('#layTools .figUse input[value=up]').click(); 0");
+    await until("S.figure_uploads[figureKey()].use === true && !document.getElementById('figView').hidden", "올린 그림 고르기");
     await evaluate("window.__asked = ''; document.querySelector('#layTools .figRevert').click(); 0");   // 확인 창은 점검이 '확인'으로 답한다
-    await until("!(S.figure_uploads || {})[figureKey()] && document.getElementById('figView').hidden", "자동 그림으로 되돌리기");
-    if (!(await evaluate("String(window.__asked).includes('올린 그림')"))) throw new Error("되돌리기 확인 문구: " + await evaluate("window.__asked"));
+    await until("!(S.figure_uploads || {})[figureKey()] && document.getElementById('figView').hidden", "올린 그림 지우기");
+    if (!(await evaluate("String(window.__asked).includes('올린 그림')"))) throw new Error("지우기 확인 문구: " + await evaluate("window.__asked"));
     return r.file + ", " + up;
   });
 
