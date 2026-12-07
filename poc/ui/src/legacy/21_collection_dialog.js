@@ -306,8 +306,9 @@ function drawColPics() {
   const cats = [["상위 시스템", (n) => (col.upper || []).includes(n)], ["연결 기기", (n) => (col.office || []).some((k) => officeBase(k) === n)],
     ["대상 설비", (n) => col.groups.some((g) => !manualBox(g) && g.targets.includes(n))],
     ["입력 장치", (n) => col.groups.some((g) => (g.inputs || []).some((x) => x.ref === n) || (manualBox(g) && (g.collector === n || g.targets.includes(n))))],
-    ["PLC", (n) => n === "PLC"], ["그 밖", () => true]];
-  const left = [...S.free_names];
+    ["PLC", (n) => n === "PLC"], ["메모", (n) => /^note:/.test(n)], ["그 밖", () => true]];
+  // 메모의 이미지(2026-12-07): 이름은 "note:<메모 id>"이고 화면에는 메모의 첫 줄로 보인다(picLabel)
+  const left = [...S.free_names, ...(col.notes || []).map((n) => "note:" + n.id)];
   for (const [title, test] of cats) {
     const names = left.filter(test);
     if (!names.length) continue;
@@ -316,7 +317,7 @@ function drawColPics() {
     for (const name of names) {
       const has = !!(col.pictures && col.pictures[name]);
       // 이미지가 있으면 글 대신 그 이미지를 작게 보인다(2026-12-01 사용자 요청)
-      const li = manageRow(ul, name, has ? "" : "이미지 없음(명칭만 그립니다)", "이미지 업로드", "PNG·JPG 이미지를 선택하거나 끌어 놓습니다",
+      const li = manageRow(ul, picLabel(name), has ? "" : /^note:/.test(name) ? "이미지 없음" : "이미지 없음(명칭만 그립니다)", "이미지 업로드", "PNG·JPG 이미지를 선택하거나 끌어 놓습니다",
         () => { picName = name; $("colPicFile").click(); });
       li.classList.toggle("nopic", !has);
       // 라이브러리·아이콘·다른 고객사 그림에서 가져오기(2026-12-03 사용자 요청: 설비 정보 창의 '이미지 선택'과 같은 목록)
@@ -335,15 +336,18 @@ function drawColPics() {
           await load(false);
           drawColPics();
           if (hwInDialog() && sbOn()) await loadHw(); else previewSoon();
-          $("picMsg").textContent = r.removed ? name + "의 이미지를 삭제했습니다." : "삭제할 이미지가 없습니다.";
+          $("picMsg").textContent = r.removed ? picLabel(name) + "의 이미지를 삭제했습니다." : "삭제할 이미지가 없습니다.";
         });
         li.append(del);
       } else li.prepend(Object.assign(document.createElement("span"), { className: "thumb none" }));   // 자리 맞춤용 빈 칸
       fileDrop(li, $("colPicFile").accept, (f) => { picName = name; pickFile($("colPicFile"), f, true); }, (m) => { $("picMsg").textContent = m; });
     }
   }
-  if (!S.free_names.length) manageRow(ul, "기준정보에 없는 설비가 없습니다. 새로 적은 명칭은 저장한 뒤 이미지를 업로드할 수 있습니다.");
+  if (!S.free_names.length && !(col.notes || []).length) manageRow(ul, "기준정보에 없는 설비가 없습니다. 새로 적은 명칭은 저장한 뒤 이미지를 업로드할 수 있습니다.");
 }
+// 이미지를 붙이는 이름의 화면 표기: 메모("note:<메모 id>")는 '메모 <첫 줄>', 그 밖은 이름 그대로(2026-12-07)
+function picNote(name) { const m = /^note:(n\d+)$/.exec(name || ""); return m ? ((S.collection || {}).notes || []).find((n) => n.id === m[1]) || null : null; }
+function picLabel(name) { const nt = picNote(name); return nt ? "메모 " + nt.lines[0] : name; }
 $("colPicBtn").addEventListener("click", () => { drawColPics(); $("picMsg").textContent = ""; $("picLib").hidden = true; $("picDlg").showModal(); });
 // 설비 이미지 창의 라이브러리 목록(14_equipment_dialog.js 의 showLibrary 를 같이 쓴다). 고르면 그 파일을 받아 업로드와 같은 길로 올린다
 const LIB_PIC = { list: "picLibList", note: "picLibNote", add: null, call: async (u) => {
@@ -359,9 +363,10 @@ const LIB_PIC = { list: "picLibList", note: "picLibNote", add: null, call: async
 async function colPicLibrary(name) {
   const box = $("picLib");
   if (!box.hidden && picName === name) { box.hidden = true; return; }
-  picName = libName = name;
+  picName = name;
+  libName = picNote(name) ? picNote(name).lines[0] : name;   // 메모는 첫 줄과 이름이 맞는 이미지를 먼저 보인다
   $("picLibFind").value = "";
-  $("picLibTitle").textContent = name;
+  $("picLibTitle").textContent = picLabel(name);
   $("picMsg").textContent = "";
   if (await showLibrary("", LIB_PIC)) { box.hidden = false; box.scrollIntoView({ block: "nearest" }); }
 }

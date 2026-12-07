@@ -2298,3 +2298,165 @@ class TestOfficeInstances(unittest.TestCase):
         text = repr(deck.slides[-1].shapes)
         self.assertNotIn("~", text)
         self.assertEqual(text.count(">POP<"), 2)                                         # 명칭 글자 상자가 놓은 것마다 하나씩
+
+
+class TestLineLooks(unittest.TestCase):
+    """선의 모양과 범례 방향(2026-12-07 사용자 지시: Figma 풀잎라인 v5.0·담꽃 V3.1 의 2.1 에 있는 것은 모두 그릴 수 있게, docs/collection.md 2.1).
+    상위 시스템 사이 기본 선(upper_lines: 숨기기, 종류·굵기·색·화살표), 요소 잇는 선(inner_links 의 모양, 같은 두 요소 사이에 나란히 둘),
+    그림 안 범례의 세로 배치. 정하지 않은 자료는 지금까지와 같은 값으로 그린다."""
+
+    def _col(self, **kw):
+        return normalize({"upper": ["AI Server", "MES", "Edge PC"], "office": ["mon"], **kw, "groups": [
+            {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "targets": ["침지기"], "data": ["가동"], "plc": True}]})
+
+    def _ulines(self, geo):
+        return {ln["uline"]: ln for ln in geo["lines"] if ln.get("uline") is not None}
+
+    def test_old_data_draws_the_same_lines_and_legend(self):
+        from hw_diagram import INK, LINK_W
+        prj = _project()
+        col = self._col(inner_links=[{"fig": "group", "from": "upper:AI Server", "to": "office:mon", "arrow": True}])
+        for key in ("upper_lines", "legend_dir", "process_legend_dir"):
+            self.assertNotIn(key, col)
+        geo = layout_hw(prj, col, mode="group")
+        ups = [_box(geo, f"upper:{i}") for i in range(3)]
+        for n, (a, b) in enumerate(zip(ups, ups[1:]), start=1):                         # 검은 굵은 점선과 위쪽 끝점(굵기 값은 적지 않는다)
+            top = (a["x"] + a["w"] / 2, a["y"] + a["h"])
+            self.assertEqual(self._ulines(geo)[n], {"pts": [top, (b["x"] + b["w"] / 2, b["y"])], "color": INK, "dash": True, "dot": top, "uline": n})
+        il = next(ln for ln in geo["lines"] if ln.get("ilink") == 0)
+        self.assertEqual((il["color"], il["dash"], il["w"], il["arrow"]), (INK, True, LINK_W, "end"))
+        lg = _box(geo, "legend")
+        self.assertEqual((lg["w"], lg["h"], "dir" in lg), (470, 64, False))
+
+    def test_upper_line_look_hide_and_cleanup(self):
+        from collection import CollectionError, apply_edit
+        from hw_diagram import LINK_W
+        prj = _project()
+        col = self._col()
+        with self.assertRaises(CollectionError):                                        # 맨 위 상위 시스템에는 내려오는 선이 없다
+            apply_edit(col, prj, {"op": "set_upper_line", "fig": "group", "index": 0, "hide": True})
+        with self.assertRaises(CollectionError):
+            apply_edit(col, prj, {"op": "set_upper_line", "fig": "group", "index": 1, "color": "red"})
+        col = apply_edit(col, prj, {"op": "set_upper_line", "fig": "group", "index": 1, "hide": True})
+        col = apply_edit(col, prj, {"op": "set_upper_line", "fig": "group", "index": 2, "color": "trunk", "line": "solid", "w": "thin", "arrow": "both"})
+        self.assertEqual(col["upper_lines"], [{"fig": "group", "to": "MES", "hide": True},
+                                              {"fig": "group", "to": "Edge PC", "line": "solid", "w": "thin", "color": "trunk", "arrow": "both"}])
+        self.assertEqual(normalize(col)["upper_lines"], col["upper_lines"])
+        ul = self._ulines(layout_hw(prj, col, mode="group"))
+        self.assertEqual(sorted(ul), [2])                                               # 숨긴 선은 긋지 않는다
+        new_hex = project_colors(prj)[0]
+        self.assertEqual((ul[2]["color"], ul[2]["dash"], ul[2]["w"], ul[2]["arrow"], "dot" in ul[2]), (new_hex, False, LINK_W, "both", False))
+        self.assertEqual(sorted(self._ulines(layout_hw(prj, col, mode="process"))), [1, 2])   # 그림마다 따로
+        scr = geometry_for_screen(prj, col, mode="group", offsets={})
+        self.assertEqual([b["id"] for b in scr["boxes"] if b["id"].startswith("uline:")], ["uline:2"])
+        # 기본과 같은 값은 적지 않고, 다 지우면 항목도 없앤다. 사용자가 고른 빨간색은 막지 않는다(화면이 옆에 알린다)
+        one = apply_edit(col, prj, {"op": "set_upper_line", "fig": "group", "index": 2, "color": "#ff0000", "line": "dashed", "w": "thick", "arrow": ""})
+        self.assertEqual(one["upper_lines"][1], {"fig": "group", "to": "Edge PC", "color": "#ff0000"})
+        back = apply_edit(apply_edit(one, prj, {"op": "set_upper_line", "fig": "group", "index": 2, "color": ""}),
+                          prj, {"op": "set_upper_line", "fig": "group", "index": 1, "hide": False})
+        self.assertNotIn("upper_lines", back)
+        gone = apply_edit(col, prj, {"op": "remove_upper", "index": 0})                 # MES 가 맨 위가 되면 그 선의 모양은 없어진다
+        self.assertEqual(gone["upper_lines"], [{"fig": "group", "to": "Edge PC", "line": "solid", "w": "thin", "color": "trunk", "arrow": "both"}])
+
+    def test_inner_link_look(self):
+        from collection import CollectionError, apply_edit
+        from hw_diagram import INK, LINK_W, THICK_W
+        prj = _project()
+        col = self._col(inner_links=[{"fig": "group", "from": "upper:AI Server", "to": "office:mon"}])
+        col = apply_edit(col, prj, {"op": "set_inner_link", "index": 0, "line": "solid", "w": "thick", "color": "#1B6B8A", "arrow": "both"})
+        self.assertEqual(col["inner_links"][0], {"fig": "group", "from": "upper:AI Server", "to": "office:mon", "arrow": "both",
+                                                 "line": "solid", "w": "thick", "color": "#1b6b8a"})
+        ln = next(x for x in layout_hw(prj, col, mode="group")["lines"] if x.get("ilink") == 0)
+        self.assertEqual((ln["color"], ln["dash"], ln["w"], ln["arrow"]), ("#1B6B8A", False, THICK_W, "both"))
+        back = apply_edit(col, prj, {"op": "set_inner_link", "index": 0, "line": "dashed", "w": "thin", "color": "", "arrow": False})
+        self.assertEqual(back["inner_links"][0], {"fig": "group", "from": "upper:AI Server", "to": "office:mon"})
+        ln = next(x for x in layout_hw(prj, back, mode="group")["lines"] if x.get("ilink") == 0)
+        self.assertEqual((ln["color"], ln["dash"], ln["w"], ln["arrow"]), (INK, True, LINK_W, None))
+        with self.assertRaises(CollectionError):
+            apply_edit(col, prj, {"op": "set_inner_link", "index": 0, "w": "아주 굵게"})
+
+    def test_two_links_between_the_same_boxes_run_side_by_side(self):
+        from collection import CollectionError, apply_edit
+        from hw_diagram import PAIR_GAP
+        prj = _project()
+        col = self._col(inner_links=[{"fig": "group", "from": "upper:MES", "to": "upper:AI Server", "arrow": True, "line": "solid", "color": "#1b6b8a"}])
+        one = next(x for x in layout_hw(prj, col, mode="group")["lines"] if x.get("ilink") == 0)["pts"]
+        col = apply_edit(col, prj, {"op": "dup_inner_link", "index": 0})
+        self.assertEqual(col["inner_links"][1], {"fig": "group", "from": "upper:AI Server", "to": "upper:MES", "arrow": True, "line": "solid",
+                                                 "color": "#1b6b8a"})                    # 같은 모양, 반대 방향
+        with self.assertRaises(CollectionError):                                        # 같은 두 상자 사이에는 둘까지
+            apply_edit(col, prj, {"op": "dup_inner_link", "index": 1})
+        three = normalize({**col, "inner_links": col["inner_links"] + [col["inner_links"][0]]})
+        self.assertEqual(len(three["inner_links"]), 2)
+        ls = {x["ilink"]: x["pts"] for x in layout_hw(prj, col, mode="group")["lines"] if x.get("ilink") is not None}
+        self.assertEqual(ls[0], [(x - PAIR_GAP, y) for x, y in one])                    # 첫째는 왼쪽
+        self.assertEqual(ls[1], [(x + PAIR_GAP, y) for x, y in one][::-1])              # 둘째는 오른쪽, 방향이 반대라 점 순서도 반대
+        scr = geometry_for_screen(prj, col, mode="group", offsets={})
+        self.assertEqual(sorted(b["id"] for b in scr["boxes"] if b["id"].startswith("ilink:")), ["ilink:0", "ilink:1"])
+        left = apply_edit(col, prj, {"op": "remove_inner_link", "index": 0})            # 하나를 지우면 남은 선은 가운데로
+        self.assertEqual(next(x for x in layout_hw(prj, left, mode="group")["lines"] if x.get("ilink") == 0)["pts"], one[::-1])
+
+    def test_side_by_side_paths_keep_right_angles(self):
+        from hw_diagram import pair_paths
+        a, b = pair_paths([(0, 0), (0, 50), (100, 50), (100, 120)], 10)                 # 아래로, 오른쪽으로, 아래로
+        self.assertEqual(a, [(-10, 0), (-10, 60), (90, 60), (90, 120)])
+        self.assertEqual(b, [(10, 0), (10, 40), (110, 40), (110, 120)])
+        up, down = pair_paths([(300, 10), (200, 10)], 10)                                # 가로 선은 첫째가 위
+        self.assertEqual((up, down), ([(300, 0), (200, 0)], [(300, 20), (200, 20)]))
+
+    def test_arrow_heads_drawn_at_both_ends(self):
+        prj = _project()
+        col = self._col(inner_links=[{"fig": "group", "from": "upper:AI Server", "to": "office:mon", "line": "solid", "w": "thick", "color": "#00a0a0"}])
+        def teal(c):
+            geo = layout_hw(prj, c, mode="group")
+            im = draw_hw(prj, c, geo)
+            return sum(n for n, p in im.getcolors(1 << 24) if p == (0, 0xa0, 0xa0))
+        plain = teal(col)
+        self.assertGreater(plain, 100)                                                  # 고른 색의 실선
+        end = teal(normalize({**col, "inner_links": [{**col["inner_links"][0], "arrow": True}]}))
+        both = teal(normalize({**col, "inner_links": [{**col["inner_links"][0], "arrow": "both"}]}))
+        self.assertGreater(end, plain + 100)                                            # 화살촉만큼 그 색이 는다
+        self.assertGreater(both, end + 100)
+
+    def test_legend_vertical(self):
+        from collection import apply_edit
+        from hw_diagram import apply_pins
+        prj = _project()
+        col = apply_edit(self._col(), prj, {"op": "set_legend", "fig": "group", "dir": "vertical"})
+        self.assertEqual((col.get("legend_dir"), col.get("process_legend_dir")), ("vertical", None))
+        geo = layout_hw(prj, col, mode="group")
+        lg, flat = _box(geo, "legend"), _box(layout_hw(prj, self._col(), mode="group"), "legend")
+        self.assertEqual((lg["x"], lg["y"], lg["dir"]), (flat["x"], flat["y"], "vertical"))   # 왼쪽 위 자리는 그대로
+        self.assertLess(lg["w"], flat["w"])
+        self.assertGreater(lg["h"], flat["h"] + 30)
+        self.assertNotIn("dir", _box(layout_hw(prj, col, mode="process"), "legend"))    # 그림마다 따로
+        new_rgb, old_rgb = (tuple(int(c[i:i + 2], 16) for i in (1, 3, 5)) for c in project_colors(prj))
+        im = draw_hw(prj, col, geo)
+        rows = []
+        for rgb in (new_rgb, old_rgb):                                                  # 색 표시가 위아래로 쌓인다(신규가 위)
+            ys = [y for y in range(int(lg["y"]), int(lg["y"] + lg["h"])) if im.getpixel((int(lg["x"]) + 40, y)) == rgb]
+            self.assertTrue(ys, rgb)
+            rows.append(min(ys))
+        self.assertLess(rows[0] + 30, rows[1])
+        # 좌표 방식('수정2')이 굳혀 둔 가로 범례의 크기는 쓰지 않는다(방향에 맞춘 자동 크기)
+        pinned = _box(layout_hw(prj, col, mode="group", pins={"boxes": {"legend": {"x": 30.0, "y": 20.0, "w": 470.0, "h": 64.0}}, "wires": {}}), "legend")
+        self.assertEqual((pinned["w"], pinned["h"]), (lg["w"], lg["h"]))
+        self.assertNotIn("legend_dir", apply_edit(col, prj, {"op": "set_legend", "fig": "group", "dir": ""}))
+
+    def test_ppt_matches_line_looks_and_vertical_legend(self):
+        from diagram_ppt import add_hw_slide
+        from pptx_writer import Deck
+        prj = _project()
+        with tempfile.TemporaryDirectory() as d:
+            prj.base_dir = Path(d)
+            col = self._col(legend_dir="vertical", upper_lines=[{"fig": "group", "to": "MES", "hide": True}],
+                            inner_links=[{"fig": "group", "from": "upper:AI Server", "to": "upper:MES", "arrow": "both", "line": "solid", "color": "#1b6b8a"}])
+            xml = "".join(sh[0] for sh in add_hw_slide(Deck(), prj, col).shapes)
+            plain = "".join(sh[0] for sh in add_hw_slide(Deck(), prj, self._col()).shapes)
+        tip = [x for x in xml.split("<p:sp>") if "1B6B8A" in x.upper()]
+        self.assertEqual(len(tip), 1)
+        self.assertTrue("headEnd" in tip[0] and "tailEnd" in tip[0] and "prstDash" not in tip[0])   # 양쪽 화살촉, 실선
+        self.assertEqual(plain.count('name="연결점 ') - xml.count('name="연결점 '), 1)   # 숨긴 선은 끝점 원도 없다
+        self.assertEqual(xml.count('name="색 표시 '), 2)
+        marks = [int(x.split('<a:off x="')[1].split('"')[0]) for x in xml.split("<p:sp>") if 'name="색 표시 ' in x]
+        self.assertEqual(marks[0], marks[1])                                            # 세로 범례: 색 표시의 왼쪽이 같다

@@ -34,7 +34,7 @@ CHECKS = ["drag_does_not_reload_images", "old_anchor_data_upgraded", "undo_redo_
           "dialog_escape_close_confirm", "buttons_after_empty_or_failure",          # 2026-12-02 전사 점검 3단계(화면 결함)
           "equipment_full_size_paging",                                               # 2026-12-02 설비 표 창 크기·쪽 넘기기
           # 점검 목록에서 빠져 있던 셋(2026-12-02 전사 점검: 11-27·11-30 에 생긴 뒤 판정되지 않아 실패해도 통과했다)
-          "std_dialog", "slanted_leader_reroutes", "office_attach", "office_instances"]
+          "std_dialog", "slanted_leader_reroutes", "office_attach", "office_instances", "hw_line_looks"]
 DOC = "plan_v5.hwpx"            # 문서 반영 점검에 쓰는 문서(없으면 그 점검은 안내 문구만 확인한다)
 # 시험용 배치. 샘플 폴더의 layout.json 은 사용자가 화면에서 바꾸므로 쓰지 않는다. 도면도 고정 크기로 새로 만든다.
 DRAWING_SIZE = (825, 535)

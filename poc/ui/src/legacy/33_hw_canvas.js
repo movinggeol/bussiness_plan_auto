@@ -406,6 +406,7 @@ function hwRemoveOps(ids) {
     const gid = hwGroupOf(id), m = id.match(/\d+$/);
     let op = null;
     if (/^ilink:\d+$/.test(id)) op = { op: "remove_inner_link", index: +m[0] };
+    else if (/^uline:\d+$/.test(id)) op = { op: "set_upper_line", fig: HW.mode, index: +m[0], hide: true };   // 상위 시스템 사이 기본 선은 숨긴다(2026-12-07)
     else if (/^note:/.test(id)) op = { op: "remove_note", id: id.slice(5) };
     else if (/\/target:\d+$/.test(id)) op = { op: "remove_target", id: gid, index: +m[0] };
     else if (/\/input:\d+$/.test(id)) op = { op: "remove_group_input", id: gid, index: +m[0] };

@@ -277,7 +277,13 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
         if k == "legend":
             s.rect(x0, y0, w, h, fill="#FFFFFF", line=INK, line_w=3, name="범례 틀")
             x = x0 + 18
-            for label, c in (("신규도입장비", new_hex), ("기존 장비", old_hex)):
+            from hw_diagram import LEGEND_ITEMS, legend_rows
+            if b.get("dir") == "vertical":            # 세로 범례(2026-12-07, 그림과 같은 자리)
+                for (mark, at_), label, c in zip(legend_rows(b), LEGEND_ITEMS, (new_hex, old_hex)):
+                    s.rect(mark[0], mark[1], mark[2] - mark[0], mark[3] - mark[1], line=c, line_w=3, dash=True, name="색 표시")
+                    t = ": " + label
+                    s.text(at_[0], at_[1], _tw(t, 24) + 4, 30, t, size=24, bold=True, color=INK, align="l", anchor="t", name="색 설명")
+            for label, c in zip(LEGEND_ITEMS, (new_hex, old_hex)) if b.get("dir") != "vertical" else ():
                 s.rect(x, y0 + 20, 50, h - 40, line=c, line_w=3, dash=True, name="색 표시")
                 t = ": " + label
                 s.text(x + 60, y0 + 18, _tw(t, 24) + 4, 30, t, size=24, bold=True, color=INK, align="l", anchor="t", name="색 설명")
@@ -293,10 +299,18 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
                              bold=True, color=INK, name="상위 시스템")
             name = b["name"]
         elif k == "unote":                            # 상위 시스템 옆 상자·메모(2026-11-30), 도면에서 추가한 메모(2026-12-02, docs/hw_notes.md)
-            from hw_diagram import NOTE_EDGE, NOTE_FILL, NOTE_LINE, NOTE_RADIUS, NOTE_SUB, note_runs
+            from hw_diagram import NOTE_EDGE, NOTE_FILL, NOTE_LINE, NOTE_RADIUS, NOTE_SUB, note_pic_rects, note_runs
             memo = b.get("style") == "memo"
             rnd = b.get("round") is True                 # 둥근 모서리(그림과 같다. 정하지 않으면 각지게)
-            box_ = (lambda *a, **kw: s.round_rect(*a, radius=NOTE_RADIUS, **kw)) if rnd else s.rect
+            box0_ = (lambda *a, **kw: s.round_rect(*a, radius=NOTE_RADIUS, **kw)) if rnd else s.rect
+            pr_ = note_pic_rects(b)                      # 이미지가 있는 메모(2026-12-07): 상자, 이미지, 글을 따로 둔다(그림과 같은 자리)
+
+            def box_(*a, text=None, size=12, bold=False, color="#000000", **kw):
+                if pr_ is None:
+                    return box0_(*a, text=text, size=size, bold=bold, color=color, **kw)
+                box0_(*a, **kw)
+                s.picture(b["pic"], pr_[0][0], pr_[0][1], pr_[0][2] - pr_[0][0], pr_[0][3] - pr_[0][1], name="이미지")
+                s.text(pr_[1][0], y0, pr_[1][1] - pr_[1][0], h, text, size=size, bold=bold, color=color, name="메모 글")
 
             def runs_(base_ink):                      # 줄마다 글 조각(글 일부의 색·굵게). 색을 정하지 않은 조각은 그 줄의 색
                 return [[(t, c or (b.get("ink") or (INK if (j == 0 or memo) else base_ink)), True if bo else None)

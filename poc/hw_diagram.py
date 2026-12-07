@@ -320,7 +320,7 @@ def apply_pins(boxes: list[dict], pins: dict) -> dict:
             b["z"] = p["z"]
         if p:
             b["x"], b["y"] = float(p["x"]), float(p["y"])
-            if "w" in p and "h" in p:
+            if "w" in p and "h" in p and b["kind"] != "legend":   # 범례는 크기를 바꾸지 않는 상자다. 가로·세로 방향에 맞춘 자동 크기를 쓴다(2026-12-07)
                 lo = (FRAME_MIN, FRAME_MIN) if b["kind"] in ("frame", "zone") else b["nat"] if b.get("outline") else PIN_MIN
                 if b["kind"] == "unote":               # 메모는 글이 넘치지 않게 글 크기보다 작게 두지 않는다(2026-12-03 사용자 점검: 글을 고쳐도
                     lo = (b["w"], b["h"])              # 처음 '메모' 크기에 머물러 글이 넘쳤다). b 는 아직 글에 맞춘 자동 크기다
@@ -456,6 +456,82 @@ def _orth(a, b) -> list:
         return [a, b]
     m = (y0 + y1) / 2
     return [a, (x0, m), (x1, m), b]
+
+
+PAIR_GAP = 40.0                 # 같은 두 요소를 잇는 선 둘 사이 거리의 절반(나란히 긋는다, 2026-12-07)
+THICK_W = 4                     # 굵은 선(상위 시스템 사이 선·통신 선과 같은 굵기). 가는 선은 LINK_W
+
+
+def shift_path(pts: list, s: float) -> list:
+    """꺾은선을 진행 방향의 오른쪽으로 s 만큼 나란히 옮긴 점들(음수면 왼쪽). 꺾이는 점은 앞뒤 마디가 옮겨진 만큼 함께 옮겨 직각을 지킨다."""
+    pts = [p for i, p in enumerate(pts) if i == 0 or math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) > 1e-6]
+    if len(pts) < 2:
+        return pts
+
+    def normal(p, q) -> tuple:
+        n = math.hypot(q[0] - p[0], q[1] - p[1])
+        return (-(q[1] - p[1]) / n, (q[0] - p[0]) / n)
+    out = []
+    for i, p in enumerate(pts):
+        ns = ([normal(pts[i - 1], p)] if i else []) + ([normal(p, pts[i + 1])] if i < len(pts) - 1 else [])
+        if len(ns) == 2 and abs(ns[0][0] * ns[1][0] + ns[0][1] * ns[1][1]) > 0.99:   # 곧게 이어지는 마디
+            ns = ns[:1]
+        out.append((p[0] + s * sum(v[0] for v in ns), p[1] + s * sum(v[1] for v in ns)))
+    return out
+
+
+def pair_paths(pts: list, gap: float) -> tuple[list, list]:
+    """같은 두 요소를 잇는 선 둘의 길(2026-12-07 사용자 지시: 풀잎라인 v5.0 2.1 의 AI Server 와 MES 사이처럼 나란히). pts 는 하나일 때의 길이고
+    둘 다 pts 와 같은 방향이다. 첫째가 왼쪽(처음 마디가 가로면 위쪽)이다."""
+    (x0, y0), (x1, y1) = pts[0], pts[1]
+    left = gap if (y1 > y0 if abs(y1 - y0) >= abs(x1 - x0) else x1 < x0) else -gap
+    return shift_path(pts, left), shift_path(pts, -left)
+
+
+def line_look(st: dict, thick: bool, trunk: str) -> dict:
+    """선 모양 값(collection._line_look: line·w·color)을 그리는 값으로. 정하지 않은 값은 넣지 않는다(기본은 부르는 쪽이 둔다).
+    thick: 기본이 굵은 선인가(상위 시스템 사이 선). trunk: 집계 선 색(color 가 "trunk" 일 때)."""
+    out = {}
+    if st.get("line") == "solid":
+        out["dash"] = False
+    if st.get("w"):
+        out["w"] = THICK_W if st["w"] == "thick" else LINK_W
+    if st.get("color"):
+        out["color"] = trunk if st["color"] == "trunk" else st["color"].upper()
+    return out
+
+
+NOTE_PIC = (40.0, 110.0, 14.0)  # 메모 이미지 칸의 가장 작은·큰 한 변과 글 사이 간격(2026-12-07)
+
+
+def note_pic_rects(b: dict) -> tuple[list, tuple] | None:
+    """이미지가 있는 메모(pic_w: 이미지 칸의 한 변, text_w: 글 너비)에서 이미지 칸 [x0, y0, x1, y1]과 글을 가운데 맞출 가로 범위 (x0, x1).
+    이미지와 글을 한 덩어리로 상자 가운데에 두고 이미지는 글 왼쪽이다(Figma 풀잎라인 v5.0 2.1 의 'GPU 서버' 상자). 이미지가 없으면 None.
+    그림(paint)과 PPT 가 같은 자리를 쓴다."""
+    if not b.get("pic") or not b.get("pic_w"):
+        return None
+    side, gap = b["pic_w"], NOTE_PIC[2]
+    x = b["x"] + max(8.0, (b["w"] - (side + gap + b.get("text_w", 0))) / 2)
+    cy = b["y"] + b["h"] / 2
+    return [x, cy - side / 2, x + side, cy + side / 2], (x + side + gap, max(x + side + gap + 1, b["x"] + b["w"] - (x - b["x"])))
+
+
+LEGEND_ITEMS = ("신규도입장비", "기존 장비")
+
+
+def legend_size(probe, vertical: bool) -> tuple[float, float]:
+    """그림 안 범례 상자의 크기. 가로 한 줄(기본)은 양식 그대로, 세로(2026-12-07, 풀잎라인 v5.0 2.1)는 항목을 위아래로 쌓는다."""
+    from diagrams import FONT_B, _font
+    if not vertical:
+        return 470, 64
+    w = max(probe.textlength(": " + t, font=_font(FONT_B, 24)) for t in LEGEND_ITEMS)
+    return float(math.ceil(18 + 60 + w + 18)), 20.0 + 24 * len(LEGEND_ITEMS) + 16 * (len(LEGEND_ITEMS) - 1) + 20
+
+
+def legend_rows(b: dict) -> list[tuple]:
+    """세로 범례의 항목마다 (색 표시 칸 [x0, y0, x1, y1], 글 자리 (x, y)). 그림(paint)과 PPT 가 같이 쓴다."""
+    return [([b["x"] + 18, b["y"] + 20 + 40 * i, b["x"] + 68, b["y"] + 44 + 40 * i], (b["x"] + 78, b["y"] + 18 + 40 * i))
+            for i in range(len(LEGEND_ITEMS))]
 
 
 def upper_boxes(prj: Project, col: dict, cx: float, y: float, gap: float = 50.0) -> list[dict]:
@@ -857,7 +933,9 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     fx0 = row_x0(sum(units(c) for c in rows[0]))
 
     # 색 설명(오른쪽 위)
-    add(id="legend", kind="legend", x=W - M - 470, y=M - 10, w=470, h=64)
+    lg_v = col.get("process_legend_dir" if by_process else "legend_dir") == "vertical"   # 세로 범례(2026-12-07). 왼쪽 위 자리는 가로일 때와 같다
+    lg_w, lg_h = legend_size(probe, lg_v)
+    add(id="legend", kind="legend", x=W - M - 470, y=M - 10, w=lg_w, h=lg_h, **({"dir": "vertical"} if lg_v else {}))
     # 상위 시스템 사슬
     cx = (fx0 + fx1) / 2
     uppers = [add(**b) for b in upper_boxes(prj, col, cx, M + 40, 50 * s)]
@@ -1385,8 +1463,15 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         sp_ = nt.get("spans") or []
         nw = max(note_line_width(probe, t, [s for s in sp_ if s["l"] == j], f) for j, (t, f) in enumerate(zip(nt["lines"], fonts_))) + 56
         nh = (nt["size"] + 6) * len(fonts_) + 28 if nt.get("size") else sum(40 if (f is f_n1) else 32 for f in fonts_) + 28
+        # 메모의 이미지(2026-12-07 사용자 지시, 풀잎라인 v5.0 2.1 의 'GPU 서버' 상자의 로고): pictures 의 "note:<id>". 글 왼쪽에 글 높이만큼 둔다
+        pic_ = _pic(prj, col, f"note:{nt['id']}")
+        extra_ = {}
+        if pic_ is not None:
+            side_ = max(NOTE_PIC[0], min(NOTE_PIC[1], nh - 28))
+            extra_ = {"pic": pic_, "pic_w": side_, "text_w": nw - 56}
+            nw, nh = nw + side_ + NOTE_PIC[2], max(nh, side_ + 28)
         add(id=f"note:{nt['id']}", kind="unote", x=p_[0], y=p_[1], w=nw, h=nh, lines=nt["lines"], style="box" if not memo_ else "memo",
-            name=nt["lines"][0], spans=sp_, **({"round": nt["round"]} if "round" in nt else {}), **{k: nt[k] for k in NOTE_KEYS if k in nt})
+            name=nt["lines"][0], spans=sp_, **({"round": nt["round"]} if "round" in nt else {}), **{k: nt[k] for k in NOTE_KEYS if k in nt}, **extra_)
     # 위치 조정: 틀을 옮기면 그 틀의 상자(frame)가 함께 옮겨진다. 상자 안의 사진·명칭·설명은 개별 요소로, 상자를 따라가고
     # 저마다 더 옮길 수 있다(식별자 "<상자>#pic|name|text", 2026-11-24 사용자 요청)
     offsets = tie_offsets(offsets or {})
@@ -1626,8 +1711,20 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
         mx = (a[0] + c_[0]) / 2
         lines_out.append({"pts": [a, (mx, a[1]), (mx, c_[1]), c_] if abs(ny - uy) > 1 else [a, c_],
                           "color": SUB if b.get("style") == "memo" else INK, "dash": True, "w": LINK_W})
-    for a, b in zip(uppers, uppers[1:]):               # 상위 시스템 사이: 점선과 위쪽 끝점(양식)
-        lines_out.append({"pts": _orth(bc(a, "bottom"), bc(b, "top")), "color": INK, "dash": True, "dot": bc(a, "bottom")})
+    # 상위 시스템 사이: 점선과 위쪽 끝점(양식). 선마다 모양을 정하거나 숨길 수 있다(2026-12-07 사용자 지시, collection 의 upper_lines:
+    # 풀잎라인 v5.0 2.1 은 MES 와 Edge PC 사이가 집계 선 색이고, AI Server 와 MES 사이는 기본 선 대신 화살표 둘이다). 정하지 않으면 지금까지와 같다
+    ulook = {x["to"]: x for x in col.get("upper_lines") or [] if x.get("fig", "process") == fig_now}
+    for n, (a, b) in enumerate(zip(uppers, uppers[1:]), start=1):
+        st = ulook.get(b.get("ref")) or {}
+        if st.get("hide"):
+            continue
+        ln_ = {"pts": _orth(bc(a, "bottom"), bc(b, "top")), "color": INK, "dash": True, "dot": bc(a, "bottom"), "uline": n,
+               **line_look(st, True, "trunk")}             # "trunk" 는 집계 선 색을 정한 뒤 아래에서 바꾼다
+        if st.get("arrow"):
+            ln_["arrow"] = st["arrow"]
+            if st["arrow"] != "end":                    # 위 끝에 화살촉이 있으면 끝점 원은 그리지 않는다
+                del ln_["dot"]
+        lines_out.append(ln_)
     # 집계 선: 줄마다 집계 장치 사슬마다 내려간다(공정 열의 사슬은 칸마다 나란히 있다)
     chains = [g for c in cols for g in c["auto"]]
     # 집계 선이 내려가는 곳(2026-12-03 사용자 결정): 상위 시스템 선을 켠 그룹(collection.upper_on)의 집계 장치, 빈 그룹이면 첫 대상 설비,
@@ -1639,6 +1736,11 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
                 or (None if by_process else get.get(fr)))
     heads = [[(g, h) for c in row for g in c["auto"] if upper_on(g) and (h := head_of(g, c["key"])) is not None] for row in rows]
     linked = [g for row in heads for g, _ in row]
+    # 집계 선 색(신규·기존 장비 색). 선 모양에서 '집계 선 색'을 고른 선이 함께 쓴다(2026-12-07)
+    trunk_hex = new_hex if not chains or any(g["kind"] == "new" for g in (linked or chains)) else old_hex
+    for ln_ in lines_out:
+        if ln_["color"] == "trunk":
+            ln_["color"] = trunk_hex
     wraps: list[dict] = []
     # 선 옮기기(2026-11-30 사용자 요청: 위치 탭에서 선 자리도 옮긴다). 줄마다 집계 선 높이(wire:obus:<줄>), 다음 줄로 내려가는 왼쪽 세로선
     # (wire:trunk), 줄마다 TCP-IP 선 높이(wire:tcp:<순번>), 오른쪽 TCP-IP 세로선(wire:net). 위치 조정의 dy·dx 로 옮기고 손잡이를 돌려준다
@@ -1779,12 +1881,32 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     # 좌표 방식이면 선도 상자와 함께 앞뒤를 판정한다(2026-12-03 사용자 요청, draw_stack): 선의 z 는 정한 값(pins["line_z"], 열쇠 "<처음>><끝>"),
     # 없으면 두 끝 상자 중 큰 z
     line_z = (pins or {}).get("line_z") or {}
+    # 같은 두 요소를 잇는 선이 둘이면 나란히 긋는다(2026-12-07 사용자 지시). 첫째 선의 길을 좌우로 나눠 쓰고, 방향이 반대인 선은 뒤집는다
+    pair_of: dict = {}
+    for n, il in enumerate(col.get("inner_links") or []):
+        if il.get("fig", "process") == fig_now and il["from"] in by_key and il["to"] in by_key:
+            pair_of.setdefault(frozenset((il["from"], il["to"])), []).append(n)
+    side_path: dict = {}
     for n, il in enumerate(col.get("inner_links") or []):
         a_, b_ = by_key.get(il["from"]), by_key.get(il["to"])
         if il.get("fig", "process") == fig_now and a_ is not None and b_ is not None:
             seen = {x["id"]: r for x in (a_, b_) if (r := pic_seen(prj, col, x))}
-            ln_ = {"pts": link_path(a_, b_, seen), "color": INK, "dash": True, "w": LINK_W,
-                   "arrow": "end" if il.get("arrow") else None, "ilink": n}
+            pts_ = link_path(a_, b_, seen)
+            twins = pair_of[frozenset((il["from"], il["to"]))]
+            if len(twins) > 1:
+                if twins[0] == n:                       # 닿는 변의 길이를 넘지 않게 간격을 줄인다(좁은 이미지에 닿는 선)
+                    ends = [(seen.get(x["id"]) or (x["x"], x["y"], x["x"] + x["w"], x["y"] + x["h"])) for x in (a_, b_)]
+                    vert = abs(pts_[1][1] - pts_[0][1]) >= abs(pts_[1][0] - pts_[0][0])
+                    room = min((r[2] - r[0]) if vert else (r[3] - r[1]) for r in ends)
+                    one, two = pair_paths(pts_, min(PAIR_GAP, room / 4))
+                    side_path[n] = one
+                    for m_ in twins[1:]:
+                        same = (col["inner_links"][m_]["from"], col["inner_links"][m_]["to"]) == (il["from"], il["to"])
+                        side_path[m_] = two if same else two[::-1]
+                pts_ = side_path.get(n, pts_)
+            ln_ = {"pts": pts_, "color": INK, "dash": True, "w": LINK_W,
+                   "arrow": ("both" if il["arrow"] == "both" else "end") if il.get("arrow") else None, "ilink": n,
+                   **line_look(il, False, trunk_hex)}
             if fixed:
                 ln_["z"] = line_z.get(f"{il['from']}>{il['to']}", max(a_.get("z", 0), b_.get("z", 0)))
                 ln_["ends"] = [a_["id"], b_["id"]]
@@ -2058,8 +2180,8 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
         if ln.get("dot"):
             x, y = ln["dot"]
             d.ellipse([x - 9, y - 9, x + 9, y + 9], fill=ln["color"])
-        if ln.get("arrow"):
-            d.polygon(arrow_head(ln["pts"], ln["arrow"]), fill=ln["color"])
+        for end in (("start", "end") if ln.get("arrow") == "both" else (ln["arrow"],) if ln.get("arrow") else ()):   # 양쪽 화살촉(2026-12-07)
+            d.polygon(arrow_head(ln["pts"], end), fill=ln["color"])
     for ln in geo["lines"]:
         if "z" not in ln:                                       # 앞뒤 값이 있는 선(좌표 방식의 지시선)은 상자와 함께 아래에서 그린다
             draw_line(ln)
@@ -2088,7 +2210,12 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
         if k == "legend":
             d.rectangle([x0, y0, x1, y1], fill="#FFFFFF", outline=INK, width=3)      # 양식: 검은 실선 테두리
             x = x0 + 18
-            for label, c in (("신규도입장비", new_hex), ("기존 장비", old_hex)):
+            if b.get("dir") == "vertical":                      # 세로 범례(2026-12-07): 항목을 위아래로 쌓는다
+                for (mark, at), label, c in zip(legend_rows(b), LEGEND_ITEMS, (new_hex, old_hex)):
+                    _dashed_rect(d, mark, c, 3, 7)
+                    d.text(at, ": " + label, font=f_small, fill=INK)
+                continue
+            for label, c in zip(LEGEND_ITEMS, (new_hex, old_hex)):
                 _dashed_rect(d, [x, y0 + 20, x + 50, y1 - 20], c, 3, 7)
                 d.text((x + 60, y0 + 18), ": " + label, font=f_small, fill=INK)
                 x += 60 + d.textlength(": " + label, font=f_small) + 30
@@ -2204,6 +2331,11 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
             tot = sum(40 if (j == 0 and not memo) else 32 for j in range(len(b["lines"])))
             ly = y0 + max(14, (y1 - y0 - tot) / 2)             # 글은 가운데(크기를 늘린 메모, 2026-12-01)
             shaped = "fill" in b or "border" in b               # 모양을 정한 메모는 보통 글자(Figma 풀잎라인 '작업자'·데이터 목록)
+            tx0, tx1 = x0 + 8, x1 - 8                           # 글을 가운데 맞출 가로 범위
+            pr_ = note_pic_rects(b)                             # 이미지가 있으면 글 왼쪽에 두고 글은 그 오른쪽에(2026-12-07)
+            if pr_:
+                _paste_fit(im, b["pic"], pr_[0])
+                tx0, tx1 = pr_[1]
             fsz = b.get("size")                                 # 글자 크기·색(2026-12-01 사용자 요청)
             if fsz:
                 tot = (fsz + 6) * len(b["lines"])
@@ -2215,9 +2347,9 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                 ink_ = b.get("ink") or (INK if (j == 0 or memo) else NOTE_SUB)
                 segs = note_runs(t, [s for s in b.get("spans") or [] if s["l"] == j])   # 글 일부의 색·굵게(2026-12-02)
                 if len(segs) > 1 or segs[0][1] or segs[0][2]:
-                    _center_runs(d, (x0 + 8, ly, x1 - 8, ly + lh_), segs, f, ink_)
+                    _center_runs(d, (tx0, ly, tx1, ly + lh_), segs, f, ink_)
                 else:
-                    _center_text(d, (x0 + 8, ly, x1 - 8, ly + lh_), t, f, ink_)
+                    _center_text(d, (tx0, ly, tx1, ly + lh_), t, f, ink_)
                 ly += lh_
         elif k == "phead":                                      # 공정명 띠: 틀 바로 위의 분홍 띠(양식, 선이 지나가도 글자가 보이게 상자 차례에 그린다)
             d.rectangle([x0, y0, x1, y1], fill=PROCESS_FILL)
@@ -2397,7 +2529,12 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str 
         x0, y0, x1, y1 = link_pill(lb, probe.textlength(lb["text"], font=_font(FONT_B, 28)))
         out.append({"id": lb["id"], "kind": "link", "x": round(x0, 1), "y": round(y0, 1), "w": round(x1 - x0, 1), "h": round(y1 - y0, 1),
                     "label": ("집계 선 표기 " if lb["id"] == "link:upper" else "연결 기기 선 표기 ") + lb["text"], "offset": offsets.get(lb["id"])})
-    for ln in geo["lines"]:                        # 공정 안 요소 잇기의 선(2026-12-02). 누르면 화살표·방향·제외
+    for ln in geo["lines"]:                        # 공정 안 요소 잇기의 선(2026-12-02). 누르면 형태·방향·삭제
+        if ln.get("uline") is not None:            # 상위 시스템 사이 기본 선(2026-12-07): 누르면 형태·숨기기. 순번은 선이 닿는 아래 상위 시스템
+            out.append({"id": f"uline:{ln['uline']}", "kind": "ilink", "x": round(ln["pts"][0][0] - 16, 1),
+                        "y": round((ln["pts"][0][1] + ln["pts"][-1][1]) / 2 - 16, 1), "w": 32, "h": 32,
+                        "pts": [[round(x, 1), round(y, 1)] for x, y in ln["pts"]], "label": "상위 시스템 선: 누르면 형태·숨기기"})
+            continue
         if ln.get("ilink") is None:
             continue
         # 화면은 선(pts) 어디를 눌러도 고른다(2026-12-03 사용자 지시: 가운데의 파란 사각형 손잡이를 없앤다). 상자 자리(가장 긴 마디 가운데)는
@@ -2405,7 +2542,7 @@ def geometry_for_screen(prj: Project, col: dict, slots: bool = False, mode: str 
         segs = list(zip(ln["pts"], ln["pts"][1:]))
         (x0, y0), (x1, y1) = max(segs, key=lambda q: abs(q[1][0] - q[0][0]) + abs(q[1][1] - q[0][1]))
         out.append({"id": f"ilink:{ln['ilink']}", "kind": "ilink", "x": round((x0 + x1) / 2 - 16, 1), "y": round((y0 + y1) / 2 - 16, 1),
-                    "w": 32, "h": 32, "pts": [[round(x, 1), round(y, 1)] for x, y in ln["pts"]], "label": "지시선: 누르면 화살표·방향·삭제"})
+                    "w": 32, "h": 32, "pts": [[round(x, 1), round(y, 1)] for x, y in ln["pts"]], "label": "지시선: 누르면 형태·방향·삭제"})
     for hd in geo.get("handles", []):              # 선 손잡이(2026-11-30): 한 방향으로만 끈다
         out.append({"id": hd["id"], "kind": "wire", "axis": hd["axis"], "x": round(hd["x"], 1), "y": round(hd["y"], 1),
                     "w": round(hd["w"], 1), "h": round(hd["h"], 1), "label": hd["label"], "offset": offsets.get(hd["id"]),

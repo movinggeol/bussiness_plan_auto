@@ -3377,7 +3377,9 @@ async function main() {
         const need = JSON.parse(await evaluate(`(() => { const b = HW.boxes.find((x) => x.id === "${id}"); return JSON.stringify(b.home || [-b.offset.dx, -b.offset.dy]); })()`));
         await shot("_back_" + id.replace(/\W/g, "_"));
         await evaluate(`[...document.querySelectorAll('#hwMini button')].find((b) => b.textContent === '원래 위치로').click(); 0`);
-        await until(`(() => { const b = HW.boxes.find((x) => x.id === "${id}"); return !b.home && !(b.offset && (b.offset.dx || b.offset.dy)) && !hwBackActs("${id}").length && !document.getElementById('hwMini'); })()`, id + "을(를) 기본 자리로", 20000);
+        // 돌린 뒤에는 '원래 위치로'가 없다. 범례는 방향 단추('세로 배치', 2026-12-07)가 있어 도구줄이 남고, 통신 표기 띠는 단추가 없어 도구줄이 닫힌다
+        await until(`(() => { const b = HW.boxes.find((x) => x.id === "${id}"), t = [...document.querySelectorAll('#hwMini button')].map((x) => x.textContent).join();
+          return !b.home && !(b.offset && (b.offset.dx || b.offset.dy)) && !hwBackActs("${id}").length && t === ${JSON.stringify(id === "legend" ? "세로 배치" : "")}; })()`, id + "을(를) 기본 자리로", 20000);
         const now = JSON.parse(await evaluate(at(id))), kept = JSON.parse(await evaluate(others)).filter((x) => x[0] !== id);
         if (Math.abs(now[0] - was[0] - need[0]) > 0.3 || Math.abs(now[1] - was[1] - need[1]) > 0.3) throw new Error(id + "의 기본 자리: " + JSON.stringify({ was, need, now }));
         if (JSON.stringify(kept) !== JSON.stringify(keep)) throw new Error(id + "을(를) 돌릴 때 다른 상자가 움직였습니다");
@@ -3532,16 +3534,21 @@ async function main() {
       await mouse("mouseMoved", at[0], at[1], { button: "none", buttons: 0 }); await mouse("mousePressed", at[0], at[1]); await mouse("mouseReleased", at[0], at[1], { buttons: 0 });
       await until(`hwSel.join() === "ilink:0" && [...document.querySelectorAll('#hwMini button')].some((x) => x.textContent === "방향 바꾸기")`, "선 끝 쪽을 눌러 고름", 20000);
       const lk = await evaluate(`(() => { hwSel = ["ilink:0"]; drawHw(); hwDialogMini("ilink:0"); return hwMiniButtons("ilink:0").map((x) => x[0]); })()`);
-      if (lk.join() !== "화살표 추가,방향 바꾸기,삭제") throw new Error("선 도구줄: " + JSON.stringify(lk));
-      await evaluate(`hwMiniButtons("ilink:0")[0][2](); 0`);
-      await until("S.collection.inner_links[0].arrow === true", "화살표", 20000);
+      // 2026-12-07: '화살표 추가'·'화살표 삭제' 단추는 '형태' 창의 화살표 줄(없음·한쪽·양쪽)이 대신하고, 반대 방향 선을 더하는 '선 추가'가 생겼다
+      if (lk.join() !== "형태,방향 바꾸기,선 추가,삭제") throw new Error("선 도구줄: " + JSON.stringify(lk));
+      await evaluate(`hwMiniButtons("ilink:0")[0][2](document.querySelector('#hwSvg [data-hw="ilink:0"]').getBoundingClientRect()); 0`);
+      await until(`!!document.querySelector('.hwPop .opt[data-v="arrow:end"]')`, "선 형태 창", 20000);
+      await evaluate(`document.querySelector('.hwPop .opt[data-v="arrow:end"]').click(); 0`);
+      await until(`S.collection.inner_links[0].arrow === true && !!document.querySelector('.hwPop .opt.on[data-v="arrow:end"]')`, "화살표(고른 뒤 창은 그대로)", 20000);
+      await evaluate("hwClosePop(); 0");
       await evaluate(`hwMiniButtons("ilink:0")[1][2](); 0`);
       await until(`S.collection.inner_links[0].to === ${JSON.stringify(pairOk[0][0])}`, "방향 바꾸기", 20000);
       const other = await evaluate(`(() => { const f = (b) => b && b.frame; const far = HW.boxes.find((b) => b.key && hwLinkHome(b) && hwLinkHome(b) !== hwLinkHome(HW.boxes.find((x) => x.id === "${bid}")));
         if (!far) return "none"; hwSel = ["${bid}", far.id]; return hwLinkPair() ? "pair" : "no"; })()`);
       if (other === "pair") throw new Error("다른 틀의 상자끼리 이을 수 있습니다");
       await evaluate(`hwRemove("ilink:0"); 0`);
-      await until("!S.collection.inner_links && !HW.boxes.some((b) => b.kind === 'ilink')", "선 지우기", 20000);
+      // 2026-12-07: 상위 시스템 사이 기본 선(uline:<순번>)도 누르는 선(kind ilink)이므로 요소 잇는 선은 식별자로 가른다
+      await until("!S.collection.inner_links && !HW.boxes.some((b) => /^ilink:/.test(b.id))", "선 지우기", 20000);
       await evaluate("hwSel = []; drawHw(); 0");
       // 왼쪽 행을 눌러도 미리 보기 도구줄과 같은 단추가 모두 있다(2026-12-01 사용자 요청: 왼쪽은 미리 보기에서 할 수 있는 것을 다 포함한다).
       // 연결 기기 행: 연결 팝업 끝 "수정"에 도구줄 단추('연결 설정'·'제외' 빼고), 상위 시스템 행: 같은 단추 팝업
@@ -3976,6 +3983,205 @@ async function main() {
       await evaluate("if (document.querySelector('.noteRich')) hwNoteRich.finish(false); if (typeof hwClosePop === 'function') hwClosePop(); if (document.getElementById('colDlg').open) document.getElementById('colDlg').close(); hwCanvas = false; 0");
       const back = [await evaluate(`postJson("/api/collection", ${col0}).then((r) => r.ok || errorText(r))`), await setQty(eq.q)];
       if (back.some((r) => r !== true)) throw new Error("수집 구성·수량을 처음대로 되돌리지 못했습니다: " + J(back));
+      await evaluate(`document.querySelector('#drList li').click(); 0`);         // 다음 점검은 설치 위치도에서 시작한다
+      await until("board === 'layout'", "설치 위치도로 돌아가기");
+    }
+  });
+  // 선의 형태, 범례 방향, 메모의 이미지(2026-12-07 사용자 지시: Figma 풀잎라인 v5.0·담꽃 V3.1 의 2.1 에 있는 것은 모두 그릴 수 있게, docs/collection.md 2.1).
+  // 실제 마우스로: 상위 시스템 사이 기본 선의 형태(실선·가늘게·집계 선 색·양쪽 화살표)와 숨기기·다시 보이기, 상위 시스템 둘을 Shift 로 골라 "선으로 잇기",
+  // 그 선의 형태와 "선 추가"(반대 방향, 나란히), 범례 "세로 배치", 메모 형태 창의 이미지 업로드·삭제. 사용자가 고른 빨간색은 막지 않고 옆에 알린다
+  await check("hw_line_looks", async () => {
+    await evaluate(`document.querySelector('#hwList li').click(); 0`);
+    await until("board === 'hw' && !!HW", "HW 구성도 작업판", 20000);
+    const col0 = await evaluate("JSON.stringify(S.collection)"), J = JSON.stringify;
+    const snap = async (name) => { await imgSettled(); await sleep(400); await shot(name); };
+    const click = async (x, y, extra = {}) => {
+      await mouse("mouseMoved", x, y, { button: "none", buttons: 0, ...extra });
+      await mouse("mousePressed", x, y, extra); await mouse("mouseReleased", x, y, { buttons: 0, ...extra });
+    };
+    const mid = (sel, what) => imgSettled().then(() => evaluate(`(() => { const e = ${sel}; if (!e) return null; e.scrollIntoView({ block: "nearest", inline: "nearest" }); const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.left, r.top, r.width, r.height]; })()`))
+      .then((r) => { if (!r) throw new Error("화면에서 찾지 못했습니다: " + what); return r; });
+    const hb = (id) => `document.querySelector('#hwSvg .hb[data-hw=${J(id)}]')`;
+    const miniBtn = async (label) => {
+      const sel = `[...document.querySelectorAll('#hwMini button')].find((b) => b.textContent === ${J(label)})`;
+      await until("!!" + sel, "도구줄의 '" + label + "'", 20000);
+      const c = await mid(sel, label); await click(c[0], c[1]);
+    };
+    const popOpt = async (v, done, what) => {       // 형태 창의 선택지를 누른다. 저장되고 창이 다시 열려 그 선택지가 켜질 때까지 기다린다
+      const sel = `document.querySelector('.hwPop .opt[data-v=${J(v)}]')`;
+      await until("!!" + sel, "선택지 " + v, 20000);
+      const c = await mid(sel, v); await click(c[0], c[1]);
+      await until(`(${done}) && !!document.querySelector('.hwPop .opt.on[data-v=${J(v)}]')`, what, 20000);
+    };
+    const hexColor = async (hex, done, what) => {   // 형태 창의 HEX 칸에 색을 적고 Enter
+      const c = await mid("document.querySelector('.hwPop input.hexIn')", "HEX 칸"); await click(c[0], c[1]);
+      await evaluate("document.querySelector('.hwPop input.hexIn').select(); 0");
+      await send("Input.insertText", { text: hex });
+      await key("Enter", "Enter", 13);
+      await until(`(${done}) && !!document.querySelector('.hwPop .clr.on')`, what, 20000);
+    };
+    const outside = async () => { const c = await mid("document.getElementById('hwStage')", "작업판"); await click(c[2] + 6, c[3] + 6); await until("!document.querySelector('.hwPop')", "선택 창 닫기"); };
+    const lineAt = async (id, t = 0.5) => {         // 선 위의 한 점(화면 좌표). 선 어디를 눌러도 그 선이 골라진다
+      await imgSettled();
+      const at = await evaluate(`(() => { const n = document.querySelector('#hwSvg [data-hw=${J(id)}]'); if (!n || n.tagName !== "polyline") return null;
+        n.scrollIntoView({ block: "center", inline: "center" }); const q = n.getPointAtLength(n.getTotalLength() * ${t}).matrixTransform(n.getScreenCTM());
+        return [Math.round(q.x), Math.round(q.y), document.elementFromPoint(q.x, q.y) === n]; })()`);
+      if (!at || !at[2]) throw new Error("선을 누를 자리가 없습니다(" + id + "): " + J(at));
+      return at;
+    };
+    const pickLine = async (id, t) => {
+      await evaluate("hwSel = []; hwCloseMini(); drawHw(); 0");
+      const at = await lineAt(id, t); await click(at[0], at[1]);
+      await until(`hwSel.join() === ${J(id)} && [...document.querySelectorAll('#hwMini button')].some((x) => x.textContent === "형태")`, "선을 눌러 고름: " + id, 20000);
+    };
+    let noteId = null;
+    const ups0 = JSON.parse(col0).upper || [];
+    if (ups0.length < 2) {                           // 상위 시스템이 둘 이상이어야 사이 선이 있다(시험용 임시 업체, 끝에 되돌린다)
+      const more = J({ ...JSON.parse(col0), upper: [...ups0, ...["AI Server", "MES"].filter((n) => !ups0.includes(n))].slice(0, 2) });
+      const r = await evaluate(`postJson("/api/collection", ${more}).then((r) => load(false).then(() => r.ok || errorText(r)))`);
+      if (r !== true) throw new Error("상위 시스템 더하기: " + r);
+    }
+    await evaluate("openCollection(); 0");
+    try {
+      await until("document.getElementById('colDlg').open && hwCanvasOn() && hwInDialog() && (S.collection.upper || []).length >= 2 && HW.boxes.some((b) => b.id === 'uline:1')", "수정 창과 상위 시스템 사이 선", 30000);
+      const mode = await evaluate("HW.mode"), ups = await evaluate("S.collection.upper");
+      const UL = `((S.collection.upper_lines || []).find((x) => x.fig === ${J(mode)} && x.to === ${J(ups[1])}) || {})`;
+      if (await evaluate(`!!(S.collection.upper_lines || []).length`)) throw new Error("처음부터 선 모양 값이 있습니다");
+      // 1) 상위 시스템 사이 기본 선: 누르면 '형태'·'숨기기'. 형태 창에서 고르면 바로 반영되고 창은 그대로다
+      await pickLine("uline:1");
+      const ub = await evaluate(`hwMiniButtons("uline:1").map((x) => x[0]).join()`);
+      if (ub !== "형태,숨기기") throw new Error("상위 시스템 사이 선 도구줄: " + ub);
+      const tips = await evaluate(`[...hwMiniButtons("uline:1"), ...hwMiniButtons("legend")].map((x) => x[1]).filter((t) => t.length > 30)`);
+      if (tips.length) throw new Error("툴팁이 30자를 넘습니다: " + J(tips));
+      await miniBtn("형태");
+      await until("!!document.querySelector('.hwPop .opt[data-v=\"line:solid\"]')", "선 형태 창", 20000);
+      const on0 = await evaluate(`[...document.querySelectorAll('.hwPop .opt.on')].map((b) => b.dataset.v).join()`);
+      if (on0 !== "line:dashed,w:thick,color:,arrow:") throw new Error("기본 선 형태(굵은 검은 점선, 화살표 없음): " + on0);
+      await popOpt("line:solid", `${UL}.line === "solid"`, "실선");
+      await popOpt("w:thin", `${UL}.w === "thin"`, "가늘게");
+      await popOpt("color:trunk", `${UL}.color === "trunk"`, "집계 선 색");
+      await popOpt("arrow:both", `${UL}.arrow === "both"`, "양쪽 화살표");
+      // 사용자가 직접 고른 빨간색은 막지 않고 그 선 옆에 작게 알린다(도구가 빨간색을 고르지는 않는다)
+      await hexColor("ff0000", `${UL}.color === "#ff0000"`, "HEX 칸의 색");
+      await until(`[...document.querySelectorAll('.sideNote')].some((n) => n.textContent === RED_NOTE)`, "빨간색 알림", 8000);
+      await popOpt("color:trunk", `${UL}.color === "trunk"`, "집계 선 색으로 되돌리기");
+      const u1 = await evaluate(`JSON.stringify(${UL})`);
+      if (u1 !== J({ fig: mode, to: ups[1], line: "solid", w: "thin", color: "trunk", arrow: "both" })) throw new Error("상위 시스템 사이 선의 형태: " + u1);
+      await snap("_line_upper");
+      await outside();
+      // 2) 숨기기와 다시 보이기: 숨긴 선은 그 상위 시스템 상자의 도구줄('위 선 보이기'·'아래 선 보이기')로 되살린다. 형태는 남는다
+      await pickLine("uline:1");
+      await miniBtn("숨기기");
+      await until(`${UL}.hide === true && !HW.boxes.some((b) => b.id === "uline:1")`, "선 숨기기", 20000);
+      const shown = await evaluate(`[hwMiniButtons("upper:0").map((x) => x[0]).join(), hwMiniButtons("upper:1").map((x) => x[0]).join()]`);
+      if (shown[0] !== "아래 선 보이기" || !shown[1].split(",").includes("위 선 보이기")) throw new Error("숨긴 선의 보이기 단추: " + J(shown));
+      await evaluate("hwSel = []; hwCloseMini(); drawHw(); 0");
+      let c = await mid(hb("upper:0"), "첫 상위 시스템"); await click(c[0], c[1]);
+      await miniBtn("아래 선 보이기");
+      await until(`!${UL}.hide && ${UL}.line === "solid" && HW.boxes.some((b) => b.id === "uline:1")`, "선 다시 보이기", 20000);
+      await pickLine("uline:1");
+      await key("Delete", "Delete", 46);             // Delete 키도 기본 선을 숨긴다(지울 수 있는 선이 아니다)
+      await until(`${UL}.hide === true && !HW.boxes.some((b) => b.id === "uline:1")`, "Delete 키로 숨기기", 20000);
+      // 3) 상위 시스템 둘을 Shift 로 골라 "선으로 잇기"(먼저 고른 쪽에서 나중 쪽으로). 그 선의 형태: 실선·굵게·색·화살표
+      await evaluate("hwSel = []; hwCloseMini(); drawHw(); 0");
+      const n0 = await evaluate("(S.collection.inner_links || []).length"), K = n0, IL = `(S.collection.inner_links || [])[${K}]`;
+      // 위 상자를 먼저 고른다(고른 상자의 도구줄은 그 위에 뜬다. 아래 상자를 먼저 고르면 도구줄이 위 상자를 가린다)
+      c = await mid(hb("upper:0"), "첫 상위 시스템"); await click(c[0], c[1]);
+      c = await mid(hb("upper:1"), "둘째 상위 시스템"); await click(c[0], c[1], { modifiers: SHIFT });
+      await miniBtn("선으로 잇기");
+      await until(`(S.collection.inner_links || []).length === ${n0 + 1} && ${IL}.from === ${J("upper:" + ups[0])} && ${IL}.to === ${J("upper:" + ups[1])} && HW.boxes.some((b) => b.id === "ilink:${K}")`, "상위 시스템끼리 잇기", 20000);
+      await pickLine("ilink:" + K);
+      const lb = await evaluate(`hwMiniButtons("ilink:${K}").map((x) => x[0]).join()`);
+      if (lb !== "형태,방향 바꾸기,선 추가,삭제") throw new Error("선 도구줄: " + lb);
+      await miniBtn("형태");
+      await until("!!document.querySelector('.hwPop .opt[data-v=\"arrow:both\"]')", "선 형태 창(이은 선)", 20000);
+      const on1 = await evaluate(`[...document.querySelectorAll('.hwPop .opt.on')].map((b) => b.dataset.v).join()`);
+      if (on1 !== "line:dashed,w:thin,color:,arrow:") throw new Error("이은 선의 기본 형태(가는 검은 점선, 화살표 없음): " + on1);
+      await popOpt("line:solid", `${IL}.line === "solid"`, "이은 선 실선");
+      await popOpt("w:thick", `${IL}.w === "thick"`, "이은 선 굵게");
+      await hexColor("1b6b8a", `${IL}.color === "#1b6b8a"`, "이은 선 색");
+      if (await evaluate("!!document.querySelector('.sideNote')")) throw new Error("빨간색이 아닌데 알림이 떴습니다");
+      await popOpt("arrow:end", `${IL}.arrow === true`, "이은 선 화살표");
+      await outside();
+      // 4) "선 추가": 같은 모양의 반대 방향 선이 나란히 생긴다(둘까지). 둘이 되면 '선 추가'가 없다
+      const one = await evaluate(`JSON.stringify(HW.boxes.find((b) => b.id === "ilink:${K}").pts)`);
+      await pickLine("ilink:" + K);
+      await miniBtn("선 추가");
+      await until(`(S.collection.inner_links || []).length === ${n0 + 2} && HW.boxes.some((b) => b.id === "ilink:${K + 1}")`, "선 추가", 20000);
+      const two = await evaluate(`JSON.stringify([S.collection.inner_links[${K}], S.collection.inner_links[${K + 1}]])`);
+      const look = { arrow: true, line: "solid", w: "thick", color: "#1b6b8a" };
+      if (two !== J([{ fig: mode, from: "upper:" + ups[0], to: "upper:" + ups[1], ...look }, { fig: mode, from: "upper:" + ups[1], to: "upper:" + ups[0], ...look }])) throw new Error("나란한 두 선의 값: " + two);
+      const gap = await evaluate(`(() => { const p = (k) => HW.boxes.find((b) => b.id === "ilink:" + k).pts, a = p(${K}), b = p(${K + 1}), o = ${one};
+        const d = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]);
+        return [Math.round(d(a[0], b[b.length - 1])), Math.round(d(a[0], o[0])), Math.round(d(b[b.length - 1], o[0]))]; })()`);
+      if (gap[0] < 20 || gap[1] * 2 !== gap[0] || gap[2] * 2 !== gap[0]) throw new Error("두 선의 간격(처음 선의 양쪽으로 같은 거리): " + J(gap));
+      const lb2 = await evaluate(`[hwMiniButtons("ilink:${K}"), hwMiniButtons("ilink:${K + 1}")].map((bs) => bs.map((x) => x[0]).join())`);
+      if (lb2.some((t) => t !== "형태,방향 바꾸기,삭제")) throw new Error("둘이 된 뒤의 선 도구줄: " + J(lb2));
+      await pickLine("ilink:" + (K + 1), 0.3);        // 나란한 선은 하나씩 따로 골라진다
+      await snap("_line_pair");
+      // 5) 범례: 누르면 "세로 배치". 항목이 위아래로 쌓여 높아지고 좁아진다. 다시 누르면 가로 한 줄
+      const LK = mode === "group" ? "legend_dir" : "process_legend_dir";
+      const lg0 = await evaluate(`(() => { const b = HW.boxes.find((x) => x.id === "legend"); return [b.w, b.h]; })()`);
+      await evaluate("hwSel = []; hwCloseMini(); drawHw(); 0");
+      c = await mid(hb("legend"), "범례"); await click(c[0], c[1]);
+      await miniBtn("세로 배치");
+      await until(`S.collection[${J(LK)}] === "vertical" && HW.boxes.find((x) => x.id === "legend").h > ${lg0[1]} + 20 && HW.boxes.find((x) => x.id === "legend").w < ${lg0[0]}`, "범례 세로 배치", 20000);
+      await snap("_line_legend");
+      c = await mid(hb("legend"), "범례"); await click(c[0], c[1]);
+      await miniBtn("가로 배치");
+      await until(`!S.collection[${J(LK)}] && HW.boxes.find((x) => x.id === "legend").h === ${lg0[1]} && HW.boxes.find((x) => x.id === "legend").w === ${lg0[0]}`, "범례 가로 배치", 20000);
+      c = await mid(hb("legend"), "범례"); await click(c[0], c[1]);
+      await miniBtn("세로 배치");
+      await until(`S.collection[${J(LK)}] === "vertical"`, "범례 다시 세로", 20000);
+      // 6) 메모의 이미지: 형태 창의 '이미지' 줄에서 업로드하면 글 왼쪽에 놓이고 상자가 넓어진다. 삭제하면 처음 너비로 돌아온다
+      await evaluate("hwSel = []; hwCloseMini(); drawHw(); 0");
+      const lgb = await evaluate(`(() => { const b = HW.boxes.find((x) => x.id === "legend"); return [Math.round(b.x - HW.shift[0]), Math.round(b.y + b.h - HW.shift[1] + 40)]; })()`);
+      if (!(await evaluate(`hwRun({ op: "add_note", fig: ${J(mode)}, x: ${lgb[0]}, y: ${lgb[1]}, lines: ["GPU 서버", "-RTX5090 32GB*2"] }, "")`))) throw new Error("메모 추가");
+      noteId = await evaluate("S.collection.notes.slice(-1)[0].id");
+      const NK = "note:" + noteId, NB = `HW.boxes.find((b) => b.id === ${J(NK)})`, PIC = `(S.collection.pictures || {})[${J(NK)}]`;
+      await until("!!" + NB, "메모 상자", 20000);
+      const w0 = await evaluate(NB + ".w");
+      const openShape = async () => {
+        await evaluate("hwSel = []; hwCloseMini(); drawHw(); 0");
+        const q = await mid(hb(NK), "메모"); await click(q[0], q[1]);
+        await miniBtn("형태");
+        await until("!!document.querySelector('.hwPop .opt[data-v=\"pic:up\"]')", "메모 형태 창의 이미지 줄", 20000);
+      };
+      await openShape();
+      const pics = await evaluate(`[...document.querySelectorAll('.hwPop .opt[data-v^="pic:"]')].map((b) => b.textContent + (b.title.length > 30 ? "!" : "")).join()`);
+      if (pics !== "업로드,선택") throw new Error("이미지 줄(이미지가 없을 때): " + pics);
+      const png = join(profile, "note_logo.png");
+      writeFileSync(png, Buffer.from(await evaluate(`(() => { const cv = document.createElement("canvas"); cv.width = 96; cv.height = 96; const g = cv.getContext("2d");
+        g.fillStyle = "#3e8e41"; g.fillRect(0, 0, 96, 96); g.fillStyle = "#ffffff"; g.fillRect(24, 24, 48, 48); return cv.toDataURL("image/png").split(",")[1]; })()`), "base64"));
+      await send("Page.setInterceptFileChooserDialog", { enabled: true });   // 파일 고르기 창을 띄우지 않고 파일을 넣는다(단추는 실제로 누른다)
+      try {
+        c = await mid("document.querySelector('.hwPop .opt[data-v=\"pic:up\"]')", "업로드"); await click(c[0], c[1]);
+        const { root } = await send("DOM.getDocument");
+        const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "#colPicFile" });
+        await send("DOM.setFileInputFiles", { nodeId, files: [png] });
+        await until(`!!${PIC} && !!${NB} && ${NB}.w > ${w0} + 40`, "메모 이미지 업로드(상자가 넓어짐)", 30000);
+      } finally { await send("Page.setInterceptFileChooserDialog", { enabled: false }); }
+      await snap("_line_note_pic");
+      await openShape();
+      const pics2 = await evaluate(`[[...document.querySelectorAll('.hwPop .opt[data-v^="pic:"]')].map((b) => b.textContent).join(), noteShapeText(S.collection.notes.find((n) => n.id === ${J(noteId)}))]`);
+      if (pics2[0] !== "업로드,선택,삭제" || !pics2[1].split(" · ").includes("이미지")) throw new Error("이미지 줄(이미지가 있을 때)·메모 관리 표기: " + J(pics2));
+      // '선택'은 설비 이미지 창의 라이브러리·아이콘 목록을 이 메모의 이름으로 연다
+      c = await mid("document.querySelector('.hwPop .opt[data-v=\"pic:pick\"]')", "선택"); await click(c[0], c[1]);
+      await until(`document.getElementById('picDlg').open && [...document.querySelectorAll('#colPics li')].some((li) => li.textContent.includes("GPU 서버"))`, "설비 이미지 창의 메모 줄", 20000);
+      await evaluate("document.getElementById('picClose').click(); 0");
+      await openShape();
+      c = await mid("document.querySelector('.hwPop .opt[data-v=\"pic:del\"]')", "삭제"); await click(c[0], c[1]);
+      await until(`!${PIC} && !!${NB} && ${NB}.w === ${w0}`, "메모 이미지 삭제(처음 너비)", 30000);
+      return "상위 시스템 사이 선 형태·숨기기·보이기, 잇기와 나란한 두 선(간격 " + gap[0] + "), 범례 세로, 메모 이미지";
+    } catch (e) {
+      await snap("_line_fail");
+      throw new Error(e.message + " / " + await evaluate("JSON.stringify([document.getElementById('status').textContent, document.getElementById('colMsg').textContent, hwSel, JSON.stringify(S.collection.upper_lines || null), JSON.stringify(S.collection.inner_links || null)])"));
+    } finally {
+      // 뒤 점검을 위해 수집 구성을 처음대로 되돌린다(메모 이미지는 구성과 따로 남으므로 먼저 지운다)
+      await evaluate("if (document.querySelector('.noteRich')) hwNoteRich.finish(false); if (typeof hwClosePop === 'function') hwClosePop(); if (document.getElementById('picDlg').open) document.getElementById('picDlg').close(); if (document.getElementById('colDlg').open) document.getElementById('colDlg').close(); hwCanvas = false; 0");
+      if (noteId) await evaluate(`postJson("/api/collection/picture/delete", { name: ${J("note:" + noteId)} }).then(() => 0)`);
+      const back = await evaluate(`postJson("/api/collection", ${col0}).then((r) => load(false).then(() => r.ok || errorText(r)))`);
+      if (back !== true) throw new Error("수집 구성을 처음대로 되돌리지 못했습니다: " + J(back));
       await evaluate(`document.querySelector('#drList li').click(); 0`);         // 다음 점검은 설치 위치도에서 시작한다
       await until("board === 'layout'", "설치 위치도로 돌아가기");
     }

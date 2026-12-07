@@ -400,6 +400,10 @@ async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 
       + (which === "upper" ? "<span class=\"lb\">자리</span>" + seg("side", [["left", "왼쪽"], ["right", "오른쪽"]], nt.side === "right" ? "right" : "left") + "<span></span>" : "")
       // 상자 끝 각지게(기본)·둥글게(2026-12-02 사용자 지시). 도면에서 추가한 메모만
       + (which === "note" ? "<span class=\"lb\">모서리</span>" + seg("round", [["0", "각지게"], ["1", "둥글게"]], round) + "<span></span>" : "")
+      // 메모의 이미지(2026-12-07 사용자 지시: 풀잎라인 v5.0 2.1 의 'GPU 서버' 상자처럼 로고를 넣는다). 글 왼쪽에 그린다. 설비 이미지와 같은 길로 올리고 고른다
+      + (which === "note" ? "<span class=\"lb\">이미지</span><div class=\"tabs\"><button type=\"button\" class=\"opt\" data-v=\"pic:up\" title=\"PNG·JPG 이미지를 업로드합니다\">업로드</button>"
+        + "<button type=\"button\" class=\"opt\" data-v=\"pic:pick\" title=\"라이브러리·아이콘에서 선택합니다\">선택</button>"
+        + ((S.collection.pictures || {})["note:" + k] ? "<button type=\"button\" class=\"opt\" data-v=\"pic:del\" title=\"이 메모의 이미지를 삭제합니다\">삭제</button>" : "") + "</div><span></span>" : "")
       + "</div>";
     box.classList.add("wide", "shape");
     for (const b of box.querySelectorAll("button.opt")) b.addEventListener("click", () => close(b.dataset.v));
@@ -413,6 +417,19 @@ async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 
   });
   if (v == null) return;
   const [key, val] = [v.slice(0, v.indexOf(":")), v.slice(v.indexOf(":") + 1)];
+  if (key === "pic") {                              // 메모의 이미지: 업로드(파일 선택), 선택(설비 이미지 창의 라이브러리 목록), 삭제
+    const name = "note:" + k;
+    if (val === "up") { picName = name; $("colPicFile").click(); }
+    else if (val === "pick") { $("colPicBtn").click(); colPicLibrary(name); }
+    else {
+      const r = await postJson("/api/collection/picture/delete", { name });
+      if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); return; }
+      await load(false);
+      await loadHw();
+      setStatus("메모의 이미지를 삭제했습니다");
+    }
+    return;
+  }
   if (key === "side") {                             // 상위 시스템 메모의 자리
     if ((nt.side === "right" ? "right" : "left") !== val) hwRun({ op: "set_upper_note", note: k, side: val }, "자리를 바꿨습니다");
     return;
@@ -433,6 +450,43 @@ async function hwNoteShape(which, k, nt, rect) {   // which: upper | office(옛 
   if (ok && /^#/.test(val) && isRed(val)) hwSideNote((which === "note" ? "note:" : which === "office" ? "onote:" : which === "obox" ? "office:" : "unote:") + k, RED_NOTE);
   if (ok) again();
 }
+// 선 형태(2026-12-07 사용자 지시: Figma 풀잎라인·담꽃의 선을 그릴 수 있게). 요소 잇는 선·지시선(ilink, 순번 k)과 상위 시스템 사이 기본 선
+// (uline, 선이 닿는 아래 상위 시스템의 순번 k)의 종류(점선·실선), 굵기, 색, 화살표. 메모 형태 창과 같은 칸·같은 동작(고르면 바로 반영, 창은 그대로)
+async function hwLineShape(which, k, rect) {
+  const col = S.collection, id = which + ":" + k;
+  const st = which === "ilink" ? (col.inner_links || [])[k] : (col.upper_lines || []).find((x) => x.fig === HW.mode && x.to === (col.upper || [])[k]) || {};
+  if (!st) return;
+  const cur = { line: st.line === "solid" ? "solid" : "dashed", w: st.w || (which === "uline" ? "thick" : "thin"), color: st.color || "",
+    arrow: which === "ilink" ? (st.arrow === "both" ? "both" : st.arrow ? "end" : "") : st.arrow || "" };
+  const hex = /^#/.test(cur.color);
+  const v = await hwPop(rect, (box, close) => {
+    const seg = (key, items, on) => "<div class=\"tabs\">" + items.map(([v, l]) => "<button type=\"button\" class=\"opt" + (on === v ? " on" : "")
+      + "\" data-v=\"" + key + ":" + hwEsc(v) + "\">" + hwEsc(l) + "</button>").join("") + "</div>";
+    box.innerHTML = "<h4>선 형태</h4><div class=\"shapeGrid\"><span></span><span class=\"hd\">종류</span><span class=\"hd\">색</span>"
+      + "<span class=\"lb\">선</span>" + seg("line", [["dashed", "점선"], ["solid", "실선"]], cur.line) + "<span></span>"
+      + "<span class=\"lb\">굵기</span>" + seg("w", [["thin", "가늘게"], ["thick", "굵게"]], cur.w) + "<span></span>"
+      // 색: 기본(검정), 집계 선(신규·기존 장비 색을 따른다), 직접 고른 색(색 칸·HEX 칸)
+      + "<span class=\"lb\">색</span>" + seg("color", [["", "기본"], ["trunk", "집계 선"]], hex ? "#" : cur.color)
+      + "<div class=\"clr" + (hex ? " on" : "") + "\"><input type=\"color\" id=\"lineColorPick\" value=\"" + (hex ? cur.color : "#1f1f1f") + "\" aria-label=\"선 색\"></div>"
+      + "<span class=\"lb\">화살표</span>" + seg("arrow", which === "ilink" ? [["", "없음"], ["end", "한쪽"], ["both", "양쪽"]]
+        : [["", "없음"], ["start", "위"], ["end", "아래"], ["both", "양쪽"]], cur.arrow) + "<span></span></div>";
+    box.classList.add("wide", "shape");
+    for (const b of box.querySelectorAll("button.opt")) b.addEventListener("click", () => close(b.dataset.v));
+    const cp = box.querySelector("#lineColorPick");
+    cp.addEventListener("change", () => close("color:" + cp.value.toLowerCase()));
+    setTimeout(() => { if (document.getElementById("lineColorPick")) hexInput("lineColorPick"); });
+  });
+  if (v == null) return;
+  const [key, val] = [v.slice(0, v.indexOf(":")), v.slice(v.indexOf(":") + 1)];
+  const mark = hwNoteShapeSeq = hwNoteShapeSeq + 1;
+  const again = () => { if (hwNoteShapeSeq === mark && !hwPopEl && $("colDlg").open && hwSel.join() === id) hwLineShape(which, k, rect); };
+  if (cur[key] === val) { again(); return; }
+  const send = key === "arrow" && which === "ilink" ? (val === "end" ? true : val === "both" ? "both" : false) : val;
+  const ok = await hwRun(which === "ilink" ? { op: "set_inner_link", index: k, [key]: send } : { op: "set_upper_line", fig: HW.mode, index: k, [key]: send }, "선 형태를 바꿨습니다");
+  // 사용자가 직접 고른 빨간색은 막지 않고 선 바로 옆에 작게 알린다(메모 형태와 같다, 2026-12-02 사용자 결정)
+  if (ok && /^#/.test(val) && isRed(val)) hwSideNote(id, RED_NOTE);
+  if (ok) again();
+}
 function hwSideNote(id, text) {                      // 그림 상자 바로 옆의 작은 알림
   const node = $("hwSvg").querySelector('.hb[data-hw="' + id + '"]');
   if (node) sideNote(node, text);
@@ -440,6 +494,7 @@ function hwSideNote(id, text) {                      // 그림 상자 바로 옆
 // 공정 안 요소 잇기(2026-12-02 사용자 결정, docs/hw_inner_links.md 4장 가): '수정' 창에서 Shift 로 상자 두 개를 고르면 "선으로 잇기".
 // 두 상자 모두 이을 수 있는 요소(key)이고 같은 틀(그룹 틀·공정 공간) 안이어야 한다(다른 공정 사이는 공정 순서 선)
 function hwLinkHome(b) {                             // 상자가 든 그룹 틀·공정 공간(구역·라인 틀은 거쳐 올라간다)
+  if (b && /^upper:\d+$/.test(b.id)) return "upper";   // 상위 시스템끼리도 잇는다(2026-12-07: 기본 선을 숨기고 화살표 둘로 대신 그린다)
   let f = b && b.frame, n = 0;
   while (f && n++ < 5) {
     if (/^(pframe|frame):/.test(f)) return f;
@@ -688,7 +743,8 @@ function noteShapeText(nt) {
   const r = nt.round === true ? "둥글게" : "각지게";
   const fill = nt.fill === "none" ? "배경 없음" : nt.fill ? "배경 " + nt.fill : "";
   const bd = { none: "외곽선 없음", dashed: "외곽선 점선", solid: "외곽선 실선" }[nt.border] || "";
-  return [nt.style === "box" ? "옆 상자 모양" : "메모", r, fill, bd, nt.size ? "글자 " + nt.size : "", (nt.spans || []).length ? "글 일부 색" : ""].filter(Boolean).join(" · ");
+  return [nt.style === "box" ? "옆 상자 모양" : "메모", r, fill, bd, nt.size ? "글자 " + nt.size : "", (nt.spans || []).length ? "글 일부 색" : "",
+    (S.collection.pictures || {})["note:" + nt.id] ? "이미지" : ""].filter(Boolean).join(" · ");
 }
 function noteLinkLabel(key) {
   const b = HW && HW.boxes.find((x) => x.key === key);

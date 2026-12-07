@@ -245,5 +245,69 @@ class TestMigration(unittest.TestCase):
             self.assertFalse(list((Path(d) / "backup").glob("*")) if (Path(d) / "backup").exists() else [])
 
 
+class TestNotePicture(unittest.TestCase):
+    """메모의 이미지(2026-12-07 사용자 지시: Figma 풀잎라인 v5.0 2.1 의 'GPU 서버' 상자처럼 로고를 넣는다). 수집 구성의 pictures["note:<메모 id>"]를
+    글 왼쪽에 그린다. 그림·PPT 가 같은 자리를 쓰고, 메모를 지우면 이미지도 뗀다."""
+
+    def _with_picture(self, d: str) -> tuple:
+        from PIL import Image
+        from collection import load_collection, save_collection, set_picture
+        import io
+        prj = _project()
+        prj.base_dir = Path(d)
+        save_collection(d, _with_notes())
+        buf = io.BytesIO()
+        Image.new("RGB", (60, 60), (0, 160, 160)).save(buf, "PNG")
+        set_picture(d, "note:n1", "logo.png", buf.getvalue())
+        return prj, load_collection(d)
+
+    def test_picture_sits_left_of_the_text(self):
+        from hw_diagram import NOTE_PIC, note_pic_rects
+        with tempfile.TemporaryDirectory() as d:
+            prj, col = self._with_picture(d)
+            self.assertIn("note:n1", col["pictures"])
+            geo = layout_hw(prj, col, mode="group")
+            nb = next(b for b in geo["boxes"] if b["id"] == "note:n1")
+            plain = next(b for b in layout_hw(prj, _with_notes(), mode="group")["boxes"] if b["id"] == "note:n1")
+            self.assertIsNone(note_pic_rects(plain))                                   # 이미지가 없으면 지금까지와 같다
+            self.assertEqual(nb["w"], plain["w"] + nb["pic_w"] + NOTE_PIC[2])          # 이미지 칸과 간격만큼 넓다
+            slot, (tx0, tx1) = note_pic_rects(nb)
+            self.assertTrue(nb["x"] < slot[0] < slot[2] < tx0 < tx1 <= nb["x"] + nb["w"])
+            img = render(prj, col, mode="group").convert("RGB")
+            k = img.width / geo["w"]
+            mid = (int((slot[0] + slot[2]) / 2 * k), int((slot[1] + slot[3]) / 2 * k))
+            self.assertEqual(img.getpixel(mid), (0, 160, 160))                          # 이미지가 그 칸에 그려진다
+            crop = img.crop((int(tx0 * k), int(nb["y"] * k), int(tx1 * k), int((nb["y"] + nb["h"]) * k)))
+            self.assertFalse(any(p == (0, 160, 160) for _, p in crop.getcolors(1 << 22)))   # 글 자리를 덮지 않는다
+
+    def test_ppt_has_the_picture_at_the_same_place(self):
+        from diagram_ppt import add_hw_slide
+        from hw_diagram import note_pic_rects, saved_layout
+        from pptx_writer import Deck
+        with tempfile.TemporaryDirectory() as d:
+            prj, col = self._with_picture(d)
+            s = add_hw_slide(Deck(), prj, col)
+            xml = "".join(sh[0] for sh in s.shapes)
+            self.assertEqual(xml.count('name="이미지 '), 1)
+            self.assertEqual(xml.count('name="메모 글 '), 1)
+            memo = next(x for x in xml.split("<p:sp>") if 'name="메모 글 ' in x)
+            self.assertTrue("GPU 서버" in memo and "-RTX5090" in memo and "2E75B6" in memo.upper())   # 글과 글 일부의 색은 글 상자에
+            nb = next(b for b in saved_layout(prj, col)["boxes"] if b["id"] == "note:n1")
+            pic = next(x for x in xml.split("<p:pic>") if 'name="이미지 ' in x)
+            self.assertEqual(int(pic.split('<a:off x="')[1].split('"')[0]), s._x(note_pic_rects(nb)[0][0]))
+            self.assertEqual("".join(sh[0] for sh in add_hw_slide(Deck(), prj, _with_notes()).shapes).count('name="이미지 '), 0)
+
+    def test_removing_the_note_drops_its_picture(self):
+        """새 메모는 빈 번호를 다시 쓴다. 지운 메모의 이미지가 남으면 새 메모에 붙는다."""
+        with tempfile.TemporaryDirectory() as d:
+            prj, col = self._with_picture(d)
+            gone = apply_edit(col, prj, {"op": "remove_note", "id": "n1"})
+            self.assertNotIn("note:n1", gone.get("pictures") or {})
+            stale = {**gone, "pictures": {**(gone.get("pictures") or {}), "note:n1": col["pictures"]["note:n1"]}}   # 옛 판이 남긴 값
+            again = apply_edit(stale, prj, {"op": "add_note", "fig": "group", "x": 10, "y": 10, "lines": ["새 메모"]})
+            self.assertEqual(again["notes"][0]["id"], "n1")
+            self.assertNotIn("note:n1", again.get("pictures") or {})
+
+
 if __name__ == "__main__":
     unittest.main()

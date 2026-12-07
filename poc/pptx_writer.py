@@ -100,11 +100,12 @@ class Slide:
                 f'<a:ext cx="{self._l(w)}" cy="{self._l(h)}"/></a:xfrm>')
 
     def _ln(self, color, width, dash, arrow=None) -> str:
-        """선 모양. arrow: "start"(첫 점) 또는 "end"(끝 점)에 삼각 화살촉(그림의 arrow_head 와 같은 자리)."""
+        """선 모양. arrow: "start"(첫 점) 또는 "end"(끝 점)에 삼각 화살촉(그림의 arrow_head 와 같은 자리), "both" 는 양쪽(2026-12-07)."""
         if not color:
             return "<a:ln><a:noFill/></a:ln>"
         d = '<a:prstDash val="dash"/>' if dash else ""
-        tip = {"start": '<a:headEnd type="triangle" w="lg" len="lg"/>', "end": '<a:tailEnd type="triangle" w="lg" len="lg"/>'}.get(arrow, "")
+        head, tail = '<a:headEnd type="triangle" w="lg" len="lg"/>', '<a:tailEnd type="triangle" w="lg" len="lg"/>'
+        tip = {"start": head, "end": tail, "both": head + tail}.get(arrow, "")
         return f'<a:ln w="{self._l(width)}">{_fill(color)}{d}{tip}</a:ln>'
 
     def _text(self, text, size, bold, color, align, anchor, wrap) -> str:
@@ -158,7 +159,7 @@ class Slide:
         self.shape("rect", x, y, w, h, text=text, size=size, bold=bold, color=color, align=align, anchor=anchor, name=name, tag=tag)
 
     def polyline(self, pts, color, width=1.0, dash=False, name="선", tag=None, arrow=None) -> None:
-        """꺾인 선(점 2개 이상). PowerPoint의 '점 편집'으로 꺾이는 점을 옮길 수 있다. arrow: "start"·"end" 끝의 화살촉."""
+        """꺾인 선(점 2개 이상). PowerPoint의 '점 편집'으로 꺾이는 점을 옮길 수 있다. arrow: "start"·"end" 끝의 화살촉, "both" 양쪽."""
         if len(pts) < 2:
             return
         xs, ys = [self._x(p[0]) for p in pts], [self._y(p[1]) for p in pts]

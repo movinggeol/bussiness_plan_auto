@@ -223,7 +223,7 @@ function hwPointerDown(ev) {
   }
   let id = ev.target.getAttribute && ev.target.getAttribute("data-hw");
   // 요소 잇는 선의 손잡이(2026-12-02): 끌지 않고 누르면 그 선의 도구줄(화살표·방향 바꾸기·제외). '수정' 창에서만 고친다
-  if (id && /^ilink:\d+$/.test(id)) { if (board === "hw" && hwInDialog()) { hwSel = [id]; drawHw(); hwDialogMini(id); } return; }
+  if (id && /^(ilink|uline):\d+$/.test(id)) { if (board === "hw" && hwInDialog()) { hwSel = [id]; drawHw(); hwDialogMini(id); } return; }
   if (id && /^pframe:[^/]+\/head$/.test(id)) id = id.replace(/\/head$/, "");   // 공정명 띠는 그 공간 틀과 하나(2026-12-01 사용자 요청: 띠만 따로 끌렸다)
   if (hwEditing() && hwFrameSizeDown(ev)) return;          // 고른 틀의 크기 점
   cSel = null;

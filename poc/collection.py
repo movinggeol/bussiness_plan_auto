@@ -29,9 +29,19 @@ collection.json (프로젝트 폴더에 둔다)
   "inner_links": [{"fig": "process", "from": "group:g1/plc", "to": "group:g1/target:침지조", "arrow": true}],
                                                   공정 안 요소 잇기(선택, 2026-12-02, docs/hw_inner_links.md). 끝은 요소의 뜻으로 가리키는 열쇠.
                                                   메모의 지시선도 이것이다(note:<메모 id> → 상자, docs/hw_notes.md)
+                                                  선 모양(선택, 2026-12-07): "line": "solid"(없으면 점선), "w": "thick"(없으면 가늘게),
+                                                  "color": "#rrggbb" 또는 "trunk"(집계 선 색. 없으면 검정), "arrow": true(끝) | "both"(양쪽).
+                                                  같은 두 요소 사이에 둘까지 둔다(둘이면 나란히 긋는다)
+  "upper_lines": [{"fig": "group", "to": "MES", "hide": true}, {"fig": "group", "to": "Edge PC", "color": "trunk"}],
+                                                  상위 시스템 사이 기본 선의 모양(선택, 2026-12-07). "to" 는 선이 내려가 닿는 상위 시스템.
+                                                  "hide": true 면 긋지 않는다. "line"·"color" 는 inner_links 와 같고, "w": "thin"(없으면 굵게),
+                                                  "arrow": "start"(위) | "end"(아래) | "both"
+  "legend_dir": "vertical",                       그룹별 그림 안 범례를 세로로 쌓는다(선택, 2026-12-07, 풀잎라인 v5.0 2.1). 없으면 가로 한 줄.
+                                                  공정별 그림은 "process_legend_dir"
   "notes": [{"id": "n1", "pos": {"group": [x, y]}, "lines": [글 줄], "spans": [{"l", "s", "e", "c", "b"}], "style": "memo", "round": true, ...}],
                                                   도면에서 추가하는 메모(선택, 2026-12-02, docs/hw_notes.md). 그림별 자리(pos)가 있는 그림에만 그린다.
-                                                  spans 는 줄 안 글자 범위의 색·굵게, 형태 값은 _note_shape 와 같고 round 는 둥근 모서리
+                                                  spans 는 줄 안 글자 범위의 색·굵게, 형태 값은 _note_shape 와 같고 round 는 둥근 모서리.
+                                                  메모의 이미지는 pictures 의 "note:<메모 id>"(2026-12-07, 글 왼쪽에 그린다)
   "obj_groups": [{"fig": "group", "keys": ["note:n1", "upper:AI Server"]}],
                                                   그림별 그룹(선택, 2026-12-02): 함께 고르고 함께 옮기는 요소들(열쇠는 inner_links 와 같다)
   "obj_ungrouped": [{"fig": "group", "gid": "g2"}],
@@ -221,6 +231,9 @@ def normalize(col: dict) -> dict:
         out["process_band"] = False
     if col.get("process_flow") is True:             # 공정별 그림의 공정 순서 화살표(2026-12-02, 담꽃 V3.1 2.1). 없으면 긋지 않는다
         out["process_flow"] = True
+    for key in ("legend_dir", "process_legend_dir"):   # 그림 안 범례를 세로로 쌓는다(2026-12-07, 풀잎라인 v5.0 2.1). 가로 한 줄(기본)은 적지 않는다
+        if _text(col.get(key)) == "vertical":
+            out[key] = "vertical"
     for key in ("row_link", "process_row_link"):     # 다음 줄 집계 장치로 가는 선의 길(2026-12-02, 담꽃 V3.1 2.1): gap 줄 사이. 왼쪽 여백(기본)은 적지 않는다
         if _text(col.get(key)) == "gap":
             out[key] = "gap"
@@ -289,6 +302,9 @@ def normalize(col: dict) -> dict:
     links = _inner_links(col.get("inner_links"), out)   # 공정 안 요소 잇기(2026-12-02, docs/hw_inner_links.md)
     if links:
         out["inner_links"] = links
+    ulines = _upper_lines(col.get("upper_lines"), out["upper"])   # 상위 시스템 사이 기본 선의 모양(2026-12-07)
+    if ulines:
+        out["upper_lines"] = ulines
     ogs = _obj_groups(col.get("obj_groups"), out)   # 그림별 그룹(2026-12-02, docs/hw_notes.md)
     if ogs:
         out["obj_groups"] = ogs
@@ -502,18 +518,59 @@ def _obj_ungrouped(raw, col: dict) -> list[dict]:
 
 
 def _inner_links(raw, col: dict) -> list[dict]:
-    """공정 안 요소 잇기(2026-12-02 사용자 결정, docs/hw_inner_links.md): [{fig: group|process, from, to, arrow?}].
-    끝이 없어진 선(설비·그룹·구역 요소 삭제), 같은 두 요소의 겹친 선, 자기 자신을 잇는 선은 버린다"""
-    out, seen = [], set()
+    """공정 안 요소 잇기(2026-12-02 사용자 결정, docs/hw_inner_links.md): [{fig: group|process, from, to, arrow?, line?, w?, color?}].
+    끝이 없어진 선(설비·그룹·구역 요소 삭제), 자기 자신을 잇는 선은 버린다. 같은 두 요소의 선은 방향과 관계없이 둘까지 둔다
+    (2026-12-07 사용자 지시: 풀잎라인 v5.0 2.1 의 AI Server 와 MES 사이처럼 반대 방향 화살표 둘을 나란히. 전에는 하나)"""
+    out, seen = [], {}
     for x in raw or []:
         if not isinstance(x, dict):
             continue
         fig = "group" if _text(x.get("fig")) == "group" else "process"
         a, b = _text(x.get("from")), _text(x.get("to"))
-        if not a or not b or a == b or not inner_key_ok(a, col) or not inner_key_ok(b, col) or (fig, frozenset((a, b))) in seen:
+        pair = (fig, frozenset((a, b)))
+        if not a or not b or a == b or not inner_key_ok(a, col) or not inner_key_ok(b, col) or seen.get(pair, 0) >= PAIR_LINKS_MAX:
             continue
-        seen.add((fig, frozenset((a, b))))
-        out.append({"fig": fig, "from": a, "to": b, **({"arrow": True} if x.get("arrow") is True else {})})
+        seen[pair] = seen.get(pair, 0) + 1
+        arrow = {"arrow": True} if x.get("arrow") is True else {"arrow": "both"} if x.get("arrow") == "both" else {}
+        out.append({"fig": fig, "from": a, "to": b, **arrow, **_line_look(x, False)})
+    return out
+
+
+PAIR_LINKS_MAX = 2                                  # 같은 두 요소 사이에 둘 수 있는 선(나란히 긋는다, 2026-12-07)
+LINE_COLOR_TRUNK = "trunk"                          # 선 색 값: 집계 선의 색(신규·기존 장비 색)을 따른다
+UPPER_ARROWS = ("start", "end", "both")             # 상위 시스템 사이 기본 선의 화살촉: 위 끝, 아래 끝, 양쪽
+
+
+def _line_look(x: dict, thick: bool) -> dict:
+    """선 모양(2026-12-07 사용자 지시: Figma 풀잎라인·담꽃의 선을 그릴 수 있게). 기본과 다른 값만 남긴다.
+    line: "solid"(기본 점선), w: 기본 굵기(thick 이면 굵게)와 다른 쪽("thin" | "thick"), color: "#rrggbb" 또는 "trunk"(집계 선 색, 기본 검정).
+    사용자가 고른 빨간색도 둔다(2026-12-02 사용자 결정: 막지 않고 화면에서 옆에 알림만). 도구가 스스로 고르는 색은 검정과 집계 선 색뿐이다."""
+    out = {}
+    if _text(x.get("line")) == "solid":
+        out["line"] = "solid"
+    if _text(x.get("w")) == ("thin" if thick else "thick"):
+        out["w"] = _text(x.get("w"))
+    color = _text(x.get("color")).lower()
+    if color == LINE_COLOR_TRUNK or re.fullmatch(r"#[0-9a-f]{6}", color):
+        out["color"] = color
+    return out
+
+
+def _upper_lines(raw, upper: list[str]) -> list[dict]:
+    """상위 시스템 사이 기본 선의 모양(2026-12-07): [{fig, to: 선이 내려가 닿는 상위 시스템, hide?, line?, w?, color?, arrow?}].
+    맨 위가 아닌 상위 시스템만 가리킨다. 없어진 상위 시스템의 것, 같은 선을 두 번 적은 것, 기본과 같은 것(값이 없는 것)은 버린다."""
+    out, seen = [], set()
+    for x in raw or []:
+        if not isinstance(x, dict):
+            continue
+        fig, to = ("group" if _text(x.get("fig")) == "group" else "process"), _text(x.get("to"))
+        if to not in upper[1:] or (fig, to) in seen:
+            continue
+        look = {**({"hide": True} if x.get("hide") is True else {}), **_line_look(x, True),
+                **({"arrow": x["arrow"]} if x.get("arrow") in UPPER_ARROWS else {})}
+        if look:
+            seen.add((fig, to))
+            out.append({"fig": fig, "to": to, **look})
     return out
 
 
@@ -1446,7 +1503,7 @@ EDIT_OPS = ("add_upper", "move_upper", "remove_upper", "add_group", "remove_grou
             "set_office_at", "set_office_place", "set_process", "add_upper_note", "set_upper_note", "remove_upper_note",
             "set_office_side", "set_office_count", "set_office_style", "set_note_shape", "merge_groups", "unmerge_line", "add_zone", "remove_zone", "set_zone_host", "add_zone_item",
             "set_zone_item", "remove_zone_item", "move_zone_item", "add_office_note", "set_office_note", "remove_office_note",
-            "add_inner_link", "set_inner_link", "remove_inner_link",
+            "add_inner_link", "set_inner_link", "remove_inner_link", "dup_inner_link", "set_upper_line", "set_legend",
             "add_note", "set_note", "remove_note", "add_obj_group", "remove_obj_group")
 
 
@@ -1522,6 +1579,23 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         if g is None:
             raise CollectionError("수집 그룹을 찾지 못했습니다")
         return g
+
+    def line_look(row: dict, thick: bool) -> None:
+        """op 의 선 모양 값(line·w·color)을 row 에 넣는다. 빈 값이면 기본으로 되돌리고, 틀린 값이면 CollectionError(2026-12-07)."""
+        for key, ok in (("line", lambda v: v in ("solid", "dashed")), ("w", lambda v: v in ("thin", "thick")),
+                        ("color", lambda v: v == LINE_COLOR_TRUNK or re.fullmatch(r"#[0-9a-f]{6}", v))):
+            if key not in op:
+                continue
+            v = _text(op.get(key)).lower()
+            if v and not ok(v):
+                raise CollectionError("선 모양 값이 올바르지 않습니다")
+            row.pop(key, None)
+            if v:
+                row[key] = v
+        keep = _line_look(row, thick)
+        for key in ("line", "w", "color"):
+            row.pop(key, None)
+        row.update(keep)
 
     def text(key: str) -> str:
         v = _text(op.get(key))
@@ -1899,21 +1973,59 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         if any(x["fig"] == fig and {x["from"], x["to"]} == {a, b} for x in links):
             raise CollectionError("이미 이은 상자입니다")
         links.append({"fig": fig, "from": a, "to": b})
-    elif name in ("set_inner_link", "remove_inner_link"):   # arrow: 화살촉 켜기·끄기, flip: 방향 바꾸기
+    elif name in ("set_inner_link", "remove_inner_link", "dup_inner_link"):   # arrow: 화살촉(true 끝, "both" 양쪽, 그 밖은 없음), flip: 방향 바꾸기
         links = col.get("inner_links") or []
         k = idx("index", links)
         if name == "remove_inner_link":
             links.pop(k)
             if not links:
                 col.pop("inner_links", None)
+        elif name == "dup_inner_link":               # 같은 두 요소 사이에 반대 방향 선을 하나 더(2026-12-07, 같은 모양으로 나란히)
+            cur = links[k]
+            if sum(1 for x in links if x["fig"] == cur["fig"] and {x["from"], x["to"]} == {cur["from"], cur["to"]}) >= PAIR_LINKS_MAX:
+                raise CollectionError(f"같은 두 상자 사이의 선은 {PAIR_LINKS_MAX}개까지 둘 수 있습니다")
+            links.insert(k + 1, {**cur, "from": cur["to"], "to": cur["from"]})
         else:
             if "arrow" in op:
-                if op.get("arrow") is True:
-                    links[k]["arrow"] = True
+                if op.get("arrow") is True or op.get("arrow") == "both":
+                    links[k]["arrow"] = op["arrow"]
                 else:
                     links[k].pop("arrow", None)
             if op.get("flip") is True:
                 links[k]["from"], links[k]["to"] = links[k]["to"], links[k]["from"]
+            line_look(links[k], False)
+    elif name == "set_upper_line":                   # 상위 시스템 사이 기본 선(2026-12-07): index 는 선이 내려가 닿는 상위 시스템의 순번(1 이상)
+        fig = "group" if _text(op.get("fig")) == "group" else "process"
+        to = col["upper"][idx("index", col["upper"])]
+        if to not in col["upper"][1:]:
+            raise CollectionError("맨 위 상위 시스템에는 위에서 내려오는 선이 없습니다")
+        rows = col.setdefault("upper_lines", [])
+        cur = next((x for x in rows if x["fig"] == fig and x["to"] == to), None)
+        if cur is None:
+            cur = {"fig": fig, "to": to}
+            rows.append(cur)
+        if "hide" in op:
+            if op.get("hide") is True:
+                cur["hide"] = True
+            else:
+                cur.pop("hide", None)
+        if "arrow" in op:
+            if op.get("arrow") in UPPER_ARROWS:
+                cur["arrow"] = op["arrow"]
+            elif not op.get("arrow"):
+                cur.pop("arrow", None)
+            else:
+                raise CollectionError("선 모양 값이 올바르지 않습니다")
+        line_look(cur, True)
+        rows[:] = _upper_lines(rows, col["upper"])
+        if not rows:
+            col.pop("upper_lines", None)
+    elif name == "set_legend":                       # 그림 안 범례의 방향(2026-12-07): dir "vertical" 이면 세로로 쌓고, 그 밖은 가로 한 줄
+        key = "legend_dir" if _text(op.get("fig")) == "group" else "process_legend_dir"
+        if _text(op.get("dir")) == "vertical":
+            col[key] = "vertical"
+        else:
+            col.pop(key, None)
     elif name == "add_note":                         # 도면에서 메모 추가(2026-12-02, docs/hw_notes.md): 그 그림의 그 자리(그림 맞춤 전 좌표)
         fig = "group" if _text(op.get("fig")) == "group" else "process"
         try:
@@ -1925,6 +2037,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             raise CollectionError(f"메모는 {NOTES_MAX}개까지 둘 수 있습니다")
         used = {n["id"] for n in notes}
         nid = next(f"n{k}" for k in range(1, NOTES_MAX + len(used) + 2) if f"n{k}" not in used)
+        (col.get("pictures") or {}).pop("note:" + nid, None)   # 지운 메모의 이미지가 남아 있으면 새 메모에 붙지 않게(2026-12-07)
         notes.append({"id": nid, "pos": {fig: [round(x, 1), round(y, 1)]}, "lines": _note_lines(_lines(_note_split(op.get("lines"), [])[0]) or ["메모"]), "style": "memo"})
     elif name in ("set_note", "remove_note"):        # 메모 글(과 글 일부의 색·굵게) 바꾸기, 지우기
         notes = col.get("notes") or []
@@ -1932,6 +2045,7 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         if k is None:
             raise CollectionError("메모를 찾지 못했습니다")
         if name == "remove_note":
+            (col.get("pictures") or {}).pop("note:" + notes[k]["id"], None)   # 메모의 이미지(2026-12-07). 새 메모가 빈 번호를 다시 쓴다
             notes.pop(k)
             if not notes:
                 col.pop("notes", None)
@@ -2058,6 +2172,12 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             col["office_style"] = osty
         else:
             del col["office_style"]
+    if "upper_lines" in col:                         # 빼거나 맨 위로 옮긴 상위 시스템의 선 모양도 뗀다(2026-12-07)
+        ulines = _upper_lines(col["upper_lines"], col["upper"])
+        if ulines:
+            col["upper_lines"] = ulines
+        else:
+            del col["upper_lines"]
     if "office_side" in col:                         # 뺀 연결 기기의 선 붙는 쪽도 뗀다
         oside = _office_side(col["office_side"], col["office"])
         if oside:

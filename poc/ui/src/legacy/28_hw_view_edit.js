@@ -64,6 +64,7 @@ function renameUpperKeys(col, old, name) {
   const a = "upper:" + old, b = "upper:" + name;
   for (const l of col.inner_links || []) { if (l.from === a) l.from = b; if (l.to === a) l.to = b; }
   for (const g of col.obj_groups || []) g.keys = (g.keys || []).map((k) => (k === a ? b : k));
+  for (const u of col.upper_lines || []) if (u.to === old) u.to = name;   // 상위 시스템 사이 선의 모양(2026-12-07)
 }
 async function upOkCol() {
   const { i, list } = upCol, old = list[i], name = $("upName").value.trim().replace(/\s+/g, " ");
@@ -359,6 +360,7 @@ async function hwEditPort(gid, rect) {
 async function hwRemove(id) {                            // 고른 상자를 그림에서 뺀다(Delete, 도구줄의 빼기)
   const gid = hwGroupOf(id), m = id.match(/\d+$/);
   if (/^ilink:\d+$/.test(id)) { hwSel = []; return hwRun({ op: "remove_inner_link", index: +m[0] }, "선을 삭제했습니다"); }   // 요소 잇는 선(2026-12-02)
+  if (/^uline:\d+$/.test(id)) { hwSel = []; return hwRun({ op: "set_upper_line", fig: HW.mode, index: +m[0], hide: true }, "선을 숨겼습니다"); }   // 상위 시스템 사이 기본 선은 숨긴다(2026-12-07)
   if (/\/target:\d+$/.test(id)) return hwRun({ op: "remove_target", id: gid, index: +m[0] }, "대상 설비를 제외했습니다");
   if (/\/input:\d+$/.test(id)) return hwRun({ op: "remove_group_input", id: gid, index: +m[0] }, "입력 장치를 제외했습니다");
   if (/^office:\d+$/.test(id)) return hwRun({ op: "remove_office", index: +m[0] }, "연결 기기를 제외했습니다");

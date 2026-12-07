@@ -6,12 +6,30 @@ function hwMiniButtons(id) {
   // 제외·열 삭제(목록의 ×·카드의 삭제)는 패널에서 고친다. Delete 키로 빼기는 그대로다(hwRemove)
   const panel = hwInDialog();
   const ilm = /^ilink:(\d+)$/.exec(id);
-  if (ilm) {                                         // 요소 잇는 선(2026-12-02): 화살표, 방향 바꾸기, 제외
-    const k = +ilm[1], il = (S.collection.inner_links || [])[k];
+  if (ilm) {                                         // 요소 잇는 선(2026-12-02): 형태, 방향 바꾸기, 선 추가, 삭제
+    const k = +ilm[1], links = S.collection.inner_links || [], il = links[k];
     if (!il) return btn;
-    btn.push([il.arrow ? "화살표 삭제" : "화살표 추가", "선 끝의 화살촉을 추가·삭제합니다", () => hwRun({ op: "set_inner_link", index: k, arrow: !il.arrow }, "선을 수정했습니다")]);
+    // 선 종류·굵기·색·화살표는 '형태' 창 한 곳에서 정한다(2026-12-07 사용자 지시: Figma 풀잎라인·담꽃의 선을 그릴 수 있게. 전의
+    // '화살표 추가'·'화살표 삭제' 단추는 형태 창의 화살표 줄(없음·한쪽·양쪽)이 대신한다)
+    btn.push(["형태", "선 종류·굵기·색·화살표를 정합니다", (r) => hwLineShape("ilink", k, r)]);
     btn.push(["방향 바꾸기", "선의 처음과 끝을 바꿉니다", () => hwRun({ op: "set_inner_link", index: k, flip: true }, "선의 방향을 바꿨습니다")]);
+    // 같은 두 상자 사이에 반대 방향 선을 하나 더(둘까지, 나란히 그린다. 풀잎라인 v5.0 2.1 의 AI Server 와 MES 사이 화살표 둘)
+    if (links.filter((x) => x.fig === il.fig && [x.from, x.to].sort().join() === [il.from, il.to].sort().join()).length < 2)
+      btn.push(["선 추가", "반대 방향 선을 나란히 추가합니다", () => hwRun({ op: "dup_inner_link", index: k }, "선을 추가했습니다")]);
     btn.push(["삭제", "이 선을 삭제합니다", () => { hwSel = []; hwRun({ op: "remove_inner_link", index: k }, "선을 삭제했습니다"); }, true]);
+    return btn;
+  }
+  const ulm = /^uline:(\d+)$/.exec(id);
+  if (ulm) {                                         // 상위 시스템 사이 기본 선(2026-12-07): 형태, 숨기기. 다시 보이기는 그 상위 시스템 상자의 도구줄
+    const k = +ulm[1];
+    btn.push(["형태", "선 종류·굵기·색·화살표를 정합니다", (r) => hwLineShape("uline", k, r)]);
+    btn.push(["숨기기", "이 선을 그리지 않습니다", () => { hwSel = []; hwRun({ op: "set_upper_line", fig: HW.mode, index: k, hide: true }, "선을 숨겼습니다"); }]);
+    return btn;
+  }
+  if (id === "legend" && panel) {                    // 그림 안 범례: 가로 한 줄(기본)·세로(2026-12-07, 풀잎라인 v5.0 2.1)
+    const up = S.collection[HW.mode === "group" ? "legend_dir" : "process_legend_dir"] === "vertical";
+    btn.push([up ? "가로 배치" : "세로 배치", up ? "범례를 가로 한 줄로 둡니다" : "범례 항목을 세로로 쌓습니다",
+      () => hwRun({ op: "set_legend", fig: HW.mode, dir: up ? "" : "vertical" }, "범례 배치를 바꿨습니다")]);
     return btn;
   }
   if (/^zone:z\d+$/.test(id)) return hwZoneButtons(id);   // 구역(2026-11-30)
@@ -87,8 +105,12 @@ function hwMiniButtons(id) {
     if (!panel) btn.push(["제외", "그림에서 제외합니다", () => hwRemove(id), true]);
   }
   else if (/^upper:\d+$/.test(id)) {
-    if (panel) return btn;                           // 이름·이미지와 제외는 왼쪽 '상위 시스템' 목록에서(행 누르기, ×)
     const i = +id.split(":")[1];
+    // 숨긴 선 다시 보이기(2026-12-07): 이 상위 시스템의 위·아래 기본 선을 숨겼으면 그 단추만 둔다
+    const ups = S.collection.upper || [], hid = (S.collection.upper_lines || []).filter((x) => x.fig === HW.mode && x.hide).map((x) => x.to);
+    for (const j of [i, i + 1]) if (panel && j >= 1 && j < ups.length && hid.includes(ups[j]))
+      btn.push([j === i ? "위 선 보이기" : "아래 선 보이기", "숨긴 선을 다시 그립니다", () => hwRun({ op: "set_upper_line", fig: HW.mode, index: j, hide: false }, "선을 다시 보였습니다")]);
+    if (panel) return btn;                           // 이름·이미지와 제외는 왼쪽 '상위 시스템' 목록에서(행 누르기, ×)
     btn.push(["이름·이미지", "이름과 이미지를 수정합니다", () => openUpper(i)]);
     // 옆 상자·메모는 도면에서 추가하는 메모가 대신한다(2026-12-02 사용자 지시: 메모가 옆 상자 기능을 흡수, docs/hw_notes.md)
     btn.push(["제외", "이 상위 시스템을 제외합니다", () => hwRemove(id), true]);

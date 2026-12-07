@@ -724,8 +724,9 @@ async function colPicUpload(f, filename) {
   if (!data.ok) { out.textContent = errorText(data); return; }
   await load(false);
   drawColPics();
-  out.textContent = "\"" + picName + "\" 이미지를 업로드했습니다.";
-  previewSoon();
+  out.textContent = "\"" + picLabel(picName) + "\" 이미지를 업로드했습니다.";
+  // 작업판 그림을 보이는 중이면 그 그림을 다시 받는다(2026-12-07: 메모의 이미지를 올려도 저장 전 미리 보기만 다시 그려 그림이 그대로였다)
+  if (colMoveShown && hwInDialog() && sbOn()) await loadHw(); else previewSoon();
 }
 
 // ---- 왼쪽: 고객사, 사업계획서 버전, 도면 ----
