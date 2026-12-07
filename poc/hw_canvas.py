@@ -12,6 +12,7 @@
 - boxes: 열쇠(요소의 뜻, hw_diagram.canvas_keys) → 왼쪽 위 좌표(그림 맞춤 전 좌표)와 크기. 자동 크기는 열 너비 같은 구성에 따라 달라지므로
   크기도 늘 둔다. 글이 바뀐 상자(데이터 항목을 더한 집계 장치, 글을 고친 메모 등)만 구성을 고칠 때 그만큼 늘리거나 줄인다(after_edit).
   parts: 이미지·명칭 조각을 상자 안의 기본 자리에서 옮긴 거리.
+  hb: 틀 안에 놓인 메모·붙이지 않은 연결 기기가 틀에 실려 옮겨진 거리(2026-12-07). '원래 위치로'의 기본 자리를 그만큼 옮겨 본다.
 - wires: 선 손잡이·통신 표기를 기본 자리에서 옮긴 거리. 상자에 딸린 손잡이는 "wire:@<열쇠>[:h|:v]"로 적는다.
 - 좌표가 없는 상자(새 요소)는 든 틀을 따라간 자동 자리에 그리고, fill 이 그 자리를 좌표로 굳힌다(형제와 겹치면 아래 빈 자리, 틀이 좁으면 한 번 늘린다).
 """
@@ -71,6 +72,11 @@ def clean_fig(raw) -> dict:
             pin["parts"] = parts
         if p.get("z"):                                # 앞뒤 순서(정수, 클수록 위. 0 은 적지 않는다)
             pin["z"] = int(_num(p["z"], "앞뒤 순서"))
+        hb = p.get("hb")                              # 틀에 실려 옮겨진 거리(틀 안에 놓인 메모·연결 기기의 기본 자리를 그만큼 옮겨 본다, move)
+        if isinstance(hb, (list, tuple)) and len(hb) == 2:
+            hb = [_num(hb[0], "기본 자리"), _num(hb[1], "기본 자리")]
+            if hb[0] or hb[1]:
+                pin["hb"] = hb
         boxes[k] = pin
     wires = {}
     for k, v in (raw.get("wires") or {}).items() if isinstance(raw.get("wires"), dict) else ():
@@ -117,16 +123,20 @@ def layout(prj: Project, col: dict, mode: str, fig: dict) -> dict:
 def screen(prj: Project, col: dict, mode: str, fig: dict, geo: dict | None = None) -> dict:
     """화면에 줄 상자 자리(hw_diagram.geometry_for_screen 과 같은 모양). 상자의 offset 은 없고 선 손잡이·표기만 옮긴 거리를 가진다.
     geo: 이미 계산한 layout(같은 배치를 두 번 계산하지 않게).
-    상자에는 ckey(좌표 열쇠)와, 기본 자리가 아니면 home(기본 자리까지의 거리, home_moves)을 붙인다. 통신 표기·선 손잡이에는 wkey(저장 열쇠)를 붙인다."""
+    상자에는 ckey(좌표 열쇠)와, 기본 자리가 아니면 home(기본 자리까지의 거리, home_moves)을 붙인다. 통신 표기·선 손잡이에는 wkey(저장 열쇠)를 붙인다.
+    틀 안에 놓인 메모·붙이지 않은 연결 기기에는 within(그 틀의 id, within_map)을 붙인다."""
     from hw_diagram import geometry_for_screen
     geo = geo or layout(prj, col, mode, fig)
     out = geometry_for_screen(prj, col, False, mode, geo.get("wires") or {}, geo=geo)
     out["fixed"] = True                              # 좌표 방식 배치의 상자 자리라는 표시(화면이 옮긴 거리 대신 더 옮긴 양을 보낸다)
     keys = canvas_keys(geo["boxes"])
     away = home_moves(prj, col, mode, fig, geo)
+    inside = within_map(geo["boxes"], col, figure_mode(col, mode))
     for b in out["boxes"]:                            # ckey: 그 상자의 좌표 열쇠(화면이 고른 상자만 최근 저장본으로 돌릴 때 쓴다)
         if b["id"] in keys:
             b["ckey"] = keys[b["id"]]
+            if b["id"] in inside:                     # within: 이 상자가 놓인 틀(틀을 옮기면 화면도 함께 옮겨 보인다, 2026-12-07)
+                b["within"] = inside[b["id"]]
             if b["id"] in away:                       # home: 기본 자리까지의 거리. 기본 자리에 있으면 없다('원래 위치로', 2026-12-04 사용자 요청)
                 b["home"] = [round(away[b["id"]][0], 1), round(away[b["id"]][1], 1)]
         elif b["kind"] in ("link", "wire"):           # wkey: 통신 표기·선 손잡이의 저장 열쇠(fig["wires"]). 옮긴 거리는 offset 에 있다
@@ -206,8 +216,16 @@ def fill(prj: Project, col: dict, mode: str, fig: dict) -> dict:
         # 공정명 띠는 틀 위에 붙어 있다(좌표를 따로 두지 않는다). 새 틀을 형제 아래로 내릴 때 띠 높이만큼 더 띄운다(2026-12-04 사용자 요청으로
         # 빈 공정 틀을 자주 만든다: 새 틀의 띠가 위 틀의 아래쪽을 덮었다)
         band = {h["frame"]: h["h"] for h in geo["boxes"] if h["kind"] == "phead" and h.get("frame")}
+        inside = within_map(geo["boxes"], col, mode)  # 틀 안에 놓인 붙이지 않은 연결 기기도 새 요소가 피할 형제로 본다(2026-12-07)
         for b in roots:
             x, y = b["x"] - sx, b["y"] - sy
+            bw, bh = b.get("onat") or (b["w"], b["h"])   # 틀에 바로 더한 연결 기기는 오른쪽 열에 둘 때의 크기로(끌어 넣은 것과 같게, 2026-12-07)
+            x += (b["w"] - bw) / 2
+            fp0 = spots.get(keys.get(b.get("frame"), "")) if b.get("onat") else None
+            if fp0 and fp0.get("w", 0) >= bw + 2 * PAD_X:
+                # 자동 자리는 자동 배치의 틀 너비로 잡은 칸이라, 사람이 좁힌 틀에서는 오른쪽으로 나가 틀을 넓혔다(옆 틀과 겹친다).
+                # 틀 안에 들어가는 기기는 틀의 가로 범위 안에 두고, 겹치면 아래 빈 자리로 내린다
+                x = max(fp0["x"] + PAD_X, min(x, fp0["x"] + fp0["w"] - PAD_X - bw))
             kids = [s for s in geo["boxes"] if s.get("frame") == b["id"] and pinned(s) and s["kind"] not in PIN_SKIP]
             if b["kind"] in ("frame", "zone") and kids:
                 # 좌표 있는 상자를 품는 새 틀(한 틀로 묶기의 묶음 틀 등): 자동 배치에서의 둘레 간격을 지켜 그 상자들을 감싼다
@@ -230,19 +248,19 @@ def fill(prj: Project, col: dict, mode: str, fig: dict) -> dict:
                     return (p["x"], p["y"] - up, p["x"] + p["w"], p["y"] + p["h"])
                 return (s["x"] - sx, s["y"] - sy - up, s["x"] - sx + s["w"], s["y"] - sy + s["h"])
             sibs = [rect_of(s) for s in geo["boxes"]
-                    if s is not b and s.get("frame") == b.get("frame") and s["kind"] not in PIN_SKIP + ("unote", "legend") and pinned(s)
-                    and not s.get("inner")]
+                    if s is not b and (s.get("frame") == b.get("frame") or (b.get("frame") and inside.get(s["id"]) == b["frame"]))
+                    and s["kind"] not in PIN_SKIP + ("unote", "legend") and pinned(s) and not s.get("inner")]
             if b["kind"] != "unote":                  # 메모는 누른 자리에 둔다(겹쳐도 된다)
                 up = band.get(b["id"], 0.0)
                 for _n in range(40):
-                    hit = [s for s in sibs if _hit((x, y - up, x + b["w"], y + b["h"]), s)]
+                    hit = [s for s in sibs if _hit((x, y - up, x + bw, y + bh), s)]
                     if not hit:
                         break
                     y = max(s[3] for s in hit) + GAP + up
-            spots[keys[b["id"]]] = {"x": round(x, 3), "y": round(y, 3), "w": round(b["w"], 3), "h": round(b["h"], 3)}
+            spots[keys[b["id"]]] = {"x": round(x, 3), "y": round(y, 3), "w": round(bw, 3), "h": round(bh, 3)}
             if b.get("outside") or b["kind"] == "unote":
                 continue
-            rect, f = (x, y, x + b["w"], y + b["h"]), by_id.get(b.get("frame"))
+            rect, f = (x, y, x + bw, y + bh), by_id.get(b.get("frame"))
             while f is not None:                       # 틀이 좁으면 한 번 늘린다(안쪽 틀 → 라인 틀)
                 fp = spots.get(keys[f["id"]])
                 if fp and "w" in fp:
@@ -332,10 +350,42 @@ def _delta(v, what: str) -> tuple[float, float]:
     return _num(v.get("dx", 0), what), _num(v.get("dy", 0), what)
 
 
+LOOSE_KINDS = ("unote", "office")   # 틀에 딸리지 않는 상자: 도면에서 추가한 메모, 붙이지 않은 연결 기기
+
+
+def within_map(boxes: list[dict], col: dict, mode: str) -> dict[str, str]:
+    """틀에 딸리지 않는 상자(도면 메모, 붙이지 않은 연결 기기) id → 그 상자가 놓인 틀의 id(2026-12-07 사용자 목표: 장소 이름·데이터 항목을
+    메모로 적어 공정 틀 안에 배치한다. 틀을 옮기면 틀 안에 보이는 것이 함께 움직여야 한다. Figma 의 프레임과 같다).
+    가운데가 틀 사각형 안에 있으면 그 틀(겹치면 가장 작은 틀)에 놓인 것으로 본다. 그룹(obj_groups)으로 묶은 것 가운데 어느 틀에도 놓이지 않은
+    메모·연결 기기는 그룹의 나머지가 모두 한 틀에 있으면(틀에 붙인 기기 포함) 그 틀을 따른다. boxes: 옮기기 직전의 배치(layout)."""
+    by_id = {b["id"]: b for b in boxes}
+    frames = [b for b in boxes if b["kind"] == "frame"]
+    loose = [b for b in boxes if b["kind"] in LOOSE_KINDS and b.get("frame") not in by_id]
+    out = {}
+    for b in loose:
+        cx, cy = b["x"] + b["w"] / 2, b["y"] + b["h"] / 2
+        hits = [f for f in frames if f["x"] <= cx <= f["x"] + f["w"] and f["y"] <= cy <= f["y"] + f["h"]]
+        if hits:
+            out[b["id"]] = min(hits, key=lambda f: f["w"] * f["h"])["id"]
+    ids = {k: i for i, k in canvas_keys(boxes).items()}
+    free = {b["id"] for b in loose} - set(out)
+    for g in col.get("obj_groups") or []:
+        mem = [ids[k] for k in g.get("keys") or [] if k in ids] if g.get("fig") == mode else []
+        if not free.intersection(mem):
+            continue
+        homes = {out.get(i) or (by_id[i].get("frame") if (by_id.get(by_id[i].get("frame")) or {}).get("kind") == "frame" else None) for i in mem}
+        homes.discard(None)
+        if len(homes) == 1:
+            out.update({i: next(iter(homes)) for i in mem if i in free})
+    return out
+
+
 def move(prj: Project, col: dict, mode: str, fig: dict, data: dict) -> dict:
     """화면에서 옮긴 것을 좌표에 더한다. data: {"move": {상자 id: {dx, dy}}, "size": {상자 id: {dx, dy}}, "part": {"<상자 id>#<조각>": {dx, dy}},
     "wire": {손잡이·표기 id: {dx, dy}}}. 모두 지금 그림에서 더 옮긴 거리다(좌표가 아니다. 그림 맞춤이 민 거리와 관계없다).
-    틀을 옮기면 그 안의 상자(든 틀을 따라가는 상자)도 함께 옮긴다. 함께 고른 안쪽 상자는 제 거리만큼만 옮긴다(두 번 옮기지 않는다)."""
+    틀을 옮기면 그 안의 상자(든 틀을 따라가는 상자)도 함께 옮긴다. 함께 고른 안쪽 상자는 제 거리만큼만 옮긴다(두 번 옮기지 않는다).
+    틀 안에 놓인 메모·붙이지 않은 연결 기기(within_map)도 틀과 함께 옮기고, 실려 간 거리를 hb 에 더해 둔다(home_moves 가 기본 자리를 그만큼
+    옮겨 본다). 크기만 바꾸는 틀은 화면이 안의 것에 거리 0 을 함께 보내므로 옮기지 않는다."""
     mode = figure_mode(col, mode)
     fig = fill(prj, col, mode, fig)                   # 좌표 없는 상자가 남아 있지 않게
     geo = layout(prj, col, mode, fig)
@@ -344,15 +394,22 @@ def move(prj: Project, col: dict, mode: str, fig: dict, data: dict) -> dict:
     by_id = {b["id"]: b for b in geo["boxes"]}
     spots, wires = fig["boxes"], fig["wires"]
     moves = {k: _delta(v, "옮긴 거리") for k, v in (data.get("move") or {}).items() if k in by_id}
+    inside = within_map(geo["boxes"], col, mode) if any(by_id[k]["kind"] == "frame" for k in moves) else {}
     for b in geo["boxes"]:
         if b["kind"] in PIN_SKIP:
             continue
         d, fid, depth = moves.get(b["id"]), b.get("frame"), 0
+        rode = d is None and fid not in by_id and b["id"] in inside   # 틀에 딸리지 않았지만 틀 안에 놓인 것
+        if rode:
+            fid = inside[b["id"]]
         while d is None and fid in by_id and depth < 6:   # 가장 가까운 옮긴 조상 틀
             d, fid, depth = moves.get(fid), by_id[fid].get("frame"), depth + 1
         if d and (d[0] or d[1]):
             pin = spots.setdefault(keys[b["id"]], _pin_of(b, shift))
             pin["x"], pin["y"] = round(pin["x"] + d[0], 3), round(pin["y"] + d[1], 3)
+            if rode:
+                hb = pin.get("hb") or [0.0, 0.0]
+                pin["hb"] = [round(hb[0] + d[0], 3), round(hb[1] + d[1], 3)]
     for bid, v in (data.get("size") or {}).items():
         b = by_id.get(bid)
         if b is None or b["kind"] not in SIZE_KINDS:
@@ -397,6 +454,8 @@ def home_moves(prj: Project, col: dict, mode: str, fig: dict, geo: dict | None =
     기본 자리는 자동 배치(위치 조정이 없는 초안 배치, auto_place 의 그림 전체와 같다)의 자리다. 틀·구역 안의 상자는 든 틀이 자동 자리에서 옮겨진
     만큼 함께 옮긴 자리(틀 안의 자동 자리)다. 틀을 옮겨 둔 것만으로 안의 상자가 기본 자리를 벗어난 것이 되지 않는다. 틀의 크기를 왼쪽·위로 바꾼
     때에도 그렇게 보도록 틀의 오른쪽·아래 변이 옮겨진 만큼 옮긴 자리도 기본 자리로 친다(돌릴 때는 틀의 왼쪽 위를 기준으로 한다).
+    틀 안에 놓인 메모·붙이지 않은 연결 기기는 틀에 딸린 상자가 아니지만, 틀에 실려 옮겨진 거리(좌표의 hb, move)만큼 옮긴 자리를 기본 자리로 친다
+    (2026-12-07: 틀을 옮기면 함께 옮겨지므로, 그것만으로 '원래 위치로'가 생기지 않게).
     이미지·명칭 조각을 옮겨 둔 상자는 거리가 0 이어도 넣는다. geo: 이미 계산한 layout(같은 배치를 두 번 계산하지 않게)."""
     mode = figure_mode(col, mode)
     geo = geo or layout(prj, col, mode, fig)
@@ -420,8 +479,11 @@ def home_moves(prj: Project, col: dict, mode: str, fig: dict, geo: dict | None =
             tail = (lead[0] + f["w"] - fa["w"], lead[1] + f["h"] - fa["h"])           # 틀의 오른쪽 아래가 옮겨진 거리
             for n in (0, 1):
                 need[n] = 0.0 if abs(need[n] + tail[n]) <= HOME_TOL else need[n] + lead[n]
+        pin = (fig.get("boxes") or {}).get(keys[b["id"]]) or {}
+        if pin.get("hb") and b.get("frame") not in by_id:   # 틀에 실려 옮겨진 메모·붙이지 않은 연결 기기: 기본 자리도 그만큼 옮겨 본다(move)
+            need = [need[0] + pin["hb"][0], need[1] + pin["hb"][1]]
         need = [0.0 if abs(v) <= HOME_TOL else v for v in need]
-        parts = ((fig.get("boxes") or {}).get(keys[b["id"]]) or {}).get("parts") or {}
+        parts = pin.get("parts") or {}
         if need[0] or need[1] or any(d[0] or d[1] for d in parts.values()):
             out[b["id"]] = (need[0], need[1])
     return out
@@ -443,20 +505,30 @@ def home(prj: Project, col: dict, mode: str, fig: dict, ids) -> dict:
             fig["wires"].pop(_wire_key(wid, keys), None)
     pick = [i for i in ids if i in by_id and by_id[i]["kind"] not in PIN_SKIP]
 
-    def above(bid: str) -> list[str]:                 # 든 틀(가까운 것부터)
+    inside = within_map(geo["boxes"], col, mode)     # 틀 안에 놓인 메모·연결 기기: 틀과 함께 돌린다(2026-12-07)
+
+    def above(bid: str) -> list[str]:                 # 든 틀(가까운 것부터). 틀에 딸리지 않은 것은 놓인 틀부터
         out, fid = [], by_id[bid].get("frame")
+        if fid not in by_id:
+            fid = inside.get(bid)
         while fid in by_id and len(out) < 6:
             out.append(fid)
             fid = by_id[fid].get("frame")
         return out
-    away, total = home_moves(prj, col, mode, fig, geo), {}
+    away, total, rode = home_moves(prj, col, mode, fig, geo), {}, {}
     for bid in sorted(pick, key=lambda i: len(above(i))):   # 바깥 틀부터: 함께 고른 안쪽 상자는 틀이 옮겨진 뒤의 틀 안 기본 자리로 간다
         own = away.get(bid, (0.0, 0.0))
         up = next((total[f] for f in above(bid) if f in total), (0.0, 0.0))
         total[bid] = (own[0] + up[0], own[1] + up[1])
+        if bid in inside and (up[0] or up[1]):        # 함께 고른 틀에 실려 간 거리(move 는 따로 고른 상자의 hb 를 고치지 않는다)
+            rode[bid] = up
     fig = move(prj, col, mode, fig, {"move": {i: {"dx": round(d[0], 3), "dy": round(d[1], 3)} for i, d in total.items()}})
     for bid in pick:
-        (fig["boxes"].get(keys[bid]) or {}).pop("parts", None)
+        pin = fig["boxes"].get(keys[bid]) or {}
+        pin.pop("parts", None)
+        if bid in rode:
+            hb = pin.get("hb") or [0.0, 0.0]
+            pin["hb"] = [round(hb[0] + rode[bid][0], 3), round(hb[1] + rode[bid][1], 3)]
     return clean_fig(fig)
 
 
@@ -588,7 +660,9 @@ def drop_ops(mode: str, boxes: list[dict], bid: str, dx: float, dy: float) -> tu
     - 가운데가 다른 틀 안: 공정별 그림의 공정 공간이면 그 그룹의 공정(연결 기기는 그 공정에 붙임), 그룹별 그림의 그룹 틀이면 연결 기기·사람 입력
       그룹을 그 그룹에 붙인다(틀 안).
     - 가운데가 어느 틀에도 들지 않음: 붙여 둔 연결 기기·사람 입력 그룹(그룹별 그림)을 뗀다. 수집 그룹(집계 장치 등)의 공정은 그대로다.
+    연결 기기의 붙일 곳은 이 그림의 것만 바꾼다(작업의 fig, collection.apply_edit 의 set_office_at: 다른 그림의 붙일 곳은 그대로, 2026-12-07).
     돌려주는 값: (작업 목록, 함께 옮길 상자 {id: (dx, dy)}, 알림 글)."""
+    here = "process" if mode == "process" else "group"
     box = next((b for b in boxes if b["id"] == bid), None)
     if box is None:
         return [], {}, ""
@@ -603,7 +677,7 @@ def drop_ops(mode: str, boxes: list[dict], bid: str, dx: float, dy: float) -> tu
     if hit is None:                                  # 모든 틀 밖: 붙여 둔 기기를 뗀다
         attached = str(box.get("frame") or "").startswith(("frame:", "pframe:"))
         if om and attached:
-            ops.append({"op": "set_office_at", "index": int(om.group(1))})
+            ops.append({"op": "set_office_at", "index": int(om.group(1)), "fig": here})
         elif mm and attached and mode != "process":
             ops.append({"op": "set_host", "id": mm.group(1), "host": ""})
         return ops, together, "붙일 곳을 해제했습니다" if ops else msg
@@ -612,7 +686,7 @@ def drop_ops(mode: str, boxes: list[dict], bid: str, dx: float, dy: float) -> tu
     if mode == "process" and hit["id"].startswith("pframe:"):
         p = hit["id"][len("pframe:"):]
         if om:
-            ops.append({"op": "set_office_at", "index": int(om.group(1)), "space": p})
+            ops.append({"op": "set_office_at", "index": int(om.group(1)), "space": p, "fig": here})
         elif mm or (gm and not gm.group(3)):
             gid = (mm or gm).group(1)
             ops.append({"op": "set_process", "id": gid, "process": p})
@@ -621,11 +695,33 @@ def drop_ops(mode: str, boxes: list[dict], bid: str, dx: float, dy: float) -> tu
     elif mode != "process" and hit["id"].startswith("frame:"):
         host = hit["id"][len("frame:"):]
         if om:
-            ops.append({"op": "set_office_at", "index": int(om.group(1)), "host": host})
+            ops.append({"op": "set_office_at", "index": int(om.group(1)), "host": host, "fig": here})
         elif mm:
             ops.append({"op": "set_host", "id": mm.group(1), "host": host})
         msg = "끌어 놓은 그룹에 붙였습니다" if ops else ""
     return ops, together, msg
+
+
+def copy_keys(old: dict, new: dict, keys: list[str]) -> list[tuple[str, str]]:
+    """복제(collection.apply_edit 의 copy_objs)가 만든 것의 열쇠 [(원래 열쇠, 새 열쇠)]. 새 연결 기기는 office 끝에, 새 메모는 notes 끝에
+    keys 의 순서대로 붙는다."""
+    offs = [k for k in keys if k.startswith("office:")]
+    nts = [k for k in keys if k.startswith("note:")]
+    new_off = (new.get("office") or [])[len(old.get("office") or []):]
+    new_nts = (new.get("notes") or [])[len(old.get("notes") or []):]
+    return list(zip(offs, ["office:" + k for k in new_off])) + list(zip(nts, ["note:" + n["id"] for n in new_nts]))
+
+
+def copy_pins(fig: dict, pairs: list[tuple[str, str]], dx: float, dy: float) -> dict:
+    """복제한 것의 좌표를 원래 것에서 (dx, dy) 옮긴 자리·같은 크기로 둔다(이미지·명칭 조각의 자리, 앞뒤 순서도 같다)."""
+    fig = copy.deepcopy(fig)
+    for ok, nk in pairs:
+        src = fig["boxes"].get(ok)
+        if src:
+            pin = copy.deepcopy(src)             # 틀에 실려 옮겨진 거리(hb)도 그대로(기본 자리가 원래 것과 같은 관계로 남는다)
+            pin["x"], pin["y"] = round(pin["x"] + dx, 3), round(pin["y"] + dy, 3)
+            fig["boxes"][nk] = pin
+    return clean_fig(fig)
 
 
 def ensure(prj: Project, col: dict, mode: str) -> tuple[dict, bool]:

@@ -2460,3 +2460,153 @@ class TestLineLooks(unittest.TestCase):
         self.assertEqual(xml.count('name="색 표시 '), 2)
         marks = [int(x.split('<a:off x="')[1].split('"')[0]) for x in xml.split("<p:sp>") if 'name="색 표시 ' in x]
         self.assertEqual(marks[0], marks[1])                                            # 세로 범례: 색 표시의 왼쪽이 같다
+
+
+class TestFramedOfficeDevice(unittest.TestCase):
+    """틀에 붙인 연결 기기를 꾸미는 두 길이 같은 그림이 되는지(2026-12-07 사용자 목표: 태블릿에 외곽선을 두고 안에 메모를 넣어 공정 틀 안에 배치한다).
+    (가) 틀에 붙인 뒤 외곽선, (나) 외곽선을 정한 뒤 틀에 붙이기. 전에는 붙인 기기가 입력 장치 상자로 그려져 외곽선 설정이 듣지 않고, 크기를
+    늘이면 이미지가 커졌다."""
+
+    def _col(self, **extra):
+        return normalize({"upper": ["MES"], "columns": "process", "office": ["mon", "pop"], "groups": [
+            {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "targets": ["feeder"], "data": ["가동"]},
+            {"id": "g2", "collector": "", "manual": True, "process": "포장"}], **extra})
+
+    def test_outline_applies_to_an_attached_device_either_way(self):
+        from collection import apply_edit
+        prj, col = _project(), self._col()
+        free = apply_edit(col, prj, {"op": "set_office_style", "index": 0, "border": "solid", "edge": "#2e75b6"})
+        a = apply_edit(apply_edit(col, prj, {"op": "set_office_at", "index": 0, "space": "포장", "fig": "process"}), prj,
+                       {"op": "set_office_style", "index": 0, "border": "solid", "edge": "#2e75b6"})        # (가) 붙인 뒤 외곽선
+        b = apply_edit(free, prj, {"op": "set_office_at", "index": 0, "space": "포장", "fig": "process"})   # (나) 외곽선 뒤 붙이기
+        self.assertEqual(a, b)
+        fb, ab = _box(layout_hw(prj, free, mode="process"), "office:0"), _box(layout_hw(prj, a, mode="process"), "office:0")
+        self.assertEqual((fb["kind"], ab["kind"], ab["frame"]), ("office", "input", "pframe:포장"))
+        self.assertTrue(fb["outline"] and ab["outline"])
+        self.assertEqual((ab["w"], ab["h"], ab["nat"]), (fb["w"], fb["h"], fb["nat"]))            # 붙여도 크기가 같다
+        rel = lambda bx: {k: [round(r[0] - bx["x"], 1), round(r[1] - bx["y"], 1), round(r[2] - bx["x"], 1), round(r[3] - bx["y"], 1)]   # noqa: E731
+                          for k, r in bx["parts"].items()}
+        self.assertEqual(rel(ab), rel(fb))                                                        # 이미지·명칭 자리도 같다
+        # 외곽선을 정하지 않은 붙인 기기는 전처럼 입력 장치 상자다(연결 기기로서의 자동 크기 onat 만 알려 준다)
+        plain = _box(layout_hw(prj, apply_edit(col, prj, {"op": "set_office_at", "index": 0, "space": "포장", "fig": "process"}), mode="process"), "office:0")
+        self.assertFalse(plain.get("outline"))
+        self.assertEqual(plain["onat"], (fb["w"], fb["h"]))
+        # 그 크기(이미지 없는 기기는 높이 70)로 좌표 배치에 두어도 명칭이 상자 안에 든다(전에는 아래 테두리에 걸쳤다)
+        geo = layout_hw(prj, apply_edit(col, prj, {"op": "set_office_at", "index": 0, "space": "포장", "fig": "process"}), mode="process",
+                        pins={"boxes": {"office:mon": {"x": 300, "y": 900, "w": plain["onat"][0], "h": plain["onat"][1]}}, "wires": {}})
+        low = _box(geo, "office:0")
+        self.assertTrue(low["y"] <= low["parts"]["name"][1] and low["parts"]["name"][3] <= low["y"] + low["h"], (low["y"], low["h"], low["parts"]))
+
+    def test_attached_outline_is_drawn_and_resize_keeps_picture(self):
+        from collection import apply_edit
+        prj, col = _project(), self._col()
+        col = apply_edit(apply_edit(col, prj, {"op": "set_office_at", "index": 0, "space": "포장", "fig": "process"}), prj,
+                         {"op": "set_office_style", "index": 0, "border": "solid", "edge": "#2e75b6"})
+        geo = layout_hw(prj, col, mode="process")
+        b = _box(geo, "office:0")
+        im = draw_hw(prj, col, geo)
+        self.assertEqual(im.getpixel((int(b["x"] + b["w"] / 2), int(b["y"] + 1))), (0x2E, 0x75, 0xB6))   # 고른 색의 실선 외곽선
+        pins = {"boxes": {"office:mon": {"x": b["x"] - geo["shift"][0], "y": b["y"] - geo["shift"][1], "w": b["w"], "h": b["h"] + 200}}, "wires": {}}
+        big = _box(layout_hw(prj, col, mode="process", pins=pins), "office:0")
+        self.assertEqual(big["h"], b["h"] + 200)                                                 # 외곽선만 늘어나고
+        self.assertEqual([round(v - big["x"], 1) for v in big["parts"]["pic"][::2]], [round(v - b["x"], 1) for v in b["parts"]["pic"][::2]])
+        self.assertEqual(round(big["parts"]["pic"][3] - big["parts"]["pic"][1], 1), round(b["parts"]["pic"][3] - b["parts"]["pic"][1], 1))   # 이미지 크기는 그대로
+        # PPT 도 같은 외곽선을 도형으로 둔다(붙인 기기는 입력 장치 상자가 아니다)
+        from diagram_ppt import add_hw_slide
+        from pptx_writer import Deck
+        deck = Deck()
+        add_hw_slide(deck, prj, col)
+        text = repr(deck.slides[-1].shapes)
+        self.assertIn("외곽선", text)
+
+
+class TestOfficeAtPerFigure(unittest.TestCase):
+    """끌어 놓기는 그 그림의 붙일 곳만 바꾼다(2026-12-07 사용자 점검: 공정별 그림에서 '입고'에 붙인 태블릿을 그룹별 그림의 그룹 틀에 놓으면
+    공정별 그림의 붙일 곳이 없어졌다). 공정별 그림은 space(없으면 host 그룹의 공정), 그룹별 그림은 host 를 쓴다."""
+
+    def _col(self, **office_at):
+        return normalize({"upper": ["MES"], "office": ["mon", "pop"], "office_at": office_at, "groups": [
+            {"id": "g1", "collector": "col", "kind": "new", "process": "침지", "targets": ["feeder"], "data": ["가동"]},
+            {"id": "g2", "collector": "col", "kind": "new", "process": "포장", "targets": ["침지기"], "data": ["수온"]}]})
+
+    def _frames(self, col):
+        prj = _project()
+        return tuple(_box(layout_hw(prj, col, mode=m), "office:0").get("frame") for m in ("group", "process"))
+
+    def test_attach_in_one_figure_keeps_the_other(self):
+        from collection import apply_edit
+        prj = _project()
+        col = apply_edit(self._col(mon={"space": "포장"}), prj, {"op": "set_office_at", "index": 0, "host": "g1", "fig": "group"})
+        self.assertEqual(col["office_at"], {"mon": {"host": "g1", "space": "포장"}})              # 공정별 그림의 '포장'이 남는다
+        self.assertEqual(self._frames(col), ("frame:g1", "pframe:포장"))
+        col = apply_edit(col, prj, {"op": "set_office_at", "index": 0, "space": "침지", "fig": "process"})
+        self.assertEqual(col["office_at"], {"mon": {"host": "g1", "space": "침지"}})              # 그룹별 그림의 g1 이 남는다
+        # 값을 함께 보내는 경로(붙일 곳 선택, fig 없음)는 전처럼 통째로 바꾼다
+        self.assertEqual(apply_edit(col, prj, {"op": "set_office_at", "index": 0, "host": "g2"})["office_at"], {"mon": {"host": "g2"}})
+
+    def test_attach_does_not_attach_in_the_other_figure(self):
+        from collection import apply_edit
+        prj = _project()
+        col = apply_edit(self._col(), prj, {"op": "set_office_at", "index": 0, "host": "g2", "fig": "group"})
+        self.assertEqual(col["office_at"], {"mon": {"host": "g2", "loose": True}})
+        self.assertEqual(self._frames(col), ("frame:g2", None))                                   # 공정별 그림에서는 붙이지 않은 그대로
+        self.assertEqual(self._frames(self._col(mon={"host": "g2"})), ("frame:g2", "pframe:포장"))   # 옛 값(host 만)은 전처럼 두 그림 모두
+        # loose 는 host 만 있을 때의 표시다: 공정을 정하면 없어지고, host 가 없으면 버린다
+        self.assertEqual(apply_edit(col, prj, {"op": "set_office_at", "index": 0, "space": "침지", "fig": "process"})["office_at"],
+                         {"mon": {"host": "g2", "space": "침지"}})
+        self.assertNotIn("office_at", normalize({**self._col(), "office_at": {"mon": {"loose": True}}}))
+        self.assertEqual(normalize({**self._col(), "office_at": {"mon": {"host": "g1", "space": "포장", "loose": True}}})["office_at"],
+                         {"mon": {"host": "g1", "space": "포장"}})
+
+    def test_detach_only_in_that_figure(self):
+        from collection import apply_edit
+        prj = _project()
+        both = self._col(mon={"host": "g1"})                                                      # 옛 값: 두 그림 모두 붙어 있다
+        g = apply_edit(both, prj, {"op": "set_office_at", "index": 0, "fig": "group"})
+        self.assertEqual(g["office_at"], {"mon": {"space": "침지"}})
+        self.assertEqual(self._frames(g), (None, "pframe:침지"))
+        p = apply_edit(both, prj, {"op": "set_office_at", "index": 0, "fig": "process"})
+        self.assertEqual(p["office_at"], {"mon": {"host": "g1", "loose": True}})
+        self.assertEqual(self._frames(p), ("frame:g1", None))
+        self.assertNotIn("office_at", apply_edit(p, prj, {"op": "set_office_at", "index": 0, "fig": "group"}))   # 두 그림 모두 떼면 항목이 없다
+        self.assertNotIn("office_at", apply_edit(both, prj, {"op": "set_office_at", "index": 0}))                # fig 없이 비우면 전처럼 모두 뗀다
+
+    def test_add_office_straight_into_a_process_frame(self):
+        """공정 틀 도구줄의 "연결 기기 추가"(2026-12-07 사용자 결정): 한 번의 고치기로 더하고 그 공정에 붙인다. 같은 기기는 새 열쇠로 하나 더."""
+        from collection import CollectionError, apply_edit
+        prj = _project()
+        col = apply_edit(self._col(), prj, {"op": "add_office", "ref": "pop", "space": "포장"})
+        self.assertEqual((col["office"], col["office_at"]), (["mon", "pop", "pop~2"], {"pop~2": {"space": "포장"}}))
+        self.assertEqual(_box(layout_hw(prj, col, mode="process"), "office:2")["frame"], "pframe:포장")
+        self.assertIsNone(_box(layout_hw(prj, col, mode="process"), "office:1").get("frame"))     # 먼저 놓은 같은 기기는 그대로
+        with self.assertRaises(CollectionError):                                                  # 기준정보 수량(2대)을 넘으면 거부
+            apply_edit(col, prj, {"op": "add_office", "ref": "pop", "space": "포장"})
+        with self.assertRaises(CollectionError):
+            apply_edit(self._col(), prj, {"op": "add_office", "ref": "PC - 생산량", "space": "없는 공정"})
+
+    def test_note_placed_without_background(self):
+        from collection import apply_edit
+        prj = _project()
+        col = apply_edit(self._col(), prj, {"op": "add_note", "fig": "process", "x": 10, "y": 20, "lines": ["작업자"], "fill": "none"})
+        self.assertEqual(col["notes"][0]["fill"], "none")
+        self.assertNotIn("fill", apply_edit(self._col(), prj, {"op": "add_note", "fig": "process", "x": 10, "y": 20, "lines": ["작업자"]})["notes"][0])
+
+    def test_copy_objs(self):
+        """복제(2026-12-07): 연결 기기는 같은 기기를 하나 더(외곽선·붙일 곳 그대로), 메모는 글·형태 그대로 옮긴 자리에, 복제한 것끼리 그룹."""
+        from collection import CollectionError, apply_edit
+        prj = _project()
+        col = normalize({**self._col(pop={"space": "포장"}), "columns": "process", "office_style": {"pop": {"border": "dashed"}},
+                         "notes": [{"id": "n1", "pos": {"process": [100, 200]}, "lines": ["작업자", "품명"], "style": "memo", "fill": "none"}],
+                         "obj_groups": [{"fig": "process", "keys": ["office:pop", "note:n1"]}]})
+        new = apply_edit(col, prj, {"op": "copy_objs", "fig": "process", "keys": ["office:pop", "note:n1"], "dx": 40, "dy": 30})
+        self.assertEqual(new["office"], ["mon", "pop", "pop~2"])
+        self.assertEqual(new["office_style"], {"pop": {"border": "dashed"}, "pop~2": {"border": "dashed"}})
+        self.assertEqual(new["office_at"], {"pop": {"space": "포장"}, "pop~2": {"space": "포장"}})
+        self.assertEqual(new["notes"][1], {"id": "n2", "pos": {"process": [140.0, 230.0]}, "lines": ["작업자", "품명"], "style": "memo", "fill": "none"})
+        self.assertEqual(new["obj_groups"], [{"fig": "process", "keys": ["office:pop", "note:n1"]}, {"fig": "process", "keys": ["office:pop~2", "note:n2"]}])
+        self.assertEqual(new["notes"][0], col["notes"][0])                                       # 원래 것은 그대로
+        with self.assertRaises(CollectionError):                                                  # 기준정보 수량(POP 2대)을 모두 놓았다
+            apply_edit(new, prj, {"op": "copy_objs", "fig": "process", "keys": ["office:pop"]})
+        with self.assertRaises(CollectionError):                                                  # 연결 기기·메모가 아닌 것
+            apply_edit(col, prj, {"op": "copy_objs", "fig": "process", "keys": ["group:g1/collector"]})
+

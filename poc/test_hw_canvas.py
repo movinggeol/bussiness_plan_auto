@@ -707,7 +707,9 @@ class TestServerApi(unittest.TestCase):
             mon, g2 = box(r, "office:0"), box(r, "frame:g2")
             far = app.hw_canvas({"figure": "group", "do": "drop", "id": "office:0", "dx": 0, "dy": 900})   # 모든 틀 밖: 붙일 곳을 뗀다(12-03 사용자 결정)
             self.assertTrue(far["ok"] and far["changed"] is True, far)
-            self.assertNotIn("mon", app.collection().get("office_at") or {})
+            # 이 그림(그룹별)에서만 뗀다(2026-12-07): 공정별 그림에서 붙어 있던 곳(붙인 그룹 g1 의 공정)은 space 로 남는다
+            self.assertEqual(app.collection().get("office_at"), {"mon": {"space": "침지", "place": "below"}})
+            self.assertIsNone(box(far, "office:0")["frame"])
             self.assertEqual(box(far, "office:0")["y"], mon["y"] + 900)                      # 놓은 자리 그대로(떼어도 오른쪽 열로 가지 않는다)
             mon = box(far, "office:0")
             dx, dy = g2["x"] + g2["w"] / 2 - (mon["x"] + mon["w"] / 2), g2["y"] + g2["h"] / 2 - (mon["y"] + mon["h"] / 2)
@@ -772,7 +774,8 @@ class TestServerApi(unittest.TestCase):
             d = app.hw_canvas({"figure": "group", "do": "drop", "id": "office:2", "dx": f["x"] + f["w"] / 2 - (b["x"] + b["w"] / 2),
                                "dy": f["y"] + f["h"] / 2 - (b["y"] + b["h"] / 2)})
             self.assertTrue(d["ok"] and d["changed"], d)
-            self.assertEqual(app.collection()["office_at"]["PC - 생산량"], {"host": "g2"})
+            # 공정별 그림에서는 붙이지 않은 그대로 둔다(loose, 2026-12-07). 공정별 그림에서 붙인 두 기기의 값도 그대로다
+            self.assertEqual(app.collection()["office_at"], {"mon": {"space": "포장"}, "pop": {"space": "포장"}, "PC - 생산량": {"host": "g2", "loose": True}})
             self.assertEqual(box(d, "office:2")["frame"], "frame:g2")
 
     def test_new_process_frame_keeps_its_band_clear_of_the_frame_above(self):
@@ -922,7 +925,171 @@ class TestOfficeInstances(unittest.TestCase):
         new = col
         for op in ops:
             new = apply_edit(new, prj, op)
-        self.assertEqual(new["office_at"], {"pop~2": {"host": "g1"}})
+        # 그룹별 그림에서 끌어 놓은 것은 그 그림의 붙일 곳만 바꾼다(2026-12-07): 공정별 그림에서는 붙이지 않은 그대로(loose)
+        self.assertEqual(new["office_at"], {"pop~2": {"host": "g1", "loose": True}})
+
+
+class TestFrameCarriesWhatIsInside(unittest.TestCase):
+    """틀 안에 보이는 것은 틀과 함께 움직인다(2026-12-07 사용자 목표: 장소 이름·데이터 항목을 메모로 적어 공정 틀 안에 배치한다. Figma 의 프레임과
+    같게). 전에는 틀에 딸린 상자(frame)만 따라가고 도면 메모와 붙이지 않은 연결 기기는 틀 안에 놓여 있어도 제자리에 남았다."""
+
+    def _setup(self, mode="process"):
+        prj = _project()
+        col = normalize({"upper": ["MES"], "columns": "process", "office": ["mon", "pop", "PC - 생산량"], "office_at": {"mon": {"space": "포장"}},
+                         "groups": [{"id": "g1", "collector": "col", "kind": "new", "process": "침지", "targets": ["feeder"], "data": ["가동"]},
+                                    {"id": "g2", "collector": "", "manual": True, "process": "포장"}]})
+        fig = freeze(prj, col, mode, {})
+        f = _box(layout(prj, col, mode, fig), "pframe:포장" if mode == "process" else "frame:g2")
+        sx, sy = layout(prj, col, mode, fig)["shift"]
+        fx, fy = f["x"] - sx, f["y"] - sy
+        # 메모 둘(틀 안 n1, 틀 밖 n2)과 붙이지 않은 연결 기기 하나(pop)를 틀 안에 놓는다
+        col = normalize({**col, "notes": [{"id": "n1", "pos": {mode: [fx + 20, fy + 20]}, "lines": ["포장실"], "style": "memo"},
+                                          {"id": "n2", "pos": {mode: [fx, fy + 6000]}, "lines": ["밖"], "style": "memo"}]})   # 어느 틀에도 들지 않는 자리
+        fig = fill(prj, col, mode, fig)
+        b = _box(layout(prj, col, mode, fig), "office:1")
+        fig = move(prj, col, mode, fig, {"move": {"office:1": {"dx": fx + 60 - (b["x"] - sx), "dy": fy + 120 - (b["y"] - sy)}}})
+        return prj, col, fig, f["id"]
+
+    def _moved(self, prj, col, mode, a, b):
+        x, y = _spots(layout(prj, col, mode, a)), _spots(layout(prj, col, mode, b))
+        # 공정명 띠(틀과 하나라 틀을 따라 다시 놓인다)와 이미지·명칭 조각은 뺀다
+        return {k: (round(y[k][0] - x[k][0], 1), round(y[k][1] - x[k][1], 1)) for k in x if x[k][:2] != y[k][:2] and "#" not in k and not k.endswith("/head")}
+
+    def test_note_and_loose_device_inside_the_frame_move_with_it(self):
+        for mode in ("process", "group"):
+            with self.subTest(mode):
+                prj, col, fig, fr = self._setup(mode)
+                self.assertEqual(hw_canvas.within_map(layout(prj, col, mode, fig)["boxes"], col, mode), {"note:n1": fr, "office:1": fr})
+                out = move(prj, col, mode, fig, {"move": {fr: {"dx": 100, "dy": -40}}})
+                got = self._moved(prj, col, mode, fig, out)
+                want = {fr: (100.0, -40.0), "note:n1": (100.0, -40.0), "office:1": (100.0, -40.0)}
+                if mode == "process":
+                    want.update({"office:0": (100.0, -40.0)})                                # 틀에 붙인 기기(전부터 따라갔다)
+                self.assertEqual(got, want)                                                      # 틀 밖 메모(n2)와 다른 것은 그대로
+                # 화면에 주는 상자에 놓인 틀(within)이 실린다(끄는 동안 함께 옮겨 보인다)
+                scr = {b["id"]: b for b in screen(prj, col, mode, out)["boxes"]}
+                self.assertEqual((scr["note:n1"].get("within"), scr["office:1"].get("within"), scr["note:n2"].get("within")), (fr, fr, None))
+
+    def test_ridden_distance_is_not_a_move_of_its_own(self):
+        """틀에 실려 옮겨진 것만으로 메모에 '원래 위치로'가 생기지 않는다(home 없음). 틀을 '원래 위치로' 돌리면 함께 돌아온다."""
+        prj, col, fig, fr = self._setup()
+        before = home_moves(prj, col, "process", fig)
+        self.assertNotIn("note:n1", before)                                                      # 처음 둔 자리
+        out = move(prj, col, "process", fig, {"move": {fr: {"dx": 100, "dy": -40}}})
+        self.assertEqual(out["boxes"]["note:n1"]["hb"], [100.0, -40.0])
+        away = home_moves(prj, col, "process", out)
+        self.assertNotIn("note:n1", away)
+        self.assertEqual(away[fr], (-100.0, 40.0))
+        self.assertEqual(away["office:1"], before["office:1"])                                   # 틀 안에서의 기본 자리까지의 거리는 그대로다
+        back = home(prj, col, "process", out, [fr])
+        self.assertEqual(self._moved(prj, col, "process", fig, back), {})                         # 틀과 안의 것이 모두 처음 자리로
+        self.assertNotIn("hb", back["boxes"]["note:n1"])
+        # 틀과 메모를 함께 골라 돌려도 메모는 한 번만 옮겨진다
+        both = home(prj, col, "process", out, [fr, "note:n1"])
+        self.assertEqual(self._moved(prj, col, "process", fig, both), {})
+
+    def test_selected_inner_note_moves_once_and_resize_moves_nothing(self):
+        prj, col, fig, fr = self._setup()
+        out = move(prj, col, "process", fig, {"move": {fr: {"dx": 50, "dy": 0}, "note:n1": {"dx": 50, "dy": 0}}})
+        self.assertEqual(self._moved(prj, col, "process", fig, out)["note:n1"], (50.0, 0.0))     # 함께 고른 것은 두 번 옮기지 않는다
+        self.assertNotIn("hb", out["boxes"]["note:n1"])                                          # 제 거리로 옮긴 것이라 실려 간 거리가 아니다
+        grown = move(prj, col, "process", fig, {"size": {fr: {"dx": 80, "dy": 60}}})
+        self.assertEqual(self._moved(prj, col, "process", fig, grown), {})                        # 크기만 바꾸면 안의 것은 그대로
+        # 왼쪽·위로 늘이기(화면은 틀을 옮기고 안의 것에 거리 0 을 함께 보낸다, hwFrameSizeEnd): 안의 것은 제자리
+        left = move(prj, col, "process", fig, {"move": {fr: {"dx": -60, "dy": 0}, "note:n1": {"dx": 0, "dy": 0}, "office:1": {"dx": 0, "dy": 0},
+                                                        "office:0": {"dx": 0, "dy": 0}}, "size": {fr: {"dx": 60, "dy": 0}}})
+        self.assertEqual(set(self._moved(prj, col, "process", fig, left)), {fr})
+
+    def test_group_member_outside_follows_the_rest_of_its_group(self):
+        """그룹으로 묶은 것 가운데 틀 밖으로 삐져나온 메모는 그룹의 나머지가 든 틀을 따른다."""
+        prj, col, fig, fr = self._setup()
+        col = normalize({**col, "obj_groups": [{"fig": "process", "keys": ["office:mon", "note:n2"]}]})   # mon 은 틀에 붙인 기기, n2 는 틀 밖
+        out = move(prj, col, "process", fig, {"move": {fr: {"dx": 30, "dy": 30}}})
+        self.assertEqual(self._moved(prj, col, "process", fig, out)["note:n2"], (30.0, 30.0))
+
+    def test_device_added_into_a_frame_avoids_what_is_placed_there(self):
+        """공정 틀에 바로 더한 연결 기기(add_office 의 space): 연결 기기 크기로, 틀 안에 놓인 다른 기기와 겹치지 않는 자리에 둔다."""
+        prj, col, fig, fr = self._setup()
+        new = apply_edit(col, prj, {"op": "add_office", "ref": "pop", "space": "포장"})
+        out = after_edit(prj, col, new, "process", fig)
+        geo = layout(prj, new, "process", out)
+        nb, f = _box(geo, "office:3"), _box(geo, fr)
+        self.assertEqual((nb["frame"], nb["w"]), (fr, _box(geo, "office:1")["w"]))               # 오른쪽 열에서 끌어 넣은 것과 같은 너비
+        for other in ("office:0", "office:1"):
+            o = _box(geo, other)
+            self.assertFalse(nb["x"] < o["x"] + o["w"] - 2 and o["x"] < nb["x"] + nb["w"] - 2 and nb["y"] < o["y"] + o["h"] - 2 and o["y"] < nb["y"] + nb["h"] - 2,
+                             (other, nb, o))
+        self.assertTrue(f["x"] <= nb["x"] and nb["x"] + nb["w"] <= f["x"] + f["w"] and nb["y"] + nb["h"] <= f["y"] + f["h"])   # 틀이 감싼다(좁으면 한 번 늘린다)
+        self.assertEqual(self._moved(prj, new, "process", fig, out).keys() - {"office:3"}, set())   # 다른 상자는 움직이지 않는다
+        # 사람이 좁힌 틀(자동 배치의 칸보다 좁다)에 더해도 틀의 가로 범위 안에 두고 틀을 넓히지 않는다(넓히면 옆 틀과 겹친다)
+        f0 = _box(layout(prj, col, "process", fig), fr)
+        slim = move(prj, col, "process", fig, {"size": {fr: {"dx": 300 - f0["w"], "dy": 400}}})
+        geo = layout(prj, new, "process", after_edit(prj, col, new, "process", slim))
+        nb, f = _box(geo, "office:3"), _box(geo, fr)
+        self.assertEqual(f["w"], 300)
+        self.assertTrue(f["x"] <= nb["x"] and nb["x"] + nb["w"] <= f["x"] + f["w"], (nb, f))
+
+
+class TestGroupDropAndCopy(unittest.TestCase):
+    """서버 경로(layout_server.App.hw_canvas): 그룹째 끌어 놓기와 복제(2026-12-07)."""
+
+    def _app(self, tmp):
+        from layout_server import App
+        pdir = Path(tmp)
+        _project().save(pdir / "project.json")
+        col = normalize({"upper": ["MES"], "columns": "process", "office": ["mon", "pop"], "office_style": {"pop": {"border": "dashed"}},
+                         "notes": [{"id": "n1", "pos": {"process": [1500, 300]}, "lines": ["작업자", "품명"], "style": "memo", "fill": "none"}],
+                         "obj_groups": [{"fig": "process", "keys": ["office:pop", "note:n1"]}],
+                         "groups": [{"id": "g1", "collector": "col", "kind": "new", "process": "침지", "targets": ["feeder"], "data": ["가동"]},
+                                    {"id": "g2", "collector": "", "manual": True, "process": "포장"}]})
+        (pdir / "collection.json").write_text(json.dumps(col, ensure_ascii=False), encoding="utf-8")
+        return App(pdir)
+
+    def test_dragging_a_group_into_a_frame_attaches_its_device(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._app(tmp)
+            box = lambda r, i: next(b for b in r["boxes"] if b["id"] == i)   # noqa: E731
+            r = app.hw_canvas({"figure": "process", "do": "open"})
+            dev, note, f = box(r, "office:1"), box(r, "note:n1"), box(r, "pframe:포장")
+            self.assertTrue(dev["outline"] and dev.get("frame") is None)
+            dx, dy = f["x"] + f["w"] / 2 - (dev["x"] + dev["w"] / 2), f["y"] + f["h"] / 2 - (dev["y"] + dev["h"] / 2)
+            mv = {"office:1": {"dx": dx, "dy": dy}, "note:n1": {"dx": dx, "dy": dy}}
+            d = app.hw_canvas({"figure": "process", "do": "drop", "ids": ["office:1"], "dx": dx, "dy": dy, "move": mv})
+            self.assertTrue(d["ok"] and d["changed"], d)
+            self.assertEqual(app.collection()["office_at"], {"pop": {"space": "포장"}})           # 그룹의 기기가 놓인 틀에 붙는다
+            got, gn = box(d, "office:1"), box(d, "note:n1")
+            self.assertEqual((got["frame"], got["outline"], got["w"], got["h"]), ("pframe:포장", True, dev["w"], dev["h"]))   # 외곽선·크기 그대로
+            self.assertEqual((round(got["x"] - dev["x"], 1), round(got["y"] - dev["y"], 1)), (round(dx, 1), round(dy, 1)))    # 놓은 자리 그대로
+            self.assertEqual((round(gn["x"] - note["x"], 1), round(gn["y"] - note["y"], 1)), (round(dx, 1), round(dy, 1)))    # 메모도 같은 거리
+            self.assertEqual(box(d, "pframe:포장")["x"], f["x"])
+            # 틀 밖으로 그룹째 끌면 이 그림에서 뗀다
+            out = app.hw_canvas({"figure": "process", "do": "drop", "ids": ["office:1"], "dx": 0, "dy": -2000,
+                                 "move": {"office:1": {"dx": 0, "dy": -2000}, "note:n1": {"dx": 0, "dy": -2000}}})
+            self.assertTrue(out["ok"] and out["changed"], out)
+            self.assertNotIn("office_at", app.collection())
+            self.assertIsNone(box(out, "office:1").get("frame"))
+
+    def test_copy_makes_the_same_box_next_to_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = self._app(tmp)
+            box = lambda r, i: next(b for b in r["boxes"] if b["id"] == i)   # noqa: E731
+            r = app.hw_canvas({"figure": "process", "do": "open"})
+            app.hw_canvas({"figure": "process", "do": "move", "size": {"office:1": {"dx": 0, "dy": 150}}})   # 늘인 외곽선도 그대로 복제된다
+            r = app.hw_canvas({"figure": "process", "do": "open"})
+            dev, note = box(r, "office:1"), box(r, "note:n1")
+            c = app.hw_canvas({"figure": "process", "do": "copy", "keys": ["office:pop", "note:n1"], "dx": 40, "dy": 40})
+            self.assertTrue(c["ok"], c)
+            self.assertEqual(sorted(c["made"]), ["note:n2", "office:2"])
+            col = app.collection()
+            self.assertEqual((col["office"], col["office_style"]), (["mon", "pop", "pop~2"], {"pop": {"border": "dashed"}, "pop~2": {"border": "dashed"}}))
+            self.assertIn({"fig": "process", "keys": ["office:pop~2", "note:n2"]}, col["obj_groups"])
+            nd, nn = box(c, "office:2"), box(c, "note:n2")
+            self.assertEqual((nd["x"] - dev["x"], nd["y"] - dev["y"], nd["w"], nd["h"], nd["outline"]), (40, 40, dev["w"], dev["h"], True))
+            self.assertEqual((nn["x"] - note["x"], nn["y"] - note["y"], nn["w"], nn["h"]), (40, 40, note["w"], note["h"]))
+            self.assertEqual((box(c, "office:1")["x"], box(c, "note:n1")["x"]), (dev["x"], note["x"]))   # 원래 것은 그대로
+            again = app.hw_canvas({"figure": "process", "do": "copy", "keys": ["office:pop"], "dx": 40, "dy": 40})   # POP 은 2대뿐이다
+            self.assertFalse(again["ok"])
+            self.assertIn("모두 놓았습니다", again["errors"][0])
 
 
 if __name__ == "__main__":

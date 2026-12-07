@@ -149,6 +149,9 @@ function hwCanvasBackActs(id) {
     const f = HW.boxes.find((x) => x.id === fid), m = f && hwCanvasCarried(f, saved);
     if (m) { lead = m; break; }
   }
+  // 틀에 딸리지 않은 메모·연결 기기: 틀에 실려 옮겨진 거리(좌표의 hb, 서버 hw_canvas.move)가 창을 연 뒤 늘어난 만큼(2026-12-07)
+  const hbOf = (p) => (p && p.hb) || [0, 0];
+  if (a && !b.frame) lead = [hbOf(c)[0] - hbOf(a)[0], hbOf(c)[1] - hbOf(a)[1]];
   const far = (v) => Math.abs(v) > 0.01;
   const moved = a && (far(c.x - a.x - lead[0]) || far(c.y - a.y - lead[1]) || JSON.stringify(a.parts || null) !== JSON.stringify(c.parts || null));
   const put = (fields) => () => {
@@ -161,6 +164,13 @@ function hwCanvasBackActs(id) {
       if (own) for (const k of HW.boxes) {
         const kc = k.ckey && hwAncestors(k.id).has(id) && next.boxes[k.ckey];
         if (kc) { kc.x += lead[0] - own[0]; kc.y += lead[1] - own[1]; }
+        // 틀 안에 놓인 메모·연결 기기도 함께 돌린다(실려 간 거리 hb 도 그만큼 고친다)
+        const wc = k.ckey && !k.frame && k.within && (k.within === id || hwAncestors(k.within).has(id)) && next.boxes[k.ckey];
+        if (wc) {
+          const dx = lead[0] - own[0], dy = lead[1] - own[1], hb = [hbOf(wc)[0] + dx, hbOf(wc)[1] + dy];
+          wc.x += dx; wc.y += dy;
+          if (hb[0] || hb[1]) wc.hb = hb; else delete wc.hb;
+        }
       }
     }
     hwCanvasDo({ do: "set", canvas: next });
@@ -346,9 +356,10 @@ function hwCanvasSizeSnap(d) {
   if (bh && (!bw || bh.s !== bw.s || bh.why !== bw.why)) mark(bh);
 }
 // ---- 끌어 놓기: 다른 틀 안에 놓을 때만 소속이 바뀐다(빈 곳·제 틀 밖은 자리만) ----
-async function hwCanvasDrop(d) {
+async function hwCanvasDrop(d, many) {               // many: 함께 끈 것 가운데 연결 기기(그룹째 끌어 놓기, 2026-12-07). 옮길 것은 끈 것 전체다
   const before = { __col: clone(S.collection), __canvas: HW.canvas, __off: hwOffsets(), __b: "hw" };
-  const r = await hwCanvasPost({ do: "drop", id: d.ids[0], dx: Math.round(d.dx), dy: Math.round(d.dy) });
+  const r = await hwCanvasPost(many ? { do: "drop", ids: many, dx: Math.round(d.dx), dy: Math.round(d.dy), ...hwCanvasDelta(hwDragOffsets(d)) }
+    : { do: "drop", id: d.ids[0], dx: Math.round(d.dx), dy: Math.round(d.dy) });
   if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); drawHw(); return; }
   hwUndoStack.push(r.changed ? before : { __canvas: before.__canvas, __b: "hw" }); hwRedoStack = [];
   if (r.changed) {
@@ -358,6 +369,49 @@ async function hwCanvasDrop(d) {
   }
   hwCanvasShow(r);
   setStatus(r.changed ? r.message : "저장됨");
+}
+// ---- 복제(2026-12-07 사용자 목표: 외곽선 + 메모 + 그룹으로 꾸민 태블릿 상자를 공정 틀마다 놓는다. 하나를 꾸민 뒤 복제해 끌어 놓는다) ----
+// 고른 연결 기기·메모를 하나씩 더 만든다(외곽선·크기·글·형태·그룹을 그대로, 오른쪽 아래로 조금 옮긴 자리). 복제한 것을 고른 채로 둔다
+const HW_COPY_STEP = 40;
+function hwCopyKeys(ids) {                            // 복제할 수 있는 선택이면 그 열쇠(연결 기기·메모만), 아니면 null
+  const base = [...new Set(ids.map((id) => id.split("#")[0]))];
+  const bs = base.map((id) => HW.boxes.find((b) => b.id === id));
+  if (!bs.length || bs.some((b) => !b || !b.key || !/^(office|note):/.test(b.key))) return null;
+  return bs.map((b) => b.key);
+}
+async function hwCanvasCopy(ids) {
+  const keys = hwCopyKeys(ids);
+  if (!keys) return false;
+  if (colDirty() && !(await colSyncSaved())) return false;
+  hwClosePop(); hwCloseMini();
+  const before = { __col: clone(S.collection), __canvas: HW.canvas, __off: hwOffsets(), __b: "hw" };
+  const r = await hwCanvasPost({ do: "copy", keys, dx: HW_COPY_STEP, dy: HW_COPY_STEP });
+  if (!r.ok) { setStatus(r.offline ? OFFLINE : errorText(r), true); if (!r.offline) notice(errorText(r)); return false; }
+  hwUndoStack.push(before); hwRedoStack = [];
+  await load(false);
+  colUndo = []; setColForm(JSON.parse(JSON.stringify(S.collection)));
+  hwSel = r.made || [];
+  hwCanvasShow(r);
+  $("colMsg").textContent = r.message + "(Ctrl+Z로 실행 취소)";
+  setStatus(r.message);
+  return true;
+}
+// ---- 공정 틀에 연결 기기 추가(2026-12-07 사용자 결정: 태블릿을 넣는 방식을 연결 기기 하나로 통일한다. 전에는 "입력 장치 추가"가 집계 장치 칸에
+// 기기를 둔 사람 입력 그룹을 만들어, 같은 태블릿을 두 방식으로 넣게 되었다). 후보는 왼쪽 연결 기기 "추가…"와 같다 ----
+async function hwAddOfficeAt(space, rect) {
+  const col = readColForm(), placed = (id) => (col.office || []).some((k) => masterRef(officeBase(k)) === id);
+  const items = S.equipment.map((e) => {
+    const q = placed(e.id) ? hwQtyLeft(e.id, col) : null;
+    return { value: e.id, label: eqLabel(e), img: e.has_image ? imgUrl["eq/" + e.id] : null, note: q ? (q.left ? q.left + "대 남음" : "남은 수량 없음") : "",
+      off: q && !q.left ? "기준정보 수량을 모두 놓았습니다" : "" };
+  });
+  for (const f of OFFICE_FREE) if (!masterRef(f)) items.push({ value: f, label: f, note: "기준정보 밖" });
+  const v = await hwPickList(rect, "연결 기기 선택", items, "기준정보에 없는 기기 직접 입력", "'" + space + "' 틀 안에 놓습니다.");
+  if (!v) return false;
+  if (!(await hwRun({ op: "add_office", ref: v, space }, hwEqName(v) + "을(를) '" + space + "' 틀에 놓았습니다"))) return false;
+  const id = "office:" + (S.collection.office.length - 1);   // 더한 것은 끝에 있다
+  if (HW.boxes.some((b) => b.id === id)) { hwSel = [id]; drawHw(); }
+  return true;
 }
 // ---- 틀: 내용에 맞춤, 정렬 ▾ ----
 const hwCanvasFit = (id) => hwCanvasDo({ do: "fit", id }, true, "틀을 내용에 맞췄습니다");

@@ -90,6 +90,8 @@ function hwMiniButtons(id) {
     if (ref != null) btn.push(["연결 설정", hwCanvasOn() ? "선 붙는 쪽·수량을 정합니다" : "붙일 곳·자리·선·수량을 정합니다", (r) => officePlacePick(i, ref, r)]);
     // 상자 외곽선(2026-12-04 사용자 요청: 관제 모니터처럼 이미지 바깥에 외곽선. 메모 형태의 외곽선 설정을 그대로 쓴다)
     if (ref != null) btn.push(["외곽선", "외곽선 종류·색을 정합니다", (r) => hwNoteShape("obox", i, (S.collection.office_style || {})[ref] || {}, r)]);
+    // 복제(2026-12-07): 같은 기기를 하나 더 놓는다(외곽선·크기 그대로). 메모와 묶은 그룹은 그룹을 고른 도구줄의 '복제'가 메모까지 함께 만든다
+    if (ref != null && hwCanvasOn()) btn.push(["복제", "같은 기기를 하나 더 놓습니다", () => hwCanvasCopy([id])]);
     // 메모는 설비에 붙이지 않고 미리 보기 머리의 '메모 ▾ › 메모 추가'로 도면에 둔다(2026-12-02 사용자 지시, docs/hw_notes.md)
     // '이미지 선택' 단추는 뺐다(2026-12-03 사용자 지시). 이미지·명칭은 상자를 고른 뒤 사진을 한 번 더 눌러 함께 고른다(hwPartGroup)
   }
@@ -151,7 +153,9 @@ function hwMiniButtons(id) {
     }]);
     if (cur) {                                      // 빈 자리("+ 집계 장치"·"+ 입력 장치") 대신(2026-11-30 구성 탭을 위치 탭으로 합침)
       btn.push(["집계 장치 추가", "이 공정에 수집 그룹을 추가합니다", (r) => hwSlotClick("slot:newcol:" + cur, r, { accept: "eq", process: cur })]);
-      btn.push(["입력 장치 추가", "이 공정에 입력 장치를 추가합니다", (r) => hwSlotClick("slot:input:" + cur, r, { accept: "eq", process: cur })]);
+      // "입력 장치 추가"(집계 장치 칸에 기기를 둔 사람 입력 그룹을 만든다)는 "연결 기기 추가"로 바꿨다(2026-12-07 사용자 결정: 같은 태블릿을
+      // 다른 방식으로 넣어야 해 헷갈렸다). 고른 기기를 연결 기기로 더해 이 공정 틀 안에 바로 붙여 놓는다(hwAddOfficeAt)
+      btn.push(["연결 기기 추가", "이 공정 틀에 연결 기기를 놓습니다", (r) => hwAddOfficeAt(cur, r)]);
     }
   }
   else if (g && !manualBox(g) && !panel) {
@@ -182,7 +186,7 @@ const HW_BACK = { "원래 위치로": "위치", "크기 원래대로": "크기" 
 const HW_SETUP = ["대상 설비 추가", "집계 장치 바꾸기", "PLC 추가", "PLC 제외", "PLC 이미지", "통신 방식"];
 const HW_GROUPS = [
   ["구성", (l) => HW_SETUP.includes(l), (l) => l, "대상 설비·집계 장치·PLC"],
-  ["추가", (l) => / 추가$/.test(l), (l) => l.replace(/ 추가$/, "")],
+  ["추가", (l) => / 추가$/.test(l) || l === "복제", (l) => l.replace(/ 추가$/, "")],   // 복제도 하나 더 놓는 일이라 이 묶음(2026-12-07)
   ["순서", (l) => l === "앞으로" || l === "뒤로", (l) => l],
   ["원복", (l) => l in HW_BACK, (l) => HW_BACK[l]],   // 2026-12-02 사용자 지시: "되돌리기"에서 "원복"으로
 ];
@@ -333,10 +337,12 @@ function hwQtyLeft(ref, col) {
 }
 function hwPickList(rect, title, items, custom, sub = "") {   // 목록에서 고르기. custom 이 있으면 직접 입력 칸
   return hwPop(rect, (box, close) => {
-    box.innerHTML = "<h4>" + hwEsc(title) + "</h4>" + (sub ? "<p class=\"sub\">" + hwEsc(sub) + "</p>" : "") + "<ul>" + items.map((it, i) => "<li data-i=\"" + i + "\">"
+    // off: 고를 수 없는 항목과 그 까닭(풍선 도움말). 흐리게 보이고 눌러도 닫히지 않는다(2026-12-07 공정 틀의 연결 기기 추가: 남은 수량 없음)
+    box.innerHTML = "<h4>" + hwEsc(title) + "</h4>" + (sub ? "<p class=\"sub\">" + hwEsc(sub) + "</p>" : "") + "<ul>" + items.map((it, i) => "<li data-i=\"" + i + "\""
+      + (it.off ? " class=\"off\" aria-disabled=\"true\" title=\"" + hwEsc(it.off) + "\"" : "") + ">"
       + (it.img ? "<img src=\"" + it.img + "\" alt=\"\">" : "") + "<span>" + hwEsc(it.label) + "</span>" + (it.note ? "<small>" + hwEsc(it.note) + "</small>" : "") + "</li>").join("") + "</ul>"
       + (custom ? "<div class=\"row\"><input maxlength=\"60\" placeholder=\"" + hwEsc(custom) + "\"><button class=\"primary\">추가</button></div>" : "");
-    for (const li of box.querySelectorAll("li")) li.addEventListener("click", () => close(items[+li.dataset.i].value));
+    for (const li of box.querySelectorAll("li")) li.addEventListener("click", () => { if (!items[+li.dataset.i].off) close(items[+li.dataset.i].value); });
     if (custom) {
       const inp = box.querySelector("input"), ok = () => { if (inp.value.trim()) close(inp.value.trim()); };
       box.querySelector(".row button").addEventListener("click", ok);

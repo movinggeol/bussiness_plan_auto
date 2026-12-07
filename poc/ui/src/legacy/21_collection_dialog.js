@@ -426,8 +426,11 @@ function officeDrop(key) {                           // 뺀 것의 기기별 값
 function officeWhere(ref) {                          // 항목 단추 뒤에 붙는 짧은 표시
   const at = (colEdit.office_at || {})[ref];
   if (!at) return "";
-  const gs = colEdit.groups, g = gs.find((x) => x.id === at.host);
-  return " · " + (g ? "그룹 " + (gs.indexOf(g) + 1) + (at.under ? " " + hwEqName(at.under) + " 아래" : "") : at.space) + (at.place === "below" && !hwCanvasOn() ? "(틀 아래)" : "");
+  const gs = colEdit.groups, g = gs.find((x) => x.id === at.host), below = at.place === "below" && !hwCanvasOn() ? "(틀 아래)" : "";
+  // 그림마다 붙는 곳이 다를 수 있다(2026-12-07: 끌어 놓기는 그 그림의 붙일 곳만 바꾼다). 지금 고치는 그림에서 붙은 곳을 적는다:
+  // 공정별 그림은 공정(space, 없으면 붙인 그룹의 공정. loose 면 붙이지 않은 것), 그룹별 그림은 붙인 그룹(없으면 오른쪽 열)
+  if (colMode !== "collect" && byProcess()) { const p = at.space || (!at.loose && g ? g.process : ""); return p ? " · " + p + below : ""; }
+  return g ? " · 그룹 " + (gs.indexOf(g) + 1) + (at.under ? " " + hwEqName(at.under) + " 아래" : "") + below : "";
 }
 async function officePlacePick(i, ref, rect, more) {   // more: 왼쪽 행에서 열었다(미리 보기 도구줄의 다른 단추도 "고치기"로 보인다)
   // 왼쪽 행에서 열면 미리 보기 도구줄과 같은 단추를 함께 보인다(2026-12-01 사용자 요청). '연결 설정'은 이 팝업이고 '제외'는 행의 × 와 같다

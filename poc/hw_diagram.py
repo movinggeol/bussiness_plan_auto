@@ -608,6 +608,7 @@ def _dashed_round_rect(d, box, fill: str, width: int, dash: int, r: float = 18) 
     for (cx, cy, a0) in ((x0 + r, y0 + r, 180), (x1 - r, y0 + r, 270), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90)):
         d.arc([cx - r, cy - r, cx + r, cy + r], a0, a0 + 90, fill=fill, width=width)   # 메모 모양 값(배경·외곽선·외곽선 색·글자 색·글자 크기, collection._note_shape)
 BOX_SIZE_MIN = (100.0, 80.0)  # 설비·기기 상자를 줄일 때의 가장 작은 너비·높이
+OFFICE_BOX_W = 260            # 연결 기기 상자(오른쪽 열, 외곽선을 둔 기기)의 너비
 
 
 def size_min(kind: str) -> tuple[float, float]:
@@ -668,6 +669,10 @@ def part_boxes(b: dict) -> dict[str, list[float]]:
     if k == "target":                                                 # 이름이 여러 줄이면 그만큼 사진 칸이 줄어든다
         extra = (min(b.get("name_rows", 1), NAME_ROWS_MAX) - 1) * NAME_LH
         return {"name": [x0, y0 + 6, x1, y0 + 46 + extra], "pic": [x0 + 12, y0 + 52 + extra, x1 - 12, y1 - 12]}
+    if k in ("office", "zdev") or (k == "input" and b.get("outline")):   # 구역의 기기도 연결 기기처럼 사진과 이름(2026-11-30)
+        if b.get("outline") and b.get("nat"):                         # 외곽선을 둔 기기: 이미지·명칭은 자동 크기 그대로(외곽선만 크기가 바뀐다).
+            x1, y1 = x0 + b["nat"][0], y0 + b["nat"][1]              # 틀에 붙인 기기(input)도 같다(2026-12-07)
+        return {"pic": [x0 + 20, y0 + 8, x1 - 20, y1 - 46], "name": [x0, y1 - 44, x1, y1 - 6]}
     if k == "input" and b.get("wide"):                                # 넓은 입력 장치: 가운데 사진·이름, 오른쪽 데이터 목록(가로 배치)
         w = x1 - x0
         mx0, mx1 = x0 + w * WIDE_SIDE + 16, x0 + w * (WIDE_SIDE + WIDE_MID) - 16
@@ -683,14 +688,14 @@ def part_boxes(b: dict) -> dict[str, list[float]]:
     if k == "input":                                                  # 이름이 여러 줄이면 상자가 그만큼 높다(layout_hw)
         extra = (b.get("name_rows", 1) - 1) * NAME_LH
         ph = max(40, min(140, (y1 - y0) - 66 - extra - len(lines) * 30))      # 그림 칸: 이름·데이터 줄을 뺀 높이
-        out = {"pic": [x0 + 14, y0 + 10, x1 - 14, y0 + 10 + ph], "name": [x0, y0 + 14 + ph, x1, y0 + 50 + ph + extra]}
+        ny = y0 + 14 + ph
+        if not lines and ny + 36 + extra > y1 - 4:
+            # 낮은 상자(이미지 없는 연결 기기를 틀에 붙인 것 등, 높이 70): 명칭이 상자 아래 테두리에 걸치지 않게 상자 안으로 올린다(2026-12-07)
+            ny = max(y0 + 2, y1 - 40 - extra)
+        out = {"pic": [x0 + 14, y0 + 10, x1 - 14, y0 + 10 + ph], "name": [x0, ny, x1, ny + 36 + extra]}
         if lines:
             out["text"] = [x0 + 6, y0 + 56 + ph + extra, x1 - 6, y0 + 56 + ph + extra + len(lines) * 30]
         return out
-    if k in ("office", "zdev"):                                        # 구역의 기기도 연결 기기처럼 사진과 이름(2026-11-30)
-        if b.get("outline") and b.get("nat"):                         # 외곽선을 둔 기기: 이미지·명칭은 자동 크기 그대로(외곽선만 크기가 바뀐다)
-            x1, y1 = x0 + b["nat"][0], y0 + b["nat"][1]
-        return {"pic": [x0 + 20, y0 + 8, x1 - 20, y1 - 46], "name": [x0, y1 - 44, x1, y1 - 6]}
     if k == "device":
         return {"name": [x0, y0, x1, y0 + 40], "pic": [x0 + 10, y0 + 44, x1 - 10, y1 - 6]}
     if k == "plc":
@@ -866,7 +871,8 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     def office_home(ref: str) -> str | None:
         at = office_at.get(ref) or {}
         if by_process:
-            p = at.get("space") or (gmap_all.get(at.get("host")) or {}).get("process")
+            # loose: 공정별 그림에서는 붙이지 않는다(그룹별 그림의 host 만 남긴 것, 2026-12-07 collection.set_office_at 의 fig)
+            p = at.get("space") or (None if at.get("loose") else (gmap_all.get(at.get("host")) or {}).get("process"))
             return f"pframe:{p}" if p and f"pframe:{p}" in keys else None
         return f"frame:{at['host']}" if at.get("host") and f"frame:{at['host']}" in keys else None
     # 이 그림의 구역에 넣은 기기는 구역에만 그린다(2026-12-01: 연결 기기이기도 한 태블릿 PC 가 구역과 틀 아래에 두 번 그려졌다).
@@ -890,7 +896,7 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
     # 구역에 기기가 있으면 연결 기기가 없어도 TCP-IP 세로선을 둔다(2026-11-30 검토: 세로선이 없어 구역의 기기에 선이 없었다)
     zdev_any = any(it.get("t") == "eq" for z in col.get("zones") or [] if z.get("fig", fig_now) == fig_now for it in z.get("items") or [])
     net = bool(office) or zdev_any
-    ow = 260 if free_office or slots else 0
+    ow = OFFICE_BOX_W if free_office or slots else 0
     fx0, fx1 = M, W - M - (ow + 130 if net or slots else 0)   # 연결 기기(또는 구역 기기)가 있으면 TCP-IP 세로선 자리를 둔다
     gap = 24
     per_row = max(1, int((fx1 - fx0 + gap) // (MIN_COL_W + gap)))
@@ -1496,10 +1502,23 @@ def layout_hw(prj: Project, col: dict, stretch: float = 1.0, offsets: dict | Non
             b["okey"] = office[int(om_.group(1))]      # 놓은 것의 열쇠(기기별 값·좌표 배치·지시선이 이것으로 가리킨다, 2026-12-04)
     # 외곽선을 둔 연결 기기(2026-12-04 사용자 지시: 크기를 바꾸면 외곽선만 커지고 줄고, 안의 이미지·명칭은 크기를 바꾸지 않는다).
     # 자동 크기(nat)를 남겨 두고 part_boxes 가 이미지·명칭을 그 크기로 상자 왼쪽 위에 둔다. 상자는 그보다 작게 줄지 않는다
+    # 틀에 붙인 기기(입력 장치 상자로 놓인다, office_item)도 외곽선을 정했으면 붙이지 않은 기기와 같은 크기·모양으로 그린다(2026-12-07 사용자 목표:
+    # 태블릿에 외곽선을 두고 안에 메모를 넣어 틀 안에 배치한다. 전에는 붙이는 순간 외곽선 설정이 듣지 않고, 크기를 늘이면 이미지가 커졌다).
+    # 붙이기 전에 외곽선을 정했든 붙인 뒤에 정했든 그림이 같다. 자동 자리에서는 입력 장치 자리의 가로 가운데에 둔다
     osty = col.get("office_style") or {}
     for b in boxes:
-        if b["kind"] == "office" and osty.get(b.get("okey")):
-            b["outline"], b["nat"] = True, (b["w"], b["h"])
+        if b["kind"] == "input" and b.get("okey"):
+            # onat: 연결 기기로서의 자동 크기(오른쪽 열에 둘 때의 크기). 좌표 배치는 틀에 바로 더한 기기의 첫 크기를 이것으로 둔다
+            # (hw_canvas.fill: 오른쪽 열에서 끌어 넣은 기기와 같은 크기가 되게)
+            b["onat"] = (float(OFFICE_BOX_W), 170.0 if _pic(prj, col, b["ref"]) is not None else 70.0)
+        if b["kind"] not in ("office", "input") or not osty.get(b.get("okey")):
+            continue
+        if b["kind"] == "input":
+            nw, nh = b["onat"]
+            b["x"] += (b["w"] - nw) / 2
+            b["w"], b["h"] = nw, nh
+            b.pop("wide", None)
+        b["outline"], b["nat"] = True, (b["w"], b["h"])
     known = {b["id"] for b in boxes}
     parent_of = {b["id"]: b["frame"] for b in boxes if b.get("frame")}   # 상자 → 든 틀(안쪽 그룹 틀 → 라인 틀, 구역 요소 → 구역 → 틀)
     row_top = lambda a, b_: min((x["y"] for x in boxes[a:b_] if x["kind"] in ("frame", "phead", "line", "zone") and not x.get("inner")),   # noqa: E731
@@ -2263,7 +2282,9 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
             else:
                 _center_text(d, (x0, y0, x1, y1), b["name"], f_name, INK)
         elif k in ("target", "input", "office"):
-            if k != "office":                                   # 사무실 기기는 상자 없이 사진과 이름(Figma HW구성도_양식)
+            # 외곽선을 정한 연결 기기는 틀에 붙여도(input) 붙이지 않은 기기와 같이 그린다(2026-12-07, layout_hw 의 outline)
+            office_like = k == "office" or (k == "input" and b.get("outline") and b.get("okey"))
+            if not office_like:                                 # 사무실 기기는 상자 없이 사진과 이름(Figma HW구성도_양식)
                 d.rectangle([x0, y0, x1, y1], fill="#FFFFFF")
                 _dashed_rect(d, [x0, y0, x1, y1], kc(b["color"]), lw, dash)
             e = _any(prj, b["ref"])
@@ -2273,7 +2294,7 @@ def paint(im: Image.Image, prj: Project, col: dict, geo: dict, color: str | None
                 name_block(pt["name"], name)
                 if pic is not None:
                     _paste_fit(im, pic, pt["pic"])
-            elif k == "office":
+            elif office_like:
                 st = (col.get("office_style") or {}).get(b.get("okey"))   # 상자 외곽선(2026-12-04 사용자 요청: 관제 모니터처럼 이미지 바깥에)
                 if st:
                     ec = st.get("edge") or kc(b["color"])

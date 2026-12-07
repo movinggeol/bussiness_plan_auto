@@ -599,6 +599,8 @@ function hwMultiMini() {                             // 둘 이상 고른 상자
     .filter((g) => g && hwGroup(g) && !manualBox(hwGroup(g)));
   if (HW.mode !== "process" && many.length >= 2 && !hwSameBox(many))
     btn.push(["틀로 묶기", "고른 그룹들을 틀 하나로 묶습니다", () => hwRun({ op: "merge_groups", ids: many }, "틀로 묶었습니다")]);
+  // 복제(2026-12-07): 연결 기기와 메모만 골랐으면(외곽선 + 메모를 묶은 그룹 등) 하나씩 더 만든다(33_hw_canvas.js)
+  if (hwCanvasOn() && hwCopyKeys(hwSel)) btn.push(["복제", "고른 기기·메모를 하나씩 더 놓습니다", () => hwCanvasCopy(hwSel)]);
   const node = $("hwSvg").querySelector('.hb[data-hw="' + hwSel[hwSel.length - 1] + '"]');
   if (node && btn.length) hwMiniBar(node, btn);
 }

@@ -115,6 +115,10 @@ function hwZoneMini() {                            // 고른 틀의 도구줄: �
     // 묶음 틀은 그 빈 곳을 눌러 고른다('묶음 틀 선택' 단추는 같은 일이라 뺐다, 2026-12-01 사용자 지시)
     btn.push(...hwBackActs(b.id));
     if (hwCanvasOn()) btn.push(["내용에 맞춤", "틀 크기를 안의 상자에 맞춥니다", () => hwCanvasFit(b.id)]);   // '수정2': 틀은 따라 늘지 않는다
+    // 공정 틀: 연결 기기를 더해 이 틀 안에 바로 붙여 놓는다(2026-12-07 사용자 결정: 태블릿을 넣는 방식을 연결 기기 하나로 통일. 30_hw_toolbar.js 의
+    // 공정 공간 단추("입력 장치 추가"를 바꾼 것)와 같은 일이다. 수정 창에서 틀을 누르면 이 도구줄이 뜬다)
+    const pm = /^pframe:(.+)$/.exec(b.id);
+    if (pm && hwCanvasOn()) btn.push(["연결 기기 추가", "이 공정 틀에 연결 기기를 놓습니다", (r) => hwAddOfficeAt(pm[1], r)]);
     if (b.kind === "zone") btn.push(...hwZoneButtons(b.id));
     if (/^lframe:/.test(b.id)) {
       const name = b.id.slice(7).replace(/#\d+$/, "");
@@ -157,8 +161,10 @@ function hwCarriers(id) {
   if (!b) return out;
   // 든 틀을 끝까지 따라 올라간다(구역 요소 → 구역 → 그룹 틀 → 묶음 틀, 2026-11-30: 끄는 동안 세 겹째가 따라오지 않았다)
   const up = (fid) => { for (let k = 0; fid && k < 5; k++) { out.push(fid); const f = HW.boxes.find((x) => x.id === fid); fid = f && f.frame; } };
-  up(b.frame);
-  if (b.parent) { out.push(b.parent); const p = HW.boxes.find((x) => x.id === b.parent); if (p) up(p.frame); }
+  // 틀 안에 놓인 메모·붙이지 않은 연결 기기(서버가 준 within)는 틀에 딸린 상자처럼 그 틀과 함께 움직인다(2026-12-07 사용자 목표: 장소 이름·
+  // 데이터 항목을 메모로 적어 공정 틀 안에 배치한다. 서버 hw_canvas.move·within_map 과 같은 관계)
+  up(b.frame || b.within);
+  if (b.parent) { out.push(b.parent); const p = HW.boxes.find((x) => x.id === b.parent); if (p) up(p.frame || p.within); }
   return out;
 }
 const hwCarried = (id, ids) => hwCarriers(id).some((c) => ids.includes(c));
@@ -176,7 +182,9 @@ function hwPointerDown(ev) {
   if (colNotePlace && hwInDialog()) {                  // 메모 추가(2026-12-02, docs/hw_notes.md): 누른 자리(그림 맞춤 전 좌표)에 둔다
     colNotePlaceSet(false);
     const p = hwPoint(ev), sh = HW.shift || [0, 0];
-    hwRun({ op: "add_note", fig: HW.mode, x: Math.round(p.x - sh[0]), y: Math.round(p.y - sh[1]), lines: ["메모"] }, "메모를 추가했습니다").then((ok) => {
+    // 외곽선을 둔 기기 상자 안에 놓는 메모는 처음부터 배경 없음(2026-12-07: 상자마다 '형태 › 배경 없음'을 다시 누르지 않게)
+    const inBox = HW.boxes.some((b) => b.outline && p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
+    hwRun({ op: "add_note", fig: HW.mode, x: Math.round(p.x - sh[0]), y: Math.round(p.y - sh[1]), lines: ["메모"], ...(inBox ? { fill: "none" } : {}) }, "메모를 추가했습니다").then((ok) => {
       const nt = ok && (S.collection.notes || []).slice(-1)[0];   // 더한 메모는 끝에 있다
       if (!nt || !HW.boxes.some((b) => b.id === "note:" + nt.id)) return;
       hwSel = ["note:" + nt.id]; drawHw(); hwNoteRich("note:" + nt.id, nt);
@@ -583,6 +591,10 @@ async function hwEndDrag() {
   // 놓으면 틀 안(틀이 늘어난다), 틀 아래에 놓으면 틀 아래. 서버가 판단하고(/api/hw/drop), 바꿀 것이 없으면 위치만 저장한다
   // '수정2': 다른 틀 안에 놓을 때만 소속이 바뀐다(빈 곳·제 틀 밖은 자리만, 멀리 놓아도 붙일 곳을 떼지 않는다)
   if (hwCanvasOn() && d.ids.length === 1 && /^(group:[^#]+|manual:[^#]+|office:\d+)$/.test(d.ids[0])) { await hwCanvasDrop(d); return; }
+  // 함께 끈 것(그룹)에 연결 기기가 있으면 그 기기도 놓인 틀에 붙인다(2026-12-07 사용자 목표: 외곽선·메모·그룹으로 꾸민 기기를 그룹째 틀에 놓는다.
+  // 전에는 자리만 옮겨져 하나씩 끌어 붙인 것과 선·소속이 달랐다)
+  const dropped = hwCanvasOn() && d.type === "move" && d.ids.length > 1 ? d.ids.filter((id) => /^office:\d+$/.test(id) && !hwCarried(id, d.ids)) : [];
+  if (dropped.length) { await hwCanvasDrop(d, dropped); return; }
   if (board === "hw" && hwInDialog() && d.ids.length === 1 && /^(group:[^#]+|manual:[^#]+|office:\d+)$/.test(d.ids[0]) && hwDropMay(d)) {
     const before = { __col: clone(S.collection), __off: hwOffsets(), __b: board };
     const r = await postJson("/api/hw/drop", { id: d.ids[0], dx: Math.round(d.dx), dy: Math.round(d.dy), figure: hwFig || undefined });

@@ -15,6 +15,8 @@ collection.json (프로젝트 폴더에 둔다)
                                                   설비·이름은 그것을 뗀 값(office_base)으로 찾고, 화면·그림·문서에는 붙인 번호를 보이지 않는다.
                                                   아래의 기기별 값과 좌표 배치의 열쇠("office:<열쇠>")는 이 열쇠 그대로라 놓은 것마다 따로다
   "office_at": {"tablet_pc~2": {"host": "g1", "under": "eq_1", "space": "충진", "place": "below"}},   붙일 곳(수집 그룹·그 대상 설비 또는 공정, 틀 아래)
+                                                  그룹별 그림은 host, 공정별 그림은 space(없으면 host 그룹의 공정)를 쓴다. "loose": true 면
+                                                  공정별 그림에서는 붙이지 않는다(host 만 남긴 것, 2026-12-07 한 그림에서 끌어 놓을 때)
   "office_side": {"tablet_pc": "top"},            선이 붙는 쪽(top|bottom|left|right, 없으면 자동)
   "office_counts": {"tablet_pc": 2},              놓은 대수(2 이상만). 기준정보 수량 중 이 그림에 놓은 대수는 같은 기기의 합이다
   "office_style": {"tablet_pc": {"border": "dashed", "edge": "#7030a0"}},   상자 외곽선
@@ -687,8 +689,9 @@ def _office_side(raw, office: list[str]) -> dict:
 
 def _office_at(raw, office: list[str], groups: list[dict]) -> dict:
     """연결 기기를 붙일 곳(2026-11-30 사용자 요청: 연결 기기를 각 그룹 또는 공정 아래에 넣는다).
-    {기기: {"host": 수집 그룹, "under": 그 그룹의 대상 설비, "space": 공정, "place": "below"}}. 연결 기기 목록에 없는 기기, 없는 그룹,
-    그 그룹에 없는 대상 설비는 버린다. host·space 가 모두 없으면 붙이지 않은 것(오른쪽 열)."""
+    {기기: {"host": 수집 그룹, "under": 그 그룹의 대상 설비, "space": 공정, "place": "below", "loose": true}}. 연결 기기 목록에 없는 기기,
+    없는 그룹, 그 그룹에 없는 대상 설비는 버린다. host·space 가 모두 없으면 붙이지 않은 것(오른쪽 열).
+    loose: host 는 있고 space 는 없을 때만 남긴다. 공정별 그림에서 host 그룹의 공정 공간에 붙이지 않는다(2026-12-07)."""
     if not isinstance(raw, dict):
         return {}
     autos = {g["id"]: g for g in groups if not manual_box(g)}   # 집계 장치가 없는 사람 입력 그룹은 틀이 있다(2026-12-04)
@@ -708,6 +711,8 @@ def _office_at(raw, office: list[str], groups: list[dict]) -> dict:
         x = {k: val for k, val in (("host", host), ("under", under), ("space", space)) if val}
         if _text(v.get("place")) == "below":
             x["place"] = "below"
+        if v.get("loose") is True and host and not space:   # 공정별 그림에서는 붙이지 않는다(그룹별 그림의 host 만, 2026-12-07)
+            x["loose"] = True
         out[ref] = x
     return out
 
@@ -1504,7 +1509,7 @@ EDIT_OPS = ("add_upper", "move_upper", "remove_upper", "add_group", "remove_grou
             "set_office_side", "set_office_count", "set_office_style", "set_note_shape", "merge_groups", "unmerge_line", "add_zone", "remove_zone", "set_zone_host", "add_zone_item",
             "set_zone_item", "remove_zone_item", "move_zone_item", "add_office_note", "set_office_note", "remove_office_note",
             "add_inner_link", "set_inner_link", "remove_inner_link", "dup_inner_link", "set_upper_line", "set_legend",
-            "add_note", "set_note", "remove_note", "add_obj_group", "remove_obj_group")
+            "add_note", "set_note", "remove_note", "add_obj_group", "remove_obj_group", "copy_objs")
 
 
 def _new_group_id(col: dict) -> str:
@@ -1740,6 +1745,9 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
                 raise CollectionError(f"{e.name}: 기준정보 수량 {total}대를 이 그림에 모두 놓았습니다")
         same = next((o for o in col["office"] if e is None and norm(office_base(o)) == norm(ref)), None)   # 띄어쓰기만 다른 자유 글자는 같은 기기
         col["office"].append(office_new_key(col["office"], office_base(same) if same else ref))
+        # space: 더하면서 그 공정 틀에 바로 붙인다(2026-12-07 사용자 결정: 공정 틀 도구줄의 "연결 기기 추가". 한 번의 고치기로 더하고 붙인다)
+        if _text(op.get("space")):
+            col = apply_edit(col, prj, {"op": "set_office_at", "index": len(col["office"]) - 1, "space": _text(op.get("space")), "fig": "process"})
     elif name == "remove_office":
         col["office"].pop(idx("index", col["office"]))
     elif name == "move_office":
@@ -1803,9 +1811,21 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         if space and space not in prj.processes:
             raise CollectionError("공정 목록에 없는 공정입니다")
         oat = col.setdefault("office_at", {})
-        place = (oat.get(ref) or {}).get("place")
+        old = oat.get(ref) or {}
+        place, loose = old.get("place"), False
+        fig = _text(op.get("fig"))
+        if fig in ("group", "process"):
+            # 한 그림에서 끌어 놓은 것(fig, 2026-12-07 사용자 점검: 공정별 그림에서 '입고'에 붙인 태블릿을 그룹별 그림의 그룹 틀에 놓으면
+            # 공정별 그림의 붙일 곳이 없어졌다): 그 그림의 붙일 곳만 바꾸고 다른 그림의 붙일 곳은 그대로 둔다. 공정별 그림은 space(없으면 host
+            # 그룹의 공정), 그룹별 그림은 host 를 쓴다. 다른 그림에서 지금 붙은 곳이 바뀌지 않게 space 를 적어 두거나 loose 로 막는다
+            if fig == "process":                     # 공정별 그림: space 만 바꾼다(없으면 그 그림에서 뗀다)
+                host, under = _text(old.get("host")), _text(old.get("under"))
+            else:                                    # 그룹별 그림: host(와 그 대상 설비)만 바꾼다
+                procs = {x["id"]: x["process"] for x in col["groups"]}
+                space = _text(old.get("space")) or ("" if old.get("loose") else procs.get(old.get("host"), ""))
+            loose = bool(host and not space)
         if host or space:
-            oat[ref] = {k: v for k, v in (("host", host), ("under", under), ("space", space), ("place", place)) if v}
+            oat[ref] = {k: v for k, v in (("host", host), ("under", under), ("space", space), ("place", place), ("loose", loose)) if v}
         else:
             oat.pop(ref, None)
         if not oat:
@@ -2039,6 +2059,8 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
         nid = next(f"n{k}" for k in range(1, NOTES_MAX + len(used) + 2) if f"n{k}" not in used)
         (col.get("pictures") or {}).pop("note:" + nid, None)   # 지운 메모의 이미지가 남아 있으면 새 메모에 붙지 않게(2026-12-07)
         notes.append({"id": nid, "pos": {fig: [round(x, 1), round(y, 1)]}, "lines": _note_lines(_lines(_note_split(op.get("lines"), [])[0]) or ["메모"]), "style": "memo"})
+        if _text(op.get("fill")) == "none":          # 처음부터 배경 없음(2026-12-07: 외곽선을 둔 기기 상자 안에 놓는 메모, 화면이 정해 보낸다)
+            notes[-1]["fill"] = "none"
     elif name in ("set_note", "remove_note"):        # 메모 글(과 글 일부의 색·굵게) 바꾸기, 지우기
         notes = col.get("notes") or []
         k = next((i for i, n in enumerate(notes) if n["id"] == _text(op.get("id"))), None)
@@ -2091,6 +2113,42 @@ def apply_edit(col: dict, prj: Project, op: dict) -> dict:
             groups[:] = [g for g in groups if not (g["fig"] == fig and key in g["keys"])]
         if not groups:
             col.pop("obj_groups", None)
+    elif name == "copy_objs":
+        # 복제(2026-12-07 사용자 목표: 외곽선 + 메모 + 그룹으로 꾸민 태블릿 상자를 공정 틀마다 놓는다. 하나를 꾸민 뒤 복제해 옮긴다).
+        # keys: 그 그림의 연결 기기("office:<열쇠>")와 메모("note:<id>"). 연결 기기는 같은 기기를 하나 더 놓고(add_office 와 같은 수량 확인)
+        # 외곽선·선 붙는 쪽·붙일 곳을 옮겨 적는다(수량은 1대). 메모는 글·형태를 그대로 두고 자리만 dx·dy 만큼 옮긴다. 복제한 것끼리의 그룹도 만든다.
+        # 새 연결 기기는 office 끝에, 새 메모는 notes 끝에 keys 의 순서대로 붙는다(좌표 배치를 옮겨 적는 쪽이 그 순서로 짝짓는다, hw_canvas.copy_keys)
+        fig = "group" if _text(op.get("fig")) == "group" else "process"
+        keys = [k for k in dict.fromkeys(_text(k) for k in op.get("keys") or []) if k]
+        offs = [k[7:] for k in keys if k.startswith("office:") and k[7:] in col["office"]]
+        nids = [k[5:] for k in keys if k.startswith("note:") and any(n["id"] == k[5:] and fig in n["pos"] for n in col.get("notes") or [])]
+        if not keys or len(offs) + len(nids) != len(keys):
+            raise CollectionError("연결 기기와 메모만 복제할 수 있습니다")
+        try:
+            dx, dy = float(op.get("dx") or 0), float(op.get("dy") or 0)
+        except (TypeError, ValueError):
+            raise CollectionError("옮길 거리가 올바르지 않습니다") from None
+        made = {}
+        for ok in offs:
+            col = apply_edit(col, prj, {"op": "add_office", "ref": office_base(ok)})
+            nk = col["office"][-1]
+            for m in ("office_at", "office_side", "office_style"):
+                if ok in (col.get(m) or {}):
+                    col[m][nk] = copy.deepcopy(col[m][ok])
+            made["office:" + ok] = "office:" + nk
+        notes = col.get("notes") or []
+        for nid in nids:
+            if len(notes) >= NOTES_MAX:
+                raise CollectionError(f"메모는 {NOTES_MAX}개까지 둘 수 있습니다")
+            src = next(n for n in notes if n["id"] == nid)
+            used = {n["id"] for n in notes}
+            new = next(f"n{k}" for k in range(1, NOTES_MAX + len(used) + 2) if f"n{k}" not in used)
+            notes.append({**copy.deepcopy(src), "id": new, "pos": {fig: [round(src["pos"][fig][0] + dx, 1), round(src["pos"][fig][1] + dy, 1)]}})
+            made["note:" + nid] = "note:" + new
+        for g in list(col.get("obj_groups") or []):
+            ks = [made[k] for k in g["keys"] if k in made] if g["fig"] == fig else []
+            if len(ks) >= 2:
+                col["obj_groups"].append({"fig": fig, "keys": ks})
     elif name == "set_note_shape":                   # 메모 모양(2026-12-01 사용자 요청): which office|upper, note 순번, fill·border(빈 값이면 원래 모양)
         if op.get("id") is not None:                 # 도면에서 추가한 메모(2026-12-02): id 로 가리킨다. round: 둥근 모서리(1|0, 빈 값이면 기본)
             nt = next((n for n in col.get("notes") or [] if n["id"] == _text(op.get("id"))), None)

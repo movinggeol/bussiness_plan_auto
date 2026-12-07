@@ -264,6 +264,8 @@
   .hwPop ul { list-style:none; margin:0 0 var(--sp-4); padding:0; max-height:260px; overflow:auto; }
   .hwPop li { display:flex; align-items:center; gap:var(--sp-4); padding:var(--sp-2) var(--sp-3); border-radius:var(--r-sm); cursor:pointer; }
   .hwPop li:hover { background:var(--pick); }
+  .hwPop li.off { opacity:.45; cursor:default; }
+  .hwPop li.off:hover { background:none; }
   .hwPop li img { width:28px; height:22px; object-fit:contain; }
   .hwPop li small { margin-left:auto; color:var(--sub); white-space:nowrap; }
   .hwPop .foot { display:flex; justify-content:flex-end; gap:var(--sp-3); margin-top:var(--sp-4); padding:0; border:0; background:none; }

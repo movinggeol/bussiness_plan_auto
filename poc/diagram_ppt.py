@@ -370,8 +370,15 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
                 s.rect(x0, y0, w, h, fill="#F2F2F2", line=FRAME, line_w=lw, text="PLC", size=40, bold=True, color=INK, name="PLC")
             name = "PLC"
         else:                                         # target, input, office(사무실 기기는 상자 없이 사진과 이름)
-            if k != "office":
+            # 외곽선을 정한 연결 기기는 틀에 붙여도(input) 붙이지 않은 기기와 같이 그린다(그림과 같다, hw_diagram.paint, 2026-12-07).
+            # 연결 기기의 외곽선(office_style)도 도형으로 둔다(전에는 그림에만 있고 PPT 에는 없었다)
+            office_like = k == "office" or (k == "input" and b.get("outline") and b.get("okey"))
+            if not office_like:
                 s.rect(x0, y0, w, h, fill="#FFFFFF", line=kc(b["color"]), line_w=lw, dash=True, name="상자")
+            else:
+                st = (col.get("office_style") or {}).get(b.get("okey"))
+                if st:
+                    s.rect(x0, y0, w, h, line=st.get("edge") or kc(b["color"]), line_w=lw, dash=st["border"] != "solid", name="외곽선")
             e = _any(prj, b["ref"])
             name = (e.name if e else b["ref"]) + qty_mark(prj, b, geo["boxes"])
             pic = _pic(prj, col, b["ref"])
@@ -380,7 +387,7 @@ def add_hw_slide(deck: Deck, prj: Project, col: dict, color: str | None = None) 
                        color=INK, name="명칭", tag=ptag("name"))
                 if pic is not None:
                     s.picture(pic, *at("pic"), name="사진", tag=ptag("pic"))
-            elif k == "office":
+            elif office_like:
                 if pic is not None:
                     s.picture(pic, *at("pic"), name="사진", tag=ptag("pic"))
                     s.text(*at("name"), name, size=28, bold=True, color=INK, name="명칭", tag=ptag("name"))

@@ -3997,6 +3997,347 @@ async function main() {
       await until("board === 'layout'", "설치 위치도로 돌아가기");
     }
   });
+  // 공정 틀 안에 연결 기기를 꾸며 놓기(2026-12-07 사용자 목표: "태블릿(연결 기기)은 외곽선 만들고 안에 메모장 넣고 적당히 마우스로 위치 맞춰서
+  // 그룹짓고 배치"). 따로 만든 기능(같은 기기 여러 번, 틀만 있는 사람 입력 그룹, 외곽선, 메모, 그룹)을 합친 흐름 전체를 실제 마우스로 본다.
+  // 길 (가): 공정 틀의 "연결 기기 추가"로 틀에 붙여 놓은 뒤 외곽선·메모·그룹. 길 (나): 왼쪽에서 더해 틀 밖에서 꾸민 뒤 그룹째 틀에 끌어 놓기.
+  // 어느 길이든 같은 모양(외곽선·크기·이미지)이고, 틀을 옮기면 틀 안에 보이는 것(메모·기기)이 모두 함께 움직인다(끄는 동안에도, 실행 취소·원래 위치로도).
+  // 전에는 붙인 기기에 외곽선이 듣지 않았고, 그룹째 끌면 틀에 붙지 않았고, 틀을 옮기면 메모가 제자리에 남았다
+  await check("hw_frame_goal", async () => {
+    await evaluate(`document.querySelector('#hwList li').click(); 0`);
+    await until("board === 'hw' && !!HW", "HW 구성도 작업판", 20000);
+    const eq = await evaluate(`(() => { const e = S.equipment.find((x) => x.id === "tablet_pc") || S.equipment.find((x) => !x.nw && Object.keys(x.by_process.new).length);
+      return e ? { id: e.id, name: e.name, q: e.by_process.new } : null; })()`);
+    if (!eq) throw new Error("신규 수량이 있는 H/W 설비가 없습니다");
+    const col0 = await evaluate("JSON.stringify(S.collection)"), FREE = "키오스크";
+    const J = JSON.stringify, ID = J(eq.id);
+    const setQty = (q) => evaluate(`postJson("/api/equipment/" + encodeURIComponent(${ID}), { qty_new: ${J(q)} }).then((r) => load(false).then(() => r.ok || errorText(r)))`);
+    let acts = 0;                                    // 사람이 누르거나 끄는 횟수(보고용)
+    const click = async (x, y, extra = {}) => {
+      acts++;
+      await mouse("mouseMoved", x, y, { button: "none", buttons: 0, ...extra });
+      await mouse("mousePressed", x, y, extra); await mouse("mouseReleased", x, y, { buttons: 0, ...extra });
+    };
+    const mid = (sel, what) => imgSettled().then(() => evaluate(`(() => { const e = ${sel}; if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2, r.left, r.top, r.width, r.height]; })()`))
+      .then((r) => { if (!r) throw new Error("화면에서 찾지 못했습니다: " + what); return r; });
+    const hb = (id) => `document.querySelector('#hwSvg .hb[data-hw=${J(id)}]')`;
+    const box = (id) => evaluate(`(() => { const b = HW.boxes.find((x) => x.id === ${J(id)}); return b ? [b.x, b.y, b.w, b.h] : null; })()`);
+    const idOf = (key) => evaluate(`(HW.boxes.find((b) => b.key === ${J(key)}) || {}).id || null`);
+    const pt = (x, y) => evaluate(`(() => { const m = document.getElementById('hwSvg').getScreenCTM(); return [m.a * ${x} + m.e, m.d * ${y} + m.f, m.a]; })()`);
+    const miniBtn = async (label) => {
+      const sel = `[...document.querySelectorAll('#hwMini button')].find((b) => b.textContent === ${J(label)})`;
+      await until("!!" + sel, "도구줄의 '" + label + "'", 20000);
+      const c = await mid(sel, label); await click(c[0], c[1]);
+    };
+    const popOpt = async (v) => {
+      const sel = `document.querySelector('.hwPop .opt[data-v=${J(v)}]')`;
+      await until("!!" + sel, "선택지 " + v, 20000);
+      const c = await mid(sel, v); await click(c[0], c[1]);
+    };
+    const outside = async () => { const c = await mid("document.getElementById('hwStage')", "작업판"); await click(c[2] + 6, c[3] + 6); await until("!document.querySelector('.hwPop')", "선택 창 닫기"); };
+    const clear = () => evaluate("hwSel = []; hwCloseMini(); if (typeof hwClosePop === 'function') hwClosePop(); drawHw(); 0");
+    // 고른 상자들이 미리 보기에 다 보이게 확대·이동한다(사용자의 휠 확대·끌어 이동과 같은 결과)
+    const view = async (ids, room = 1.3) => {
+      await imgSettled();
+      await evaluate(`(() => { const st = document.getElementById('hwStage'), sv = document.getElementById('hwSvg'), bs = HW.boxes.filter((b) => ${J(ids)}.includes(b.id));
+        if (!bs.length) return 0;
+        const x0 = Math.min(...bs.map((b) => b.x)), y0 = Math.min(...bs.map((b) => b.y)), x1 = Math.max(...bs.map((b) => b.x + b.w)), y1 = Math.max(...bs.map((b) => b.y + b.h));
+        setHwZoom(hwZoom * Math.min(st.clientWidth / ((x1 - x0) * ${room}), st.clientHeight / ((y1 - y0) * ${room})) / sv.getScreenCTM().a);
+        const m = sv.getScreenCTM(), s = st.getBoundingClientRect();
+        st.scrollLeft += m.a * (x0 + x1) / 2 + m.e - (s.left + st.clientWidth / 2); st.scrollTop += m.d * (y0 + y1) / 2 + m.f - (s.top + st.clientHeight / 2); return 0; })()`);
+      await sleep(200);
+    };
+    const clickBox = async (id, extra = {}, fx = 0.5, fy = 0.5) => {
+      const b = await box(id); if (!b) throw new Error("상자가 없습니다: " + id);
+      const p = await pt(b[0] + b[2] * fx, b[1] + b[3] * fy);
+      await sleep(480); await click(p[0], p[1], extra);              // 앞의 누름과 두 번 누르기로 읽히지 않게
+    };
+    // 틀 안의 빈 곳(다른 상자·선 손잡이가 덮지 않은 자리, 아래쪽부터 찾는다): 틀을 누르거나 끌 때 잡는 자리
+    const frameSpot = async (fr) => {
+      const q = await evaluate(`(() => { const f = HW.boxes.find((b) => b.id === ${J(fr)}), rest = HW.boxes.filter((b) => b.id !== f.id);
+        for (const dy of [f.h - 7, f.h - 30, f.h - 60, 12, 40, f.h / 2]) for (const fx of [0.5, 0.12, 0.88, 0.3, 0.7]) {
+          const x = f.x + f.w * fx, y = f.y + dy;
+          if (!rest.some((b) => x >= b.x - 6 && x <= b.x + b.w + 6 && y >= b.y - 6 && y <= b.y + b.h + 6)) return [x, y];
+        }
+        return null; })()`);
+      if (!q) throw new Error("틀 안에 누를 빈 곳이 없습니다: " + fr);
+      return pt(q[0], q[1]);
+    };
+    const pickFrame = async (fr) => {                // 틀의 빈 곳을 눌러 틀을 고른다(틀 도구줄이 뜬다)
+      await clear(); await view([fr]);
+      const p = await frameSpot(fr);
+      await sleep(480); await click(p[0], p[1]);
+      await until(`hwSel.length === 1 && hwSel[0] === ${J(fr)} && !!document.getElementById('hwMini')`, "틀 선택 " + fr);
+    };
+    const snap = async (name) => { await imgSettled(); await sleep(300); await shot(name); };
+    const r0 = await setQty(Object.fromEntries(Object.entries(eq.q).map(([k, n], i) => [k, n + (i ? 0 : 4)])));   // 시험용 임시 업체의 수량을 늘린다(끝에 되돌린다)
+    if (r0 !== true) throw new Error("수량 늘리기: " + r0);
+    await evaluate("openCollection(); 0");
+    try {
+      await until("document.getElementById('colDlg').open && hwCanvasOn() && hwInDialog() && HW.fixed && !!HW.canvas && !!document.querySelector('#colOfficeChips select')", "수정 창", 20000);
+      const pickSel = (id, v) => evaluate(`(() => { const s = document.getElementById(${J(id)}); s.value = ${J(v)}; s.dispatchEvent(new Event("change")); return s.value; })()`);
+      if ((await evaluate("document.getElementById('colColumns').value")) !== "process") {
+        await pickSel("colColumns", "process");
+        await until("HW.mode === 'process' && S.collection.columns === 'process' && hwInDialog() && HW.fixed && !!HW.canvas", "공정별 그림으로", 20000);
+      }
+      // 1) 집계 장치 없는 '사람이 입력' 그룹 둘 → 빈 공정 틀 둘
+      const procs = [];
+      for (let n = 0; n < 2; n++) {
+        let c = await mid("document.getElementById('colAdd')", "그룹 추가"); await click(c[0], c[1]);
+        await until("document.getElementById('cgDlg').open", "그룹 창");
+        const proc = await evaluate(`(() => { const used = new Set(colEdit.groups.map((g) => g.process));
+          return ([...document.getElementById("cgProcess").options].find((o) => o.value && !used.has(o.value)) || { value: "" }).value; })()`);
+        if (!proc) throw new Error("수집 그룹이 없는 공정이 모자랍니다(빈 틀을 만들 공정 둘)");
+        acts += 2;
+        if ((await pickSel("cgProcess", proc)) !== proc || (await pickSel("cgCollector", "")) !== "") throw new Error("그룹 창의 공정·집계 장치 (없음) 고르기");
+        if (!(await evaluate("document.getElementById('cgManual').checked"))) { c = await mid("document.getElementById('cgManual')", "사람이 입력"); await click(c[0], c[1]); }
+        c = await mid("document.getElementById('cgApply')", "적용"); await click(c[0], c[1]);
+        await until("!document.getElementById('cgDlg').open", "그룹 적용");
+        procs.push(proc);
+      }
+      await until("!colMoveShown", "저장 전 미리 보기");
+      let c = await mid("document.getElementById('colPrevBox')", "미리 보기"); await click(c[0], c[1]);
+      const [FA, FB] = procs.map((p) => "pframe:" + p);
+      await until(`colMoveShown && !colDirty() && hwInDialog() && [${J(FA)}, ${J(FB)}].every((f) => HW.boxes.some((b) => b.id === f))`, "빈 공정 틀 둘 저장", 30000);
+      const made = acts;
+      // 2) 길 (가): 틀을 누르고 "연결 기기 추가" → 그 틀에 붙어 그려진다
+      const addInto = async (fr, label, proc) => {
+        const n = await evaluate("S.collection.office.length");
+        await pickFrame(fr);
+        await miniBtn("연결 기기 추가");
+        const li = `[...document.querySelectorAll('.hwPop li')].find((x) => x.querySelector('span').textContent === ${J(label)})`;
+        await until("!!" + li, "기기 목록의 " + label, 20000);
+        await evaluate(`${li}.scrollIntoView({ block: "center" }); 0`);
+        const c = await mid(li, label); await click(c[0], c[1]);
+        await until(`S.collection.office.length === ${n + 1} && ((S.collection.office_at || {})[S.collection.office[${n}]] || {}).space === ${J(proc)}
+          && (HW.boxes.find((b) => b.id === "office:${n}") || {}).frame === ${J(fr)} && hwSel[0] === "office:${n}"`, "틀에 붙여 놓기 " + label, 20000);
+        return evaluate(`S.collection.office[${n}]`);
+      };
+      const a0 = acts;
+      const tip = await evaluate(`(async () => { hwSel = [${J(FA)}]; drawHw(); hwZoneMini(); const b = [...document.querySelectorAll('#hwMini button')].find((x) => x.textContent === "연결 기기 추가");
+        return b ? b.title : null; })()`);
+      if (!tip || tip.length > 30) throw new Error("공정 틀 도구줄의 '연결 기기 추가'(툴팁 30자 이내): " + J([tip, await evaluate("[...document.querySelectorAll('#hwMini button')].map((b) => b.textContent)")]));
+      if (await evaluate("[...document.querySelectorAll('#hwMini button')].some((b) => /입력 장치/.test(b.textContent + (b.dataset.items || '')))")) throw new Error("'입력 장치 추가'가 남아 있습니다");
+      const K1 = await addInto(FA, eq.name, procs[0]);
+      const inFrame = async (key, fr) => { const b = await box(await idOf(key)), f = await box(fr); return b[0] >= f[0] - 1 && b[1] >= f[1] - 1 && b[0] + b[2] <= f[0] + f[2] + 1 && b[1] + b[3] <= f[1] + f[3] + 1; };
+      if (!(await inFrame("office:" + K1, FA))) throw new Error("더한 기기가 틀 안에 있지 않습니다: " + J([await box(await idOf("office:" + K1)), await box(FA)]));
+      // 꾸미기: 외곽선(점선) → 아래로 늘이기 → 안에 메모(처음부터 배경 없음) → 기기와 메모를 그룹
+      const dress = async (K, lines) => {
+        const key = "office:" + K;
+        let id = await idOf(key);
+        await clear(); await view([id], 3);
+        await clickBox(id + "#pic");
+        await miniBtn("외곽선");
+        await popOpt("border:dashed");
+        await until(`((S.collection.office_style || {})[${J(K)}] || {}).border === "dashed" && (HW.boxes.find((b) => b.key === ${J(key)}) || {}).outline === true`, "외곽선 점선(틀에 붙인 기기에도)", 20000);
+        await outside();
+        id = await idOf(key);
+        await clickBox(id + "#pic");
+        await until("!!document.querySelector('#hwSvg .zr[data-zr=\"s\"]')", "크기 점");
+        const b0 = await box(id), p0 = await box(id + "#pic"), h = await mid("document.querySelector('#hwSvg .zr[data-zr=\"s\"]')", "아래 크기 점"), k = (await pt(0, 0))[2];
+        acts++; await dragMouse([h[0], h[1]], [h[0], h[1] + 150 * k]);
+        await until(`(HW.boxes.find((b) => b.id === ${J(id)}) || {}).h > ${b0[3] + 100}`, "외곽선 아래로 늘이기", 20000);
+        const b1 = await box(id), p1 = await box(id + "#pic");
+        if (J(p0) !== J(p1) || b1[0] !== b0[0] || b1[1] !== b0[1] || b1[2] !== b0[2]) throw new Error("늘인 뒤의 상자·이미지(이미지는 그대로여야 합니다): " + J([b0, b1, p0, p1]));
+        const n0 = await evaluate("(S.collection.notes || []).map((n) => n.id)");
+        let c = await mid("document.getElementById('colNoteBtn')", "메모 ▾"); await click(c[0], c[1]);
+        await until("!document.querySelector('#colNoteMnu .mpop').hidden", "메모 ▾");
+        c = await mid("document.getElementById('colNoteAdd')", "메모 추가"); await click(c[0], c[1]);
+        await until("document.getElementById('hwStage').classList.contains('notePlace')", "메모 둘 자리 고르기");
+        const nm = await box(id + "#name"), q = await pt(b1[0] + 20, nm[1] + nm[3] + 14);   // 명칭 아래 외곽선 안
+        await click(q[0], q[1]);
+        await until(`(S.collection.notes || []).length === ${n0.length + 1} && !!document.querySelector('.noteRich')`, "메모 추가와 글 칸", 20000);
+        const nid = await evaluate(`S.collection.notes.map((n) => n.id).find((i) => !${J(n0)}.includes(i))`), NK = "note:" + nid;
+        const NT = `S.collection.notes.find((n) => n.id === ${J(nid)})`;
+        acts++;                                                       // 글 적기(글자 수는 세지 않는다)
+        await evaluate(`(() => { const ed = document.querySelector('.noteRich'); ed.innerHTML = ${J(lines.map((t) => "<div>" + t + "</div>").join(""))}; return 0; })()`);
+        await outside();
+        await until(`!document.querySelector('.noteRich') && JSON.stringify(${NT}.lines) === ${J(J(lines))}`, "메모 글 저장", 20000);
+        if ((await evaluate(`${NT}.fill || ""`)) !== "none") throw new Error("외곽선 안에 놓은 메모는 처음부터 배경 없음이어야 합니다: " + (await evaluate(`JSON.stringify(${NT})`)));
+        await clear();
+        id = await idOf(key);
+        await clickBox(id + "#pic");
+        await clickBox(NK, { modifiers: SHIFT });
+        await miniBtn("그룹");
+        await until(`(S.collection.obj_groups || []).some((g) => g.fig === HW.mode && JSON.stringify(g.keys.slice().sort()) === ${J(J([key, NK].sort()))})`, "그룹 저장", 20000);
+        await clear();
+        return NK;
+      };
+      // 기기 상자의 모양(자리와 관계없는 값): 외곽선, 크기, 이미지·명칭의 상자 안 자리, 메모의 상자 안 자리
+      const shape = async (K, NK) => {
+        const id = await idOf("office:" + K), b = await box(id), p = await box(id + "#pic"), n = await box(id + "#name"), m = await box(NK);
+        const r = (q) => [q[0] - b[0], q[1] - b[1], q[2], q[3]].map((v) => Math.round(v * 10) / 10);
+        return { outline: await evaluate(`(HW.boxes.find((x) => x.id === ${J(id)}) || {}).outline === true`), w: b[2], h: b[3], pic: r(p), name: r(n), memo: r(m) };
+      };
+      const topAt = async (NK) => {                    // 메모 가운데에서 눌리는 것(다른 상자에 가려지지 않았는가)
+        await imgSettled();
+        return evaluate(`(() => { const r = ${hb(NK)}.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return e && (e.getAttribute('data-hw') || e.tagName + "#" + e.id); })()`);
+      };
+      const N1 = await dress(K1, ["작업자", "품목코드", "입고 수량"]);
+      const pathA = acts - a0;
+      const sA = await shape(K1, N1);
+      if (!sA.outline || (await topAt(N1)) !== N1) throw new Error("길 (가)의 상자: " + J([sA, await topAt(N1)]));
+      await view([FA]); await snap("_frame_goal_a");
+      // 3) 길 (나): 왼쪽 "추가…"로 같은 기기를 하나 더 놓고(오른쪽 열), 틀 밖에서 꾸민 뒤 그룹째 다른 틀에 끌어 놓는다
+      const b0 = acts;
+      acts++;
+      const nOff = await evaluate("readColForm().office.length");
+      await evaluate(`(() => { const s = document.querySelector("#colOfficeChips select"); s.value = ${J("eq:" + eq.id)}; s.dispatchEvent(new Event("change", { bubbles: true })); return 0; })()`);
+      await until(`readColForm().office.length === ${nOff + 1}`, "같은 기기 하나 더(왼쪽 추가…)");
+      await until("!colMoveShown", "저장 전 미리 보기");
+      c = await mid("document.getElementById('colPrevBox')", "미리 보기"); await click(c[0], c[1]);
+      await until(`colMoveShown && !colDirty() && S.collection.office.length === ${nOff + 1} && HW.boxes.some((b) => b.id === "office:${nOff}")`, "저장하고 그림으로", 30000);
+      const K2 = await evaluate(`S.collection.office[${nOff}]`);
+      if (K2 === K1 || (await evaluate(`officeBase(${J(K2)}) !== officeBase(${J(K1)})`))) throw new Error("같은 기기의 둘째 것: " + J([K1, K2]));
+      const N2 = await dress(K2, ["작업자", "품목코드", "입고 수량"]);
+      const sB0 = await shape(K2, N2);
+      let id2 = await idOf("office:" + K2);
+      await view([id2, FB], 1.15);
+      const d0 = await box(id2), m0 = await box(N2), fb = await box(FB), from = await mid(hb(id2 + "#pic"), "기기 이미지"), kk = (await pt(0, 0))[2];
+      acts++; await sleep(480);
+      await dragMouse(from, [from[0] + (fb[0] + fb[2] / 2 - (d0[0] + d0[2] / 2)) * kk, from[1] + (fb[1] + fb[3] / 2 - (d0[1] + d0[3] / 2)) * kk], 12);
+      await until(`((S.collection.office_at || {})[${J(K2)}] || {}).space === ${J(procs[1])} && (HW.boxes.find((b) => b.key === ${J("office:" + K2)}) || {}).frame === ${J(FB)}`,
+        "그룹째 끌어 놓은 기기가 그 틀에 붙음(전에는 자리만 옮겨졌다)", 20000);
+      const pathB = acts - b0;
+      id2 = await idOf("office:" + K2);
+      const d1 = await box(id2), m1 = await box(N2), sB = await shape(K2, N2);
+      if (J(sB) !== J(sB0)) throw new Error("틀에 놓자 상자 모양이 달라졌습니다(외곽선·크기·이미지·메모 자리는 그대로여야 합니다): " + J([sB0, sB]));
+      if (Math.abs((d1[0] - d0[0]) - (m1[0] - m0[0])) > 0.2 || Math.abs((d1[1] - d0[1]) - (m1[1] - m0[1])) > 0.2 || (d1[0] === d0[0] && d1[1] === d0[1])) throw new Error("기기와 메모가 같은 거리만큼 옮겨지지 않았습니다: " + J([d0, d1, m0, m1]));
+      const cx = d1[0] + d1[2] / 2, cy = d1[1] + d1[3] / 2;
+      if (cx < fb[0] || cx > fb[0] + fb[2] || cy < fb[1] || cy > fb[1] + fb[3]) throw new Error("놓은 자리가 틀 안이 아닙니다: " + J([d1, fb]));
+      if ((await topAt(N2)) !== N2) throw new Error("틀에 놓은 뒤 메모가 가려졌습니다: " + (await topAt(N2)));
+      // 두 길의 결과가 같은 모양이다(메모 자리는 사람이 누른 곳이라 빼고 본다)
+      const same = (x) => J({ ...x, memo: 0 });
+      if (same(sA) !== same(sB)) throw new Error("두 길의 상자 모양이 다릅니다: " + J([sA, sB]));
+      if (J(await evaluate("S.collection.office_at")) !== J({ [K1]: { space: procs[0] }, [K2]: { space: procs[1] } })) throw new Error("붙인 곳: " + J(await evaluate("S.collection.office_at")));
+      await snap("_frame_goal_b");
+      // 4) 한 틀에 다른 기기도 함께(기준정보 밖 기기), 먼저 놓은 것과 겹치지 않는다. 같은 기기를 틀 도구줄로 한 번 더(새 열쇠)
+      const K3 = await addInto(FA, FREE, procs[0]);
+      const over = await evaluate(`(() => { const a = HW.boxes.find((b) => b.key === ${J("office:" + K1)}), c = HW.boxes.find((b) => b.key === ${J("office:" + K3)});
+        return a.x < c.x + c.w - 2 && c.x < a.x + a.w - 2 && a.y < c.y + c.h - 2 && c.y < a.y + a.h - 2; })()`);
+      if (over) throw new Error("한 틀에 더한 둘째 기기가 첫째와 겹칩니다");
+      const K4 = await addInto(FB, eq.name, procs[1]);
+      if (new Set([K1, K2, K4]).size !== 3 || (await evaluate(`officeBase(${J(K4)}) !== officeBase(${J(K1)})`))) throw new Error("같은 기기를 한 번 더: " + J([K1, K2, K4]));
+      const left = await evaluate(`hwQtyLeft(${ID}, S.collection).left`);
+      // 목록에는 남은 대수가 보인다(왼쪽 "추가…"와 같은 기준)
+      await pickFrame(FB);
+      await miniBtn("연결 기기 추가");
+      await until("!!document.querySelector('.hwPop li')", "기기 목록");
+      const row = await evaluate(`(() => { const li = [...document.querySelectorAll('.hwPop li')].find((x) => x.querySelector('span').textContent === ${J(eq.name)});
+        return li ? [li.querySelector('small') ? li.querySelector('small').textContent : "", li.classList.contains('off')] : null; })()`);
+      if (!row || row[0] !== (left ? left + "대 남음" : "남은 수량 없음") || row[1] !== !left) throw new Error("기기 목록의 남은 대수: " + J([row, left]));
+      await outside();
+      // 5) 복제: 꾸민 상자(그룹)를 고르고 "복제" → 외곽선·크기·메모·그룹이 같은 것이 하나 더, 고른 채로 생긴다
+      await clear(); await view([FA]);
+      const c0 = acts, nn = await evaluate("[S.collection.office.length, S.collection.notes.length]");
+      await clickBox(N1);
+      await until(`hwSel.length === 2 && hwSel.includes(${J(N1)})`, "그룹 전체 고르기");
+      await miniBtn("복제");
+      await until(`S.collection.office.length === ${nn[0] + 1} && S.collection.notes.length === ${nn[1] + 1} && hwSel.length === 2 && hwSel.includes("office:${nn[0]}")`, "복제", 20000);
+      const copyActs = acts - c0;
+      const K5 = await evaluate(`S.collection.office[${nn[0]}]`), N5 = "note:" + (await evaluate("S.collection.notes.slice(-1)[0].id"));
+      const sC = await shape(K5, N5);
+      if (J(sC) !== J(await shape(K1, N1))) throw new Error("복제한 상자의 모양: " + J([sC, await shape(K1, N1)]));
+      const cp = await evaluate(`JSON.stringify([(S.collection.office_style || {})[${J(K5)}], (S.collection.office_at || {})[${J(K5)}], S.collection.notes.slice(-1)[0].fill,
+        (S.collection.obj_groups || []).some((g) => g.keys.includes(${J("office:" + K5)}) && g.keys.includes(${J(N5)})), (HW.boxes.find((b) => b.key === ${J("office:" + K5)}) || {}).frame])`);
+      if (cp !== J([{ border: "dashed" }, { space: procs[0] }, "none", true, FA])) throw new Error("복제한 것의 외곽선·붙인 곳·메모·그룹: " + cp);
+      // 6) 틀 안 위쪽에 장소 이름 메모(설치 위치 대신 메모)
+      await clear(); await view([FA]);
+      const nP = await evaluate("(S.collection.notes || []).map((n) => n.id)");
+      c = await mid("document.getElementById('colNoteBtn')", "메모 ▾"); await click(c[0], c[1]);
+      await until("!document.querySelector('#colNoteMnu .mpop').hidden", "메모 ▾");
+      c = await mid("document.getElementById('colNoteAdd')", "메모 추가"); await click(c[0], c[1]);
+      await until("document.getElementById('hwStage').classList.contains('notePlace')", "메모 둘 자리 고르기");
+      const lab = await evaluate(`(() => { const f = HW.boxes.find((b) => b.id === ${J(FA)}), hit = (x, y) => HW.boxes.some((b) => b.frame === f.id && b.kind !== "phead" && x >= b.x - 4 && x <= b.x + b.w + 4 && y >= b.y - 4 && y <= b.y + b.h + 4);
+        for (const [x, y] of [[f.x + 24, f.y + 20], [f.x + f.w - 150, f.y + 20], [f.x + 24, f.y + f.h - 70]]) if (!hit(x, y) && !hit(x + 120, y + 50)) return [x, y];
+        return [f.x + 24, f.y + 20]; })()`);
+      const lp = await pt(lab[0], lab[1]); await click(lp[0], lp[1]);
+      await until(`(S.collection.notes || []).length === ${nP.length + 1} && !!document.querySelector('.noteRich')`, "장소 이름 메모", 20000);
+      const PN = "note:" + (await evaluate(`S.collection.notes.map((n) => n.id).find((i) => !${J(nP)}.includes(i))`));
+      await evaluate(`(() => { document.querySelector('.noteRich').innerHTML = "<div>원재료실</div>"; return 0; })()`);
+      await outside();
+      await until(`!document.querySelector('.noteRich') && (HW.boxes.find((b) => b.id === ${J(PN)}) || {}).within === ${J(FA)}`, "장소 이름 메모가 그 틀에 놓임", 20000);
+      await clear(); await view([FA, FB], 1.08); await snap("_frame_goal_dressed");
+      // 7) 저장 → 문서에 넣는 그림 → 다시 열어도 같은 자리
+      const watch = [FA, FB, "office:" + K1, "office:" + K2, "office:" + K3, "office:" + K4, "office:" + K5, N1, N2, N5, PN];
+      const spots = `JSON.stringify(${J(watch)}.map((k) => { const b = HW.boxes.find((x) => x.id === k || x.key === k); return b ? [b.x - HW.shift[0], b.y - HW.shift[1], b.w, b.h].map((v) => Math.round(v * 10) / 10) : null; }))`;
+      const kept = `JSON.stringify([S.collection.office_at, S.collection.office_style, (S.collection.obj_groups || []).length, (S.collection.notes || []).map((n) => [n.id, n.lines.join("/"), n.fill || ""])])`;
+      const s0 = await evaluate(spots), k0 = await evaluate(kept);
+      if (JSON.parse(s0).some((v) => !v)) throw new Error("꾸민 상자가 없습니다: " + s0);
+      await evaluate("document.getElementById('colSave').click(); 0");
+      await until("!document.getElementById('colDlg').open && !hwCanvas && !document.getElementById('colSave').hasAttribute('aria-busy')", "수정 저장", 30000);
+      await until(`!!HW && HW.fixed === true && HW.boxes.some((b) => b.id === ${J(PN)})`, "작업판의 그림", 20000);
+      if ((await evaluate(spots)) !== s0 || (await evaluate(kept)) !== k0) throw new Error("저장한 뒤 작업판: " + (await evaluate(spots)) + " ≠ " + s0);
+      const png = await evaluate(`(async () => { const r = await fetch("/img/hw?t=" + Date.now()); return [r.status, (await r.arrayBuffer()).byteLength]; })()`);
+      if (png[0] !== 200 || png[1] < 1000) throw new Error("문서에 넣는 그림: " + J(png));
+      await evaluate("document.getElementById('colBtn').click(); 0");
+      await until("document.getElementById('colDlg').open && hwCanvasOn() && hwInDialog() && !!HW && HW.fixed && !!HW.canvas && !!document.querySelector('#colOfficeChips select')", "다시 연 수정 창", 20000);
+      if ((await evaluate(spots)) !== s0 || (await evaluate(kept)) !== k0) throw new Error("다시 연 창: " + (await evaluate(spots)) + " ≠ " + s0);
+      // 8) 틀을 끈다: 끄는 동안 틀 안의 메모·기기 손잡이가 함께 움직이고, 놓으면 모두 같은 거리만큼 옮겨진다. 다른 틀과 그 안의 것은 그대로다
+      const inA = ["office:" + K1, "office:" + K3, "office:" + K5, N1, N5, PN], inB = [FB, "office:" + K2, "office:" + K4, N2];
+      const at = (keys) => evaluate(`JSON.stringify(${J(keys)}.map((k) => { const b = HW.boxes.find((x) => x.id === k || x.key === k); return [Math.round((b.x - HW.shift[0]) * 10) / 10, Math.round((b.y - HW.shift[1]) * 10) / 10]; }))`).then(JSON.parse);
+      const dragFrame = async (dx, dy, during) => {
+        await clear(); await view([FA], 1.7);
+        const p = await frameSpot(FA);
+        acts++; await sleep(480);
+        await mouse("mouseMoved", p[0], p[1], { button: "none", buttons: 0 });
+        await mouse("mousePressed", p[0], p[1]);
+        for (let i = 1; i <= 10; i++) { await mouse("mouseMoved", p[0] + dx * p[2] * i / 10, p[1] + dy * p[2] * i / 10); await sleep(15); }
+        if (during) await during();
+        await mouse("mouseReleased", p[0] + dx * p[2], p[1] + dy * p[2], { buttons: 0 });
+      };
+      const f0 = (await at([FA]))[0], a0s = await at(inA), b0s = await at(inB);
+      await dragFrame(70, 50, async () => {
+        const tr = await evaluate(`JSON.stringify([${J(FA)}, ...${J(inA)}].map((k) => { const b = HW.boxes.find((x) => x.id === k || x.key === k), e = b && document.querySelector('#hwSvg .hb[data-hw=' + JSON.stringify(b.id) + ']');
+          return e ? e.getAttribute('transform') || "" : null; }))`);
+        const t = JSON.parse(tr);
+        if (!t[0] || t.some((x) => x !== t[0])) throw new Error("끄는 동안 틀 안의 것이 함께 움직여 보이지 않습니다: " + tr);
+      });
+      const frameAt = (near) => `(() => { const b = HW.boxes.find((x) => x.id === ${J(FA)}), d = Math.hypot(b.x - HW.shift[0] - ${f0[0]}, b.y - HW.shift[1] - ${f0[1]});
+        return (${near} ? d < 0.2 : d > 20) && !document.querySelector('#hwStage.busy'); })()`;
+      await until(frameAt(false), "틀 옮기기", 20000);
+      await imgSettled();
+      const f1 = (await at([FA]))[0], d = [Math.round((f1[0] - f0[0]) * 10) / 10, Math.round((f1[1] - f0[1]) * 10) / 10];
+      const moved = (await at(inA)).map((v, i) => [Math.round((v[0] - a0s[i][0]) * 10) / 10, Math.round((v[1] - a0s[i][1]) * 10) / 10]);
+      if (moved.some((m) => m[0] !== d[0] || m[1] !== d[1])) throw new Error("틀을 옮기면 틀 안의 메모·기기가 같은 거리만큼 옮겨져야 합니다: " + J([d, moved]));
+      if (J(await at(inB)) !== J(b0s)) throw new Error("다른 틀과 그 안의 것이 움직였습니다");
+      // 틀에 실려 옮겨진 메모에는 '원래 위치로'가 생기지 않는다(제가 옮긴 것이 아니다). 틀에는 있다
+      const backs = await evaluate(`JSON.stringify([hwCanvasBackActs(${J(PN)}).length, hwCanvasBackActs(${J(FA)}).map((a) => a[0])])`);
+      if (backs !== J([0, ["원래 위치로"]])) throw new Error("틀을 옮긴 뒤의 '원래 위치로': " + backs);
+      await snap("_frame_goal_moved");
+      // 실행 취소: 틀과 안의 것이 모두 돌아온다
+      await evaluate("document.activeElement && document.activeElement.blur(); 0");
+      await ctrlKey("KeyZ", "z", 90);
+      await until(frameAt(true), "틀 옮기기 실행 취소", 20000);
+      if (J(await at(inA)) !== J(a0s)) throw new Error("실행 취소 뒤 틀 안의 것: " + J([a0s, await at(inA)]));
+      // 다시 옮긴 뒤 틀의 '원래 위치로': 안의 것도 함께 돌아온다
+      await dragFrame(-60, 40);
+      await until(frameAt(false), "틀 다시 옮기기", 20000);
+      await pickFrame(FA);
+      await miniBtn("원래 위치로");
+      await until(frameAt(true), "틀 원래 위치로", 20000);
+      if (J(await at(inA)) !== J(a0s) || J(await at(inB)) !== J(b0s)) throw new Error("틀을 '원래 위치로' 돌린 뒤 안의 것: " + J([a0s, await at(inA)]));
+      if ((await evaluate(`hwCanvasBackActs(${J(PN)}).length`)) !== 0) throw new Error("돌린 뒤 메모에 '원래 위치로'가 남았습니다");
+      // 9) 그룹별 그림으로 바꿨다가 돌아와도 붙인 곳과 자리가 그대로다
+      await clear();
+      await pickSel("colColumns", "group");
+      await until("HW.mode === 'group' && !S.collection.columns && hwInDialog() && HW.fixed && !!HW.canvas", "그룹별 그림으로", 20000);
+      await pickSel("colColumns", "process");
+      await until("HW.mode === 'process' && S.collection.columns === 'process' && hwInDialog() && HW.fixed && !!HW.canvas", "공정별 그림으로 돌아오기", 20000);
+      await imgSettled();
+      if ((await evaluate(spots)) !== s0 || (await evaluate(kept)) !== k0) throw new Error("그림을 바꿨다 돌아온 뒤: " + (await evaluate(spots)) + " ≠ " + s0);
+      return "빈 틀 둘 " + made + "번, 길 (가) " + pathA + "번, 길 (나) " + pathB + "번, 복제 " + copyActs + "번(누르기·끌기)";
+    } catch (e) {
+      await snap("_frame_goal_fail");
+      throw new Error(e.message + " / " + await evaluate("JSON.stringify([document.getElementById('status').textContent, document.getElementById('colMsg').textContent, hwSel, HW && [HW.w, HW.h]])"));
+    } finally {
+      // 뒤 점검을 위해 수집 구성과 수량을 처음대로 되돌린다
+      await evaluate("if (document.querySelector('.noteRich')) hwNoteRich.finish(false); if (typeof hwClosePop === 'function') hwClosePop(); if (document.getElementById('cgDlg').open) document.getElementById('cgDlg').close(); if (document.getElementById('colDlg').open) document.getElementById('colDlg').close(); hwCanvas = false; 0");
+      const back = [await evaluate(`postJson("/api/collection", ${col0}).then((r) => r.ok || errorText(r))`), await setQty(eq.q)];
+      if (back.some((r) => r !== true)) throw new Error("수집 구성·수량을 처음대로 되돌리지 못했습니다: " + J(back));
+      await evaluate(`document.querySelector('#drList li').click(); 0`);         // 다음 점검은 설치 위치도에서 시작한다
+      await until("board === 'layout'", "설치 위치도로 돌아가기");
+    }
+  });
   // 선의 형태, 범례 방향, 메모의 이미지(2026-12-07 사용자 지시: Figma 풀잎라인 v5.0·담꽃 V3.1 의 2.1 에 있는 것은 모두 그릴 수 있게, docs/collection.md 2.1).
   // 실제 마우스로: 상위 시스템 사이 기본 선의 형태(실선·가늘게·집계 선 색·양쪽 화살표)와 숨기기·다시 보이기, 상위 시스템 둘을 Shift 로 골라 "선으로 잇기",
   // 그 선의 형태와 "선 추가"(반대 방향, 나란히), 범례 "세로 배치", 메모 형태 창의 이미지 업로드·삭제. 사용자가 고른 빨간색은 막지 않고 옆에 알린다

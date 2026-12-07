@@ -54,7 +54,7 @@ from master_edit import (MasterError, QuoteExists, add_equipment, add_quote, bac
 
 # 화면(poc/ui, Vue)과 서버가 주고받는 자료의 판. 둘 중 하나만 바뀌면 화면이 "서버를 다시 실행하라"고 알린다.
 # 자료 형식이나 주소를 바꾸면 이 값과 화면의 API_VERSION(ui/src/legacy/01_state.js)을 함께 올린다.
-API_VERSION = 50
+API_VERSION = 51
 # '틀 아래' 기기를 끌어 놓을 때 붙일 곳을 그대로 두는 거리(그림 좌표): 놓은 상자 위쪽이 틀 아래에서 이만큼 안. 더 멀거나 틀 옆이면 붙일 곳을 뗀다.
 # 2026-12-01 사용자 지적: '그룹 2(틀 아래)' 기기를 멀리 옮겨도 그대로 '틀 아래'로 남아 실제 그림과 달랐다. 기본 틀 아래 여백(hw_diagram.BELOW_GAP 90)의 두 배.
 # ui/src/legacy/26_hw_zones.js 의 hwDropMay 와 같다
@@ -541,6 +541,9 @@ class App:
         - use: 그 그림이 이 배치를 쓸지 정한다. {"on": true | false}. 켜면 작업판·문서·PPT 가 이 배치로 그린다.
         - route: 끄는 동안 선의 예상 경로(파일은 바꾸지 않는다). move 와 같은 값에 "ids": 끄는 상자. "tol" 을 주면 "straight"(선을 곧게 하는 옮김)도 준다.
         - drop: 상자 하나를 끌어 놓는다. {"id", "dx", "dy"}. 가운데가 다른 틀 안에 놓였으면 소속(공정, 붙일 곳)도 바꾼다(hw_canvas.drop_ops).
+          "ids"(함께 끈 것 가운데 연결 기기)와 move 의 값(끈 것 전체의 옮긴 양)을 주면 그룹째 끌어 놓기다: 끈 것을 모두 옮기고
+          그 연결 기기를 놓인 틀에 붙인다(2026-12-07).
+        - copy: 복제. {"keys": [연결 기기·메모의 열쇠], "dx", "dy"}. 같은 것을 하나 더 만들어 그만큼 옮긴 자리에 둔다(collection 의 copy_objs).
         - auto: 자동 정렬. {"ids": [상자]}(없으면 그림 전체를 초안 배치로). fit: 내용에 맞춤. {"id": 틀}
         - order: 앞뒤 순서. {"ids": [상자], "how": front | back | forward | backward}
         - home: 원래 위치로. {"ids": [상자·통신 표기·선 손잡이]}를 기본 자리(자동 배치 자리)로 돌린다. 크기는 그대로다(hw_canvas.home).
@@ -578,6 +581,8 @@ class App:
                     fig, changed = hc.home(prj, col, mode, fig, data.get("ids") or []), True
                 elif do == "drop":
                     return self._canvas_drop(prj, col, mode, fig, data)
+                elif do == "copy":
+                    return self._canvas_copy(prj, col, mode, fig, data)
                 elif do != "open":
                     return {"ok": False, "errors": ["알 수 없는 요청입니다."]}
                 if changed:
@@ -593,7 +598,22 @@ class App:
         from hw_diagram import carry_offsets, load_offsets, save_offsets
         bid = str(data.get("id") or "")
         dx, dy = hc._delta(data, "끈 거리")
-        ops, together, msg = hc.drop_ops(mode, hc.layout(prj, col, mode, fig)["boxes"], bid, dx, dy)
+        many = [i for i in dict.fromkeys(data.get("ids") or []) if isinstance(i, str) and "#" not in i]
+        whole = isinstance(data.get("move"), dict)    # 함께 끈 것 전체의 옮긴 양(상자·조각·선 손잡이, hw_canvas.move 의 값)을 함께 보냈다
+        if many and whole:
+            # 함께 끈 상자들(그룹, 2026-12-07 사용자 목표: 외곽선·메모·그룹으로 꾸민 기기를 그룹째 틀 안에 놓는다. 전에는 자리만 옮겨져 틀에 붙지
+            # 않았고, 하나씩 끌어 붙인 것과 선·소속이 달랐다). 연결 기기마다 제 가운데가 놓인 틀에 붙이고(틀 밖이면 뗀다), 모두 같은 거리만큼 옮긴다
+            import re as _re
+            boxes = hc.layout(prj, col, mode, fig)["boxes"]
+            ops, msgs, together = [], [], {}
+            for i in many:
+                if _re.fullmatch(r"office:\d+", i):
+                    o, _, m = hc.drop_ops(mode, boxes, i, dx, dy)
+                    ops += o
+                    msgs += [m] if o and m else []
+            msg = msgs[0] if msgs else ""
+        else:
+            ops, together, msg = hc.drop_ops(mode, hc.layout(prj, col, mode, fig)["boxes"], bid, dx, dy)
         if ops:
             try:
                 new = col
@@ -609,16 +629,48 @@ class App:
                 if moved != offs:
                     save_offsets(self.dir, moved, m)
             fig = hc.after_edit(prj, col, new, mode, fig)
+            # 붙일 곳이 바뀐 연결 기기는 틀에 실려 옮겨진 거리(hb)를 지운다(붙이면 틀에 딸린 상자가 되고, 떼면 그 자리가 새 기준이다)
+            keys = hc.canvas_keys(hc.layout(prj, new, mode, fig)["boxes"])
+            for op in ops:
+                if op.get("op") == "set_office_at":
+                    (fig["boxes"].get(keys.get(f"office:{op['index']}")) or {}).pop("hb", None)
             for m in ("group", "process"):                # 다른 그림의 좌표 배치도 맞춘다
                 other = hc.load_fig(self.dir, m) if m != mode else None
                 if other is not None:
                     hc.save_fig(self.dir, m, hc.after_edit(prj, col, new, m, other))
             col = new
         geo_ids = {b["id"] for b in hc.layout(prj, col, mode, fig)["boxes"]}
-        fig = hc.move(prj, col, mode, fig, {"move": {i: {"dx": d[0], "dy": d[1]} for i, d in together.items() if i in geo_ids}})
+        if many and whole:
+            fig = hc.move(prj, col, mode, fig, data)
+        else:
+            fig = hc.move(prj, col, mode, fig, {"move": {i: {"dx": d[0], "dy": d[1]} for i, d in together.items() if i in geo_ids}})
         hc.save_fig(self.dir, mode, fig)
         return {"ok": True, "changed": bool(ops), "message": msg, "has_groups": bool(col["groups"]), "slots": False, "canvas": fig, "on": fig["on"],
                 **({"collection": col} if ops else {}), **hc.screen(prj, col, mode, fig)}
+
+    def _canvas_copy(self, prj, col: dict, mode: str, fig: dict, data: dict) -> dict:
+        """복제(2026-12-07 사용자 목표: 꾸민 태블릿 상자를 공정 틀마다 놓는다): 고른 연결 기기·메모를 하나씩 더 만들고(collection 의 copy_objs:
+        외곽선·붙일 곳·글·형태·그룹을 옮겨 적는다) 좌표 배치도 원래 것에서 dx·dy 옮긴 자리·같은 크기로 둔다. 돌려주는 값에 새 상자 id("made")."""
+        import hw_canvas as hc
+        from collection import apply_edit, check_input
+        keys = [k for k in data.get("keys") or [] if isinstance(k, str)]
+        dx, dy = hc._delta(data, "옮길 거리")
+        try:
+            save_input(self.dir, check_input(apply_edit(col, prj, {"op": "copy_objs", "fig": mode, "keys": keys, "dx": dx, "dy": dy}), prj), prj)
+        except CollectionError as e:
+            return {"ok": False, "errors": [str(e)]}
+        new = self.collection()
+        pairs = hc.copy_keys(col, new, keys)
+        fig = hc.after_edit(prj, col, new, mode, hc.copy_pins(fig, pairs, dx, dy))
+        hc.save_fig(self.dir, mode, fig)
+        other = "group" if mode == "process" else "process"   # 다른 그림의 좌표 배치도 새 연결 기기에 맞춘다
+        cur = hc.load_fig(self.dir, other)
+        if cur is not None:
+            hc.save_fig(self.dir, other, hc.after_edit(prj, col, new, other, cur))
+        out = hc.screen(prj, new, mode, fig)
+        made = {k for _, k in pairs}
+        return {"ok": True, "changed": True, "message": "복제했습니다", "has_groups": bool(new["groups"]), "slots": False, "canvas": fig,
+                "on": fig["on"], "collection": new, "made": [b["id"] for b in out["boxes"] if b.get("ckey") in made], **out}
 
     @staticmethod
     def _canvas_route(prj, col, mode: str, fig: dict, data: dict) -> dict:
