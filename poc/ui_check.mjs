@@ -4320,11 +4320,19 @@ async function main() {
       // 9) 그룹별 그림으로 바꿨다가 돌아와도 붙인 곳과 자리가 그대로다
       await clear();
       await pickSel("colColumns", "group");
-      await until("HW.mode === 'group' && !S.collection.columns && hwInDialog() && HW.fixed && !!HW.canvas", "그룹별 그림으로", 20000);
+      await until("HW.mode === 'group' && !S.collection.columns && hwInDialog() && HW.fixed && !!HW.canvas", "그룹별 그림으로", 20000)
+        .catch(async (e) => { throw new Error(e.message + ": " + await evaluate("JSON.stringify([HW.mode, S.collection.columns || '', document.getElementById('colColumns').value, colDirty(), hwInDialog(), !!HW.fixed, !!HW.canvas, !!colSyncing, colMoveShown])")); });
       await pickSel("colColumns", "process");
-      await until("HW.mode === 'process' && S.collection.columns === 'process' && hwInDialog() && HW.fixed && !!HW.canvas", "공정별 그림으로 돌아오기", 20000);
+      await until("HW.mode === 'process' && S.collection.columns === 'process' && hwInDialog() && HW.fixed && !!HW.canvas", "공정별 그림으로 돌아오기", 20000)
+        .catch(async (e) => { throw new Error(e.message + ": " + await evaluate("JSON.stringify([HW.mode, S.collection.columns || '', document.getElementById('colColumns').value, colDirty(), hwInDialog(), !!HW.fixed, !!HW.canvas, !!colSyncing, colMoveShown])")); });
       await imgSettled();
       if ((await evaluate(spots)) !== s0 || (await evaluate(kept)) !== k0) throw new Error("그림을 바꿨다 돌아온 뒤: " + (await evaluate(spots)) + " ≠ " + s0);
+      // 저장이 끝나기 전에 연달아 바꿔도 마지막에 고른 그림이 저장된다(2026-12-07: 둘째 바꾸기가 진행 중인 저장에 얹혀 저장되지 않았다)
+      await evaluate(`(() => { const s = document.getElementById("colColumns"); for (const v of ["group", "process"]) { s.value = v; s.dispatchEvent(new Event("change")); } return 0; })()`);
+      await until("!colSyncing && HW.mode === 'process' && S.collection.columns === 'process' && !colDirty() && hwInDialog() && HW.fixed && !!HW.canvas", "연달아 바꾼 그림의 저장", 20000)
+        .catch(async (e) => { throw new Error(e.message + ": " + await evaluate("JSON.stringify([HW.mode, S.collection.columns || '', document.getElementById('colColumns').value, colDirty()])")); });
+      await imgSettled();
+      if ((await evaluate(spots)) !== s0 || (await evaluate(kept)) !== k0) throw new Error("그림을 연달아 바꾼 뒤: " + (await evaluate(spots)) + " ≠ " + s0);
       return "빈 틀 둘 " + made + "번, 길 (가) " + pathA + "번, 길 (나) " + pathB + "번, 복제 " + copyActs + "번(누르기·끌기)";
     } catch (e) {
       await snap("_frame_goal_fail");

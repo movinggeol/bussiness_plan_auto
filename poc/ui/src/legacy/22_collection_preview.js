@@ -302,11 +302,20 @@ $("colAutoAll").addEventListener("click", async () => {
 });
 let colSyncing = null;
 async function colSyncSaved() {                      // 고친 구성을 저장하고 창의 구성·작업판을 저장한 값으로 맞춘다(여러 번 불려도 한 번만)
-  if (colSyncing) return colSyncing;
+  if (colSyncing) {                                 // 진행 중인 저장을 기다린다. 그 저장이 끝난 뒤에도 달라진 것이 있으면(저장 뒤 그림을 받는 사이에 고친 것) 이어서 저장한다
+    const ok = await colSyncing;
+    if (!ok || !colDirty()) return ok;
+    if (colSyncing) return colSyncing;              // 다른 호출이 이미 이어서 저장하는 중
+  }
   colSyncing = (async () => {
-    if (!(await colSaveNow())) return false;
-    colUndo = [];
-    setColForm(JSON.parse(JSON.stringify(S.collection)));
+    // 저장하는 사이에 더 고친 것이 있으면 한 번 더 저장한다(2026-12-07: 고칠 그림을 연달아 바꾸면 둘째 것은 진행 중인 저장에 얹히거나
+    // 저장할 것이 없다고 보아, 화면은 공정별 그림인데 저장된 값은 그룹별 그림으로 남았다)
+    for (let n = 0; n < 2; n++) {
+      if (!(await colSaveNow())) return false;
+      colUndo = [];
+      setColForm(JSON.parse(JSON.stringify(S.collection)));
+      if (!colDirty()) break;
+    }
     await loadHw();
     $("colMsg").textContent = "수정한 구성을 저장하고 그림에 반영했습니다.";
     return true;
