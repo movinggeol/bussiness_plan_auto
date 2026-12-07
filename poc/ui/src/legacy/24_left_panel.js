@@ -271,10 +271,10 @@ function renderWorkspace() {
   const companyRow = (c, grouped) => {
     const on = c.id === view.company;
     // 지금 고객사 줄을 누르면 그 아래를 접고 편다(2026-11-26 사용자 요청: 연 고객사를 접으려면 다른 고객사를 열어야 했다).
-    // 다른 고객사는 물은 뒤 연다(2026-12-02 사용자 점검: 목록이 펼쳐지며 줄이 밀려 다른 고객사가 바로 열렸다). 찾기 칸의 Enter 는 묻지 않는다
-    const li = rowItem(co, on, c.name, c.business, async () => {
+    // 다른 고객사는 묻지 않고 바로 연다(2026-12-07 사용자 요청: 묻는 창을 없앰. 2026-12-02 부터는 줄이 밀려 다른 고객사가 열리는 것을 막으려고 물었다)
+    const li = rowItem(co, on, c.name, c.business, () => {
       if (on) setCoShut(!coShut);
-      else if (await ask('"' + c.name + '" 고객사를 엽니다. 계속하시겠습니까?')) switchCompany(c.id);
+      else switchCompany(c.id);
     });
     li.dataset.co = c.id;
     if (q) { markFind(li.querySelector("b"), c.name, q); markFind(li.querySelector("small"), c.business, q); }
